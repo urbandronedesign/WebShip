@@ -41,11 +41,24 @@ VECTORS = {"TintColor": (1, 1, 1, 1), "UVOffsetAndScale": (0, 0, 1, 1), "Luminan
 # Twinmotion master (root name) -> WebShip master; StdOpaque goes to Masked when it uses an opacity map
 FAMILY = {"M_TMStdOpaque": "M_WS_Opaque", "M_TMStdFoliage": "M_WS_Foliage", "M_TMStdEmissive": "M_WS_Emissive",
           "M_TMStdDecal": "M_WS_Decal", "M_TMCarPaint": "M_WS_Opaque", "M_TMStdTire": "M_WS_Opaque",
-          "M_StdTranslucentNEW": "M_WS_Glass"}
+          "M_StdTranslucentNEW": "M_WS_Glass",
+          # Twinmotion 2025.2 (Serre_GRP01, 2026-12-08): glass gained the M_TM prefix, plus five masters new to WebShip
+          "M_TMStdTranslucentNEW": "M_WS_Glass", "M_TMStdThinTranslucentNEW": "M_WS_Glass",
+          # same interface as StdOpaque (ColorMap/NormalMap/RoughnessMap/TintColor/UVOffsetAndScale); fuzz dropped
+          "M_TMStdFabric": "M_WS_Opaque",
+          # grass clumps are real blade geometry (2.4k tris), not cards: two-sided Foliage, no opacity map needed;
+          # Twinmotion's dry/growth/pattern variation maps are dropped
+          "M_TMGrass": "M_WS_Foliage",
+          # posed people: ColorMap + NormalMap carry over. MaskMap drives TintColor1-3 regions and MetalRougOccMap is
+          # packed; neither has a WebShip slot, so clothes keep the colour map's own colours
+          "M_TMPosedHumanCharacters": "M_WS_Opaque",
+          # pool/pond water: tinted glass (no caustics, no depth fade on mobile)
+          "M_TMWater": "M_WS_Glass"}
 TWINMOTION_ROOT = "/Game/Twinmotion/"   # never cooked: no material may keep a parent there
 # parameters renamed per family (Twinmotion name -> WebShip name)
 RENAME = {
     "M_TMCarPaint": {"BaseColor": "TintColor", "PaintRoughness": "RoughnessAmount"},
+    "M_TMWater": {"WaterColor": "TintColor"},
     "M_TMStdTire": {"Sidewall_ColorMap": "ColorMap", "Sidewall_NormalMap": "NormalMap", "Sidewall_RoughnessMap": "RoughnessMap",
                     "Sidewall_AmbientOcclusionMap": "AmbientOcclusionMap", "Sidewall_RoughnessAmount": "RoughnessAmount",
                     "Sidewall_TintColor": "TintColor", "Sidewall_NormalMapAmount": "NormalMapAmount"},

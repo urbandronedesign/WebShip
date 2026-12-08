@@ -26,10 +26,59 @@ def _cameras(world) -> list:
     return list(unreal.GameplayStatics.get_all_actors_of_class(world, unreal.CameraActor))
 
 
+MIN_OBJECTS_SEEN = 0.05    # the cameras' play box must overlap at least this share of the scene's objects
+
+
+def _scene_boxes(world) -> list[tuple]:
+    """(origin, extent) of every placed mesh actor, backdrops (> 500 m) left out."""
+    out = []
+    for actor in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.StaticMeshActor):
+        origin, extent = actor.get_actor_bounds(False)
+        if max(extent.x, extent.y, extent.z) <= 25000 and max(extent.x, extent.y) > 0:
+            out.append((origin, extent))
+    return out
+
+
+def _percentile(values: list[float], q: float) -> float:
+    s = sorted(values)
+    return s[min(len(s) - 1, max(0, int(round(q * (len(s) - 1)))))]
+
+
+def _scene_cluster(boxes: list[tuple]) -> tuple[list, list, float]:
+    """Where the objects are: the 10th-90th percentile box of their centres (stray props far away don't stretch it),
+    and the floor height most of them stand on (median of their bottoms: a terrain block reaching down to 0 is one
+    object, the props on its top are many)."""
+    xs, ys = [o.x for o, _e in boxes], [o.y for o, _e in boxes]
+    lo = [_percentile(xs, 0.10), _percentile(ys, 0.10)]
+    hi = [_percentile(xs, 0.90), _percentile(ys, 0.90)]
+    inside = [(o, e) for o, e in boxes if lo[0] <= o.x <= hi[0] and lo[1] <= o.y <= hi[1]] or boxes
+    floor_z = _percentile([o.z - e.z for o, e in inside], 0.5)
+    return lo, hi, floor_z
+
+
 def propose(world, margin_m: float = DEFAULTS["play_margin_m"]) -> dict:
-    """Play box from the cameras (XY) + margin; falls back to the PlayerStarts, then to the world origin +- 50 m."""
+    """Play box from the cameras (XY) + margin; falls back to the PlayerStarts, then to the world origin +- 50 m.
+
+    Cameras that look at nothing are ignored (Serre_GRP01, 2026-12-08: Twinmotion's 5 cameras sat 190 m from the site
+    and 75 m below it; their play box held 0 of 930 objects, so the whole site was optimized as distant scenery, its
+    collision removed, and the start step found no floor). When the cameras' box overlaps fewer than MIN_OBJECTS_SEEN
+    of the scene's objects, the play box is the scene's own cluster instead, and "cameras_ignored" tells the start
+    step not to stand the visitor below a camera."""
     points = [a.get_actor_location() for a in _cameras(world)]
     source = "cameras"
+    if points:
+        boxes = _scene_boxes(world)
+        m = margin_m * 100.0
+        cam_zone = {"play": {"min": [min(p.x for p in points) - m, min(p.y for p in points) - m],
+                             "max": [max(p.x for p in points) + m, max(p.y for p in points) + m]}}
+        seen = sum(1 for o, e in boxes if distance_cm(o, e, cam_zone) <= 0)
+        if boxes and seen < MIN_OBJECTS_SEEN * len(boxes):
+            lo, hi, floor_z = _scene_cluster(boxes)
+            return {"play": {"min": [lo[0] - m, lo[1] - m], "max": [hi[0] + m, hi[1] + m]},
+                    "play_margin_m": margin_m, "mid_radius_m": DEFAULTS["mid_radius_m"], "floor_z": floor_z,
+                    "cameras_ignored": True,
+                    "source": f"the scene's objects (the {len(points)} cameras' area holds {seen} of {len(boxes)} "
+                              f"objects: cameras ignored, check them in Twinmotion)"}
     if not points:
         points = [a.get_actor_location() for a in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.PlayerStart)]
         source = "player starts"
@@ -105,6 +154,6 @@ def describe(zones: dict) -> str:
 def center(world, zones: dict) -> unreal.Vector:
     """Middle of the play zone, at the cameras' average height (eye level) or 170 cm."""
     lo, hi = zones["play"]["min"], zones["play"]["max"]
-    cams = _cameras(world)
+    cams = [] if zones.get("cameras_ignored") else _cameras(world)
     z = sum(c.get_actor_location().z for c in cams) / len(cams) if cams else zones.get("floor_z", 0.0) + 160.0
     return unreal.Vector((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, z)

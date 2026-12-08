@@ -236,7 +236,8 @@ def place_start(world=None, camera_label: str | None = None) -> dict:
     cams = cameras(world)
     data = _intake.load_intake()
     wanted = camera_label or data.get("start_camera")
-    if not cams or data.get("start_point"):
+    ignored = bool(cams) and bool(_zones.get(world).get("cameras_ignored"))   # cameras far from the scene (zones.py)
+    if not cams or data.get("start_point") or ignored:
         # No cameras (SketchUp models often have none) or a point set by hand (intake.json "start_point": [x, y, z],
         # cm, eye position): eye height above the floor at the middle of the scene. Move WS_PlayerStart in the
         # editor if it lands badly (in furniture), then copy its location into "start_point".
@@ -247,7 +248,8 @@ def place_start(world=None, camera_label: str | None = None) -> dict:
             zones = _zones.get(world)
             lo, hi = zones["play"]["min"], zones["play"]["max"]
             bottom = zones.get("floor_z", 0.0)
-            loc, label = unreal.Vector((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, bottom + 160.0), "scene centre (no cameras)"
+            loc, label = (unreal.Vector((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, bottom + 160.0),
+                          "scene centre (cameras ignored: far from the scene)" if ignored else "scene centre (no cameras)")
         cam = None
         rot = unreal.Rotator(0, 0, 0)
     elif wanted:
@@ -261,6 +263,10 @@ def place_start(world=None, camera_label: str | None = None) -> dict:
     if cam is not None:
         loc, rot, label = cam.get_actor_location(), cam.get_actor_rotation(), cam.get_actor_label()
     floor = _floor_below(world, loc)
+    if floor is None and cam is None and not data.get("start_point") and "floor_z" in zones:
+        # no flat mesh right at the centre: the height most objects stand on (zones floor_z); clear_spot below then
+        # looks for an open spot at that height across the play box
+        floor = unreal.Vector(loc.x, loc.y, zones["floor_z"])
     if floor is None:
         raise RuntimeError(f"no floor found below {label} (collision on the ground?)")
     spot = None

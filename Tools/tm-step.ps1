@@ -110,9 +110,18 @@ $t0 = Get-Date
 # comes from the log below.
 $ErrorActionPreference = "Continue"
 & $editor $uproject @args2 @common 2>&1 | Out-Null
+$code = $LASTEXITCODE
 $ErrorActionPreference = "Stop"
 $log = Join-Path (Split-Path $uproject) "Saved\Logs\$name.log"
 Select-String -Path $log -Pattern $tag | ForEach-Object { $_.Line -replace '^\[[^\]]*\]\[[^\]]*\]', '' }
 "{0} took {1:N0} min. Report: {2}" -f $Step, ((Get-Date) - $t0).TotalMinutes, (Join-Path (Split-Path $uproject) "WebShip\reports")
 if (-not $fail) { $fail = "$tag FAIL" }
 if (Select-String -Path $log -Pattern $fail -Quiet) { exit 1 }
+# A step counts only when it says so. Without this, an editor that CRASHES mid-step (no FAIL line either) passed:
+# Serre_GRP01 2026-12-08, optimize died saving a mesh (access violation) and step all went on with an unoptimized map.
+$pass = if ($Step -eq "bake") { "Success - " } else { "$tag PASS" }
+if (-not (Select-String -Path $log -Pattern $pass -Quiet)) {
+    Write-Host "WebShip ${Step}: the editor stopped before the step finished (no '$pass' in the log, exit code $code)." -ForegroundColor Red
+    Write-Host "  A crash leaves a report in $(Join-Path (Split-Path $uproject) 'Saved\Crashes'). Run the step again." -ForegroundColor Red
+    exit 1
+}

@@ -1,7 +1,8 @@
 {
 	"FileVersion": 3,
 	"Version": 1,
-	"VersionName": "0.1",
+	"VersionName": "0.1.0",
+	"EngineVersion": "5.9.0",
 	"FriendlyName": "WebShip",
 	"Description": "Internal, editor-only: ships one project as a web build (Wasm/WebGPU) and a Meta Quest 3 VR APK. Python content only, no runtime module.",
 	"Category": "Other",

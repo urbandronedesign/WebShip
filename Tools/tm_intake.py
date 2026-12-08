@@ -47,8 +47,18 @@ def set_clipboard(text: str) -> None:
 
 
 def folder_signature(folder: Path) -> tuple[int, int]:
-    files = [p for p in folder.rglob("*") if p.is_file()]
-    return len(files), sum(p.stat().st_size for p in files)
+    # Twinmotion creates and deletes scratch folders (TempTexturesFolder) DURING the export, so anything listed can be
+    # gone a moment later. A vanished entry just changes the signature (= still busy); it must not end the wait
+    # (2026-12-08, Serre_GRP01: FileNotFoundError 12 min into a 3.8 GB export killed the intake).
+    count, size = 0, 0
+    for root, _dirs, names in os.walk(folder):        # os.walk skips folders that vanish (onerror default: ignore)
+        for n in names:
+            try:
+                size += os.stat(os.path.join(root, n)).st_size
+                count += 1
+            except OSError:
+                pass
+    return count, size
 
 
 def wait_for_export(folder: Path, since: float, timeout_s: int = 3600, settle_s: int = 15, tick=None) -> Path:

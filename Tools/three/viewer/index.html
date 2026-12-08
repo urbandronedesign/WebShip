@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WebShip viewer</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%233b82f6'/%3E%3Cpath d='M7 21l9-12 9 12z' fill='white'/%3E%3C/svg%3E">
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; background: #15171a; color: #e8e8e8; font: 13px/1.4 system-ui, sans-serif; overflow: hidden; }
+  canvas { display: block; }
+  #hud { position: fixed; top: 10px; left: 10px; background: rgba(0,0,0,.6); padding: 8px 10px; border-radius: 6px; max-width: 360px; pointer-events: none; }
+  #hud b { color: #9fe39f; }
+  #hud .warn { color: #ffb070; }
+  #help { position: fixed; bottom: 10px; left: 10px; background: rgba(0,0,0,.72); padding: 8px 10px; border-radius: 6px; max-width: calc(100vw - 40px); }
+  #help summary { cursor: pointer; font-weight: 600; list-style: none; }
+  #help summary::-webkit-details-marker { display: none; }
+  #help:not([open]) { padding: 4px 10px; }
+  #help .debug { display: none; color: #b8b8b8; }
+  body.debug #help .debug { display: block; }
+  #toast { position: fixed; left: 50%; bottom: 70px; transform: translateX(-50%); max-width: min(90vw, 560px);
+           background: rgba(20,22,26,.92); color: #fff; font-size: 15px; padding: 10px 16px; border-radius: 8px;
+           border-left: 4px solid #ffb070; display: none; text-align: center; }
+  #VRButton { background: rgba(0,0,0,.72) !important; opacity: 1 !important; border-color: #fff !important; }
+  kbd { background: #333; border-radius: 3px; padding: 0 4px; }
+  #cross { position: fixed; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px; border-radius: 50%; background: #fff; opacity: .7; display: none; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js",
+  "three/webgpu": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.webgpu.js",
+  "three/tsl": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.tsl.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/",
+  "three-mesh-bvh": "https://cdn.jsdelivr.net/npm/three-mesh-bvh@0.9.16/build/index.module.js"
+} }
+</script>
+</head>
+<body>
+<div id="hud">Loading…</div>
+<div id="cross"></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<details id="help" open>
+  <summary>Controls (?)</summary>
+  <div>
+    <kbd>click</kbd> look around &nbsp; <kbd>WASD</kbd> move &nbsp; <kbd>Shift</kbd> run &nbsp; <kbd>E</kbd> go to where you look &nbsp; <kbd>R</kbd> back to start<br>
+    <kbd>F</kbd> pick up / put down &nbsp; <kbd>T</kbd> put everything back &nbsp; <kbd>V</kbd> options (materials) &nbsp; <b>ENTER VR</b>: in a headset
+  </div>
+  <div class="debug">
+    <kbd>Tab</kbd> walk / orbit (double-click: go there) &nbsp; <kbd>Space</kbd> jump &nbsp; <kbd>6</kbd> lit scene / collision &nbsp; <kbd>[</kbd> <kbd>]</kbd> exposure<br>
+    <kbd>1</kbd> shaded <kbd>2</kbd> wireframe <kbd>3</kbd> walkable <kbd>4</kbd> hide ceilings <kbd>5</kbd> normals &nbsp; <kbd>P</kbd> probes <kbd>M</kbd> mirrors <kbd>L</kbd> live lights<br>
+    with ?post=gtao|ssgi|ssr: <kbd>G</kbd> effect on/off &nbsp; <kbd>,</kbd> <kbd>.</kbd> strength &nbsp; <kbd>H</kbd> buffer only &nbsp; <kbd>`</kbd> debug info
+  </div>
+</details>
+<script type="module" src="main.js"></script>
+</body>
+</html>

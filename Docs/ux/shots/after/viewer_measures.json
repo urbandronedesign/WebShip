@@ -1,0 +1,46 @@
+{
+  "loadingText": "Capturing 5 reflection probes…",
+  "readySeconds": 2.753,
+  "css": [
+    {
+      "id": "hud",
+      "color": "rgb(232, 232, 232)",
+      "background": "rgba(0, 0, 0, 0.6)",
+      "fontSize": "13px"
+    },
+    {
+      "id": "help",
+      "color": "rgb(232, 232, 232)",
+      "background": "rgba(0, 0, 0, 0.72)",
+      "fontSize": "13px"
+    },
+    {
+      "id": "VRButton",
+      "text": "VR: open this page in the Quest Browser",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0.72)",
+      "fontSize": "13px"
+    }
+  ],
+  "holding": {
+    "target": "SM_Vase_4",
+    "held": []
+  },
+  "menu": {
+    "buttons": 10,
+    "distance_m": 0.599,
+    "panel_w_m": 0.56,
+    "panel_h_m": 0.328,
+    "top_below_eye_m": -0.044,
+    "bottom_below_eye_m": 0.284,
+    "button_min_w_mm": 121,
+    "button_h_mm": 48,
+    "gap_h_mm": 12,
+    "gap_v_mm": 144,
+    "button_h_deg": 4.58
+  },
+  "focusable": [
+    "VRButton"
+  ],
+  "errors": []
+}

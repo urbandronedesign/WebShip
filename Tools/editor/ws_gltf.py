@@ -1,0 +1,47 @@
+"""Visual scene for three.js: <Project>/WebShip/three/scene.glb (UE glTF exporter + Lightmass lightmaps).
+
+In the open editor (current map): Output Log > Cmd > py "E:/UE5Projects/WebShip/Tools/editor/ws_gltf.py"
+Headless (needs rendering, no -nullrhi):
+  UnrealEditor-Cmd <uproject> -run=pythonscript -script="<this file>" -unattended -AllowCommandletRendering -stdout
+  map = env WEBSHIP_MAP, else intake.json "map", else the project's GameDefaultMap.
+The map must be baked (Build > Lighting) for lightmaps to be exported.
+"""
+import importlib
+import os
+
+import unreal
+
+import webship.gltf_scene as gltf_scene
+
+importlib.reload(gltf_scene)
+
+
+def _map_to_load():
+    m = os.environ.get("WEBSHIP_MAP")
+    if m:
+        return m
+    from webship import intake
+    m = intake.load_intake().get("map")
+    if m:
+        return m
+    settings = unreal.get_default_object(unreal.GameMapsSettings)
+    return str(settings.get_editor_property("game_default_map").export_text()).split(".")[0]
+
+
+try:
+    if unreal.SystemLibrary.is_unattended():
+        from webship import vr
+        world = vr.load_map(_map_to_load())
+    else:
+        world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
+    r = gltf_scene.export(world)
+    msg = (f"{r['bytes'] / 1e6:.1f} MB, {r['mesh_nodes']} mesh nodes, {r['lightmapped_nodes']} with lightmaps "
+           f"({r['lightmaps']}), {r['materials']} materials, {r['images']} images; exporter {r['errors']} errors / "
+           f"{r['warnings']} warnings; {r['seconds']} s. {r['glb']}")
+    unreal.log("WEBSHIP_GLTF PASS " + msg)
+    if not unreal.SystemLibrary.is_unattended():
+        unreal.EditorDialog.show_message("WebShip: scene export", msg, unreal.AppMsgType.OK)
+except Exception as e:
+    unreal.log_error(f"WEBSHIP_GLTF FAIL {e!r}")
+    if not unreal.SystemLibrary.is_unattended():
+        unreal.EditorDialog.show_message("WebShip: scene export", f"Failed: {e}", unreal.AppMsgType.OK)

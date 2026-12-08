@@ -1,0 +1,389 @@
+# WebShip user guide
+
+WebShip turns one Unreal Engine 5.9 project into:
+
+- a **Meta Quest 3 VR app** (an APK installed on the headset): walk around with teleport, use controllers or bare
+  hands, pick up small objects, and switch materials from a menu;
+- a **web version** (WebGPU, desktop Chrome/Edge), with no VR;
+- a **three.js / WebXR version**: one web page that runs on the desktop **and** in the Quest Browser (VR, hands,
+  grab, variants), with no APK and no install. It's the first section of the menu and of the panel.
+
+The two builds use the same project and the same map. The VR settings only apply to the Quest build, so the web
+version stays as it is.
+
+Everything is in the **WebShip** menu of the editor's menu bar, and in the **WebShip panel** (**WebShip ▸ Open
+WebShip panel**), a tab you can dock anywhere. Builds run in a separate window, so you can keep working in the editor.
+
+Starting from **Twinmotion**? See chapter 6: WebShip makes the Unreal project for you.
+
+## The WebShip panel
+
+- **Ship** page:
+  - **three.js / WebXR** (first card): the last export (scene size, date, map, variant groups, grabbable patterns).
+    - First row: **Export + preview**, **Preview in browser**, **Preview on Quest**, **Web site folder...**.
+    - Second row, working on the editor selection: **Make grabbable**, **Not grabbable**, **Add variant group**,
+      **Edit variants.json**.
+
+    See the next section.
+  - **Setup:** one line each for the Android tools, the web tools, the project and the headset. Green is OK, orange
+    is a warning, red blocks a build. **Details** shows every check; **Check again** reruns them. The headset line
+    updates by itself every 10 seconds.
+  - **Meta Quest 3** column: whether the project is set up, whether the APK has the current grab and variants (variant groups, grabbable patterns), the
+    last APK, and the buttons to build, install and check the connection. Pick Development or Shipping first.
+  - **Web** column: the last web build (download size, checks) and the buttons to build and play it.
+  - The line at the bottom says when a build is running and when it's done.
+- **Guide** page: this guide.
+
+A grayed-out button tells you why when you hover it (for example "No Shipping APK yet").
+
+## three.js / WebXR: web + Quest Browser from one export
+
+**Step by step, from the map to the headset or a public link: [UE_TO_WEBXR.md](UE_TO_WEBXR.md).**
+
+The quickest way to show a scene: a web page that runs in a desktop browser **and** in VR in the Quest Browser.
+Lighting comes from the project's bake (Unreal lightmaps), so it looks like the Quest APK. Use **WebShip ▸ three.js /
+WebXR** (or the first card of the panel):
+
+| Menu | What it does |
+| --- | --- |
+| **Export for three.js / WebXR (and preview)** | Saves, then exports **the open map** in its own window: collision (walk / teleport), lit scene with lightmaps, reflections, lights, then GPU compression. Takes a few minutes. Opens the browser when it's done. The map must be **baked**. |
+| **Preview three.js in the browser** | Opens the last export (local server). WASD walk, F pick up, V variant menu, R back to start. |
+| **Preview three.js on Quest (Browser, WebXR)** | Serves it and connects the headset (`adb reverse`, over USB or Wi-Fi adb). In the headset: **Browser** → `http://localhost:8960/` → **ENTER VR**. |
+| *(no menu entry yet)* **On Quest over the network, no cable** | In a PowerShell window: `E:\UE5Projects\WebShip\Tools\three\export-all.ps1 -Project E:\UE5Projects\<Project> -ServeOnly -Lan`. It prints an address like `https://192.168.0.20:8960/`. In the headset: **Browser** → that address → warning page → **Advanced** → **Proceed** → **ENTER VR**. No adb, no USB debugging prompt. See [THREE_VIEWER.md](THREE_VIEWER.md) section 2. |
+| **Prepare web site folder (GitHub Pages)...** | Copies the viewer and the export into `<Project>\Saved\WebShip\Three-Site` and checks GitHub's size limits. Nothing is uploaded: publishing is in [PUBLISH_THREE_WEBXR.md](PUBLISH_THREE_WEBXR.md). |
+
+- Grab and the variant menu come from the same `variants.json` as the Quest APK. Set them up from the selection
+  (menu **WebShip ▸ Grab and variants**, or the second row of the panel's first card):
+
+  | Menu / button | How |
+  | --- | --- |
+  | **Make selected objects grabbable** | Select objects in the viewport, click. |
+  | **Make selected objects not grabbable** | Same. A wildcard pattern that also covers other objects (`SM_Orange*`) is kept and named in the message: edit it by hand. |
+  | **Add variant group from selection** | Select the object in the viewport (e.g. the floor) **and** the materials to offer in the Content Browser (Ctrl+click), click. If the object has several materials (a sofa: fabric, legs, cushions), also select the one to swap. The surface again = more options in its group. |
+  | **Undo last grab / variant change** | Restores variants.json as it was before the last button. Again = redo. |
+  | **Edit variants.json** | Rename groups and options, edit wildcards. |
+
+  Then **reload the browser preview**: no export needed. For the Quest APK: **Set up VR for this map**, then build.
+  A variant material used nowhere in the map is missing from the three.js export (its button shows "n/a"); the
+  message says so. Put it on any object in the map (even hidden), save, export again.
+- The export only reads the map, so the editor stays usable. It saves first, because it exports what's on disk.
+  Closing a preview window stops its server.
+- Once per PC: Node.js and the compression tools. **Check setup** shows them as "three.js: ..." lines
+  (THREE_VIEWER.md section 1). The project needs the GeometryScripting plugin (editor-only).
+- Results: `<Project>\WebShip\three\`. `ExportReport.txt` there lists each step (PASS/FAIL, time, sizes); logs are in
+  `<Project>\Saved\WebShip\Logs\three-*.log`.
+- Everything about the viewer (controls, URL options, how it works): [THREE_VIEWER.md](THREE_VIEWER.md).
+
+## 1. Once per PC
+
+| Needed for | What | How |
+| --- | --- | --- |
+| Quest | Android SDK, NDK, JDK 21 | [ANDROID_QUEST_SETUP.md](ANDROID_QUEST_SETUP.md) (about 1 hour) |
+| Quest | Engine Android support | Epic Games Launcher → Library → 5.9 ▾ → Options → tick **Android** |
+| Quest | Headset in developer mode | [ANDROID_QUEST_SETUP.md §4](ANDROID_QUEST_SETUP.md#4-prepare-the-quest-3) |
+| Web | Emscripten (`EMSDK`) | `E:\UE5Projects\webproject\RUNBOOK.md` §2.1 |
+| Both | Visual Studio 2022 with C++ | the project must be a C++ project (it compiles the WebShip VR code) |
+
+Then open your project and choose **WebShip ▸ Check setup**. Every FAIL line says what's missing.
+
+## 2. Once per project
+
+1. **Add WebShip to the project.** Close the editor, then in PowerShell:
+
+   ```powershell
+   E:\UE5Projects\WebShip\Tools\install-into-project.ps1 -Project E:\UE5Projects\MyProject
+   ```
+
+   This links the plugins into the project (all projects share one copy) and enables WebShip for the editor only.
+   Open the project: the **WebShip** menu appears.
+
+2. **WebShip ▸ Set up project for Quest...** adds the VR plugins (Windows + Android only), the Quest packaging
+   settings, the VR rendering settings and the VR template content. Restart the editor and answer **Yes** when it
+   offers to compile the WebShip modules.
+
+3. **Open the map you want in VR.** It must be the map the app starts on: *Project Settings → Maps & Modes → Game
+   Default Map*.
+
+4. **WebShip ▸ Edit variants.json** creates `<Project>\WebShip\variants.json` from the open map and opens it. Review it:
+   - `groups`: the variant menu. Each group lists the `targets` (the materials the meshes **actually use**: a
+     material instance, not its parent) and the `options` to switch to (`null` = the original material).
+     The draft only proposes the 3 largest surfaces; add options by hand.
+   - `grabbable`: the static mesh names that can be picked up (`*` wildcard). The draft lists every small mesh
+     (≤ 40 cm). Remove lamps, sockets, anything fixed.
+
+5. **WebShip ▸ Set up VR for this map** puts that file into the Quest APK (its variant menu and grabbable objects, through the VR game mode), and adds a NavMesh
+   bounds volume if the map has none (needed for teleport). Run it again after every change to `variants.json`.
+
+Example `variants.json`: `E:\UE5Projects\ArchvizInteriorvol3\WebShip\variants.json`. Instead of editing it by hand,
+use **WebShip ▸ Grab and variants** with a selection (see "three.js / WebXR" above).
+
+## 3. Build and test
+
+| Menu | What you get |
+| --- | --- |
+| **Build Quest APK (Development)** | For testing: has logs and the console. Bigger. |
+| **Build Quest APK (Shipping)** | The APK to hand out. |
+| **Install and launch on Quest** | Installs the newest APK on the headset (USB cable) and starts it. |
+| **Check Quest connection** | Shows whether the PC sees the headset in developer mode. |
+| **Build web (Development) and play** | Builds the web version and opens it in the browser. |
+| **Build web (Shipping)** | The web version to publish. |
+| **Play last web build** | Serves the newest web build locally and opens it. |
+| **Open output folder** | `<Project>\Saved\WebShip`: APKs, web builds, logs, reports. |
+
+Builds save unsaved work first (a save dialog appears) because they use what's on disk. The first build takes
+5–15 minutes; later ones take 1–5 minutes. Each build ends with a report (sizes, checks) in its window and in
+`WebShipReport.txt` next to the output.
+
+Web builds also run Epic's stage check, and fail if any VR content got into the web build.
+
+To publish the web version, upload the contents of `Saved\WebShip\Web-Shipping\Wasm\`. The host must send the
+cross-origin headers listed in `RUNBOOK.md` §6.
+
+## 4. In the headset
+
+- **Controllers:** point and push the thumbstick to teleport, turn with the stick; grip picks up objects;
+  **X** (left) opens the variant menu, the right trigger selects.
+- **Hands:** pinch thumb and index of the **right** hand: on a menu button it selects; elsewhere hold the pinch to
+  aim, release to teleport. Pinch near a small object to pick it up. Pinch with the **left** hand to open or close
+  the menu.
+
+### 4.1 Connecting the headset (first time, then Wi-Fi)
+
+1. **Developer mode** (once per headset): on a phone, **Meta Horizon** app signed in with the headset's account →
+   Devices → the Quest → Headset settings → **Developer mode** on. Restart the headset. (Your developer account must
+   belong to an organization on developers.meta.com; organization *verification* and the "platform utility token"
+   are only for publishing on the Store, not needed here.)
+2. Plug a **data** USB-C cable straight into the PC, Quest Link off, put the headset on and accept **Allow USB
+   debugging → Always allow**. `adb devices` must show the headset as `device`.
+3. **If big transfers stall over USB** (install fails with an empty reason, `offline`, the headset vanishes from
+   `adb devices` while Windows still sees it): switch to **Wi-Fi** while the cable still answers:
+   ```powershell
+   adb shell ip route            # the address after "src", e.g. 192.168.0.10
+   adb tcpip 5555
+   adb connect 192.168.0.10:5555
+   $env:ANDROID_SERIAL = "192.168.0.10:5555"   # then webship.ps1 -InstallOnly -Launch works over Wi-Fi
+   ```
+   The cable can then be unplugged. Wi-Fi debugging lasts until the headset restarts (then plug in once again).
+   Keep the headset **awake** (on your head) during an install: if it sleeps, the transfer dies.
+
+### 4.2 Testing and tuning on the headset
+
+- **Frame rate**, any build (also Shipping): `adb logcat -s VrApi` prints one line per second:
+  `FPS=72/72` (must stay at 72), `App=10.1ms` (GPU time per frame; the budget at 72 Hz is 13.9 ms), `GPU%`,
+  `Fov=0` (foveation off).
+- **Live settings, Development builds only:** `Tools\quest-cmd.ps1 "<setting> <value>"` changes a setting in the
+  running app over Wi-Fi/USB, no rebuild (a restart resets it). Useful ones: `r.ExposureOffset 1` (brightness, in
+  stops), `xr.SecondaryScreenPercentage.HMDRenderTarget 120` (eye resolution %, sharper edges, costs GPU),
+  `r.MipMapLODBias 1` (softer textures: removes sparkling thin lines), `viewmode unlit` / `viewmode lit`,
+  `ShowFlag.Specular 0`, `r.MSAACount 1`. Write the values you keep into the project's
+  `Config\DefaultDeviceProfiles.ini`, section `[Android DeviceProfile]`, as `+CVars=<setting>=<value>` (Quest
+  only, kept by Shipping).
+- **Restart the app:** `adb shell am force-stop <package>` then `webship.ps1 ... -InstallOnly -Launch`, or start it
+  from the headset's Library (Unknown sources).
+
+### 4.3 Headset problems seen on Vol3 and their fixes
+
+| Symptom in the headset | Cause | Fix |
+| --- | --- | --- |
+| Light patches blink lit/dark | Stationary sun / sky light: real-time direct light and cascaded shadows on Quest | Make every light **Static** and re-bake: `Tools\editor\ws_static_lights.py` (env `WEBSHIP_MAP`) |
+| Black dotted lines on a wood floor (plank grooves) | Thin dark texture lines undersampled; the Quest has no temporal AA | `+CVars=r.MipMapLODBias=1` (or 0.5 with trilinear `MipFilter=linear`) in `[Android DeviceProfile]`; now in WebShip's Quest template |
+| Dotted line along a rug's edge | The rug's underside lies exactly on the floor (z-fighting) | Lift it a few mm: `Tools\editor\ws_lift.py` (env `WEBSHIP_LIFT_MESH=SM_Carpet*`, `WEBSHIP_LIFT_CM=0.5`), re-bake |
+| You can teleport onto the ceiling | The NavMesh box goes above the ceiling | `Tools\editor\ws_navmesh_floor.py`: box from 50 cm under to 2.2 m over the floor. **Not less**: with 30 cm the floor got no NavMesh at all |
+| Much darker than in the editor | The post-process volume is bounded: outside its box the engine's default exposure applies | Make it unbound: `Tools\editor\ws_ppv_unbound.py` |
+| Textures soft | Quest caps (2048) and ASTC 6x6 | Higher quality: caps 4096 + `MipFilter=linear` in `[Android DeviceProfile]`, `[/Script/UnrealEd.CookerSettings] DefaultASTCQualityBySize=4` in `DefaultEngine.ini` (bigger APK, slower cook) |
+
+All `ws_*.py` scripts run headless (`UnrealEditor-Cmd <uproject> -run=pythonscript -script=<file> -unattended
+-nullrhi`, editor closed) or in the editor (`py "<file>"`), and save the map; they print a `WEBSHIP_...` PASS/FAIL
+line. Moved objects and changed light mobility need a new bake (`tm-step.ps1 -Step bake`, or Build ▸ Build
+Lighting Only).
+
+## 5. Without the editor (scripts, CI)
+
+The menu runs these commands; you can run them yourself:
+
+```powershell
+$W = "E:\UE5Projects\WebShip"
+& "$W\Tools\webship.ps1" -Target Quest -Project E:\UE5Projects\MyProject -Config Shipping
+& "$W\Tools\webship.ps1" -Target Quest -Project E:\UE5Projects\MyProject -Config Shipping -InstallOnly -Launch
+& "$W\Tools\webship.ps1" -Target Web   -Project E:\UE5Projects\MyProject -Config Shipping
+& "$W\Tools\webship.ps1" -Target Web   -Project E:\UE5Projects\MyProject -Config Development -Serve
+```
+
+`-Map` picks other maps (default: the Game Default Map); `-Clean` rebuilds everything.
+
+three.js / WebXR (the menu's first section):
+
+```powershell
+& "$W\Tools\three\export-all.ps1" -Project E:\UE5Projects\MyProject [-Map /Game/...] [-Only gltf,compress] [-Serve]
+& "$W\Tools\three\export-all.ps1" -Project E:\UE5Projects\MyProject -ServeOnly [-Quest]
+```
+
+Without `-Map`: intake.json `ship_map`, else its `map`, else the Game Default Map.
+
+Checks without the editor:
+
+```powershell
+$Py = "C:\Program Files\Epic Games\UE_5.9\Engine\Binaries\ThirdParty\Python3\Win64\python.exe"
+& $Py "$W\Plugins\WebShip\Content\Python\webship\doctor.py" --project E:\UE5Projects\MyProject
+```
+
+## 6. From a Twinmotion project
+
+WebShip turns a Twinmotion project (`.tm`, Twinmotion 2025.x or 2026.x) or a **SketchUp model (`.skp`, through
+Twinmotion)** into a new Unreal project ready for the web and the Quest. It works by steps, each with a report, so you can check before going on. Example made this way:
+`E:\UE5Projects\Desert` (Twinmotion's "Desert" template).
+
+**What carries over:** meshes, materials (textures, colours, tiling), cameras, decals, vegetation scattering.
+**What doesn't:** Twinmotion's sky, sun, weather, seasons, wind and animated objects (WebShip adds its own sun and
+sky); landscapes come as plain meshes; colour corrections (gamma/gain/lift) are dropped; animated people and cars
+are static or missing.
+
+### 6.1 Import: one action in Twinmotion, the rest is automatic
+
+Unreal can't read `.tm` files and Twinmotion can't be scripted, so Twinmotion's own exporter must run once.
+
+1. Start it: **WebShip ▸ New project from Twinmotion...** in any WebShip project, or in PowerShell:
+   `E:\UE5Projects\WebShip\Tools\tm-intake.ps1 -Tm "D:\path\MyScene.tm"` (without `-Tm`: a file picker; if the
+   project is already open in Twinmotion, WebShip uses it). A SketchUp model: `tm-intake.ps1 -Tm "D:\path\Model.skp"`:
+   Twinmotion starts empty with the `.skp` path on the clipboard: **Import**, Ctrl+V, Open, Import. When the
+   import is done (WebShip watches Twinmotion's log), the clipboard switches to the export folder: go on with step 2.
+2. Twinmotion opens the project, and the export **folder** is on the clipboard. In Twinmotion:
+   **File ▸ Export to Datasmith file ▸ Standard**. In the window, click the address bar, **Ctrl+V**, Enter (you are
+   now **inside** the folder), file name: the project name, **Save**.
+   Twinmotion only accepts a folder that contains a `Content` subfolder ("Please select the root folder of your
+   Unreal Engine project"): WebShip creates it for you.
+3. Wait. WebShip sees the export finish, **checks it** (seconds: missing files, huge meshes, decals, glass, a first
+   guess of the scene type; it stops if the export is broken), creates `E:\UE5Projects\<Name>` (C++ project, set up for web + Quest),
+   compiles it (a few minutes the first time), imports the scene into `/Game/Maps/<Name>` and opens the import
+   report.
+
+### 6.2 Prepare: one command per step
+
+Close the project's editor, then in PowerShell (`$P = "E:\UE5Projects\<Name>"`):
+
+| Step | Command | What it does | Time (Desert) |
+| --- | --- | --- | --- |
+| Survey | `tm-step.ps1 -Project $P -Step survey` | Report only: triangles, draw calls, textures vs. the budgets | 1 min |
+| **Plan** | `tm-step.ps1 -Project $P -Step plan` | **Scene type** (interior / exterior / large site / product) and the **strategy within budget** (which levers, how far), predicted numbers; `reports\plan.md`. Read-only: Optimize applies it | < 1 min |
+| Optimize | `tm-step.ps1 -Project $P -Step optimize` | Zones, LODs, huge meshes reduced, identical materials merged, vegetation culling; with `"prep_stage": "edit"` (see below) objects stay separate | 2–4 min |
+| Materials | `tm-step.ps1 -Project $P -Step materials` | Twinmotion materials → light WebShip materials (same textures and values) | 4 min |
+| Lighting | `tm-step.ps1 -Project $P -Step lighting` | Sun, sky, exposure; mode from the scene type: exteriors dynamic (no bake), interiors baked | 1 min |
+| Bake | `tm-step.ps1 -Project $P -Step bake` | **Interiors only**: baked lighting (the ship map when there is one) | 20–30 min |
+| Start | `tm-step.ps1 -Project $P -Step start` | Player start: below a Twinmotion camera, or (no cameras) the most open floor spot | 1 min |
+| VR | `tm-step.ps1 -Project $P -Step vr` | Quest game mode, teleport area | 1 min |
+| **Ship** | `tm-step.ps1 -Project $P -Step ship` | Makes **`<Map>_Ship`**, the optimized copy (merged areas, instancing) that builds cook and the bake lights | 3–5 min |
+
+**All at once:** `tm-step.ps1 -Project $P -Step all` runs Plan, Optimize, Materials, Lighting, Start, VR, Ship and Bake in that order (Ship before Bake, so the bake lights the ship map). It skips Ship when there is no `"prep_stage": "edit"` and skips Bake when Lighting chose dynamic lighting (exteriors). It stops at the first step that fails; fix it, then resume with `-Step all -From <step>`. An interior takes about 30–45 min, most of it the bake.
+
+(`tm-step.ps1` is in `E:\UE5Projects\WebShip\Tools`.) Each step writes a report in `<Project>\WebShip\reports\`.
+Only one step at a time per project (the script refuses if another one is still running).
+
+**Edit map and ship map (interiors with many small objects, e.g. SketchUp).** Merging small objects per area is
+what gets a SketchUp interior under the Quest draw-call budget, but a merged map can't be edited (one object per
+area). So, with `"prep_stage": "edit"` in `intake.json`:
+- **you edit `<Map>`**: every object stays separate; Optimize only changes mesh settings (LODs, triangle caps);
+- **Ship** makes `<Map>_Ship` from it: merged areas, instancing. Builds cook it and the bake lights it.
+**Re-run Ship after every change to the map**, then Bake, then build. The editor still opens on your map.
+Without `"prep_stage"` (exteriors such as Desert) there is one map, optimized in place.
+
+**Plan.** The scene type comes with its reasons in `plan.md` (e.g. "0% of the cameras have a ceiling above them,
+25,411 vegetation instances"). If WebShip is unsure, or you disagree, set it yourself in `intake.json`:
+`"profile": "interior"` and `"profile_source": "user"`, then run Plan again. The planner starts from the profile
+(`Plugins\WebShip\Templates\Profiles\<type>.json`: budgets, lighting, zone sizes, levers and their limits) and
+takes the least visible levers in turn until both targets fit (5% tolerance): vegetation closer on Quest, Quest
+drawing meshes from LOD1/LOD2, far scenery reduced, mid zone smaller, lower texture caps. A value you set in
+`intake.json` `"prep"` is never moved. On Desert its predictions were within 0.5% of the measured result.
+
+**Zones (exteriors).** WebShip splits the scene: the **play zone** (where people walk: around the Twinmotion
+cameras + 30 m), the **mid zone** (to 400 m) and the **far zone**. Far scenery is reduced (both targets draw it at its
+coarsest LOD). You can change the zone sizes in `<Project>\WebShip\intake.json` (`"zones"`) and run
+Optimize again.
+
+### 6.3 In the editor (look, horizon, start)
+
+Open the project. Check the look (Twinmotion camera: right-click it in the Outliner ▸ **Pilot**). Then, in
+**Output Log ▸ Cmd**:
+
+1. *(Optional, not used by default)* **Quest horizon**: `py "E:/UE5Projects/WebShip/Tools/editor/tm_horizon.py"`
+   puts a photographed panorama of the far scenery on a big sphere drawn on Quest only. Desert doesn't use it: on
+   Quest, beyond the mid zone you see the sky.
+2. **Start point**: `py "E:/UE5Projects/WebShip/Tools/editor/tm_start.py"`. The visit starts on the floor below a
+   Twinmotion camera. To choose the camera, write its name in `intake.json` (`"start_camera": "Desert_A_01"`) and
+   run it again.
+3. **VR setup**: `py "E:/UE5Projects/WebShip/Tools/editor/tm_vr.py"` (Quest game mode, teleport area).
+
+**Lighting tools (open editor, Output Log ▸ Cmd, `py "E:/UE5Projects/WebShip/Tools/editor/<script>"`):** each one
+is one undo step and saves nothing.
+
+| Script | What it does |
+| --- | --- |
+| `ws_preview_bake.py` | Preview-quality bake: the real baked look, grainy, in 3–6 min instead of 20–30 |
+| `ws_exposure.py [value]` | Lists the lights; with a value, sets the fixed exposure (higher = brighter). No re-bake needed |
+| `ws_sun.py [lux]` | Adds or re-aims the sun (Stationary, aimed like the HDRI sun) |
+| `ws_hdri.py [exposure] [bake]` | HDRI sky dome + sky light from the HDRI + sun + portals on the wall openings (tried on SUITE_1, not kept) |
+| `ws_remove_lights.py` | Deletes every light and portal |
+
+In this kind of project **bounce light only comes from the bake** (real-time GI is off: the web and Quest can't run
+it). So: lights **Static or Stationary** (a **Movable** light never bakes: no bounce, e.g. a black ceiling), then
+`ws_preview_bake.py` to judge, then Bake.
+
+If the editor offers to enable a plugin (e.g. *OpenXREyeTracker*), you can accept: the web build limits XR plugins
+to Windows and Android by itself (or run `project.py restrict-xr`, see Problems).
+
+### 6.4 Build
+
+As for any project: **WebShip ▸ Build web / Build Quest APK**, or `webship.ps1 -Target Web|Quest -Project $P`.
+
+### 6.5 Budgets
+
+| Around a player (360°) | Quest 3 | Web |
+| --- | --- | --- |
+| Triangles | 1 M | 2.5 M |
+| Draw calls | 400 | 1,500 |
+| Textures (after the 2048 cap) | 250 Mpix | 300 Mpix |
+
+Desert after Plan + Optimize: web 2.02 M triangles, 85 draw calls, 256 Mpix; Quest 1.04 M (one view sees about a
+third), 85 draw calls (vegetation to 50 m on Quest, heavy meshes from LOD2). Measured on the headset later.
+
+### 6.6 Undo
+
+Optimize changes build settings (LOD0 reduction, Nanite fallback) that can be set back on each mesh. Before
+Materials, a copy of the imported content is kept in `<Project>\Saved\WebShipBackup\`. To start over from scratch,
+delete the project and run the import again (the Twinmotion export is kept in `E:\UE5Projects\TwinmotionExports`).
+
+### 6.7 three.js / WebXR version on the web (GitHub Pages)
+
+The three.js viewer (walk, grab, variant menu, VR in the Quest Browser) can be published as a link anyone can open,
+with no APK and no PC. **WebShip ▸ Prepare web site folder** makes the folder. The rest (repo, Pages, test on the
+Quest) is in [PUBLISH_THREE_WEBXR.md](PUBLISH_THREE_WEBXR.md). **Only publish scenes you have the rights to:** marketplace
+packs such as Vol3 can't be put on a public site.
+
+How the viewer works (local run, desktop and Quest controls, URL parameters, `variants.json`, tests):
+[THREE_VIEWER.md](THREE_VIEWER.md).
+
+## 7. Problems
+
+| Symptom | Fix |
+| --- | --- |
+| Twinmotion: "Please select the root folder of your Unreal Engine project" | The export folder needs a `Content` subfolder: use the folder WebShip put on the clipboard and go **inside** it. |
+| Materials grey or with no texture after Materials | The WebShip master materials didn't compile: run `py "E:/UE5Projects/WebShip/Tools/editor/tm_fix_masters.py"` in the editor; it says what failed. |
+| Decals missing | Run the Materials step again (WebShip ≥ 2026-11-12 handles Twinmotion decal opacity). |
+| A tm-step says "editor is open" | Headless steps write the map: close the project's editor first. |
+| A tm-step says "another headless step is still running" | A stopped step can keep running in the background: wait, or end `UnrealEditor-Cmd.exe` in the Task Manager. |
+| Can't select or move furniture (one big object per area) | The map was optimized in place. Set `"prep_stage": "edit"` and restore the map from `Saved\WebShipBackup\before_optimize` (see 6.2, edit map and ship map). |
+| Ceiling / rooms black after a bake | The lights are **Movable** (no bake) or there's no light inside: make them Stationary/Static, bake again. |
+| Lit view all dark after the Lighting step (interior without lamps) | Twinmotion exports no sun and SketchUp interiors often no lamps: add lights, or raise the exposure (`ws_exposure.py 5`). |
+| You start outside the house / can't move in the web build | The start was inside furniture. Run the Start step again (it picks the most open floor spot), or move `WS_PlayerStart` and put its location in `intake.json` `"start_point"`. |
+| No **WebShip** menu | Plugin not enabled: run `install-into-project.ps1`, check the Output Log for "WebShip:". Python Editor Script Plugin must be on. |
+| three.js export FAIL on "gltf" | See its log (`Saved\WebShip\Logs\three-gltf-*.log`). The map must be baked. |
+| three.js scene black or grey | Map not baked (no lightmaps): Build ▸ Build Lighting, then export again. Or exposure: add `?exposure=1.5` to the URL. |
+| Preview on Quest: "No Quest in adb devices" | Connect adb first (4.1: USB, or Wi-Fi `adb connect <ip>:5555`). |
+| Panel buttons do nothing | Close the tab and open it again from **WebShip ▸ Open WebShip panel**. Check the Output Log for "WebShip panel". |
+| "WebShipXR plugin isn't loaded" | Set up project for Quest, then restart the editor and accept the compile. |
+| Install: "No authorized device" | Developer mode is off, the cable is power-only, or the USB debugging prompt in the headset wasn't accepted. **Check Quest connection**. |
+| Build fails in Gradle | JDK must be 17–23 (21 recommended), not Android Studio's JDK 25. **Check setup**. |
+| A material fails to compile for Quest | Variant targets must be the materials the meshes use. Don't list a parent material that nothing uses directly. |
+| Web: "VR content found" | Something new references VR assets from a web map; see `Plugins\WebShip\Templates\Web\NeverCook.txt`. |
+| Web page doesn't load from disk | It must be served: use **Play last web build**. |
+
+Full technical state and decisions: [HANDOFF.md](HANDOFF.md).

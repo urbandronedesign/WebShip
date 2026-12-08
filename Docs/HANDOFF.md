@@ -1,0 +1,1079 @@
+# WebShip: handoff / current state
+
+Read this first when resuming. The approved plan is in [PLAN.md](PLAN.md). Background knowledge from the earlier
+manual work is in `E:\UE5Projects\webproject\RUNBOOK.md` (§1–13) and `E:\UE5Projects\webproject\CLAUDE.md`.
+
+## Goal (one line)
+
+An internal, **Python-first, editor-only** UE 5.9 plugin, **WebShip**, that turns one project into both a **web
+build (no VR)** and a **standalone Meta Quest 3 VR APK** (Android + OpenXR): a walkthrough with controllers, hand
+tracking and interaction. ~~The Quest APK comes first.~~ The first APK target is
+`E:\UE5Projects\ArchvizInteriorvol3`, map `/Game/ArchVizInteriorVol3/Maps/Interior`.
+
+> **Direction change (user, 2026-11-13 evening): "the WebXR version is way better than this implementation".**
+> The native UE Quest APK work is **stopped**. The **three.js / WebXR viewer** (section "three.js app for web +
+> Quest", [THREE_VIEWER.md](THREE_VIEWER.md)) is now the Quest route. Unreal stays the authoring and export tool
+> (scene.glb, collision, lights, probes, variants). The APK pipeline is kept as it is (it builds and installs), but
+> it isn't being developed further. Where it stopped: see "Native Quest APK: state when stopped" under Next steps.
+
+> **2026-12-07: WebXR runs on the Quest 3 without adb.** The headset never showed "Allow USB debugging" (stayed
+> `unauthorized`), so `-Quest` (`adb reverse` → `http://localhost`) was unusable. New `Tools\three\serve_https.py`
+> (serve.py's Handler over HTTPS on 0.0.0.0, per-PC self-signed cert in `%LOCALAPPDATA%\WebShip\cert` made with
+> Git's openssl) + `export-all.ps1 -ServeOnly -Lan`. User opened `https://192.168.0.20:<port>/` in the Quest
+> Browser, passed the warning, ENTER VR: Vol3 works in VR. Not yet measured: VrApi fps, controls/hands pass. Not in
+> the editor menu yet (USER_GUIDE lists the command). Doc: THREE_VIEWER.md section 2.
+
+## Decisions made with the user
+
+- Folder: `E:\UE5Projects\WebShip` (plugin in `Plugins\WebShip`, plus a host project `WebShipHost` to be created).
+- Internal tool, not for Fab.
+- Strategy: **Python-first**. Scene preparation is editor Python, also exposed as MCP toolsets. Builds are a headless
+  `Tools\webship.ps1`. VR content comes from `TP_VirtualRealityBP`. Chosen over a C++ subsystem after an audit.
+- Quest: ~~**standalone APK** (native), **not** WebXR and not Pixel Streaming.~~ **Superseded 2026-11-13:** Quest
+  = the three.js WebXR viewer (user preferred it after testing both on the headset). Native APK paused.
+- VR scope: walkthrough (teleport/turn) + **hand tracking** + **interaction** (grab/select, variant menu). Mixed
+  reality is not in scope.
+- Meta XR plugin: preferred if it runs on 5.9 (**decision gate in M1**). Order: official 5.9 build → recompile the
+  5.8 source → engine OpenXR + OpenXRHandTracking as the fallback.
+- Order of milestones: M0 skeleton → **M1 Android toolchain + gate + first APK** → M2 VR walkthrough → M3 Quest
+  performance → M4 web pipeline port → M5 panel / docs / tests.
+
+## Status (2026-11-12)
+
+- [x] Plan approved (`Docs\PLAN.md`).
+- [x] Folder skeleton created: `Docs`, `Tools`, `Tests`, `Plugins\WebShip\{Content\Python\webship, Templates, Skills, Docs}`.
+- [x] **M0 (2026-11-12):** `WebShipHost.uproject` + `Source\WebShipHost` (editor target builds), `WebShip.uplugin`
+  (content only, deps editor-only), `init_unreal.py`, `webship\{doctor,project,toolsets}.py`, `Skills\webship\SKILL.md`,
+  `Tools\install-into-project.ps1` (junction + editor-only entry, `-Uninstall`), `Tests\test_m0.py`.
+  `test_m0.py` headless on the host: **PASS** (toolset registered, `doctor` returns JSON). `project.py` add/remove
+  tested on a copy of the Vol3 `.uproject`. Live editor (host): MCP `list_toolsets` shows
+  `webship.toolsets.WebShipTools`, and `call_tool(toolset_name="webship.toolsets.WebShipTools", tool_name="doctor")`
+  returns the report. **Installed into Vol3** (junction + editor-only entry; `.uproject` backup in the session
+  scratchpad). `doctor --project Vol3`: OK (JDK 25 warn only).
+- [x] Working folder set up for new sessions: `CLAUDE.md` (imports this file), `.mcp.json`,
+  `Docs\ANDROID_QUEST_SETUP.md`. Open `E:\UE5Projects\WebShip` in VS Code to continue.
+- [x] Android toolchain verified 2026-11-12: `ANDROID_HOME`, `NDKROOT` (27.2.12479018) and `JAVA_HOME`
+  (Android Studio `jbr`) are set. Installed: NDK 27.2.12479018, build-tools 36.0.0 (+36.1.0), android-36 (+37.0),
+  cmake 3.22.1, cmdline-tools latest, adb works. **Open risk:** the bundled JBR is **JDK 25.0.4**, and UBT uses AGP
+  `8.13.0` (`UEDeployAndroid.cs:30`). The Gradle wrapper version wasn't found yet, and Gradle 8.x may not run on
+  JDK 25. If the first APK build fails in Gradle, install JDK 21 and point `JAVA_HOME` at it.
+- [~] **M1 (2026-11-12, in progress):**
+  - **Meta XR gate:** no official 5.9 build (latest Interaction SDK v207 supports 5.7–5.8). First APK uses
+    **engine OpenXR** (head tracking + controllers need nothing more). Recompiling Meta's 5.8 source stays an option
+    for M2 if OpenXRHandTracking isn't enough for hands/interaction. Not attempted yet.
+  - `webship\config.py` `apply_quest_profile()` (+ toolset `apply_quest_profile`, CLI `config.py quest <project>`):
+    OpenXR + OpenXRHandTracking with `PlatformAllowList [Win64, Android]`; `Config\Android\AndroidEngine.ini` /
+    `AndroidGame.ini` from `Plugins\WebShip\Templates\Android` (`webship-managed` marker; refuses to overwrite foreign
+    files); copies VR template packs XRFramework + XRMannequins to `Content\` (= `/Game/XRFramework`, `/Game/XRMannequins`).
+    **Applied to Vol3** (package `com.webship.archvizinteriorvol3`, app name "Archviz Interior").
+  - `Tools\webship.ps1 -Target Quest` (BuildCookRun Android ASTC, data inside the APK, `-Install`, `-InstallOnly`,
+    `-Launch`; logs in `<Project>\Saved\WebShip\Logs`, APK in `<Project>\Saved\WebShip\Quest-<Config>`).
+  - First APK build, three blockers found and fixed:
+    1. The Launcher engine had no Android component (`Engine\Binaries\Android\UnrealGame.target`). The user installed
+       it; `doctor` checks it ("engine Android component").
+    2. **JDK 25 fails** in Gradle 8.13 ("Unsupported class file major version 69"); C++ build, cook and stage were
+       fine. Installed Microsoft OpenJDK 21 (portable zip, SHA-256 checked) at
+       `%LOCALAPPDATA%\WebShip\jdk-21.0.13.0.2+1`; **user `JAVA_HOME` now points there** (was Android Studio `jbr`).
+       `doctor` fails JDK > 23. `webship.ps1` always takes ANDROID_HOME/NDKROOT/JAVA_HOME from the user env.
+    3. The `[AndroidRuntimeSettings]` keys in `Config/Android` were ignored by the cook (GL ES shaders were compiled
+       despite `bBuildForES31=False`). It now goes in `DefaultEngine.ini` via `config.set_ini_keys` (only those keys;
+       Vol3 backup in the session scratchpad). `r.MobileHDR=False` was removed from the Android ini (see facts).
+  - **First APK BUILT (2026-11-12 14:41, Development):**
+    `Vol3\Saved\WebShip\Quest-Development\Android_ASTC\ArchVizInteriorVol3-arm64.apk`, **423 MB**
+    (`libUnreal.so` 458 MB uncompressed). Rebuild with a warm cache took a few minutes; Gradle 1m26s.
+    Shaders: **Vulkan only** (0 GL ES). Cook: 880 packages, 0 errors, 5 harmless warnings.
+    Cooked asset registry contains BP_XRGameMode, BP_XRPawn, MannequinsXR hands, IMC_Default; it doesn't contain
+    the unreferenced BP_Pistol or L_XRTemplate. Cooked packages are in the Zen store, not loose files: check
+    `Saved\Cooked\Android_ASTC\<Project>\AssetRegistry.bin`.
+  - **Not done yet:** install and test on the Quest 3 (`webship.ps1 ... -InstallOnly -Launch`); confirm the web cook
+    still has no XR content (rule in CLAUDE.md).
+- [~] **M2 (2026-11-12, in progress; M1 not yet tested on the headset):**
+  - **Decided with the user:** VR logic lives in a 2nd plugin, **`Plugins\WebShipXR`** (runtime C++, module
+    `PlatformAllowList [Win64, Android]`, `.uproject` entry likewise, shared by junction). This replaces "VR logic
+    in template BPs". Variants = **material sets**.
+  - `AWebShipXRGameMode`: spawns `DefaultPawnClass` (template BP_XRPawn) **on the floor** below the PlayerStart
+    (trace down; the XR pawn uses a floor tracking origin), prefers a PlayerStart tagged `VR`, adds
+    `UWebShipHandInteraction` and spawns `AWebShipVariantMenu`.
+  - `UWebShipHandInteraction`: OpenXR hand tracking through `IHandTracker` (world-space keypoints). Pinch
+    thumb-index < 1.5 cm / > 3.0 cm. Right hand: shoulder-to-knuckle ray; pinch on a button selects, pinch-hold
+    elsewhere aims a teleport (floor normal > 0.7, projected on the NavMesh), release teleports. Left pinch or the
+    left X button toggles the menu. Controllers: right trigger selects while the menu is open; the template keeps
+    teleport/turn/grab.
+  - `AWebShipVariantMenu` + `UWebShipVariantSet` (data asset): the menu is built at runtime from engine basic shapes
+    and TextRender, and swaps every slot that uses a group's target materials (no map edits).
+  - Quest manifest: UE already adds hand-tracking feature + permission when `bPackageForMetaQuest`
+    (`UEDeployAndroid.cs:3401`).
+  - Python: `webship\vr.py` (survey_materials, ensure_variant_set, ensure_game_mode, ensure_navmesh_bounds);
+    `Tools\editor\quest_vr_setup.py` reads `<Project>\WebShip\variants.json`; `Tools\editor\quest_vr_survey.py`
+    (read-only). `apply_quest_profile` now also links WebShipXR, sets `GlobalDefaultGameMode` to
+    `/Game/WebShip/BP_WebShipXRGameMode` and `RecastNavMesh RuntimeGeneration=Dynamic` (Android only).
+  - **Vol3 results:** survey top materials: M_Floor 155 m², M_Wall_White 87 m², ... (mostly standalone materials, no
+    MI siblings). variants.json: Floor (Oak/Kitchen wood/Marble), Walls (White/Marble/Wood/Dark), Sofa
+    (Original/Linen/Bed fabric/Ottoman). Setup PASS; `Tests\test_m2_assets.py` PASS (fresh process). The map gained
+    a `WebShip_NavMeshBounds` volume (10.5 × 11 × 4.9 m), +6 KB, no baked nav data (map backup in the session scratchpad).
+  - **Desktop smoke test** (`UnrealEditor-Cmd <uproject> "<map>?game=/Game/WebShip/BP_WebShipXRGameMode.BP_WebShipXRGameMode_C" -game -nullrhi`):
+    pawn at Z=2.5 instead of the PlayerStart's 129.8; menu 3 groups / 11 buttons; camera, right aim and hand tracker
+    found; the NavMesh is built at runtime.
+  - **M2 APK built** (423 MB, 0 errors; WebShipXR compiled for arm64). The cooked registry contains
+    BP_WebShipXRGameMode, DA_WebShipVariants, BP_XRPawn, the engine shape material and font, and the variant
+    materials. **Next: headset test** (`webship.ps1 ... -InstallOnly -Launch`), then hand grab of props.
+  - **Grab (user: continue without a headset test):** `AWebShipXRGameMode::GrabbableMeshes` (static mesh name
+    wildcards, from `"grabbable"` in variants.json) → components found at start. Hands: pinch within 5 cm of the
+    bounds box grabs (takes priority over teleport and the menu). Controllers: grip within 10 cm. The held object
+    follows the pinch point / grip pose. Release drops it with physics (if it has a body). The object turns Movable
+    only when first grabbed. Vol3: 17 patterns → **41 components** (survey via `Tools\editor\quest_grab_survey.py`:
+    45 small meshes; lamps, sockets, tables and the ottoman excluded). Smoke test: grips found on both hands.
+    APK with grab built (423 MB, 0 errors). **All M2 features done; none tested on the headset yet.**
+- [x] **Web isolation check (2026-11-12, Vol3 Interior, Wasm Development, RUNBOOK §13.7 command):**
+  - Code: only the project module compiled for Wasm (no WebShipXR, no OpenXR). OK.
+  - **Leak found:** `/OpenXR/Devices/*` (controller meshes/materials, 28 MB source, + web shaders) and
+    `/Game/XRFramework/VFX/NPC_VRTemplate` were cooked for the web. Cause: the cooker's per-platform exclusion
+    only reads the plugin's **own** `.uplugin` SupportedTargetPlatforms (`CookOnTheFlyServer.cpp`
+    DiscoverPlatformSpecificNeverCookPackages ~11280); a `.uproject` PlatformAllowList keeps code out, not content.
+  - **Fix:** `Plugins\WebShip\Templates\Web\NeverCook.txt` (/OpenXR, /OpenXRHandTracking, /WebShipXR,
+    /Game/XRFramework, /Game/XRMannequins, /Game/WebShip), passed to the **web cook only** with
+    `-AdditionalCookerOptions=-NeverCookListFile=<file>` (5.9 cooker switch, `CookCommandlet.cpp:389`).
+    Result: 757 → 721 packages, `.ucas` 219.5 → 212.5 MB, 0 errors, no XR paths in the cooked registry, 0 OpenXR
+    shadermaps. **M4: the web part of webship.ps1 must always pass this list.**
+  - Also seen in the web registry (unrelated to WebShip, it comes from the engine-wide ToolsetRegistry plugin):
+    `/ToolsetRegistry/ToolsetManifestSeed`. The cook didn't crash. Not excluded yet (untested).
+  - Lesson: don't run two UBT-invoking processes at once (a `-game` launch + UAT raced on `Trace.uba`).
+- [~] **M3 offline part (2026-11-12; the headset part waits for the Quest):**
+  - `Tools\webship_report.py apk <apk> --pak-list <UnrealPak.exe>` (expands the OBB embedded as
+    `assets/main.obb.png`). Development APK (423 MB): content 293 MB (textures 181 MB, meshes 36 MB, map+lightmaps
+    18 MB, OpenXR 8.7 MB), `libUnreal.so` 104 MB (260 MB unpacked), Vulkan validation layer 7.7 MB (Development only).
+    The biggest textures are ~9 MB each (4K sources): T_Fabric_N/R, T_Wood_5_a/n, T_WoodFlooring_A/N...
+  - **Texture caps (Android only):** World 2048, WorldNormalMap 2048, WorldSpecular 1024, others 1024/512, Skybox
+    2048; lightmaps/UI uncapped. Body in `Templates\Android\AndroidTextureCaps.ini`, written by apply_quest_profile
+    into **`Config\DefaultDeviceProfiles.ini` `[Android DeviceProfile]`** (`config.set_ini_section`).
+    **Two failed attempts first (measured: textures still 181.4 MB):** `Config/Android/AndroidDeviceProfiles.ini`
+    and an `[Android_ASTC DeviceProfile]`. Cause: `DeviceProfileManager::LoadProfiles` (~1268) builds each profile
+    from the config of the **first platform listing it, starting with the editor's (Windows)**; `Android` is listed
+    in BaseDeviceProfiles, so its profile comes from the Windows hierarchy and never reads Config/Android. (Wasm works
+    from Config/Wasm because only the Wasm platform lists it.)
+  - **Shipping APK measured (Vol3 Interior):** Development 423 MB → Shipping 379 MB (libUnreal.so 104 → 69 MB in the
+    APK, no validation layer) → **Shipping + caps 275 MB** (textures 181.4 → 77.2 MB; content 293 → 189 MB).
+    Cook 0 errors, 1 harmless warning (OpenXR MaxViewportRenderingResolution).
+    `<Project>\Saved\WebShip\Quest-Shipping\Android_ASTC\ArchVizInteriorVol3-Android-Shipping-arm64.apk`.
+  - **AFS off for Android** (`bEnablePlugin=False` in Config/Android): with AFS on, Shipping compiles a separate
+    AFS project that fails ("'gradlew.bat' n'est pas reconnu", task ueAFSProjectAssembleDebug).
+  - **Mistake fixed:** the variant target `M_Sofa` (the parent material; nothing in the map uses it directly) made the
+    cook compile it alone, and it fails on Quest ("Sampler type is Virtual Normal" for VT texture T_Sofa_n). This
+    gave a cook warning from the M2 setup on; the sofa itself (MI_Sofa) was fine. Targets now only MI_Sofa. Rule:
+    **variant targets = the materials the meshes actually use.**
+  - Meshes (`Tools\editor\quest_mesh_survey.py`): 79 meshes, **1.1 M LOD0 triangles placed**, 0 Nanite, 0 LODs.
+    Heaviest: SM_Bed 115k, SM_Kitchen 71k, SM_Plant_2 69k×2, SM_Sofa 48k, SM_Plant_1 41k. LODs only if the headset
+    measurement needs them (they're project assets the web shares).
+  - Still for the headset: frame rate / GPU (OVR Metrics), HDR on/off (`r.MobileHDR` is host-config, see facts),
+    bundled PSO cache recording, visual check of the texture caps.
+- [x] **Quest 3 connection: SOLVED 2026-11-13** (developer mode via the phone app; installs over **Wi-Fi adb**
+  because USB stalls on large transfers: see Next steps 00 and USER_GUIDE 4.1). History below.
+- [x] ~~Quest 3 connection: BLOCKED on developer mode (end of 2026-11-12).~~
+  - USB works: Windows sees the headset as `USB\VID_2833&PID_5010` (serial `<headset-serial>`) with 3 interfaces
+    (Highwind, XRSP, Commlib). The Meta Horizon Link PC app (v208.0.0.84.535) installed their drivers (all OK).
+  - **No ADB interface** → `adb devices` is empty. With developer mode on, an ADB interface is added (or `adb`
+    shows `unauthorized`); neither happens, so **developer mode is not active on the headset**.
+  - Done: developer account **verified** (2FA) and **organization exists** ("<your-org>"; the account is
+    **"<your-account>"** as shown on developers.meta.com 2026-11-13; "<your-account>" earlier was a typo). Organization
+    *verification* (business documents) is NOT done and not needed for developer mode (only for Store publishing).
+    The account page's "Oculus Platform Utility token" is for store uploads (`ovr-platform-util`), not needed. Don't create a second org: names are permanent. The Link app's Settings → Développeur tab
+    (runtime features, passthrough, eye tracking) is NOT headset developer mode.
+  - Oculus ADB driver 2.0 installed (`oem247.inf`, signed Oculus VR, LLC, UAC accepted); Meta's newer ADB driver
+    `oem242.inf` was already there from the Link app.
+  - **The user has no phone.** The headset has no "USB debugging" item in its menus. Next try: in the headset,
+    Settings → search "développeur"/"developer" for a Developer mode toggle; otherwise the Meta Horizon app on any
+    phone (borrowed or the Pixel 8), signed in as <your-account>: Devices → Quest 3 → Headset settings → Developer mode.
+    Then reboot the headset, replug without Link, accept "Autoriser le débogage USB".
+  - **Latest (end of session):** the user turned developer mode **on**, but the PC still saw `PID_5010` with no ADB
+    interface (checked with `Tools\quest-check.cmd`). Next: **restart the headset**, make sure Quest Link is off,
+    replug, accept USB debugging, then run `Tools\quest-check.cmd` (expects an ADB interface + `device` in adb).
+  - After that: `Tools\webship.ps1 -Target Quest -Project E:\UE5Projects\ArchvizInteriorvol3 -Config Shipping -InstallOnly -Launch`
+    (Shipping APK 275 MB, already built), then the headset checklist below.
+- [x] **Web build launched (2026-11-12):** today's Development web build (`Vol3\Saved\WebShip\Web-Development`,
+  with the never-cook list) served with the engine's `serve.py` on http://127.0.0.1:8978/; it loads the desktop tier
+  (SP_WEBGPU_SM5). The delivered Shipping web build in `Vol3\Build\Web` (11/11) is unchanged.
+- [x] **Usable without Claude (2026-11-12, evening; M4 build part + M5 menu/guide):**
+  - `webship.ps1 -Target Web` (`-Serve`, `-ServeOnly`, `-Port`, `-OutDir`): sets EMSDK from the user env, stops old
+    `serve.py` servers for that output, empties the output (refuses a folder that isn't a web build), **always**
+    passes NeverCook.txt, then runs the engine `check_stage.py` and `webship_report.py web` (fails on any never-cook
+    content in the containers). Both targets write `WebShipReport.txt` next to the output. Default `-Map` is now the
+    project's `GameDefaultMap`. **Fixed:** `-Launch` read `PackageName` from `Config/Android/AndroidEngine.ini`,
+    where it no longer is; it now reads `DefaultEngine.ini`.
+    Tested on Vol3 Interior, Development: BUILD SUCCESSFUL in 54 s, check_stage all passed, **298.2 MB downloaded**
+    (content 223.9, code 39.3, shaders 34.8), no VR content. The leak check was also tested on fake XR paths.
+  - `webship_report.py web <stage>/Wasm [--pak-list UnrealPak] [--never-cook NeverCook.txt]`.
+  - **WebShip menu** in the Level Editor menu bar (`webship\menu.py`, registered by `init_unreal.py`): Check setup,
+    Set up project for Quest, Edit VR setup (writes a `variants.json` draft from the open map if missing), Set up VR
+    for this map, Build Quest APK (Dev/Shipping), Install and launch, Check Quest connection, Build web (Dev + play /
+    Shipping), Play last web build, Open output folder, Open guide. Builds open a PowerShell window running
+    `webship.ps1` (save dialog first); dialogs via `EditorDialog`. `vr.setup_from_spec` is shared by the menu and
+    `quest_vr_setup.py`. `survey_materials` now skips huge meshes (sky sphere) and dynamic material instances.
+  - `Docs\USER_GUIDE.md` (for teammates, no Claude). `Tests\test_m5_menu.py` PASS on Vol3 (menu registers on a
+    stand-in parent, entries, junction → WebShip root, draft: Floor / Wall_Glow / Wall_White + 37 small meshes).
+    `quest_vr_setup.py` (refactored) PASS, `test_m2_assets.py` PASS, map untouched.
+  - **Real editor (Vol3, 17:53):** "WebShip: menu added"; **Check setup** dialog OK; **Set up VR** ran (confirm +
+    done dialogs, assets saved). User: **Open guide "didn't open"**: no error in the log. On this PC `.md` opens
+    with VS Code (per-user association), so it most likely opened as a tab in the running VS Code. `open_text_file`
+    now logs what it opens with and falls back to VS Code / Notepad when a type has no app (os.startfile then shows
+    the "pick an app" dialog instead of failing). Still to check: Edit VR setup, Play last web build, Open output
+    folder, the build windows. Web Shipping through the new script not run yet.
+- [~] **WebShip panel (2026-11-12 evening, user asked for a UMG widget, option A: asset + Python logic):**
+  - Asset `/WebShip/EUW_WebShip` (Editor Utility Widget in `Plugins\WebShip\Content`), **generated by
+    `webship\panel_build.py`** with `EditorUtilityLibrary.add_source_widget` (5.9: adds named widgets to a widget
+    blueprint's tree, the first one becomes the root). Restylable in the UMG designer; `panel_build.NAMES` (38) is
+    the contract with the code. `build(force=True)` throws designer edits away.
+  - Logic `webship\panel.py`: `collect_files()` (files only), `summarize()` (doctor → 4 rows), doctor and adb in
+    threads, `register_slate_post_tick_callback` tick (finds the tab every 1 s, also when restored by the layout;
+    files every 2 s; adb every 10 s), buttons bound with `on_clicked.add_callable`, widgets found with
+    `EditorUtilityWidget.find_child_widget_by_name` (not on UserWidget). Guide page: `WebBrowser.load_string` of
+    `guide_html.markdown_to_html(USER_GUIDE.md)` (own small converter: the engine Python has no markdown).
+  - `WebShip.uplugin` now depends on **WebBrowserWidget** (`TargetAllowList [Editor]`; engine plugin, off by
+    default, no content). Menu: **Open WebShip panel** first; **Open WebShip guide** opens the panel's Guide page.
+    `menu._build/_open_console` return the Popen (the panel tracks the running build). `webship.ps1` web: appends
+    `check_stage.py: passed|FAILED` to WebShipReport.txt.
+  - Headless (WebShipHost): asset builds, compiles 0 errors; `Tests\test_m5_panel.py` PASS (38 names, actions ⊂
+    names, collect_files on Vol3, doctor summary, guide HTML). A widget instance can't be created headless, so
+    **binding/visuals are untested until the user opens it in the editor** (needs an editor restart: new plugin dep).
+  - **Leak found and fixed:** WebBrowserWidget's own config (`Config/DefaultWebBrowserWidget.ini`) always-cooks
+    `/Engine/WebBrowser/` (3 assets + a material) into every build. Fix: `/Engine/WebBrowser` in the web
+    NeverCook.txt and a new **`Templates/Android/NeverCook.txt`**, now passed to the **Quest** cook too; the APK report
+    also fails on never-cook content (`webship_report.py apk --never-cook`). Measured: both reports FAIL before
+    (3 files), OK after; the panel asset `EUW_WebShip` is in neither cooked registry (editor-only class).
+- [x] **XR code was linked into the web game (found 2026-11-12 18:20, fixed):** the editor added
+  `{"Name": "OpenXREyeTracker", "Enabled": true}` (no platform list) to Vol3's `.uproject` at 17:55, during the
+  user's editor session (most likely when Set up VR loaded the VR template content, which references it). That
+  pulled OpenXR, OpenXRHMD/Input/AR, XRBase into the Wasm link (web builds of 18:14 and 18:20: +1.1 MB code). The
+  15:44 isolation check predates it; the delivered 11/11 Shipping build is clean. Fixes: `project.py`
+  `is_xr_plugin / unrestricted_xr_plugins / restrict_xr_plugins` (+ CLI `restrict-xr`); `apply_quest_profile`
+  restricts any XR entry; doctor check **"XR plugins web-safe"** (fail); `webship.ps1 -Target Web` runs
+  `restrict-xr` before building and the report reads the receipt `Binaries/Wasm/<Project>[-Wasm-Shipping].target`
+  (`--receipt`: fails if an XR plugin is linked). Verified: receipt check FAIL on the 18:14 build; after the fix
+  the wasm is again exactly 202,631,774 bytes, 298.2 MB download, all checks OK. **Lesson: check what's linked
+  (receipt), not only what's compiled.**
+
+## Facts found so far (don't re-research)
+
+### Quest / Android
+- Android SDK/NDK/adb installed and verified (see Status); JDK 21 at `%LOCALAPPDATA%\WebShip\jdk-21.0.13.0.2+1`.
+  The engine has the `OpenXR`, `OpenXRHandTracking` and `XRBase` plugins, and `Templates\TP_VirtualRealityBP`.
+- Quest USB without developer mode = `VID_2833&PID_5010`, Link interfaces only (no ADB). The ADB interface only
+  appears once developer mode is on for the headset (phone app or in-headset toggle), after a reboot.
+- UE 5.9 Android requirements (`Engine\Config\Android\Android_SDK.json`): NDK **27.2.12479018** (r27c–r29), platform
+  **android-36**, build-tools **36.0.0**, cmake **3.22.1**. After installing, run
+  `C:\Program Files\Epic Games\UE_5.9\Engine\Extras\Android\SetupAndroid.bat`.
+- `UAndroidRuntimeSettings::bPackageForMetaQuest` ("Package for Meta Quest devices": arm64 + Vulkan) is at
+  `Engine\Source\Runtime\Android\AndroidRuntimeSettings\Classes\AndroidRuntimeSettings.h:411`.
+  `EOculusMobileDevice` is deprecated since 5.8.
+- **Meta XR plugin:** no confirmed 5.9 build. The UE5 integration v81 lists 5.6.1; the Interaction SDK v207 supports
+  5.7–5.8. Both ship with source.
+
+### Why not WebXR
+- The 5.9 Wasm platform has no XR support: stereo and multiview are off on every tier in `DataDrivenPlatformInfo.ini`,
+  OpenXR can't build for Wasm, and presentation is hard-wired to `#canvas` + window rAF in `WebGPUViewport.cpp` /
+  `WebGPUDevice.cpp`.
+- WebGPU-in-WebXR on Quest Browser is experimental and behind a flag (Quest Browser 146, "WebXR experimental features").
+- **three.js alternative (researched 2026-11-13, nothing built):** three.js r185 (June 2026) added WebXR to
+  WebGPURenderer, which falls back to WebGL2 in XR on Quest unless the browser flags are on. Quest Browser 149–154
+  added experimental WebGPU space-warp, foveation and composition layers. A WebXR site can be packaged as a Quest
+  APK (PWA, `@meta-quest/bubblewrap-cli`, Digital Asset Links needed), and testing in Quest Browser needs no
+  developer mode. UE 5.9 glTF exporter still has `bExportLightmaps` (`GLTFExportOptions.h:154`, extension
+  `EPIC_lightmap_textures`), but three.js has no loader for it. Its encoded lightmaps would need a custom decoder (untested).
+- **Collision for a three.js / splat build (2026-11-13):** `webship\collision_export.py` + runner
+  `Tools\editor\ws_collision.py` (headless or `py` in the editor; read-only; needs GeometryScripting: added to
+  Vol3's `.uproject` as editor-only on 2026-11-13, backup in that session's scratchpad) → `<Project>\WebShip\three\collision.glb` (meshes "solid" + "walkable", up within
+  45°, one shared vertex buffer) + `collision.json` (start point/facing) + `reports\collision.md`. Frame = UE glTF
+  exporter `(X, Z, Y)/100`; **splat capture cameras must use the same conversion**. Each mesh is welded and
+  simplified to 1 cm; left out: props < 25 cm, grabbables (variants.json), backdrops, everything outside play box +5 m.
+  **Mistake found and fixed:** the first version (simplify to 1 cm, unchecked) gave 7k triangles on Vol3 and 49k on
+  SUITE_1, but **`apply_simplify_to_tolerance` drops whole parts** (Vol3: SM_Floor / SM_Room_Walls lost 55% / 19% of
+  their area, a wall missing at the start, gaps up to 63 cm vs the unsimplified export). Now each asset is checked:
+  its used vertices + triangle centres (unused vertices left by welding must be skipped, they read as huge drift)
+  must stay within **2 cm** of the result (`GeometryScript_MeshSpatial.find_nearest_points_on_mesh`), trying 1 / 0.3 /
+  0.1 cm, else lossless `apply_simplify_to_planar`. An area test was wrong: SketchUp double-sided faces halve the area
+  without changing the shape. `WEBSHIP_COLLISION_TOLERANCE_CM=0 WEBSHIP_COLLISION_NAME=collision_raw` writes the
+  unsimplified reference. **Vol3:** 220k solid / 47k walkable, 4.6 MB, 147 s; vs raw (`Tools\three\compare_collision.mjs`)
+  max gap 1.0–1.2 cm both ways. **SUITE_1:** 808k solid / 134k walkable, 26.5 MB, 76 s (330 → 137 lossless assets;
+  heavy for Quest: next lever = per-component simplification or meshopt compression). SUITE_1 map has no PlayerStart
+  at the moment. Walkable normals are +Y with glTF CCW winding (UE indices kept as-is); walkable includes roof tops,
+  so teleport raycasts "solid" and needs a walkable triangle **and** room to stand (`physics.js standProblem`: 3 of
+  4 floor points 20 cm around within 15 cm, capsule clear: a 33° sloped object at head height in Vol3 was accepted
+  before that).
+- **three.js collision viewer (2026-11-13):** `Tools\three\viewer\` (index.html, main.js, physics.js: capsule walker,
+  three-mesh-bvh shapecast) + `Tools\three\serve.py --project <dir> [--port 8960]` (`/scene/` = `<Project>\WebShip\three`).
+  three 0.186.1 + three-mesh-bvh 0.9.16 from jsDelivr (import map); same versions in `Tools\three\package.json` for
+  the headless test `node Tools\three\test_walk.mjs <Project> [collision|collision_raw] [x,y,z]` (settle on floor,
+  16 directions × 8 s with ray checks for wall crossing, teleport): PASS on Vol3 and SUITE_1 (start 5.75,0,-6.57).
+  Desktop only (no WebXR yet). User: shaded view OK (default = lit grey Lambert; 5 = normal colours).
+- **Baked lighting in three.js, route 1 = UE lightmaps via glTF (2026-11-13, user chose it; splats = route 2,
+  later):** `webship\gltf_scene.py` + runner `Tools\editor\ws_gltf.py` (headless needs `-AllowCommandletRendering`,
+  no `-nullrhi`: the exporter reads lightmaps back from the GPU and bakes materials) → `<Project>\WebShip\three\scene.glb`
+  + `scene.json` + `reports\scene.md`. Options: lightmaps on, JPEG 85 (the exporter keeps PNG when alpha is needed:
+  `GLTFImageConverters.cpp:54`), no lights/cameras/animations. Extension `EPIC_lightmap_textures`: root
+  `lightmaps[]` {texture {index, texCoord 1}, lightmapScale, lightmapAdd (coefficient 0 only), coordinateScaleBias},
+  node `extensions.EPIC_lightmap_textures.lightmap`. Texture = whole HQ lightmap: UV0 = (uv·sb.xy+sb.zw)·(1, 0.5),
+  UV1 = UV0 + (0, 0.5). Decoder `Tools\three\viewer\lightmap.js` = `GetLightMapColorHQ` (LightmapCommon.ush:132) with
+  Directionality 0.6 (UE's own value when the directional term is off) × π (three's Lambert divides by π); env map
+  (RoomEnvironment PMREM) for reflections only (its diffuse part removed from the patched chunk). Viewer: loads
+  `scene.glb` when present, 6 = lit scene / collision, [ ] = exposure, ACES tone mapping; URL `?pos= &dir= &view=
+  &exposure=` for headless shots. **Vol3 Interior:** export 192 s, 0 errors, 141.6 MB (JPEG 60.7 + PNG 43.2 MB;
+  lightmap atlases 4096² + 1024² + 64²), 117/117 mesh nodes lightmapped; viewer: 281 meshes decoded, 1 not,
+  60 fps on the RTX 5090. Headless Chrome screenshots (puppeteer-core in the session scratchpad, real GPU through
+  ANGLE D3D11, no window) look right at exposure 1.0 (window light, soft contact shadows, no seams). Weak spots:
+  plants dark (Two Sided Foliage exported as Default Lit), reflections generic, size (next: KTX2 textures, texture
+  cap, meshopt). Not yet compared side by side with UE by the user.
+- **GPU compression (2026-11-13):** `Tools\three\compress.mjs <Project> [--cap 2048] [--normal-cap 1024]
+  [--color etc1s|uastc] [--no-ktx] [--no-meshopt] [--out f]` → `scene_c.glb` (viewer prefers it; `?raw=1` original,
+  `?file=` any). glTF-Transform 4.5.1 + `epic_lightmaps.mjs` (custom extension class: keeps EPIC_lightmap_textures,
+  texture edge RGBA linear) + `toktx` (KTX-Software 4.4.2 **unpacked, not installed**: installer SHA-256 checked
+  against GitHub's digest, extracted with 7-Zip to `%LOCALAPPDATA%\WebShip\KTX-Software-4.4.2`) + meshopt (16-bit
+  positions/UVs) + sharp. Lightmaps UASTC no RDO full size, normals UASTC+RDO 1024, others ETC1S q255 2048.
+  `Tools\three\inspect_textures.mjs <glb>` = bytes by slot. **Vol3: 141.6 → 65.3 MB** (textures 103.9 → 53.3:
+  normals 20.2, colour 19.5, lightmaps 12.5 of which the 4096² atlas 11.5), 34 s; headless screenshots match the
+  original. **Two bugs found on the way (both now guarded in compress.mjs):** (1) glTF-Transform's reader
+  `context.textures` is indexed by **image**, not texture → base colours were taken as lightmaps; (2) default
+  `prune()` deletes attributes no material uses → **TEXCOORD_1 (lightmap UVs) removed** from every mesh (washed-out
+  kitchen, dark ceiling): `prune({ keepAttributes: true })`.
+- **SSGI (answered 2026-11-13, not built):** three 0.186.1 has `examples/jsm/tsl/display/SSGINode.js` (+ GTAO, SSR):
+  TSL = WebGPURenderer only (the viewer uses WebGLRenderer + onBeforeCompile; the lightmap patch would have to become
+  a node material). Over Lightmass lightmaps it would double-count the bounce, sees only on-screen surfaces, needs
+  temporal denoising; not for Quest (WebXR on Quest = WebGL2, per-eye full-screen ray march). Worth it only for
+  dynamic-lit scenes (Desert) on desktop web, or moved objects (GTAO is cheaper there).
+- **GTAO + SSGI versions built (user asked, 2026-11-13):** viewer URL `?post=gtao` / `?post=ssgi` switches to
+  **WebGPURenderer** (default stays WebGLRenderer = the WebXR path). `viewer\lightmap_node.js`: `LightmappedMaterial`
+  (MeshStandardNodeMaterial subclass; copies the glTF material like NodeLibrary.fromMaterial; `setupLightMap()` =
+  TSL decode as IrradianceNode; `setupEnvironment()` = env node whose `iblIrradiance` goes to a dead var → reflections
+  only). `viewer\post.js`: GTAO = normal/velocity pre-pass + `ao()` half-res, temporal, radius 0.5 m, fed through
+  `builtinAOContext(mix(1, ao, strength))` + TRAA; SSGI = MRT (output, diffuseColor, normal, velocity) + `ssgi()`
+  2 slices × 8 steps, radius 3 m, GI 4, **AO 0.5** (full AO darkened the room: Lightmass AO is already baked),
+  out = color·mix(1, ao, s) + albedo·GI·s, + TRAA. Keys: G on/off, `,` `.` strength, H buffer only. Import map has
+  `three/webgpu` + `three/tsl`. Headless Chrome with `--enable-unsafe-webgpu` runs real WebGPU: both at 60 fps
+  (vsync cap, RTX 5090: not a cost measure). Screenshots: GTAO adds contact shadows (sofa, joints, ceiling
+  corners); SSGI adds warm bounce, noisy per frame, resolved by TRAA. Not for Quest (see above). Not seen by the user yet.
+- **Better reflections (user asked, 2026-11-13):**
+  - `webship\probes_export.py` + `Tools\editor\ws_probes.py` (headless, -nullrhi OK, read-only) → `WebShip\three\probes.json`:
+    box captures (box = actor transform: half size in cm = actor scale), sphere captures (influence radius), planar
+    reflections (position + normal). Vol3: 5 box probes (3 room-sized floor-ceiling, 2 small) + 1 planar (wall mirror
+    at x −6.51 m, normal +X; the mirror is material `M_Mirror` (metal 1, rough 0.1) inside `SM_Room_Walls`).
+  - `viewer\reflections.js`: one HDR cube per probe rendered in three.js from the lightmapped scene (256², no env =
+    one bounce like UE), PMREM (WebGL) / `pmremTexture` (WebGPU); each mesh takes the smallest probe box containing
+    its centre, else the nearest. **Box projection**: WebGL patches `envmap_physical_pars_fragment` after the line
+    `reflectVec = transformDirectionByInverseViewMatrix(...)` (it occurs once in r186; the guard checks it) with a
+    world-position varying; WebGPU = own TSL `boxProject` (capture point ≠ box centre allowed) as the uv of
+    `pmremTexture`. `lightmap.js` restructured: `makeMaterial(src, tex, lm, lmIndex, probe)` cached by
+    material/lightmap/probe, `applyEpicLightmaps(gltf, make)` returns entries, `assignMaterials` re-assigns;
+    `lightmap_node.js` exports `makeNodeMaterial` (same contract). Materials without a lightmap keep the
+    environment's diffuse part. Key P = probes / generic RoomEnvironment.
+  - `viewer\mirrors.js`: at each planar actor, the biggest mirror-like primitive (metal ≥ 0.9, rough ≤ 0.15, flat
+    across the normal, near the actor) is hidden and replaced by a planar reflection (WebGL `Reflector` 1024²;
+    WebGPU `reflector()` × 0.85), added after the probe capture. Key M toggles. Costs a scene render per frame
+    (per eye in VR).
+  - SSR: `?post=ssr` (now `?post=` takes a list, e.g. `gtao,ssr`; post.js rewritten, H cycles each buffer).
+    `reflectNonMetals: true` (default false would skip wood/stone), max distance 8 m, half res, intensity 0.6 added
+    over the probes. Vol3's floor roughness comes from a baked texture and is too rough for visible SSR: SSR mostly
+    shows on glass, chrome, the marble.
+  - Headless shots: probes vs generic env = less grey sheen, darker panels, warmer wood, saturated fabrics; the
+    mirror is sharp and correctly placed with the planar reflection vs blurry/misplaced from its probe. 51–60 fps.
+- **Unbaked lights ("lightspots", user 2026-11-13):** `webship\lights_export.py` + `Tools\editor\ws_lights.py`
+  (headless, read-only) → `WebShip\three\lights.json` (type, mobility, position/direction glTF frame, colour,
+  intensity + units, range, cones, IES name, shadows, temperature). Enum values: `str()` gives
+  `<ComponentMobility.STATIC: 0>` → use `.name` (`_enum_name`); first export had that bug and the viewer re-added
+  the Static spots. **Vol3: 9 rect + 5 spot lights all Static (fully baked); sun (10 lux) and sky light
+  Stationary** → the sun's DIRECT light (patches through windows/blinds) was missing in three.js.
+  `viewer\lights.js` `addUnbakedLights`: Static/sky skipped; Stationary/Movable directional (shadow camera over the
+  collision bounds, 4096², `?shadow=`), spot/point (candela; lumens / 4π; unitless/EV not converted, reported);
+  rect not supported yet. Transparent materials don't cast (glTF glass is BLEND). Added before the probe capture
+  (probes see the sun patches). Key L. Units used as in UE (three physical units = UE's; lightmaps on the same
+  scale). Headless shots: slatted sun patches on the floor, table and sofa; 60 fps.
+
+### Plugin mechanics (UE 5.9)
+- **Python toolsets → MCP.** Pattern: `Engine\Plugins\Experimental\Toolsets\EditorToolset\Content\Python\`:
+  - `init_unreal.py` imports the toolsets package and calls `toolsets._registration.register()`.
+  - `editor_toolset\toolsets\__init__.py`: `from toolset_registry.registration import Registration`, then
+    `_registration = Registration([ToolClassA, ToolClassB])`.
+  - Tool classes: `@unreal.uclass() class X(unreal.ToolsetDefinition)` with `@toolset_registry.tool_call(mode=unreal.ToolAccessMode.READ)`
+    then `@staticmethod` (see `toolsets\python_scripting.py`).
+  - Registration helper: `Engine\Plugins\Experimental\ToolsetRegistry\Content\Python\toolset_registry\registration.py`.
+  - The plugin needs `"CanContainContent": true`; its `Content/Python/init_unreal.py` runs at editor start.
+- **Skills:** `<Plugin>\Skills\<name>\SKILL.md` is exposed over MCP automatically.
+- A Python `@unreal.uclass` is **not** added to the `unreal` module: use `webship.toolsets.WebShipTools`, not
+  `unreal.WebShipTools`. `"EditorOnly"` in a .uplugin is read by neither the engine nor UBT; editor-only comes from
+  `TargetAllowList ["Editor"]` (on the .uproject entry and on the plugin's own dependencies).
+- Headless test: `UnrealEditor-Cmd.exe <uproject> -run=pythonscript -script="<py>" -unattended -nop4 -nosplash -nullrhi -stdout`
+  (≈1 min, no window).
+- **Quest config facts (UE 5.9):** the cooker reads `GameMapsSettings` (`GlobalDefaultGameMode`, `GameDefaultMap`)
+  **per platform** from `Config/<Platform>/<Platform>Engine.ini` (`CookOnTheFlyServer.cpp` ~9095), so a VR game
+  mode set only in `Config/Android` cooks the XR pawn for Android only. `DirectoriesToAlwaysCook` is NOT per
+  platform: don't use it for VR content. VR template content = shared packs in
+  `Templates\TemplateResources\Standard\{XRFramework,XRMannequins}\Content`. `BP_XRPawn` references only those two
+  (plus EnhancedInput, Niagara, UMG, XRBase). Template mobile-VR cvars: `r.Mobile.ShadingPath=0`, `r.MobileHDR=False`,
+  `vr.MobileMultiView=True`, MSAA 4x, `r.DistanceFields=0`, `r.PSOPrecaching=0`, `r.Mobile.AllowFramebufferFetch=1`.
+  Vol3 Interior: no GameMode override, 5 PlayerStarts, **no NavMesh** (teleport needs one: M2).
+- **Device profiles / texture caps:** the cook's texture caps come from the `Android` device profile, built from the
+  editor platform's DeviceProfiles hierarchy → put them in `Config/DefaultDeviceProfiles.ini [Android DeviceProfile]`,
+  not in Config/Android (see M3).
+- **Which config the Android cook reads (UE 5.9, checked in source):**
+  - Per platform (`Config/Android` works): `GameMapsSettings`; cvars read via `FShaderPlatformCachedIniValue`
+    (`r.Mobile.ShadingPath`, `vr.MobileMultiView`, `r.Mobile.AllowFramebufferFetch`); runtime-only cvars (MSAA).
+  - **Editor/host config only** (must go in `DefaultEngine.ini`): `[AndroidRuntimeSettings]` (`bBuildForES31`,
+    `bSupportsVulkan`: `AndroidTargetPlatformSettings.cpp` uses `GEngineIni`), and **`r.MobileHDR`**
+    (`ReadOnlyCVARCache.cpp`). Setting `r.MobileHDR=False` project-wide would also change the web mobile tier.
+    Decide in M3 (Quest perf) whether LDR is worth it.
+- **Open (M2):** check the eye height at the PlayerStart (the XR pawn uses a floor tracking origin).
+- **Open (M2):** if VR assets go in the plugin's `Content\VR`, check they still cook for Android, since the plugin is
+  editor-only. They may need to move to the project or to a second, runtime content plugin.
+- **Hard constraint:** ToolsetRegistry and AI toolsets crash a **Wasm cook**, so WebShip must be **editor-only**
+  (`TargetAllowList ["Editor"]`, Python content only, no runtime module). XR plugins get
+  `PlatformAllowList ["Win64","Android"]`.
+- Useful editor APIs (from Python): `LevelEditorSubsystem.build_light_maps`, `StaticMesh.set_minimum_lod_for_platform`,
+  `StaticMesh.lod_for_collision`, `StaticMeshEditorSubsystem.set_nanite_settings`, `AutomationLibrary.take_high_res_screenshot`.
+- **Headless (commandlet) mesh editing:** `get_editor_subsystem(StaticMeshEditorSubsystem)` is None until
+  **`unreal.load_module("StaticMeshEditor")`**; after that, LOD0 reduction (`set_lod_reduction_settings`) and LOD
+  chains (`set_lods`) work headless (Quadric reduction). Without it, the deprecated `EditorStaticMeshLibrary`
+  forwards to the missing subsystem and **fails silently** (set_lods returns -1, reductions do nothing): always check
+  the effect (triangle counts, LOD count), not the call.
+  `StaticMeshComponent.bounds` is NOT exposed: use `mesh.get_bounds()` × component scale.
+- **Engine Wasm tools to call, not fork:** `Engine\Platforms\Wasm\Build\Tools\deploy\check_stage.py`, `deploy\deploy.py`,
+  `web\serve.py`, `web\webrun.py`, `web\load_report.py`; the `Skills\web-texture-sets` recipe (BC + ASTC).
+
+## M6: Twinmotion intake (approved 2026-11-12, plan in [PLAN_TWINMOTION.md](PLAN_TWINMOTION.md))
+
+Goal: Twinmotion 2025.2 project → Datasmith export → new WebShip project → guided Python steps (import, survey,
+clean/instance/LOD, materials, baked lighting, start/nav) → existing web + Quest builds. Decided: guided steps (not
+one click), new project per scene, interiors then exteriors, no Twinmotion variants, first test = a Twinmotion
+sample interior. UE 5.9 has **no .tm importer**: Datasmith `.udatasmith` export from Twinmotion is the route.
+**M6 status (end of 2026-11-12):** the whole Twinmotion → UE path works on Desert (exterior template): import →
+optimize → materials → lighting (dynamic) → start → VR setup (horizon panorama optional, not used), each a headless step
+(`Tools\tm-step.ps1 -Project <dir> -Step survey|optimize|materials|lighting|bake|start|vr`) or an in-editor `py`
+command. User-facing steps: `Docs\USER_GUIDE.md` chapter 6. First web +
+Quest builds of Desert: done (web 281 MB, Quest Dev APK 395 MB); user checked the web walk. Not done: the panel's Import page
+(steps are scripts for now), `Tests\test_m6_intake.py`, an interior Twinmotion scene, the exterior `test001.tm`,
+the headset check (decals on Quest, frame rate).
+
+- **User: "give a path to a .tm, don't export myself."** Researched: no `.tm` importer in UE (old Marketplace plugin
+  gone), Twinmotion has **no command line / Python / export shortcut** (monolithic Shipping exe; shortcut sheet),
+  the `.tm` is **SQLite** (ProjectInfo, ObjectBlobs `TMBL` = proprietary scene, Content = a few embedded UE 5.6
+  `SM_Twinmotion_*.uasset`): not readable as a scene. Decided with the user: **one action, rest automatic**:
+  `Tools\tm-intake.ps1 [-Tm x.tm]` (file dialog if omitted; menu **New project from Twinmotion...**) →
+  `Tools\tm_intake.py`: reads the .tm (`webship\tmfile.py`: version/date/thumbnail, Twinmotion exe from the `.tm`
+  registry association: `TwinmotionCookedEditor-Win64-Shipping.exe -file="%1"`), opens it in Twinmotion, puts
+  `<exports>\<Name>\<Name>.udatasmith` on the clipboard, waits for the export (folder stable 15 s), creates +
+  compiles the project (`newproject` + `apply_quest_profile`), imports headless (`tm_import.py`), opens the report.
+  User action: File > Export to Datasmith file (Standard), Ctrl+V in the file name, Save.
+- [x] **Phase 0, first real run (2026-11-12, Twinmotion template "Desert", exterior, 649 MB .tm, TM 2025.1 file):**
+  - **Twinmotion export facts:** File > Export to Datasmith file (Standard) **only accepts an Unreal project root,
+    i.e. a folder with a `Content` subfolder** (else: "Please select the root folder of your Unreal Engine
+    project"); the user navigates INTO the folder and types a name. Output: `<name>.udatasmith` (XML, SDK 5.6.1),
+    `<name>_Assets\` (41 `.udsmesh` + 161 PNG, 586 MB) and **`Content\Twinmotion\`** (827 UE 5.6 `.uasset`,
+    1.5 GB: Twinmotion master materials M_TMStd*, sky, clouds, weather, lights) that the scene references as
+    `/Game/Twinmotion/...`. Meshes have no lightmap UVs (`LightmapUV -1`). Epic recommends unticking Generate
+    Lightmap UVs for vegetation (we need them for the bake: decide per mesh type in step 4). Export took a few min.
+  - The user's export first failed on paths (pasting a file path, then a folder without `Content`): `tm_intake.py`
+    now creates `<exports>\<Name>\Content`, puts the **folder** on the clipboard, and copies `Content\Twinmotion`
+    into the project before importing. Running Twinmotion's open project is detected from its log
+    (`%LOCALAPPDATA%\Twinmotion\Saved\Logs\Twinmotion.log`, "Project file successfully opened").
+  - **Import into `E:\UE5Projects\Desert`** (made by newproject + Quest profile, compiled): 112 s headless,
+    **0 errors**, UE 5.6 Twinmotion assets load in 5.9 (warnings: 13 ISM "unable to create InstanceBodies", 1 older
+    asset version). Map `/Game/Maps/Desert`, assets `/Game/TM/Desert/desert/` (278 uasset).
+  - **Survey (`reports\survey.md`):** 124 M triangles placed (**`Desert_BackgroundMountain01` 8.4 M tris × 14 =
+    117 M**), 1,253 draw calls, 288 mesh components incl. **13 instanced (HISM) carrying ~25,000 bushes** (Datasmith
+    instances scattered vegetation itself), 41 meshes (25 with LODs, 0 Nanite), 34 materials all on Twinmotion
+    masters (M_TMStdOpaque 25, M_TMStdFoliage 4, CarPaint 2, Emissive 2, Tire 1), **130 textures = 348 Mpix after
+    the 2048 cap**, many of them Twinmotion master/weather textures (snow, car-paint flakes, 4K), **no light actors**
+    (Twinmotion's sun/sky don't export as lights), 11 cameras, no PlayerStart, 4.3 km ground + background
+    mountains (oversized, outside the playable 239 × 284 m).
+  - Survey fix: textures right after an import come from the instances' texture parameters (the asset registry
+    doesn't know the new assets yet: 0 textures found before the fix).
+  - **Step 4 optimize (`webship\prep.py` + `zones.py`, headless `Tools\editor\tm_prep.py`), decided with the
+    user:** zone strategy for landscapes: play zone = box around the cameras + 30 m (Desert: 77 x 82 m, 11 cameras;
+    adjustable in `intake.json` "zones"), mid zone to 400 m, far beyond. Far: web only (component detail mode High;
+    Quest device profile `r.DetailMode=1`), Quest horizon = panorama (lighting step, not done). Per mesh by nearest
+    zone (or far if >= 75% of copies are far): far 30k / mid 60k triangles; LOD chains (100/50/25/12%); Quest
+    min LOD 1 above 10k triangles and for all vegetation; mid/far no collision + small lightmaps; repeated meshes
+    (>= 4 copies, play/mid) merged into `BP_WebShipInstances` actors (plain ISM, Static); vegetation (Datasmith
+    HISM) no collision, cull 120-200 m web, **Quest cap 80 m via `foliage.MaxEndCullDistance=8000`** in the Android
+    device profile (HISM only, which is why the instancer uses plain ISM).
+  - **Engine facts found:** Quadric LOD0 reduction of an 8.4 M-triangle mesh ran > 21 min / 20 GB and was killed;
+    **Nanite on + fallback** builds it in ~1 min (web and Quest draw the fallback; the fallback % applies to the
+    *kept* Nanite data, keep = 10x fallback). `duplicate_actor` **crashes headless**; Blueprint creation via
+    `SubobjectDataSubsystem` + `spawn_actor_from_class` + `add_instances` work. HISM `bEnableDensityScaling` isn't
+    settable from Python. Draw calls must count mesh **sections** (Twinmotion rocks: 6 slots, 1 section): slot
+    counting said 1,253, sections 301.
+  - **Desert results (headless, ~2 min per run, reports `Desert\WebShip\reports\prep.md`):** placed LOD0 124 M → 7.2 M;
+    around a player at the play-zone centre (360°, LOD by distance, culling): **web 2.30 M triangles / 84 draws
+    (budget 2.5 M / 1,500: OK); Quest 1.41 M / 71 (budget 1 M / 400: triangles WARN)**. Quest triangles: bushes
+    6,389 within 80 m x 55 (lowest LOD) = 351k, rocks/sandstone ~225k. One view sees ~1/3 of the 360° figure.
+    Textures 348 Mpix (WARN): mostly Twinmotion master/weather textures → materials step.
+  - **Step 5 materials (`webship\materials.py`, headless `Tools\editor\tm_materials.py` with
+    `-AllowCommandletRendering`, no -nullrhi: compiling materials needs a renderer):** 5 masters generated in code
+    in `/Game/WebShip/Materials` (M_WS_Opaque / Masked / Foliage / Emissive / Decal) with **Twinmotion's parameter
+    names** (ColorMap, NormalMap, RoughnessMap, MetallicMap, AmbientOcclusionMap, OpacityMap, LuminanceFilterMap,
+    TintColor, UVOffsetAndScale = (offset u, v, scale u, v), UVRotation radians, *Amount scalars); every Twinmotion
+    instance re-parented in place (effective values read, `clear_all_material_instance_parameters` drops weather /
+    season textures, values set back; car paint and tire params renamed). Desert: 75 instances converted, 0 compile
+    errors, **textures 130 → 91, 348 → 256 Mpix after the 2048 cap** (web OK, Quest 2% over). Backup of the TM
+    content before: `Desert\Saved\WebShipBackup\TM_before_materials`.
+    Facts: Twinmotion normal maps are TC_Default **linear** (not TC_Normalmap): sampled as linear color, unpacked
+    x2-1; roughness/AO/opacity linear, color sRGB. Python can't create `MaterialExpressionCustomRotator` (Custom
+    HLSL used); `unreal.CustomInput()` takes no constructor args. `blueprint_get_size_x` returns the resident mip
+    when rendering is on: texture sizes come from the registry tag "Dimensions". **Desert has 203 decals** (41 decal
+    materials): mobile forward (Quest) likely doesn't draw deferred decals; to check in the Quest build.
+    **Visual check by the user (2026-11-12 evening): first version broken, fixed, now OK.**
+    Bugs found on screen: (1) every master failed to compile on PCD3D_SM5 ("Sampler type is Linear Color, should
+    be Linear Grayscale" for the default texture `BaseFlattenGrayscaleMap`), so all materials used the default
+    material; my "0 compile errors" was wrong because UE logs "Failed to compile Material" as a **Warning**. Fix:
+    WebShip placeholder textures generated as PNGs and imported (`T_WS_White` sRGB, `T_WS_WhiteLinear`,
+    `T_WS_FlatNormal` 128,128,255), masters rebuilt **in place** (`delete_all_material_expressions`, keeps the
+    instances' parent), and `build_masters` now fails if the log gets "Failed to compile Material" for
+    /WebShip/Materials. (2) decals invisible: Twinmotion decals take opacity from the color map alpha unless
+    `UseOpacityMap` (12 of 41); the effective OpacityMap of the others is the master default `T_Generic_H` (a
+    height map). Decal opacity = lerp(ColorMap.A, OpacityMap.R, UseOpacityMap) x Opacity; UseOpacityMap carried
+    over. Re-conversion from the backup (Content/TM restored; broken copy kept in
+    `Saved\WebShipBackup\TM_after_materials_broken`): 0 compile failures in the whole log.
+  - **Step 6 lighting (`webship\lighting.py`, headless `Tools\editor\tm_lighting.py`, safe to re-run):** post-process
+    (GI None, SSR, Manual exposure), sun/sky created when the map has no light (Twinmotion exports none): WS_Sun,
+    engine `BP_Sky_Sphere`, WS_SkyLight. **Decided with the user: exteriors are lit dynamically, no bake**
+    (`"exterior_mode": "dynamic"`): sun + sky light Movable, sun shadows 150 m / 3 cascades (Quest device profile:
+    `r.Shadow.DistanceScale=0.27` → ~40 m, `r.Shadow.CSM.MaxCascades=2`, `r.Shadow.MaxCSMResolution=1024`),
+    instanced vegetation casts no shadows, no importance volume, map `_BuiltData` deleted,
+    `r.AllowStaticLighting=False` in the project (smaller shaders). Interiors keep the baked path (importance volume
+    over the play zone, Lightmass presets, lightmap x2 on big play-zone meshes, Vol3 light mobility rules).
+    User: **lighting looks OK** in the editor (first open recompiles shaders).
+    Facts: a headless Production bake of Desert took 36 min (Lightmass 32) and made **809 MB** of `_BuiltData`
+    (8192² atlases) because Datasmith's vegetation HISM got per-instance lightmaps → `lightmap_type =
+    FORCE_VOLUMETRIC` for instanced vegetation in the baked path. Bake headless: `-run=resavepackages
+    -buildlighting -quality=Production -map=<Map> -allowcommandletrendering`. **SceneCapture screenshots in a
+    commandlet come out black** (no engine tick): visual checks and the Quest panorama capture need the editor.
+  - **Quest horizon (`webship\horizon.py`, in the OPEN editor: `py ".../Tools/editor/tm_horizon.py"`):**
+    SceneCaptureCube at the play-zone centre showing only far actors + sky sphere + meshes bigger than the mid zone
+    (21 on Desert) → `/Game/WebShip/T_WS_Horizon` (cube 1024 LDR, **4.8 MB**; a first 2048 HDR one was 75 MB) on
+    `WS_HorizonQuest` (engine sphere, radius 600 m, M_WS_Horizon unlit masked two-sided, opacity =
+    ShadingPathSwitch Mobile 1 / Default 0: drawn on Quest only). `show_only_actors` "cannot be edited on templates"
+    from Python in the editor: `show_only_actor_components(actor)` instead. A capture needs engine ticks
+    (slate post-tick callback, ~30 frames).
+  - **User decision (2026-11-12 night): no horizon sphere, no bake zone for exteriors.** Removed from Desert
+    (WS_HorizonQuest + T_WS_Horizon / RT_WS_Horizon / M_WS_Horizon); `horizon.py` stays as an optional tool, not
+    in the default flow. Dynamic-lit exteriors have no importance volume (lighting.py already removes it).
+    Then: **far mountains visible on Quest too, at "LOD 4–5"** (user): `prep` `far_on_quest` (far components detail
+    mode Low; far meshes with LOD chains use their last LOD on Quest) and `far_max_tris` 30k → **10k** (a Nanite
+    mesh has one fallback for every non-Nanite platform, so web and Quest share it). Desert: mountain 10,149
+    triangles; around the player web 2.03 M (OK), Quest 1.53 M over 360° (mountains 142k, bushes 351k).
+  - **Walkable collision (found by the user in the web build: "spawned under the floor"):** Datasmith meshes have
+    **no simple collision** (40/40 play-zone meshes on Desert), and a character only collides with simple
+    collision; traces (complex) still hit, which hid it. `prep.walkable_collision`: play-zone meshes >= 1 m →
+    complex-as-simple (`DataprepOperationsLibrary.set_collision_complexity`), smaller → NoCollision profile. Also
+    `Editor.AsyncStaticMeshCompilation 0` in `prep._mesh_lib` (a mesh rebuilt after a collision change reports 0
+    LODs while compiling async; no Python API to wait). Desert: 20 meshes complex-as-simple.
+  - **Web walk mode + desktop tier** (same night): new projects had the engine default free camera and the mobile
+    renderer only. `config.apply_web_profile` now also sets `WasmTargetSettings` (bTargetDesktopTier, DPR 2, page
+    title) and copies the first-person template (`/Game/FirstPerson`, `/Game/Characters`, `/Game/Input`) with
+    `GlobalDefaultGameMode = BP_FirstPersonGameMode` (Quest overrides it in Config/Android). Desert web: desktop
+    shaders now present, 283.7 MB download (the arms of the template show; a lighter walker later).
+  - **Web check by the user (end of 2026-11-12):** walking OK (first-person, collision), mountains OK, but a
+    "NAVMESH NEEDS TO BE REBUILT" message (Development). Headless nav build refused ("navigation build is locked",
+    `-run=resavepackages -buildnavigationdata`). Fix: **`Templates\Wasm\WasmEngine.ini` sets
+    `[/Script/NavigationSystem.NavigationSystemV1] bAutoCreateNavigationData=False`** (the web walk needs no
+    navigation; Quest builds its NavMesh at load), applied to Desert. **The web rebuild with it finished OK**
+    (281.2 MB, all checks pass; `Desert\Saved\WebShip\Web-Development`): next session, serve it
+    (`serve.py --root Wasm --port 8952 --game-run` from that folder, or `webship.ps1 -Target Web -ServeOnly`) and
+    confirm the message is gone. Latest sizes: web 281 MB download, Quest Development APK 395 MB.
+  - **Start + VR (`webship\start.py` + `Tools\editor\tm_start.py`, `tm_vr.py`):** WS_PlayerStart (tag VR) on the floor
+    below the camera named in intake.json "start_camera" (user: **Desert_A_01**, 0.85 m above the floor; default =
+    nearest the play-zone centre), GameDefaultMap/EditorStartupMap = the map; VR game mode + variant set in
+    **`/Game/WebShip/VR`** (vr.vr_dir; Vol3 keeps /Game/WebShip), NavMesh bounds = the play zone box when intake
+    zones exist. **Web never-cook now lists `/Game/WebShip/VR` only**: `/Game/WebShip` also holds web content
+    (masters, placeholders, instancer, horizon) and would have been stripped from the web build.
+  - The editor again added `OpenXREyeTracker` (all platforms) to Desert's .uproject when the VR template content was
+    used: `project.py restrict-xr` limited it (doctor OK).
+  - **First Desert builds (Development, 2026-11-12 ~22:05):** web OK in 4 min (stage check, no never-cook, no XR
+    code) but **390 MB download**; Quest OK in 5 min, APK **437 MB** (Development). Two causes found:
+    (1) **no web texture caps**: new projects lacked Config/Wasm → `config.apply_web_profile` (templates
+    `Templates\Wasm\WasmDeviceProfiles.ini` + `WasmEngine.ini`, same as Vol3: caps 2048, desktop tier Epic, CSM,
+    no fog reprojection/motion blur), called by `tm_intake.py`, applied to Desert;
+    (2) **102 MB (web) / 38 MB (APK) of Twinmotion masters** (car-paint flakes, snow, puddles) cooked although
+    every instance is re-parented: converted instances keep a **soft** reference to their old Twinmotion master
+    (not in the Datasmith import data or user data: clearing them didn't remove it) and hard references to 7
+    1x1 generic Twinmotion textures. Fix: `materials.detach_twinmotion` (end of the Materials step; standalone
+    `Tools\editor\tm_detach.py`) copies those textures to `/Game/WebShip/TwinmotionGeneric` and repoints the
+    instances (Desert: 7 textures, 68 instances), and **`/Game/Twinmotion` is never-cooked** (web + Android lists).
+    **Rebuilt (Development): web 390 → 254.6 MB download (content 210.8, code 39.3, shaders 4.3; Vol3 is 298);
+    Quest APK 437 → 394 MB** (Development; Shipping saves ~45 MB of native code). No Twinmotion content in either
+    build; all checks OK. Left: ~7–10 MB of `Engine/Content/EditorMaterials/AssetViewer` cooked (find the
+    referencer), Quest content still 196 MB of `/Game/TM/Desert` (2048 caps; mountain Nanite data trimmed).
+    Not looked at in a browser / headset yet.
+  - **Consequences for the next steps:** (4) decimate/replace the background mountains (one mesh = 117 M tris) and
+    give far scenery low LODs; (5) **replace the Twinmotion masters** by WebShip masters (they drag weather/car-paint
+    4K textures and features); (6) lighting must **create** the sun + sky light (+ HDRI sky); (7) PlayerStart from
+    one of the 11 cameras. .tm files here: `D:\Scenes\MyScene.tm`, `D:\Scenes\test001.tm`
+  (305 MB), Twinmotion's `DefaultScene.tm`.
+  - `webship\newproject.py` + `Templates\Project\` (C++ module, uproject with WebShip + DatasmithImporter +
+    DataprepEditor + VariantManager **editor-only**, DefaultEngine baked-lighting/no-Nanite settings). Made
+    **`E:\UE5Projects\TMSpike`**: editor target compiled in ~1 min.
+  - Python API probe in TMSpike (headless): available: `DatasmithSceneElement` (construct/import/get_options/
+    meshes/materials/textures/lights/cameras), `DatasmithImportOptions` (defaults: scene_handling CURRENT_LEVEL,
+    lightmap UVs generated, 64–512), `DatasmithStaticMeshLibrary`, **`DataprepOperationsLibrary` (yes, despite the
+    Private header)**, `EditorDataprepAssetLibrary`, `MaterialEditingLibrary`, `StaticMeshEditorSubsystem`
+    (set_lods, lod reduction settings, merge/join_static_mesh_actors), `StaticMesh.set_minimum_lod_for_platform(s)`,
+    `UVGenerationFlattenMapping`, `LevelEditorSubsystem.build_light_maps`. Missing: `DatasmithContentBlueprintLibrary`
+    (use the scene element's metadata functions instead).
+  - Written, waiting for the export to test: `webship\intake.py` (`import_datasmith`: new map /Game/Maps/<name>,
+    assets /Game/TM/<name>, lightmap UVs 64–1024, writes `<Project>\WebShip\intake.json` + `reports\import.md`) and
+    `Tools\editor\tm_import.py` (headless, env `WEBSHIP_UDATASMITH`).
+  - `webship\survey.py` (step 3) tested read-only on Vol3 Interior: 1,095,205 tris (matches), 282 draw calls,
+    67 textures = 501 Mpix authored / **208 Mpix after the 2048 cap** (→ 77 MB ASTC in the APK), lights by mobility,
+    sky sphere flagged as backdrop. Budgets calibrated on Vol3 (Quest 1 M tris / 400 draws / 250 Mpix; web 2.5 M /
+    1500 / 300). Fixes found: `MaterialEditingLibrary.get_used_textures` takes base materials only and returns
+    nothing headless → textures come from **asset-registry dependencies** instead.
+
+## M7: AutoPrep (approved 2026-11-12 night, scope steps 1-3 first; plan in [PLAN_AUTOPREP.md](PLAN_AUTOPREP.md))
+
+- **Done (steps 1-3):** scene profiles `Templates\Profiles\{interior,exterior,large_site,product}.json` (budgets,
+  lighting mode, zone sizes, levers + limits); `webship\check.py` (pre-import check of the `.udatasmith`, plain
+  Python, 0.6 s on Desert; triangles estimated from `.udsmesh` sizes: tris ~ 0.00118 x bytes^1.196, within 40% on
+  Desert's meshes); `classify.py` (scene type + confidence + reasons; post-import signal = share of cameras with a
+  ceiling within 8 m, `survey.camera_ceilings`); `estimate.py` (around-the-player measure on a recorded
+  `survey.scene_model`, the ONE implementation: `survey.around_player` calls it; `apply_rules` = prep's rules on a
+  copy); `planner.py` (greedy: cheapest visual cost = lever rank + steps already taken, so levers take turns;
+  tolerance 5%; user `"prep"` values pinned; advice when over budget at every limit); `prep.settings()` = DEFAULTS
+  -> profile -> plan -> user; new prep keys `quest_veg_cull_m`, `quest_texture_cap`, `web_texture_cap`,
+  `quest_min_lod` applied through `config.apply_plan_device_settings` (rewrites the Android/Wasm device profiles
+  from the templates); `lighting.setup` takes its mode from the profile and adds a sun + sky whenever the map has
+  neither (Twinmotion exports lamps, never its sun). `tm-step.ps1 -Step plan` (`Tools\editor\tm_plan.py`, writes
+  `WebShip\scene_model.json`, intake `classification` / `profile` / `plan`, `reports\check.md` + `plan.md`).
+  `tm_intake.py` runs the check after the export (stops on fail). Tests without Unreal: `Tests\test_m7_planner.py`
+  (fixture `Tests\fixtures\desert_scene_model.json`), `Tests\test_m7_check.py`: all pass.
+- **Desert, measured:** type exterior (68% with ceilings 0/11). Plan applied: Quest vegetation 80 -> 50 m, heavy
+  meshes from LOD2 on Quest (LOD1 from 5k triangles); Quest 1.53 M -> 1.04 M, web 2.02 M, textures 2048 kept (2%
+  over = within tolerance). Predictions vs measured: within 0.5% (twice). **Mistake on the way:** the first plan
+  (written before the tolerance / turn-taking fixes) was applied once (Quest textures 1024, vegetation 40 m,
+  mountain 2.5k); the corrected plan was applied right after (config rewritten from the templates, mountain back to
+  9.6k). Quest min LOD is only ever raised by prep, so the six small meshes it moved to LOD1 stay so. Backup before
+  this: `Desert\Saved\WebShipBackup\before_plan` (Content without Twinmotion, Config, intake.json).
+- Re-running Plan on an optimized scene plans from what's there (applied LODs aren't lowered), so the second plan's
+  settings can read lower than what was applied; harmless.
+- **SketchUp (.skp) intake:** `tm_intake.py <file.skp>` starts Twinmotion empty, `.skp` path on the clipboard,
+  watches `%LOCALAPPDATA%\Twinmotion\Saved\Logs\Twinmotion.log` for the model's name, then switches the clipboard
+  to the export folder. UE 5.9 has no SketchUp importer (Datasmith: CAD, C4D, FBX only); Twinmotion reads `.skp`
+  with its own SketchUp SDK: 2025.2 = SDK 23.1, **2026.2 = SDK 25.0** (installed 2026-11-12, now the `.tm`
+  association). `SUITE+1.skp` is SketchUp 2026 (26.0.429, 197 MB): not tested yet (SketchUp files are said to open
+  across versions since 2021). Project name: `SUITE_1`.
+
+- **SUITE_1 (first interior, SketchUp 2026 via Twinmotion 2026.2, 2026-11-13 ~00:00):** Twinmotion 2026.2 (SDK
+  25.0) imported the SketchUp 2026 file fine. Export 1.97 GB (2,583 files). Check: no cameras, 10 glass materials,
+  first guess "product" (fixed: product needs <= 150 meshes; a room-sized scene with many meshes counts as interior).
+  Import 59 s: 8.3 x 9.9 x 2.8 m, 1,508 meshes, 2,672 copies, 4.9 M triangles, 4,268 draw calls, no lights, plus
+  Twinmotion's 4 km `Starting_Ground`. User: **interior, it has ceilings**; **merging per area OK**.
+  - **Line traces hit nothing right after a Datasmith import** in a commandlet (no simple collision; complex traces
+    miss too): `survey.camera_ceilings` now tests mesh BOUNDS (a >= 1.5 m wide mesh starting 0.5-8 m above the point).
+    Without cameras it samples a 3 x 3 grid at floor + 1.6 m. `zones.propose` without cameras: the scene bounds
+    (+ `floor_z`); `start.place_start` without cameras: scene centre at eye height, or intake `"start_point"`.
+  - New levers (interior profile): `merge_cell_m` (0/2/3/4/6 m; `prep.merge_cells`: StaticMeshEditorSubsystem
+    .merge_static_mesh_actors per cell, objects <= `merge_max_m` 2.5 m, `WS_Merged_*`, works headless) and
+    `play_max_tris` (0/100k/50k/25k/12k; `prep.reduce_dense`, before merging); `quest_min_lod` up to 3 (12%).
+  - **Merged meshes are only built when saved**: in the same session they report 0 triangles, so the LOD pass skipped
+    them (first run: 10 cells, 2.5 M triangles without LODs, Quest = web 3.0 M). Fix: `merge_cells` builds the LOD
+    chain right away (set_lods builds the mesh) and checks the triangles.
+  - **Re-planning after optimize overwrote the applied plan** (the measuring run found "nothing to do" and saved
+    that). Fix: optimize marks the plan `"applied"`; the plan step then only verifies (`reports\verify.md`, predicted
+    vs measured) unless `WEBSHIP_REPLAN=1`. The SUITE_1 plan was restored by hand (note in intake.json).
+  - **Result (plan: merge 4 m cells, cap 12k triangles per object, Quest LOD3 above 10k):** web 1.29 M triangles /
+    295 draws, Quest 858 k / 295 (budgets 2.5 M / 1,500 and 1 M / 400). Prediction: Quest triangles +2%, but web
+    triangles and draws were predicted 2.90 M / 641: **the merge estimate is pessimistic by ~55%** (merged meshes
+    share sections across cells and drop LODs sooner than the auto screen sizes assumed): calibrate it from
+    `SUITE_1\WebShip\scene_model.json`. Backup before optimize: `SUITE_1\Saved\WebShipBackup\before_optimize`.
+    **(Superseded by the next item: that merge had lost every material.)**
+
+- **The merge result above was WRONG (found when the user said "stop and check first", 2026-11-13):** UE 5.9's
+  `MergeStaticMeshActors` dropped every material (each merged mesh: 1 slot = WorldGridMaterial; sources fine: real
+  materials in their own mesh slots, no overrides). Tried 5 settings variants (equivalent materials on/off,
+  defaults, specific LOD 0, all LODs) and both `-run=pythonscript` and `-ExecutePythonScript`: always lost. The
+  "295 draw calls" were that bug. SUITE_1 was restored from `before_optimize` (robocopy /MIR /XD Twinmotion).
+  **WebShip now merges with Geometry Script** (`prep._merge_geometry_script`: copy_mesh_from_static_mesh RENDER_DATA
+  LOD0 -> remap material IDs onto the cell's list -> append in world space -> create_new_static_mesh_asset_from_mesh
+  -> slots set from that list (a NEW StaticMaterial list: Python can't edit array elements in place) -> lightmap UVs
+  regenerated into channel 1 -> fails if a slot is missing/WorldGrid). Needs the **GeometryScripting** plugin
+  (editor-only; added to the project template and SUITE_1). Test: 40 objects / 23 materials -> 23 slots, same set,
+  triangles exact. Other headless facts: `spawn_actor_from_object` returns None in a commandlet (spawn
+  StaticMeshActor + set_static_mesh); complex-as-simple collision on an 800k-triangle merged mesh made a background
+  worker crash while saving (merged cells = small props: no collision now; the map wasn't saved, orphan merged
+  assets are replaced on the next run).
+- **SUITE_1 now (Geometry Script merge, 4 m cells, Quest LOD3):** 10 merged meshes with 3-95 materials each (one
+  section per material). Measured: web 1.10 M triangles / 622 draws, Quest 856 k / 622 (budgets 2.5 M / 1,500 and
+  1 M / 400): **Quest draw calls 55% over**. Predicted vs measured: draws 641 vs 622 (-3%), Quest triangles +2%,
+  web triangles -62% (the estimator picks LOD0 for merged cells too often). Next levers for Quest draws: material
+  de-duplication (SketchUp repeats identical materials), bigger cells; or accept after a headset measurement.
+- **SUITE_1 materials / lighting / start done (2026-11-13):** materials PASS (9 min, no compile failure), lighting
+  PASS (profile interior → baked; WS_PostProcess, WS_Sun, sky sphere, WS_SkyLight added; no bake yet), start PASS
+  (no cameras → WS_PlayerStart at the play-zone centre, floor {475, -548, 0}). `start._floor_from_bounds`: traces miss
+  in the commandlet, so the floor = the **largest** flat mesh (>= 1 m wide, < 40 cm thick) under the point (the
+  highest one was the bed at 60 cm). `tm_plan` now also writes `WebShip\scene_model_before.json` while the plan isn't
+  applied (offline re-plans). New levers written, **not run yet**: `dedupe_materials` (`webship\matdedupe.py`: 54 exact
+  duplicates of 329 materials on SUITE_1) and `instance_min` [4, 8, 16]. Using them on SUITE_1 means restoring
+  `before_optimize` and redoing optimize → materials → lighting → start (~20 min).
+  **Next: the user's visual check in the editor** (merged areas keep their materials, 12k-capped objects, 10 glass
+  materials now opaque, start point), then bake (~30+ min), vr, builds.
+- **User's Map Check on that version (2026-11-13): merged meshes' lightmap UVs overlapped 63-99%** (my fault:
+  `set_generate_lightmap_uv` regenerated them from UV0 = SketchUp's tiled texture UVs), and the instancers'
+  "total lightmap size is large". Fixes in `prep.py`: the merge keeps each part's channel-1 lightmap UVs and
+  **repacks** them (`GeometryScript_UVs.repack_mesh_u_vs`, 1024; generation off); `uv_overlap()` measures it on the
+  DynamicMesh (fails > 10%; the in-merge check was added after the SUITE_1 run, not exercised yet); instanced
+  actors get a lightmap res so instances x res^2 <= 1024^2. **matdedupe bug:** `str(struct)` embeds the memory
+  address, so all 328 materials looked different; signature now reads override fields + static switches,
+  textures by source file → 56 duplicates. Python names: `get_all_triangle_i_ds` (returns a tuple, no `list`
+  property), no `get_triangle_count`: use the source triangle count.
+- **SUITE_1 redone from `before_optimize` (2026-11-13 04:20-04:45):** plan (dedupe 1, merge 4 m, instance_min 16,
+  play_max_tris 12k, Quest LOD3 from 5k) predicted Quest 690 k / 474 draws; **measured Quest 662 k / 445 draws**
+  (-6%; budget 400: 11% over, accepted until a headset measurement), 56 duplicate materials → 21 originals.
+  Materials, lighting (interior, baked), start: PASS. Merged lightmap UV overlap measured **0-3.2%** (was 63-99%).
+  Next: user's visual check in the editor, then bake, vr, builds.
+- **SUITE_1 bake (user: "run it", no editor check), 2026-11-13 05:10:** 18 min (Lightmass 14), 0 errors, no UV
+  overlap warning left; `SUITE_1_BuiltData` **219 MB on disk** (Vol3 Interior: 169 MB on disk, ~18 MB cooked in the
+  APK). 4 instancers still "total lightmap size is large": the engine warns when instances > (P/res) x (P/2/res),
+  P = World Settings PackedLightAndShadowMapTextureSize (1024) → `prep.instance_repeated` cap fixed to that formula
+  (applies on the next optimize; not re-baked). **`tm-step.ps1 bake` reported failure on a good bake**: the fail
+  test was `"$tag FAIL"` with an alternation tag (matched any "Lightmass on" line) → `$fail` per step
+  ("Failure - |error code"). VR step PASS (no variants, no grabbables).
+- **First SUITE_1 web cook FAILED: 20 glass materials still on Twinmotion's `M_StdTranslucentNEW`** (no `M_TM` prefix,
+  so `materials.convert` neither converted nor listed them; /Game/Twinmotion is never-cooked → "Content is missing
+  from cook"). The earlier claim "glass converted to opaque" was wrong. Fix: master **`M_WS_Glass`** (translucent,
+  TLM_SURFACE, opacity = OpacityAmount x optional OpacityMap/InvertOpacity; Twinmotion glass = Metallic 1,
+  Roughness 0, TintColor, OpacityAmount 0.03-0.88), FAMILY maps it, and **convert now fails if any material still
+  has a root under /Game/Twinmotion**. SUITE_1: 21 converted, compile OK. Glass was baked with the Twinmotion
+  translucent master (same blend mode): no re-bake.
+- **First SUITE_1 builds (Development, 2026-11-13 ~06:45), all checks OK:** web **449.2 MB download** (content 379.7:
+  /Game/TM/SUITE_1 252 MB, Maps 75 MB = lightmaps; code 39.3; shaders 29.9); Quest APK **362 MB** (content 232:
+  TM 131, Maps 30; native 113.5; Shipping would save ~45 MB). Web is 1.5x Vol3 (298): next levers web texture cap
+  1024 and lightmap resolution (merged cells 1024). Also seen again: ~7-10 MB `EditorMaterials/AssetViewer` cooked.
+  Served at http://localhost:8952/ for the user's walk.
+- **User's web walk: "impossible to move, I start outside the house" (2026-11-13).** Cause: with no cameras the
+  start was the middle of the scene box (475, -548), which is ON a 4 m bench/low partition (Component_173/176,
+  BlockAll, complex-as-simple); the character spawned overlapping it and was pushed out. Physics traces return
+  nothing in a commandlet (confirmed again after a plain map load), so **`start.clear_spot`** rasterizes every placed
+  mesh's LOD0 triangles (Geometry Script `copy_mesh_from_static_mesh` + `GeometryScript_List.convert_*_to_array`,
+  ~1 s per 400k triangles) into a 10 cm grid: body band 15-190 cm above the floor, floor band +/-10 cm, ceiling band
+  1.9-6 m (cells need a ceiling when most of the floor has one = indoors); picks the most open free cell (clearance
+  capped 1.2 m, then nearest the middle; fails under 45 cm) and faces the longest free view. SUITE_1: (575, -657),
+  81 cm clear, 34.5 m2 free, 40 s. Checked with a headless `-game -nullrhi` run +
+  `-ExecCmds="getall CapsuleComponent RelativeLocation, ..."`: BP_FirstPersonCharacter spawns at the start, Walking.
+  Note: merged cells (`WS_Merged_*`) have no collision, so the visitor walks through furniture inside them.
+- **SUITE_1 Lit view completely dark after the bake (user, 2026-11-13).** The bake itself was fine (219 MB
+  BuiltData): the interior has **no lamps** (Twinmotion exported none), only WS_Sun 3.14 lux + sky light through the
+  windows, with manual exposure +0 (tuned for Desert's outdoor daylight). **The user added 2 lights in the editor and
+  it works** (which lights / whether re-baked: ask). Pipeline TODO: when an interior has no exported lamps, the
+  lighting step must do something (add fill lights or raise the interior exposure) and say so in the report.
+  `Tools\editor\ws_exposure.py [bias]` (open editor): prints lights + post-process, optionally sets the bias (undoable).
+- **HDRI daylight (user asked "better lighting with a HDRI", 2026-11-13):** `webship\hdri.py` + runner
+  `Tools\editor\ws_hdri.py [exposure] [bake]` (open editor, report `WebShip\reports\hdri.md`). HDRI = Poly Haven CC0
+  `Templates\HDRI\kloofendal_48d_partly_cloudy_puresky_2k.hdr` (5.4 MB) + `.json` from `Tools\hdri_sun.py` (sun
+  48° up; **UE long-lat mapping: u = (1 + atan2(X, -Y)/pi)/2, v = acos(Z)/pi**, TextureCompressorModule.cpp ~2173 +
+  axis swap ~2200 → WS_Sun pitch -47.9 yaw 124.2). Imports as TextureCube (TC_HDR_COMPRESSED); dome WS_HDRISky
+  (engine sphere x2000, Movable, unlit M_WS_HDRISky sampling -CameraVectorWS), engine sky sphere removed, sky light
+  = specified cubemap, Lightmass Portals from **holes in the building box's outer walls** (`wall_openings`; the
+  glass-object search found showers/partitions instead): SUITE_1 = 1.44 m2 glazed (x-) + 5.57 m2 unglazed (y-).
+  Portal box = +/-1 x component scale (PortalComponent.cpp:20-26). Tested: TMSpike headless (assets, dome, sun, sky,
+  exposure; no compile failure), SUITE_1 openings read-only (18 s). **The editor's MCP has no Python tool** (SUITE_1
+  lacks the EditorToolset plugin; this chat's MCP client also failed at start): editor work goes through `py`.
+  **Outcome:** the user ran it, deleted the portals, ran 2 Preview bakes (2:43 / 2:32 min, `ws_preview_bake.py`),
+  then judged **"the lighting is not ok"**: all lights removed (`ws_remove_lights.py`); **the user lights SUITE_1
+  by hand**. Don't re-run the lighting / HDRI steps on SUITE_1 (they would add WS_Sun / WS_SkyLight again). The HDRI
+  approach is unvalidated: don't put it in the default flow without the user's go.
+- **Edit map + ship map (user, 2026-11-13: "the merge strategy messed up the model" = impossible to edit; chose
+  "separate ship map").** `prep.optimize(world, stage)`: **"edit"** = mesh-asset settings (LODs, triangle caps,
+  Quest min LOD, collision), per-component zone settings, material dedupe; no instancing/merging. **"ship"** =
+  everything, run by **`webship\ship.py`** (`tm-step -Step ship`, runner `tm_ship.py`) on `<map>_Ship`, a fresh
+  duplicate of the edit map (old ship map + its BuiltData deleted first), report `ship.md`. Ship step sets
+  GameDefaultMap = ship map, EditorStartupMap = edit map, intake `ship_map`; `start.place_start` keeps GameDefaultMap
+  on the ship map; **`tm-step bake` bakes intake `ship_map` when present**. intake `"prep_stage": "edit"` turns the
+  flow on (default "all" = old single-map flow, Desert). Re-run `ship` after every edit of the map.
+  SUITE_1: Content restored from `before_optimize` (kept `/Game/WebShip`, Twinmotion), backup of the merged state in
+  `Saved\WebShipBackup\before_unmerge` (Content, Config, intake). **User lighting carried over** by
+  `Tools\editor\carry_actors.py` (whole-level T3D export via `AssetExportTask` + `LevelExporterT3D`, **UTF-16**, keep
+  only the carried actors' `Begin Actor` blocks, import with `AssetImportTask` + `LevelFactory`; World Settings
+  lightmass via struct `export_text/import_text`). Selection does NOT work in a commandlet (`EDIT COPY` copies
+  nothing). Carried: DirectionalLight + SkyLight (**both Movable**: no baked bounce, told the user), SpotLight
+  (Stationary), SkyAtmosphere, VolumetricCloud, ExponentialHeightFog, WS_PostProcess, WS_LightmassImportance,
+  WS_ReflectionCapture, WS_HDRISky.
+- **SUITE_1 state when paused (2026-11-13 ~09:35, user: "stop all", switch to the Vol3 headset test):**
+  map `/Game/Maps/SUITE_1` = restored editable model + carried lighting (saved 09:21). A stray optimize run (the
+  first chain: TaskStop killed its PowerShell but **not its UnrealEditor-Cmd child**, which ran on ~40 s) saved 665
+  mesh assets in `TM/SUITE_1/suite_1/Geometries` (dedupe / caps / LODs = mesh-level, same as stage edit) and was
+  killed while writing the first merged mesh (map not saved, no `Merged` folder; its `.tmp` removed). The second
+  chain was stopped inside optimize before writing anything. **Not done:** optimize (edit) to completion,
+  materials (still Twinmotion materials: a build would fail on never-cooked `/Game/Twinmotion`), start, vr, ship,
+  bake. To resume: `foreach ($s in "optimize","materials","start","vr","ship") { tm-step.ps1 -Project
+  E:\UE5Projects\SUITE_1 -Step $s }` (intake `prep_stage` = edit is set), then bake, then builds. The user may have
+  edited / relit the map meanwhile: re-run from optimize regardless. `tm-step.ps1` now refuses to start while an
+  UnrealEditor-Cmd on the same project is running.
+  User-facing docs: `USER_GUIDE.md` 6.2 (edit map / ship map, Start/VR/Ship rows), 6.3 (lighting scripts, Movable
+  lights don't bake), 7 (new problems).
+
+## three.js app for web + Quest (plan approved 2026-11-13: [PLAN_THREE_APP.md](PLAN_THREE_APP.md))
+
+Full reference of the built viewer (pipeline, controls, URL parameters, files, data contract, tests, open items):
+[THREE_VIEWER.md](THREE_VIEWER.md). Phase status table at the top of PLAN_THREE_APP.md.
+
+- **In the plugin, first in the UI (user, 2026-11-13).** The menu's first section is **three.js / WebXR**, with four
+  entries: Export (+ preview), Preview in browser, Preview on Quest, Prepare web site folder. The panel's first card
+  has the same four buttons and the last export's status.
+  - Backend: `Tools\three\export-all.ps1` (steps collision, gltf, probes, lights, compress; `-Only`, `-Serve`,
+    `-ServeOnly`, `-Quest`; writes `export.json` + `ExportReport.txt`) and `webship\three.py` (status, doctor rows,
+    `make_site`).
+  - The panel asset **rebuilds itself when `panel_build.NAMES` gained widgets**. Designer restyling is reset then,
+    with a warning in the log.
+  - **Lesson:** a commandlet's stdout misses the LogPython lines. Pass `-abslog=<file>` and read the
+    `WEBSHIP_* PASS` lines there. The first collision run "failed" on that although it had passed.
+  - Tested: `test_m5_panel.py` PASS (44 widgets, three.js first in the menu and the page).
+  - **Vol3 re-exported after its full bake (19:02-19:11; the editor was closed):**
+    - collision 156 s;
+    - gltf 117 s, 141.4 MB, 117/117 lightmapped, 0 exporter errors;
+    - probes 5 box + 1 planar;
+    - lights 16, all Static, so nothing live is added;
+    - compress 134.9 → 62.1 MB.
+  - `-ServeOnly -Quest` serves the export and sets `adb reverse tcp:8960` over Wi-Fi adb.
+  - `make_site` checks: copies viewer + 6 scene files (66.6 MB), keeps `.git` on a re-run, refuses a foreign folder.
+  - **Not tested:** the menu and panel clicks in a real editor; the Quest Browser side. The user did click
+    **Preview in browser** in the panel: it worked.
+- **Grab / variants from the selection (user, 2026-11-13: "yes" to the proposed buttons).** `webship\variants_edit.py`
+  + menu section **Grab and variants** (2nd; Edit VR setup moved there) + 2nd row of the three.js card
+  (`BtnGrabAdd`, `BtnGrabRemove`, `BtnVariantAdd`, `BtnThreeEditVr`).
+  - Make grabbable adds the mesh name (APK) and the sanitized label if three.js wouldn't match it.
+  - Remove keeps wildcards that cover other objects and names them.
+  - Variant group: target = the object's material that is also selected in the Content Browser, else its only one;
+    warns about options not used in the map (three.js n/a).
+  - Tests: `test_variants_edit.py` PASS (no Unreal); `test_m5_panel.py` PASS (48 widgets).
+  - Read-only probe on Vol3: the floor picks M_Floor, the sofa has 4 materials (asks), the "not in map" check flags
+    Fabric.
+  - **Not tested:** the real selection calls (`get_selected_level_actors`, `get_selected_assets`) in the editor:
+    commandlets can't select.
+
+- Goal: one three.js app (desktop WebGPU top quality + Quest WebXR) with the APK's features (start, teleport/turn,
+  hands, grab, variant menu).
+- **User chose option B (2026-11-13): no IWSDK**, plain three.js 0.186.1 (CDN import map, no npm install), our own
+  port of WebShipXR. `Tools\three\app\` (IWSDK draft) deleted. Built in the viewer itself:
+  - `viewer\xr.js` (`createXR`): rig = floor under the visitor (local-floor), camera inside; controllers (right
+    stick forward = teleport arc, release = teleport; stick L/R = snap 45°; grip = grab within 10 cm; trigger =
+    menu button; left X = menu) and hands (pinch 1.5 / 3.0 cm; grab within 5 cm of bounds; pinch on a button;
+    right pinch = aim along shoulder→knuckle, release = teleport; left pinch = menu). Arc hits go through
+    `physics.teleportTarget` (walkable + room to stand). Hand/controller models from three's XR factories (CDN).
+  - `viewer\grab.js` (`createGrab`): variants.json `grabbable` wildcards on glTF node names (= UE actor labels; a
+    trailing copy number is ignored). Pick = re-parent to a holder + drop the lightmap (probe light only, like UE
+    turning it Movable). Drop = ballistic fall with the hand velocity, stopped by the "solid" collision. T resets.
+  - `viewer\variants.js` (`createVariants`): variants.json groups; glTF material by name (MI baked per mesh =
+    `<MI>_<Mesh>`, prefix match); swaps keep each slot's lightmap; 3D canvas-button panel (desktop V + click, XR).
+  - main.js: `WebGLRenderer({ multiviewStereo: true })`, VRButton (hand-tracking optional feature), `?foveation=`,
+    `?xrscale=`; desktop F = pick up / drop, V = menu, T = reset. serve.py serves `WebShip\variants.json` as
+    `/scene/variants.json`.
+  - **Headless check (desktop, Vol3):** 41 grabbables (= the APK's 41); variants Floor 1 slot 3/3, Walls 3 slots
+    4/4, Sofa 1 slot **3/4** (`M_Fabric` isn't in scene.glb: not used in the map → greyed "n/a"; needs a
+    material-library export); all swaps keep the lightmap; SM_Vase_4 lifted 0.5 m and dropped lands in 19 frames,
+    3.4 cm above its start (collision tolerance). **XR not tested** (no emulator without npm; needs the headset).
+  - Quest test: `adb reverse tcp:8960 tcp:8960`, Quest Browser `http://localhost:8960/`, Enter VR; VrApi in logcat.
+  - **Vol3 scene.glb / lights.json predate the 16:32 full bake** (sun now Static): re-export (ws_gltf + compress +
+    ws_lights) with the Vol3 editor closed.
+- **Publishing (user, 2026-11-13):** GitHub Pages with **another scene than Vol3** (Vol3 is a marketplace pack: raw
+  glb assets can't be published). Nothing created on GitHub yet. Process documented in
+  [PUBLISH_THREE_WEBXR.md](PUBLISH_THREE_WEBXR.md) (export runners, site folder outside WebShip = separate public
+  repo, `.nojekyll`, no LFS, 100 MB file limit, `gh repo create` + `gh api .../pages`); pointer in USER_GUIDE 6.7.
+  gh on this PC is logged in as `urbandronedesign` (repo, workflow scopes). WebShip itself is still not a git repo.
+- (Superseded) IWSDK route:
+- Research facts: IWSDK latest npm = **1.1.0-rc.2** (`latest` tag, 2026-10-23; stable 1.0.1 uses super-three
+  0.181, rc.2 uses **super-three 0.185.0**, Meta's three fork). IWSDK creates a **WebGLRenderer with
+  `multiviewStereo: true`, antialias** (`init/world-initializer.js:248`): our WebGL `lightmap.js` path fits; no
+  renderer option in WorldOptions (set toneMapping / foveation on `world.renderer` after create). Locomotion
+  walkable = `LocomotionEnvironment {type:'static'}` on an entity; grab = `OneHandGrabbable`/`TwoHandsGrabbable`
+  (+ `grabbing.useHandPinchForGrab`); physics = Havok. `@iwsdk/create` ships Claude skills (iwsdk-dev, -grab,
+  -physics, -ui, -ray, -debug, -pwa-packaging, -native-xr-test...) **and a `.claude/settings.json` that auto-allows
+  its MCP servers** (iwsdk-runtime, iwsdk-reference, metavr).
+- **(Superseded: the app folder was deleted with option B.) P0 state:** `Tools\three\app\` written by hand (package.json, vite.config.ts serving `/scene/` from
+  `$WEBSHIP_PROJECT\WebShip\three`, index.html, tsconfig, `src\main.ts`: IWSDK world, walkable collision as
+  locomotion environment, scene_c.glb via the viewer's `applyEpicLightmaps`, probes, start at the PlayerStart,
+  `?emulate=1` IWER). **Not installed / not run:** `npm create @iwsdk` and `npm install` of the new packages were
+  refused by the auto-mode permission check; waiting for the user's go (`cd Tools\three\app; npm install`).
+
+## UI / UX audit (proposed 2026-11-13)
+
+The user asked for a complete UI/UX audit with current best practice after the first iteration of the three.js menu
+and the grab / variant buttons. Plan: [PLAN_UX_AUDIT.md](PLAN_UX_AUDIT.md) (surfaces S1–S11, four lenses, phases A–F,
+~3 days). Nothing in the plugin changes during the audit.
+- **Phase A done (2026-11-13, user: "yes go"):** [ux/PHASE_A.md](ux/PHASE_A.md).
+  - Generated: `Tools/ux/inventory.py` → `Docs/ux/inventory.md` (283 strings); `Docs/ux/console_samples.md`;
+    `Tools/ux/ux_shots.mjs` → `Docs/ux/shots/` (8 viewer states + VR menu geometry).
+  - 12 observations queued for phase B (bug: `export-all -Only <typo>` says "No map").
+  - **Editor screenshots e01–e08 done** (Claude drove the editor with mouse clicks + screen capture, user's
+    go). 10 more observations (22 in total).
+- **Phase B done (2026-11-13):** [ux/PHASE_B_FINDINGS.md](ux/PHASE_B_FINDINGS.md).
+  - 37 findings: severity 3 ×8, 2 ×21, 1 ×8; none blocking.
+  - Top: F34 (pinch kept on hand-tracking loss, `xr.js` ~182: frame skipped), F27 (first button within 3 cm
+    pressed, not the nearest), F17 debug HUD for visitors, F01 panel rows don't wrap, F03 PowerShell stack traces.
+  - 19 quick wins (S effort).
+  - **Next: phase C** walkthroughs (headset + user), or fix quick wins first if the user prefers.
+- **Quick wins fixed (2026-11-13):** the table in PHASE_B_FINDINGS.md "Quick wins fixed".
+  - VR: F34 tracking loss, F27 nearest button + 12 mm, F35 hand hover, F28 haptics, F31 cross marker.
+  - Viewer: visitor mode by default, `?debug=1` or the <code>`</code> key for developers.
+  - Scripts: `trap` → one English error line.
+  - Editor: wording, undo (`variants.json.bak`), stale export, headset label, wrap rows, tab title, guide contents
+    list.
+  - **Panel rebuilt (19:08, editor closed):** `test_m5_panel.py` PASS (49 names). Checked in the real editor:
+    - tab "WebShip";
+    - Build combo at normal size, starting on Development;
+    - "Quest 3 over Wi-Fi (192.168.0.10)";
+    - "Grab and variants in the APK … grabbable patterns".
+
+    The rebuild in `build()` deletes the old asset, then keeps the old layout with a warning if the file survived
+    (another editor holds it: sharing violation 32). A pre-check was tried and dropped: the process's own handle
+    gave a false positive.
+  - **Still to verify:** the XR changes on the headset.
+- **Phase C started (2026-11-13 20:28):** [ux/PHASE_C.md](ux/PHASE_C.md).
+  - The user tested in the Quest Browser and said "let's say everything is OK" with no detail, so the VR fixes
+    are not confirmed one by one.
+  - **Measured from VrApi: three.js on the Quest runs at 62 fps on a 90 Hz display**: App GPU 14.0 ms vs an
+    11.1 ms budget, foveation off. That's new finding F38.
+  - Next: Quest tier (72 Hz, foveation, mirror off in VR), measured one change at a time with
+    `adb logcat -s VrApi`.
+  - **Decided (user, 2026-11-13): the UI stays English only.** Scripts print their own English errors, not the
+    localised PowerShell text.
+  - **Lesson:** a PowerShell function named `Move` is shadowed by the built-in `Move-Item` alias (aliases win), so
+    the click landed at the cursor's position. Name UI helpers `MoveTo`, etc.
+
+## Next steps (in order)
+
+000. **UX test session, week of 2026-11-16 (user: "document and we will test all this next week"):**
+   [ux/TEST_SESSION_NEXT_WEEK.md](ux/TEST_SESSION_NEXT_WEEK.md), about 1 h 30.
+   - Before it, Claude adds a `?hz=72` switch to the viewer (F38 measurement).
+   - In the session:
+     1. the Quest frame-rate series (VrApi log);
+     2. the 8-point VR checklist, plus the APK menu for comparison;
+     3. editor checks (wrap, undo, out of date, guide contents);
+     4. J2 / J7 timed;
+     5. a phone check.
+   - Then phase E: `Docs/UX_AUDIT.md` (report + backlog), and the user picks what's next.
+
+000. **Priority now: the three.js WebXR viewer** (user, 2026-11-13: "way better than this implementation"). Next for
+   it: re-export Vol3's scene.glb / lights.json after the full bake (with the Vol3 editor closed), headset test of
+   the XR features (teleport, hands, grab, variant menu), and publishing on GitHub Pages with a non-marketplace scene
+   ([PUBLISH_THREE_WEBXR.md](PUBLISH_THREE_WEBXR.md)). The viewer server may still be running
+   (`Tools\three\serve.py --project E:\UE5Projects\ArchvizInteriorvol3 --port 8960`).
+
+**Native Quest APK: state when stopped (2026-11-13 evening).** Kept for reference. Resume only if the user asks.
+   - On the headset: the max-quality **Development** APK (562 MB; textures 305 MB) with
+     `xr.SecondaryScreenPercentage.HMDRenderTarget 105` set live. Measured by VrApi: 100% = 72 fps, App GPU 10.3 ms,
+     GPU% 0.86; **105% = 72 fps, GPU% 0.92 (chosen)**; 110% = 0.98 (borderline); 115 / 125 / 135% = 67 / 60 / 53 fps.
+     105% was **not** written into the device profile. No final Shipping build was made. The user gave no verdict yet
+     on brightness (unbound PPV), floor dots (bias 0.5 + trilinear) or sharpness.
+   - To finish it later: add `+CVars=xr.SecondaryScreenPercentage.HMDRenderTarget=105` to Vol3's
+     `[Android DeviceProfile]`, build Shipping (about 515 MB expected), and install over Wi-Fi adb.
+   - **PC preview message** (`UnrealEditor.exe <Vol3> <map> -game -featureleveles31`): "On mobile the
+     SkyAtmosphere component needs a mesh with a material tagged as IsSky and using the SkyAtmosphere nodes".
+     Vol3 has a SkyAtmosphere but no mobile sky mesh, so the windows show no atmosphere on Quest. Options (not
+     decided, nothing done): remove the SkyAtmosphere, or add a Movable sky dome (IsSky material, no shadow,
+     excluded from Lightmass; baked lighting unchanged until a re-bake). Also "NAVMESH NEEDS TO BE REBUILT" on
+     the PC: harmless (runtime generation is set only for Android).
+   - **Vol3 changes still in place (none reverted):**
+     - Shared map, so they **affect the web build too**: sun + sky light Static (full bake), rugs lifted 0.5 cm,
+       NavMesh bounds −50..+220 cm, PostProcessVolume unbound. Backups: `Saved\WebShipBackup\before_full_bake`.
+     - Android only: ASTC 4x4, 4096 caps, MipFilter linear, `r.MipMapLODBias=0.5`, pool 2000. Backup:
+       `Saved\WebShipBackup\before_max_quality`.
+   - Not re-tested on the headset: teleport on the floor with the 220 cm NavMesh band.
+   - Lessons worth keeping for the WebXR route: install/debug over Wi-Fi adb, `adb logcat -s VrApi` for FPS and
+     GPU on any Quest app (Quest Browser too), and wood-plank grooves alias without TAA (mip bias / trilinear).
+
+00. ~~**Now (user, 2026-11-13): headset test on Vol3**~~ (history of the native APK test; stopped, see above) (`E:\UE5Projects\ArchvizInteriorvol3`): APKs already built
+   (Shipping 275 MB, Development 423 MB, from 2026-11-12). **ADB WORKS (2026-11-13 ~12:40):** developer mode on
+   (Meta Horizon phone app), `adb devices` = `<headset-serial> device` (Quest_3, `VID_2833&PID_5013` with an ADB
+   interface). First `webship.ps1 -Config Shipping -InstallOnly -Launch`: **adb install failed, reason cut off**
+   (webship.ps1 shows only the first stderr line: make it print adb's full output). The retry with full output was
+   interrupted by the user; then `adb shell` hung for 2 min (headset asleep or cable dropped). After lunch: headset
+   awake, `adb devices`, then `adb install -r <apk>` showing the full message (space? old package? signature?), then
+   launch + item 2 checklist. SUITE_1 resumes after (see "SUITE_1 state when paused").
+   **INSTALLED + RUNNING (2026-11-13 ~14:27) over Wi-Fi.** USB kept stalling on big transfers (streamed install
+   failed with an empty reason, `adb push` stuck 10 min, device went offline/vanished from adb while Windows kept the
+   ADB interface; a different cable/port helped small commands only). **Wi-Fi adb works:** in one good USB moment,
+   `adb shell ip route` (wlan0 src = **192.168.0.10**) + `adb tcpip 5555`, then `adb connect 192.168.0.10:5555`;
+   install with `$env:ANDROID_SERIAL="192.168.0.10:5555"` + `webship.ps1 -InstallOnly -Launch` → "Success".
+   (`adb tcpip` lasts until the headset reboots.) Fixed in webship.ps1: install output in full via cmd + hints;
+   launch via cmd (monkey's stderr "args:" line made PS 5.1 fail a good launch) + pidof check.
+   Headset checklist results: (pending, user testing).
+   **First headset finding: "light flickering" = lighting patches switching lit/dark** (objects stay visible).
+   Vol3 had no mobile shadow settings: Stationary sun + sky light → runtime direct light + CSM on Quest. Test
+   without a rebuild: Shipping reads `/sdcard/Android/data/<pkg>/files/UnrealGame/<Project>/UECommandLine.txt`
+   (LaunchAndroid.cpp ~442, no Shipping guard; it REPLACES the command line, so keep the APK's
+   `-project="../../../ArchVizInteriorVol3/ArchVizInteriorVol3.uproject"`) and `-dpcvars=` works in Shipping
+   (DeviceProfileManager.cpp ~776); Shipping logs nothing to confirm. Pushed `-dpcvars=r.ShadowQuality=0`; result
+   not reported. **User then chose "full baked now":** `Tools\editor\ws_static_lights.py` (any map, env
+   `WEBSHIP_MAP`) set Vol3's sun + sky light Stationary → **Static** (14 other lights already Static), backup
+   `Vol3\Saved\WebShipBackup\before_full_bake` (Interior.umap + BuiltData 169 MB). **This also changes Vol3's web
+   build** (shared map: no runtime sun direct light/shadows there either). Then Production bake + Shipping APK +
+   Wi-Fi install (override file removed from the headset).
+   **Fully baked Shipping on the headset (15:00).** User then reported: (a) "antialiasing" = **black dotted lines on
+   the floor**, (b) **teleport onto the ceiling**, (c) **bake much dimmer than the PC preview**. Findings / fixes:
+   - (b) NavMesh bounds went -100..390 cm (ceiling slab 280-300): `vr.limit_navmesh_to_floor` (runner
+     `Tools\editor\ws_navmesh_floor.py`; also called by `ensure_navmesh_bounds` for new volumes) → **-50..+30 cm
+     around the floor under the PlayerStart**, footprint kept. One storey only. Applied to Vol3. Not yet re-tested.
+   - **Live tuning works:** Development APK + `Tools\quest-cmd.ps1 "<cvar> <value>"` (adb broadcast
+     `android.intent.action.RUN`, `ConsoleCmdReceiver`, non-Shipping only; reads values back from logcat).
+     Useful: `r.ExposureOffset` (cheat: Development only), `xr.SecondaryScreenPercentage.HMDRenderTarget` (eye
+     resolution %, HeadMountedDisplayBase.cpp:175), `r.EyeAdaptation.MethodOverride` (3 = manual), `viewmode unlit`,
+     `ShowFlag.Specular 0`, `r.MSAACount`, `r.MipMapLODBias`. A restart resets them.
+   - (a) Diagnosis by elimination on the headset: specular off, MSAA off, unlit: dots stay → not lighting/MSAA.
+     SM_Floor = 9 triangles (no cracks). Floor dots = **texture aliasing of the plank grooves** (no TAA on Quest; our
+     caps use MipFilter=point); `r.MipMapLODBias 1` live → user: "fix". Now `+CVars=r.MipMapLODBias=1` in
+     `Templates\Android\AndroidTextureCaps.ini` and Vol3's `[Android DeviceProfile]` (backup in before_full_bake).
+     Rug edge dots = **rug undersides coplanar with the floor** (SM_Carpet/SM_Carpet2 bottom faces at z = 0):
+     `Tools\editor\ws_lift.py` lifted both 0.5 cm. Then re-bake + Shipping + install (running at 15:40).
+   - (c) Not solved: Vol3's PostProcessVolume is **bounded** (not unbound) with auto exposure clamped to EV100
+     -0.5..1 and no manual setting; `r.ExposureOffset 1` was applied live once, user gave no verdict. Next: find the
+     stop offset live in the Development APK, then make it permanent for Quest (cheat cvars don't work in Shipping:
+     candidates = device-profile `r.EyeAdaptation.MethodOverride` + PPV values, or an unbound Quest PPV).
+   - **NavMesh band -50..+30 cm gave NO floor NavMesh** (user: "navmesh is not working on the floor"); now
+     **-50..+220 cm** (below Vol3's 280 cm ceiling, room for the agent). PC check: `-game -nullrhi
+     -ini:Engine:[/Script/NavigationSystem.RecastNavMesh]:RuntimeGeneration=Dynamic -LogCmds="LogNavigation Verbose"`
+     shows the 4 tiles building at load. Shipping rebuilt (1 min: full cook from DDC, 850 packages) + installed.
+   - **User: "highest quality possible on the headset".** Baseline from **`adb logcat -s VrApi`** (the Quest system
+     prints one line per second, also for Shipping): 72/72 fps, App GPU 10.1 ms (budget 13.9), GPU% 0.84, `Fov=0`
+     (no foveation), Free 3 GB. Applied to Vol3 (backup `Saved\WebShipBackup\before_max_quality`):
+     `[/Script/UnrealEd.CookerSettings] DefaultASTCQualityBySize=4` (4x4; engine default 3 = 6x6; read from the host
+     GEngineIni by TextureFormatASTC.cpp:194) + `DefaultASTCQualityBySpeed=3`; Android device profile World /
+     WorldNormalMap 4096, WorldSpecular 2048, **MipFilter=linear**, `r.MipMapLODBias=0.5`,
+     `r.Streaming.PoolSize=2000`; **PostProcessVolume unbound** (`Tools\editor\ws_ppv_unbound.py`; it was a
+     900 x 950 x 350 cm box offset from the room: part of the room got default exposure on Quest). Next: Development
+     build (running 16:40), tune `xr.SecondaryScreenPercentage.HMDRenderTarget` live against VrApi GPU time, then
+     write it as a device-profile CVar and build Shipping. (These Vol3 settings are NOT in the WebShip templates.)
+
+0. **M7 / SketchUp, next:** run the SketchUp intake on `SUITE+1.skp` with Twinmotion 2026.2, then `plan` (should
+   classify interior, baked), optimize, materials, lighting, bake, start, vr, builds: the first interior run.
+   Then M7 steps 4-8 when the user asks.
+
+0b. **Twinmotion (M6) leftovers:**
+   - check the last Desert web rebuild (navigation off on the web) and serve it; the user confirms the NavMesh
+     message is gone. Open small items: ~7–10 MB of `EditorMaterials/AssetViewer` cooked (find the referencer); the
+     first-person template shows arms (lighter walker later); Quest 1.53 M triangles over 360° (next lever:
+     vegetation cull 80 → 60 m on Quest);
+   - **decide on `Docs\PLAN_AUTOPREP.md` (M7: automatic check, scene type, budget planner, one-button Prepare)**:
+     written at the user's request ("plan and make it better"), not approved yet; the user also has to name the
+     interior scene for validation;
+   - panel **Import** page (one row per step, calling the same functions as `tm-step.ps1`);
+   - `Tests\test_m6_intake.py` on a small Datasmith fixture;
+   - an **interior** Twinmotion scene (baked path: `tm-step bake`), then `D:\Scenes\test001.tm`;
+   - on the headset (when ADB works): Desert frame rate, decals (mobile forward probably doesn't draw them), horizon.
+
+1. **User (tomorrow):** turn on **developer mode on the headset** (see the "Quest 3 connection" item above), reboot
+   it, replug, accept USB debugging. Check: `adb devices` lists the headset as `device`.
+2. **Headset test (closes M1 + M2):** install the Shipping APK (`webship.ps1 ... -Config Shipping -InstallOnly -Launch`).
+   Check: start height, head tracking, baked lighting, controller teleport/turn (NavMesh), X menu + trigger select,
+   grip grab; hands: right pinch teleport, left pinch menu, pinch on buttons, pinch grab (5 cm). Then tune pinch
+   thresholds / menu distance / ray. For logs, use the Development build (Shipping logs almost nothing).
+3. **M3 on the headset:** OVR Metrics frame rate (≥72 Hz) and GPU; HDR on/off decision (`r.MobileHDR` is project-wide);
+   record a bundled PSO cache; visual check of the 2048 texture caps; LODs only if triangles are the bottleneck
+   (1.1 M placed).
+4. **Check the WebShip menu in a real editor** (open Vol3, click each entry; builds open a PowerShell window).
+5. **M4 remainder:** port the web scene scripts (Nanite off, LOD strip, lighting, splash) and `apply_web_profile`
+   into `webship/*.py` + menu; a Web Shipping run through `webship.ps1`. Try a second project (Temples, Bistrot)
+   from scratch with only `USER_GUIDE.md`.
+
+## Working conventions (from earlier sessions)
+
+- The user runs editor-side scripts (Output Log > Cmd > `py "<path>"`). Don't edit maps or assets from outside while
+  the editor has them open. Syntax-check scripts with the engine Python before handing them over.
+- Builds: `$env:EMSDK = [Environment]::GetEnvironmentVariable("EMSDK","User")`. Use `-nocompileeditor` while the
+  editor is open. Run builds in the background; check for `BUILD SUCCESSFUL`.
+- Don't open game or editor windows on the user's screen without asking.
+- Report measured numbers, and say so when an estimate was wrong.

@@ -1,0 +1,207 @@
+﻿<#
+.SYNOPSIS
+  WebShip three.js / WebXR: export a map for the three.js viewer, preview it in a browser or on the Quest.
+
+.DESCRIPTION
+  Export = the four read-only exporters headless (collision, lit scene with lightmaps, probes, lights), then the
+  GPU compression (compress.mjs). Files go to <Project>\WebShip\three\; a summary to export.json + ExportReport.txt
+  there. The exporters read the map from disk: save it first. Works with the project's editor open (read-only).
+
+  Map: -Map, else intake.json "ship_map", else intake.json "map", else the project's GameDefaultMap.
+  The map must be baked (Build > Lighting) for lightmaps.
+
+.EXAMPLE
+  .\export-all.ps1 -Project E:\UE5Projects\SUITE_1                    # export everything + compress
+  .\export-all.ps1 -Project ... -Only gltf,compress                    # some steps only
+  .\export-all.ps1 -Project ... -Serve                                 # export, then open it in the browser
+  .\export-all.ps1 -Project ... -ServeOnly                             # just serve the last export
+  .\export-all.ps1 -Project ... -ServeOnly -Quest                      # serve + adb reverse: Quest Browser -> localhost
+  .\export-all.ps1 -Project ... -ServeOnly -Lan                        # serve over HTTPS on the network: no adb needed
+#>
+param(
+    [Parameter(Mandatory = $true)] [string] $Project,
+    [string] $Map,
+    [string[]] $Only,                    # collision, gltf, probes, lights, compress (default: all)
+    [switch] $Serve,                     # after the export: serve and open the browser
+    [switch] $ServeOnly,                 # no export: serve the last one
+    [switch] $Quest,                     # with -Serve / -ServeOnly: adb reverse so the Quest Browser opens localhost
+    [switch] $Lan,                       # with -Serve / -ServeOnly: HTTPS on this PC's network address (serve_https.py),
+                                         # so the Quest Browser gets WebXR without adb; not with -Quest
+    [int] $Port = 8960,
+    [string] $EngineDir = "C:\Program Files\Epic Games\UE_5.9\Engine"
+)
+$ErrorActionPreference = "Stop"
+# UX audit F03: a failure prints one plain English line (and where), not a PowerShell stack trace
+trap {
+    Write-Host ""
+    Write-Host "WebShip: $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host ("  (at {0} line {1})" -f (Split-Path -Leaf $_.InvocationInfo.ScriptName), $_.InvocationInfo.ScriptLineNumber) -ForegroundColor DarkGray
+    exit 1
+}
+if (-not (Test-Path -LiteralPath $Project)) { throw "Project not found: $Project. Pass the project folder or its .uproject file." }
+
+if ($Project -like "*.uproject") { $UProject = (Resolve-Path $Project).Path }
+else { $UProject = (Get-ChildItem (Resolve-Path $Project).Path -Filter *.uproject | Select-Object -First 1).FullName }
+if (-not $UProject) { throw "No .uproject found for $Project" }
+$ProjectDir = Split-Path -Parent $UProject
+$ProjectName = [IO.Path]::GetFileNameWithoutExtension($UProject)
+$ThreeTools = $PSScriptRoot
+$WebShipDir = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$EditorDir  = Join-Path $WebShipDir "Tools\editor"
+$Out        = Join-Path $ProjectDir "WebShip\three"
+$LogDir     = Join-Path $ProjectDir "Saved\WebShip\Logs"
+$UE         = Join-Path $EngineDir "Binaries\Win64\UnrealEditor-Cmd.exe"
+$Python     = Join-Path $EngineDir "Binaries\ThirdParty\Python3\Win64\python.exe"
+New-Item -ItemType Directory -Force $Out, $LogDir | Out-Null
+
+function Get-MapToExport {
+    if ($Map) { return $Map }
+    $intake = Join-Path $ProjectDir "WebShip\intake.json"
+    if (Test-Path $intake) {
+        $j = Get-Content $intake -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($j.ship_map) { return $j.ship_map }
+        if ($j.map) { return $j.map }
+    }
+    $m = Select-String -Path (Join-Path $ProjectDir "Config\DefaultEngine.ini") -Pattern '^GameDefaultMap=(.+)$' | Select-Object -First 1
+    if ($m) { return ($m.Matches[0].Groups[1].Value.Trim() -replace '\.[^/]+$', '') }
+    throw "No map: pass -Map /Game/... (no intake.json map and no GameDefaultMap)"
+}
+
+function Invoke-Exporter([string] $Name, [string] $Script, [string] $Tag, [string[]] $Flags) {
+    $log = Join-Path $LogDir ("three-{0}-{1:yyyyMMdd-HHmmss}.log" -f $Name, (Get-Date))
+    Write-Host ""
+    Write-Host "== $Name  (log: $log)"
+    $t0 = Get-Date
+    $argList = @("`"$UProject`"", "-run=pythonscript", "-script=`"$(Join-Path $EditorDir $Script)`"",
+                 "-unattended", "-nop4", "-nosplash", "-abslog=`"$log`"") + $Flags
+    # -abslog: the engine writes its full log there (stdout misses the Python lines)
+    $p = Start-Process -FilePath $UE -ArgumentList $argList -NoNewWindow -PassThru -Wait `
+        -RedirectStandardOutput "$log.stdout" -RedirectStandardError "$log.err"
+    $secs = [int]((Get-Date) - $t0).TotalSeconds
+    $line = Select-String -Path $log -Pattern "$Tag (PASS|FAIL)" | Select-Object -Last 1
+    $ok = $line -and $line.Line -match "$Tag PASS"
+    $text = if ($line) { ($line.Line -replace "^.*?$Tag (PASS|FAIL) ", '') } else { "no result line (exit code $($p.ExitCode)): see the log" }
+    Write-Host ("   {0} in {1} s: {2}" -f $(if ($ok) { "PASS" } else { "FAIL" }), $secs, $text)
+    return [ordered]@{ ok = [bool]$ok; seconds = $secs; result = $text; log = $log }
+}
+
+function Stop-ThreeServers {
+    Get-CimInstance Win32_Process -Filter "Name = 'python.exe'" |
+        Where-Object { ($_.CommandLine -like "*three*serve.py*" -or $_.CommandLine -like "*three*serve_https.py*") -and
+                       $_.CommandLine -like "*--port $Port*" } |
+        ForEach-Object { Write-Host "Stopping the old viewer server (pid $($_.ProcessId))"; Stop-Process -Id $_.ProcessId -Force }
+}
+
+function Start-Viewer {
+    if (-not (Test-Path (Join-Path $Out "collision.glb"))) { throw "Nothing exported yet for this project ($Out). In the editor: WebShip > Export for three.js / WebXR." }
+    Stop-ThreeServers
+    if ($Lan) {
+        if ($Quest) { throw "-Lan and -Quest are two ways to the same thing: pick one (-Lan needs no adb)." }
+        # serve_https.py makes / reuses the certificate and prints the https://<address>:<port>/ to type in the
+        # headset. No desktop browser is opened: on this PC the plain preview (without -Lan) has no warning page.
+        $srv = Start-Process -FilePath $Python -ArgumentList @("-u", "`"$(Join-Path $ThreeTools 'serve_https.py')`"",
+            "--project", "`"$ProjectDir`"", "--port", $Port) -NoNewWindow -PassThru
+        Wait-Process -Id $srv.Id
+        return
+    }
+    $url = "http://127.0.0.1:$Port/"
+    if ($Quest) {
+        $sdk = [Environment]::GetEnvironmentVariable("ANDROID_HOME", "User")
+        $adb = Join-Path $sdk "platform-tools\adb.exe"
+        $serial = $env:ANDROID_SERIAL
+        if (-not $serial) {
+            $devs = cmd /c "`"$adb`" devices 2>&1" | Where-Object { $_ -match "^(\S+)\s+device$" } | ForEach-Object { ($_ -split '\s+')[0] }
+            $serial = @($devs)[0]
+        }
+        if (-not $serial) { throw "No Quest in adb devices (developer mode, USB or Wi-Fi adb: see USER_GUIDE 4.1)" }
+        $r = cmd /c "`"$adb`" -s $serial reverse tcp:$Port tcp:$Port 2>&1"
+        if ($LASTEXITCODE -ne 0) { throw "adb reverse failed: $r" }
+        Write-Host ""
+        Write-Host "Quest ($serial): open the Browser in the headset and go to  http://localhost:$Port/  then press ENTER VR."
+    }
+    $srv = Start-Process -FilePath $Python -ArgumentList @("-u", "`"$(Join-Path $ThreeTools 'serve.py')`"",
+        "--project", "`"$ProjectDir`"", "--port", $Port) -NoNewWindow -PassThru
+    for ($i = 0; $i -lt 50; $i++) {
+        try { Invoke-WebRequest "$url" -UseBasicParsing -TimeoutSec 1 | Out-Null; break } catch { Start-Sleep -Milliseconds 200 }
+    }
+    if (-not $Quest) { Start-Process $url }
+    Wait-Process -Id $srv.Id                              # serve.py prints the URL and "close this window to stop"
+}
+
+if ($ServeOnly) { Start-Viewer; exit 0 }
+
+# ---------------------------------------------------------------------------------------------- export
+$AllSteps = @("collision", "gltf", "probes", "lights", "compress")
+$steps = $AllSteps
+if ($Only) { $steps = $Only | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim().ToLower() } | Where-Object { $_ } }
+$bad = @($steps | Where-Object { $_ -notin $AllSteps })   # check the step names before anything else (F16)
+if ($bad) { throw "Unknown step '$($bad -join "', '")'. Steps: $($AllSteps -join ', ')." }
+$MapPath = Get-MapToExport
+$env:WEBSHIP_MAP = $MapPath
+Write-Host "WebShip three.js export: $ProjectName, map $MapPath"
+Write-Host "Steps: $($steps -join ', ')   Output: $Out"
+$editorOpen = Get-CimInstance Win32_Process -Filter "Name like 'UnrealEditor%'" |
+    Where-Object { $_.CommandLine -like "*$ProjectName.uproject*" -and $_.CommandLine -notmatch '-run=' }
+if ($editorOpen) { Write-Host "The project's editor is open: fine (the exports only read), but unsaved changes aren't exported." }
+
+$report = [ordered]@{ project = $ProjectDir; map = $MapPath; started = (Get-Date).ToString("s"); steps = [ordered]@{} }
+$prev = Join-Path $Out "export.json"
+if ($Only -and (Test-Path $prev)) {   # a partial run keeps the other steps' last results (same map only)
+    $old = Get-Content $prev -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($old.map -eq $MapPath -and $old.steps) {
+        foreach ($p in $old.steps.PSObject.Properties) { if ($p.Name -notin $steps) { $report.steps[$p.Name] = $p.Value } }
+    }
+}
+$failed = @()
+$def = @{
+    collision = @("ws_collision.py", "WEBSHIP_COLLISION", @("-nullrhi"))
+    gltf      = @("ws_gltf.py", "WEBSHIP_GLTF", @("-AllowCommandletRendering"))
+    probes    = @("ws_probes.py", "WEBSHIP_PROBES", @("-nullrhi"))
+    lights    = @("ws_lights.py", "WEBSHIP_LIGHTS", @("-nullrhi"))
+}
+foreach ($s in $steps) {
+    if ($def.ContainsKey($s)) {
+        $d = $def[$s]
+        $r = Invoke-Exporter $s $d[0] $d[1] $d[2]
+        $report.steps[$s] = $r
+        if (-not $r.ok) { $failed += $s; if ($s -in "collision", "gltf") { break } }
+    }
+    elseif ($s -eq "compress") {
+        if (-not (Test-Path (Join-Path $Out "scene.glb"))) { Write-Host "== compress: no scene.glb, skipped"; continue }
+        $log = Join-Path $LogDir ("three-compress-{0:yyyyMMdd-HHmmss}.log" -f (Get-Date))
+        Write-Host ""
+        Write-Host "== compress  (log: $log)"
+        $t0 = Get-Date
+        Push-Location $ThreeTools
+        cmd /c "node compress.mjs `"$ProjectDir`" > `"$log`" 2>&1"
+        $code = $LASTEXITCODE
+        Pop-Location
+        $secs = [int]((Get-Date) - $t0).TotalSeconds
+        $c = Join-Path $Out "scene_c.glb"
+        $ok = ($code -eq 0) -and (Test-Path $c) -and ((Get-Item $c).LastWriteTime -gt $t0)
+        $text = if ($ok) { "{0:N1} MB -> {1:N1} MB" -f ((Get-Item (Join-Path $Out "scene.glb")).Length / 1MB), ((Get-Item $c).Length / 1MB) }
+                else { "exit code ${code}: " + ((Get-Content $log -Tail 3) -join " | ") }
+        Write-Host ("   {0} in {1} s: {2}" -f $(if ($ok) { "PASS" } else { "FAIL" }), $secs, $text)
+        $report.steps["compress"] = [ordered]@{ ok = [bool]$ok; seconds = $secs; result = $text; log = $log }
+        if (-not $ok) { $failed += "compress" }
+    }
+    else { throw "Unknown step '$s' (collision, gltf, probes, lights, compress)" }
+}
+
+$report.finished = (Get-Date).ToString("s")
+$report.ok = ($failed.Count -eq 0) -and -not ($report.steps.Values | Where-Object { -not $_.ok })
+$report.files = [ordered]@{}
+foreach ($f in "collision.glb", "scene.glb", "scene_c.glb", "probes.json", "lights.json") {
+    $p = Join-Path $Out $f
+    if (Test-Path $p) { $report.files[$f] = [ordered]@{ mb = [math]::Round((Get-Item $p).Length / 1MB, 1); time = (Get-Item $p).LastWriteTime.ToString("s") } }
+}
+$report | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $Out "export.json") -Encoding UTF8
+$lines = @("WebShip three.js export: $ProjectName, map $MapPath, $($report.finished)")
+foreach ($k in $report.steps.Keys) { $lines += ("{0,-10} {1}  {2} s  {3}" -f $k, $(if ($report.steps[$k].ok) { "PASS" } else { "FAIL" }), $report.steps[$k].seconds, $report.steps[$k].result) }
+$lines | Set-Content (Join-Path $Out "ExportReport.txt") -Encoding UTF8
+Write-Host ""
+$lines | ForEach-Object { Write-Host $_ }
+if ($failed) { Write-Host ""; Write-Host "FAILED: $($failed -join ', ')"; exit 1 }
+Write-Host ""
+Write-Host "Export OK. Preview: WebShip > three.js > Preview in browser (or -ServeOnly)."
+if ($Serve -or $Quest -or $Lan) { Start-Viewer }

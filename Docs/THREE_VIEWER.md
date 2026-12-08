@@ -1,0 +1,338 @@
+# WebShip three.js viewer (web + Quest WebXR): reference
+
+The three.js viewer shows an Unreal scene exported by WebShip in a browser: a desktop browser, or a Quest 3 through
+WebXR. It has the Quest APK's features: start on the floor, teleport and snap turn, grab, the variant menu, and hands.
+
+Plain three.js **0.186.1** and three-mesh-bvh **0.9.16** load from the jsDelivr CDN (import map in `index.html`).
+There is no bundler, and no npm in the browser. `npm` is used only for the headless tests and `compress.mjs`.
+
+Other docs:
+- **The whole path, start to finish (UE map → local network or GitHub Pages): [UE_TO_WEBXR.md](UE_TO_WEBXR.md).**
+- Plan and history: [PLAN_THREE_APP.md](PLAN_THREE_APP.md) (option B: no IWSDK).
+- Publishing on GitHub Pages: [PUBLISH_THREE_WEBXR.md](PUBLISH_THREE_WEBXR.md).
+- Measured facts and the current state: [HANDOFF.md](HANDOFF.md), "Facts" and "three.js app".
+
+## 1. Pipeline at a glance
+
+```
+Unreal project (baked map)
+  ├─ ws_collision.py ─► collision.glb + collision.json   walk / teleport / grab drop; start point
+  ├─ ws_gltf.py ──────► scene.glb + scene.json           lit scene with UE lightmaps (EPIC_lightmap_textures)
+  ├─ ws_probes.py ────► probes.json                      reflection captures + planar mirrors
+  └─ ws_lights.py ────► lights.json                      lights NOT in the lightmaps (Stationary / Movable)
+compress.mjs: scene.glb ─► scene_c.glb                   KTX2 textures + meshopt geometry (~2x smaller)
+<Project>\WebShip\variants.json                          grabbables + variant groups (shared with the APK)
+            │
+            ▼
+serve.py ──► http://127.0.0.1:8960/   (viewer at /, files at /scene/)
+```
+
+All exports are **read-only** on the project and land in `<Project>\WebShip\three\`.
+
+**One click:** the editor's **WebShip ▸ three.js / WebXR** menu (first section) or the panel's first card. Both run
+**`Tools\three\export-all.ps1`**, which you can also run by hand:
+
+```powershell
+Tools\three\export-all.ps1 -Project <dir> [-Map /Game/...] [-Only collision,gltf,probes,lights,compress] [-Serve] [-Quest]
+Tools\three\export-all.ps1 -Project <dir> -ServeOnly [-Quest | -Lan] [-Port 8960]
+```
+
+- **Map:** `-Map` (the menu passes the open map), else intake.json `ship_map`, else its `map`, else `GameDefaultMap`.
+- Each exporter runs headless with `-abslog`. A step passes on its `WEBSHIP_<STEP> PASS` line; stdout misses the
+  Python lines.
+- Output: `export.json` and `ExportReport.txt` next to the files. The panel reads `export.json`. Logs:
+  `<Project>\Saved\WebShip\Logs\three-<step>-*.log`.
+- The project's editor may stay open: the exporters only read, but they read the map from disk, so the menu saves
+  first.
+- `-Quest`: `adb reverse` on the first adb device (or `$env:ANDROID_SERIAL`), then serve.
+- `-Lan`: serve over HTTPS on the network instead (`serve_https.py`): the headset opens `https://<PC address>:<port>/`,
+  no adb. See section 2.
+- Setup checks: `doctor` adds "three.js: ..." rows to the web section (Node.js, `Tools\three\node_modules`,
+  KTX-Software, GeometryScripting in the project). They are warn only.
+- Site folder: `webship\three.py` `make_site()` (menu **Prepare web site folder**; CLI `python three.py site
+  <project> [dir]`). It writes `<Project>\Saved\WebShip\Three-Site`, which has a `.webship-site` marker and keeps a
+  `.git` folder there. It fails on files over 100 MB or a site over 1 GB.
+
+The step-by-step commands (without the script) are in [PUBLISH_THREE_WEBXR.md](PUBLISH_THREE_WEBXR.md) section 3.
+
+| Export | Runner | Flags | Notes |
+| --- | --- | --- | --- |
+| Collision | `Tools\editor\ws_collision.py` | `-nullrhi` | Needs GeometryScripting (editor-only). Meshes are simplified within 2 cm, or kept lossless. Vol3: 4.6 MB, 147 s. |
+| Lit scene | `Tools\editor\ws_gltf.py` | `-AllowCommandletRendering`, **no** `-nullrhi` | The exporter reads lightmaps back from the GPU. Vol3: 141.6 MB, 192 s. |
+| Probes | `Tools\editor\ws_probes.py` | `-nullrhi` | Box/sphere captures, planar reflections. |
+| Lights | `Tools\editor\ws_lights.py` | `-nullrhi` | All lights with mobility; the viewer adds only the unbaked ones. |
+| Compression | `node Tools\three\compress.mjs <Project>` | `--cap 2048 --normal-cap 1024 --color etc1s\|uastc --no-ktx --no-meshopt --out f` | Needs KTX-Software 4.4.2 at `%LOCALAPPDATA%\WebShip\KTX-Software-4.4.2`. Vol3: 141.6 → 65.3 MB, 34 s. |
+
+`WEBSHIP_MAP` (environment) picks the map; the default is the project's `GameDefaultMap`.
+
+## 2. Running it locally
+
+```powershell
+$Py = "C:\Program Files\Epic Games\UE_5.9\Engine\Binaries\ThirdParty\Python3\Win64\python.exe"
+& $Py E:\UE5Projects\WebShip\Tools\three\serve.py --project E:\UE5Projects\<Project> [--port 8960]
+```
+
+Open http://127.0.0.1:8960/. `serve.py` serves the viewer at `/` and `<Project>\WebShip\three\` at `/scene/`.
+`/scene/variants.json` falls back to `<Project>\WebShip\variants.json`.
+
+**Only one server per port.** A server started in the background can survive the task that started it. If the HUD
+shows the wrong scene or 0 grabbables, look for an old `serve.py` holding the port and stop it.
+
+### On the Quest, without publishing
+
+**ENTER VR needs a secure context.** The Quest Browser offers WebXR only on `https://...` or `http://localhost`.
+On `http://<this PC's address>:8960/` the page loads and runs, but as a flat page with no VR. There are two ways to
+give the headset a secure page; both serve the same files as `serve.py`.
+
+**A. Over the network, HTTPS (no adb, no cable). Verified on the Quest 3 with Vol3, 2026-12-07.**
+
+```powershell
+Tools\three\export-all.ps1 -Project E:\UE5Projects\<Project> -ServeOnly -Lan [-Port 8960]
+# or directly:
+& $Py E:\UE5Projects\WebShip\Tools\three\serve_https.py --project E:\UE5Projects\<Project> [--port 8960]
+```
+
+1. The console prints the address to type, e.g. `https://192.168.0.20:8960/`. The first address listed is the one
+   on the PC's route to the internet; the others (`172.x` = Hyper-V / WSL switches) are rarely the right one.
+2. In the headset: **Browser** → that address → the warning page → **Advanced** → **Proceed to ...**. This warning
+   comes back about once per browser session (self-signed certificate).
+3. Wait for the scene, then **ENTER VR**.
+
+- `serve_https.py` reuses `serve.py`'s `Handler` (same files, same refusals), bound to **all interfaces**: anyone on
+  the network can load the scene while it runs. Close the window when you're done.
+- **Certificate:** made once per PC with `openssl` (on PATH, else Git for Windows' copy) in
+  `%LOCALAPPDATA%\WebShip\cert\`, naming every address of the PC plus `localhost`, valid 825 days. It's remade by
+  itself when the PC's addresses change (the browser checks the address against the certificate). Your own
+  certificate: `--cert <pem> --key <pem>`.
+- **Needs:** the headset on the same network as the PC, and internet on the headset (three.js loads from jsDelivr).
+- **The page doesn't open in the headset:** Windows Firewall. On first run Windows may ask to allow `python.exe`:
+  allow it on **Private** networks. On a network Windows calls *Public* or *Domain*, add an inbound rule for the port.
+  From the PC, `https://<address>:8960/` opening in a desktop browser proves the server side.
+- **The page opens but no ENTER VR:** the URL is `http://`, not `https://`, or the warning was dismissed instead
+  of passed (Advanced → Proceed).
+
+**B. Over adb (`-Quest`).** With adb connected and authorized (USB or Wi-Fi, USER_GUIDE 4.1):
+`export-all.ps1 -Project <dir> -ServeOnly -Quest`, or by hand `adb reverse tcp:8960 tcp:8960`. Then open
+`http://localhost:8960/` in the Quest Browser and press ENTER VR. `localhost` is a secure context, so no certificate
+and no warning page. It needs the headset to have accepted **Allow USB debugging** for this PC; if that prompt never
+appears (the device stays `unauthorized` in `adb devices`), use A.
+
+**Where it runs:** all rendering happens on the device that opens the page (the Quest's XR2 Gen 2, or the desktop's
+GPU). The PC only serves files. Rendering on the PC's GPU would need Quest Link + a desktop browser instead.
+
+## 3. Controls
+
+### Desktop
+
+Visitors see a clean page: no HUD, a short **Controls (?)** box (folded on phones; `?` opens / closes it), messages
+as a toast at the bottom, a VR button that says what to do when there's no headset. Options whose material isn't in
+the export are hidden. **Developer view:** `?debug=1` in the URL or the <code>`</code> key shows the HUD (map,
+triangles, fps, position, probes), the debug keys below and the "n/a" options.
+
+| Key | Action |
+| --- | --- |
+| click | Capture the mouse (walk mode); clicks a menu button when the menu is open |
+| WASD, Shift, Space | Move, run, jump |
+| Tab | Walk / orbit |
+| E | Teleport where you look (walkable and room to stand only); double-click in orbit mode |
+| R | Back to the start |
+| F | Pick up / drop what you look at (grabbables) |
+| T | All grabbed objects back in place |
+| V | Variant menu (releases the mouse; click a button) |
+| 1 / 2 / 3 / 5 | Collision view: shaded / wireframe / walkable in green / normal colours |
+| 4 | Hide the ceiling above you |
+| 6 | Lit scene / collision |
+| `[` `]` | Exposure down / up (x 1.25) |
+| P | Probe reflections / generic environment |
+| M | Planar mirrors on / off |
+| L | Unbaked lights (sun) on / off |
+| G, `,` `.`, H | With `?post=`: effect on / off, strength, show one buffer |
+
+### Quest (WebXR)
+
+Press **ENTER VR** (top right). The visitor starts on the floor at the start point, facing the same way as on the
+desktop.
+
+| | Controllers | Hands |
+| --- | --- | --- |
+| Teleport | Right stick forward = aim the arc, release = go | Right pinch held (not on an object or button) = aim along shoulder → knuckle, release = go |
+| Turn | Right stick left / right = 45° snap | (turn your body) |
+| Grab | Grip within 10 cm of an object's bounds; release = drop | Pinch within 5 cm of an object's bounds; release = drop |
+| Menu | Left X toggles; point + trigger presses a button | Left pinch toggles; pinch on a button, or right ray + pinch |
+
+Pinch = thumb tip to index tip under **1.5 cm**; release over **3.0 cm** (same as `UWebShipHandInteraction`).
+Teleport targets must be walkable **and** have room to stand (`physics.teleportTarget` / `standProblem`), so the arc
+refuses ceilings, tables and roof tops.
+
+## 4. URL parameters
+
+Combine with `&`, e.g. `?xrscale=0.8&mirrors=0`.
+
+| Parameter | Default | Effect |
+| --- | --- | --- |
+| `file=<name>` | `scene_c.glb`, then `scene.glb` | Lit scene file to load from `/scene/` |
+| `raw=1` | | Load the uncompressed `scene.glb` |
+| `view=scene\|collision` | `scene` when there is one | Start view |
+| `exposure=<x>` | 1.0 | Tone-mapping exposure |
+| `probes=0` | on | No reflection probes (generic environment) |
+| `probesize=<px>` | 256 | Probe cube size |
+| `mirrors=0` | on | No planar mirrors (saves one scene render per frame, per eye in VR) |
+| `lights=0` | on | No unbaked lights |
+| `shadow=<px>` | 4096 | Sun shadow map size |
+| `post=gtao,ssr,ssgi` | none | Switch to WebGPURenderer with those effects (desktop only; no VR) |
+| `strength=<x>` | effect default | Post effect strength |
+| `foveation=<0..1>` | browser default | WebXR fixed foveation (1 = strongest) |
+| `xrscale=<x>` | 1.0 | WebXR framebuffer scale (eye resolution) |
+| `pos=x,y,z` / `dir=x,y,z` | start point | Camera position (placed on the floor) and look direction, glTF metres. Used for headless screenshots |
+
+## 5. Renderer paths
+
+| Path | When | What it does |
+| --- | --- | --- |
+| **WebGL** (default) | Desktop, and always in VR | `WebGLRenderer({ antialias: true, multiviewStereo: true })`: MSAA, one pass for both eyes on Quest (OCULUS_multiview). Lightmaps through `onBeforeCompile` patches. |
+| **WebGPU** | `?post=...` on desktop | `WebGPURenderer` + node materials (`lightmap_node.js`) + GTAO / SSR / SSGI + TRAA (`post.js`). No ENTER VR. |
+
+Why WebGL in VR: in three r186, WebXR with WebGPURenderer only works on its WebGL2 backend, and Quest Browser's
+WebGPU-in-WebXR is still experimental. Screen-space effects are not for Quest: they cost a full-screen pass per eye,
+and the Lightmass bake already has the bounce and AO.
+
+## 6. Files
+
+### Viewer (`Tools\three\viewer\`)
+
+| File | Role |
+| --- | --- |
+| `index.html` | Import map (three 0.186.1, three-mesh-bvh 0.9.16), HUD, help line |
+| `main.js` | Loads everything, desktop walk / orbit, keys, the render loop, the WebXR block; `window.__app` for tests |
+| `physics.js` | Capsule walker (three-mesh-bvh shapecast on "solid"), `teleportTarget`, `standProblem` |
+| `lightmap.js` | Decodes `EPIC_lightmap_textures` (UE `GetLightMapColorHQ`) for WebGL; `makeMaterial`, `applyEpicLightmaps`, `assignMaterials` |
+| `lightmap_node.js` | Same decode as TSL node materials for WebGPU (`makeNodeMaterial`) |
+| `reflections.js` | Renders one HDR cube per probe from the lightmapped scene; box projection; `probePicker` (smallest box containing a point) |
+| `mirrors.js` | Replaces the mirror-like surface at each planar reflection actor by a live planar reflection |
+| `lights.js` | Adds Stationary / Movable lights from `lights.json` (sun with shadows, spots, points; rect lights not yet) |
+| `post.js` | GTAO / SSR / SSGI pipelines (WebGPU only) |
+| `xr.js` | WebXR: rig on `local-floor`, controllers, hands, pinch, teleport arc, snap turn, grab and menu input |
+| `grab.js` | Grabbables: matching, pick, drop with a ballistic fall against "solid", reset |
+| `variants.js` | Variant groups, material swaps that keep the lightmap, 3D canvas-button menu |
+
+### Tools (`Tools\three\`)
+
+| File | Role |
+| --- | --- |
+| `serve.py` | Local server (`--project`, `--port`); sends `Cache-Control: no-store` |
+| `serve_https.py` | The same server over HTTPS on all interfaces, for the Quest Browser without adb (`--project`, `--port`, `--cert`/`--key`); makes a per-PC self-signed certificate (section 2) |
+| `compress.mjs` + `epic_lightmaps.mjs` | glTF-Transform compression that keeps the UE lightmap extension and the lightmap UVs |
+| `inspect_textures.mjs <glb>` | Texture bytes by slot (base colour, normal, lightmap, ...) |
+| `test_walk.mjs <Project> [collision\|collision_raw] [x,y,z]` | Headless walker test: settle, 16 directions x 8 s, wall-crossing check, teleport |
+| `compare_collision.mjs` | Gap between `collision.glb` and the unsimplified `collision_raw.glb` |
+| `package.json` | Same three / three-mesh-bvh versions as the CDN, plus glTF-Transform, meshoptimizer, sharp (tests and compression only) |
+
+### Unreal side
+
+- `webship\collision_export.py`, `gltf_scene.py`, `probes_export.py`, `lights_export.py`: the export logic.
+- `Tools\editor\ws_collision.py`, `ws_gltf.py`, `ws_probes.py`, `ws_lights.py`: headless runners. Each writes a report
+  in `<Project>\WebShip\reports\`.
+
+## 7. Data contract
+
+**Coordinates:** glTF frame = UE `(X, Z, Y) / 100` (metres, +Y up). All JSON files and the URL `pos`/`dir` use it.
+
+**`collision.glb`:** two meshes on one vertex buffer.
+- `solid` = everything the visitor collides with.
+- `walkable` = triangles facing up within 45° (includes roof tops and furniture tops; `standProblem` filters them).
+
+**`collision.json`:** `start` (point and facing, from the PlayerStart), `bounds_gltf`, `play_box_cm`, and the export
+statistics (triangles before / after, `left_out`, `tolerance_cm`, `seconds`).
+
+**`scene_c.glb` / `scene.glb`:**
+- glTF node names = **UE actor labels**.
+- Baked material instances are named `<MaterialInstance>_<Mesh>` (one per mesh); variant matching uses the prefix.
+- Lightmaps: root `extensions.EPIC_lightmap_textures.lightmaps[]` + a per-node reference; TEXCOORD_1 = lightmap UVs.
+
+**`variants.json`** (same file as the APK, `<Project>\WebShip\variants.json`):
+
+```json
+{
+  "map": "/Game/ArchVizInteriorVol3/Maps/Interior",
+  "grabbable": ["SM_Cup", "SM_Orange*", "SM_Vase_4"],
+  "groups": [
+    { "name": "Floor",
+      "targets": ["/Game/ArchVizInteriorVol3/Materials/M_Floor.M_Floor"],
+      "options": [ { "name": "Oak", "material": null },
+                   { "name": "Marble", "material": "/Game/.../M_Marble.M_Marble" } ] }
+  ]
+}
+```
+
+- Material paths are UE object paths; the viewer uses their base name (`M_Floor`). `"material": null` = the
+  original material.
+- **Editing from the editor selection:** `webship\variants_edit.py`, menu **WebShip ▸ Grab and variants** and the
+  panel's first card. **Make grabbable** adds the static mesh name (for the APK). It also adds the sanitized actor
+  label when that name wouldn't match in three.js. **Add variant group** works like this:
+  - the target = the selected object's material that is also selected in the Content Browser, or its only material;
+  - the other selected materials become options;
+  - it warns when an option is used nowhere in the map (missing from the glTF).
+
+  Tests: `Tests\test_variants_edit.py` (no Unreal).
+- **Grabbable patterns** are `*` / `?` wildcards matched (case-insensitive) on glTF node names. A trailing copy
+  number is ignored, so `SM_Vase_4` matches `SM_Vase_4` and `SM_Vase_4_2`.
+- **Variant targets** are the materials the meshes actually use (not their parent material; see HANDOFF M3).
+- An option whose material is **not used anywhere in the map** isn't in the glTF, so it shows **"(n/a)"** in the menu.
+  Fix (not built yet): a material-library export (PLAN P1).
+
+## 8. How the features work
+
+**Start.** Desktop: the walker is placed on the floor at the start point. VR: on `sessionstart`, the rig is moved so
+that the head is above the walker's feet and faces the same way. On `sessionend`, the walker continues from where the
+head was.
+
+**Rig.** A `Group` holds the camera and both controllers / hands. The reference space is `local-floor`, so the rig's
+origin is the floor under the visitor. Teleport moves the rig so the **head** lands over the target. Snap turn rotates
+the rig around the head.
+
+**Teleport arc.** Parabola with speed 7 m/s, step 0.03 s, up to 2 s. Each segment is raycast against `solid`; the hit
+must pass `teleportTarget` (walkable triangle + `standProblem`: 3 of 4 floor points within 15 cm around 20 cm, and the
+capsule clear). The arc is green when valid, red when not.
+
+**Grab.**
+- Pick: the object is re-parented to a holder (the hand, the controller grip, or the camera on desktop), keeping its
+  world transform.
+- At its first pick, the object **drops its lightmap** and is lit by its probe only, like UE turning it Movable.
+  Otherwise its baked shadows would travel with it.
+- Drop: the object falls with the hand's velocity (capped at 4 m/s). Each frame, a horizontal ray stops it at walls,
+  and a downward ray lands it on `solid`. Below y = -20 m it goes back to its start.
+
+**Variants.**
+- Each group lists its **slots**: every glTF primitive whose source material matches a target.
+- Selecting an option gives those slots the option's material, rebuilt with **the slot's own lightmap and probe**, so
+  baked lighting stays.
+- The menu is a 3D panel of canvas-texture buttons (0.56 m wide, up to 4 buttons per row). It opens 0.6 m in front of
+  the head. The same panel is used on desktop (V, then click).
+
+## 9. Testing
+
+- **Walker / collision:** `node Tools\three\test_walk.mjs <Project>`. PASS on Vol3 and SUITE_1.
+- **Screenshots and interaction (headless Chrome):** puppeteer-core drives Chrome with a real GPU (ANGLE D3D11, or
+  `--enable-unsafe-webgpu` for `?post=`). The page exposes `window.__app = { THREE, scene, rig, camera, renderer,
+  walker, grab, variants, xr, collider }`. Scripts used so far live in session scratchpads, not in the repo.
+- **Vol3 results (desktop, headless):** 281 lightmapped meshes, 41 grabbables (= the APK's 41); Floor 3/3 options,
+  Walls 4/4 (3 slots), Sofa 3/4 (Linen n/a); swaps keep the lightmap; a vase lifted 0.5 m and dropped landed in 19
+  frames, 3.4 cm above its start; 60 fps (vsync) on the RTX 5090.
+- **Not tested yet:** anything in VR (needs the headset). There's no XR emulator without npm (IWER was rejected with
+  IWSDK).
+- **Frame rate on the headset:** `adb logcat -s VrApi` (FPS, App GPU ms, GPU %). Compare with the UE APK on Vol3:
+  72 fps, 10.1 ms.
+
+## 10. Known limits and open items
+
+| Item | State |
+| --- | --- |
+| XR on the headset | Runs on the Quest 3 (Vol3, 2026-12-07, over `serve_https.py`); controls, frame rate and quality not yet checked |
+| Vol3 exports | `scene.glb` / `lights.json` predate the full bake (sun now Static): re-export with the editor closed |
+| Variant materials unused in the map | Show "(n/a)": needs the material-library export |
+| Rect lights | Not added by `lights.js` (Vol3's are all Static, so baked) |
+| Plants | Two-sided foliage exported as default lit: too dark |
+| Grab physics | Ballistic fall + rays, no rotation or bounce, no object-to-object collision |
+| Quest quality pass (90 Hz, foveation, scale defaults) | Needs headset measurements |
+| One-click export | Built: menu + panel (first) → `export-all.ps1`. Not in `webship.ps1 -Target` (separate script) |
+| Publishing | Only scenes you own; see [PUBLISH_THREE_WEBXR.md](PUBLISH_THREE_WEBXR.md) |

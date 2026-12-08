@@ -1,0 +1,46 @@
+{
+  "loadingText": "/Game/ArchVizInteriorVol3/Maps/Interiorsolid 219 810 / walkable 47 137 triangles, 4.6 MBmode walk, on the ground · 0 fpsfeet -1.12, 0.02, 0.89 mscene_c.glb: 277 meshes with lightmaps, 5 without42 grabbable (F) · variants: Floor: 1 slots, 3/3 options; Walls: 3 slots, 4/4 options; Sofa: 1 slots, 3/4 options (V) (6) · exposure 1.00 ([ ])reflections: 5 local probes (P), 1 planar mirror (M)",
+  "readySeconds": 2.614,
+  "css": [
+    {
+      "id": "hud",
+      "color": "rgb(232, 232, 232)",
+      "background": "rgba(0, 0, 0, 0.6)",
+      "fontSize": "13px"
+    },
+    {
+      "id": "help",
+      "color": "rgb(232, 232, 232)",
+      "background": "rgba(0, 0, 0, 0.6)",
+      "fontSize": "13px"
+    },
+    {
+      "id": "VRButton",
+      "text": "VR NOT SUPPORTED",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0.1)",
+      "fontSize": "13px"
+    }
+  ],
+  "holding": {
+    "target": "SM_Vase_4",
+    "held": []
+  },
+  "menu": {
+    "buttons": 11,
+    "distance_m": 0.599,
+    "panel_w_m": 0.56,
+    "panel_h_m": 0.328,
+    "top_below_eye_m": -0.044,
+    "bottom_below_eye_m": 0.284,
+    "button_min_w_mm": 124,
+    "button_h_mm": 48,
+    "gap_h_mm": 8,
+    "gap_v_mm": 48,
+    "button_h_deg": 4.58
+  },
+  "focusable": [
+    "VRButton"
+  ],
+  "errors": []
+}

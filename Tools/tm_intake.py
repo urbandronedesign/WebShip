@@ -1,0 +1,312 @@
+"""Twinmotion project (.tm) or SketchUp model (.skp) -> new WebShip project with the scene imported. Run with the engine Python:
+
+    python tm_intake.py [<file.tm>] [--name Name] [--projects E:\\UE5Projects] [--exports E:\\UE5Projects\\TwinmotionExports]
+
+What happens:
+  1. Reads the .tm (Twinmotion version, date). Without a .tm: the project open in the running Twinmotion.
+  2. Opens it in Twinmotion and copies the export file path to the clipboard. The ONE manual action:
+     in Twinmotion, File > Export to Datasmith file (Standard), go into the folder on the clipboard, Save.
+     (Twinmotion has no command line or scripting: its own exporter must run in its window.)
+  3. Waits for the export to finish (the folder stops changing).
+  4. Creates <projects>\\<Name> (C++ project, WebShip + Datasmith editor-only, baked lighting, Quest profile) and
+     compiles it, unless it exists already.
+  5. Imports the export headless into /Game/Maps/<Name> and writes <Project>\\WebShip\\reports\\import.md.
+
+A .skp: Twinmotion starts empty; you import the model (clipboard = .skp path), then export (clipboard switches to
+the export folder when the log shows the import). Twinmotion 2025.2 reads .skp with its own SketchUp SDK (23.1).
+
+--udatasmith <file> skips steps 2-3 (an export you already have).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+WEBSHIP = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(WEBSHIP / "Plugins" / "WebShip" / "Content" / "Python"))
+
+from webship import check, classify, config, newproject, tmfile  # noqa: E402
+
+ENGINE = Path(r"C:\Program Files\Epic Games\UE_5.9\Engine")
+EDITOR_CMD = ENGINE / "Binaries" / "Win64" / "UnrealEditor-Cmd.exe"
+
+
+def say(msg: str = "") -> None:
+    print(msg, flush=True)
+
+
+def set_clipboard(text: str) -> None:
+    quoted = "'" + text.replace("'", "''") + "'"
+    subprocess.run(["powershell.exe", "-NoProfile", "-Command", f"Set-Clipboard -Value {quoted}"], check=False)
+
+
+def folder_signature(folder: Path) -> tuple[int, int]:
+    files = [p for p in folder.rglob("*") if p.is_file()]
+    return len(files), sum(p.stat().st_size for p in files)
+
+
+def wait_for_export(folder: Path, since: float, timeout_s: int = 3600, settle_s: int = 15, tick=None) -> Path:
+    """The newest .udatasmith in folder written after `since`, once the folder hasn't changed for settle_s.
+    `tick()` (optional) runs every second while waiting."""
+    say(f"Waiting for the Datasmith export in {folder} ...")
+    t0 = time.time()
+    last_sig, stable_since, dots = None, None, 0
+    while time.time() - t0 < timeout_s:
+        if tick:
+            tick()
+        found = [p for p in folder.glob("*.udatasmith") if p.stat().st_mtime >= since - 5]
+        if found:
+            sig = folder_signature(folder)
+            if sig != last_sig:
+                last_sig, stable_since = sig, time.time()
+            elif time.time() - stable_since >= settle_s:
+                newest = max(found, key=lambda p: p.stat().st_mtime)
+                say(f"\nExport found: {newest} ({sig[0]} files, {sig[1] / 2**20:.0f} MB)")
+                return newest
+        dots += 1
+        if dots % 10 == 0:
+            print(".", end="", flush=True)
+        time.sleep(1)
+    raise TimeoutError(f"no export in {folder} after {timeout_s // 60} min")
+
+
+class SkpImportWatch:
+    """Watches Twinmotion's log for the .skp import; once the model is mentioned and the log is quiet for a few
+    seconds, puts the export folder on the clipboard and prints the export step."""
+
+    def __init__(self, skp: Path, export_dir: Path, name: str, launched_at: float | None):
+        self.skp, self.export_dir, self.name = skp, export_dir, name
+        self.log = tmfile.twinmotion_log()
+        self.launched_at = launched_at
+        self.offset = None if launched_at else self._size()
+        self.seen_at = None
+        self.done = False
+        self.last_size = None
+
+    def _size(self) -> int:
+        try:
+            return self.log.stat().st_size
+        except OSError:
+            return 0
+
+    def __call__(self) -> None:
+        if self.done:
+            return
+        if self.offset is None:  # we started Twinmotion: wait for its new log
+            try:
+                st = self.log.stat()
+            except OSError:
+                return
+            if st.st_ctime < self.launched_at - 2:
+                return
+            self.offset = 0
+        size = self._size()
+        if size < self.offset:  # log restarted
+            self.offset = 0
+        if self.seen_at is None:
+            try:
+                with self.log.open("rb") as f:
+                    f.seek(self.offset)
+                    new = f.read().decode("utf-8", errors="replace")
+            except OSError:
+                return
+            hits = [l for l in new.splitlines() if self.skp.name.lower() in l.lower() or self.skp.stem.lower() in l.lower()]
+            if hits:
+                self.seen_at = time.time()
+                say(f"\nTwinmotion is importing the model ({hits[-1].strip()[:160]})")
+            self.last_size = size
+            return
+        if size != self.last_size:
+            self.last_size, self.seen_at = size, time.time()
+        elif time.time() - self.seen_at >= 10:
+            self.done = True
+            set_clipboard(str(self.export_dir))
+            say("")
+            say("=" * 78)
+            say(" Import looks finished. Step 2 in Twinmotion (clipboard now holds the export folder):")
+            say("   File > Export to Datasmith file  (Standard)")
+            say("   paste the folder in the address bar (Ctrl+V, Enter) to go INSIDE it,")
+            say(f"   file name: {self.name}, Save.   ({self.export_dir})")
+            say("=" * 78)
+
+
+def ensure_project(projects: Path, name: str, app_name: str) -> Path:
+    uproject = projects / name / f"{name}.uproject"
+    if uproject.exists():
+        say(f"Project exists: {uproject} (reused)")
+        return uproject
+    say(f"Creating project {uproject} ...")
+    uproject = newproject.create_project(projects, name)
+    result = config.apply_quest_profile(uproject.parent, None, app_name, ENGINE)
+    say("Quest profile: " + "; ".join(result.get("changes", [])))
+    say("Web profile: " + "; ".join(config.apply_web_profile(uproject.parent)["changes"]))
+    say("Compiling the editor (a few minutes the first time) ...")
+    if newproject.build_editor(uproject, ENGINE) != 0:
+        raise RuntimeError("editor build failed (see above)")
+    return uproject
+
+
+def copy_twinmotion_assets(udatasmith: Path, project_dir: Path) -> None:
+    """Twinmotion writes Unreal assets the .udatasmith refers to into <export root>/Content/Twinmotion (/Game/Twinmotion).
+    When the export root isn't the project itself, copy that folder into the project's Content first."""
+    import shutil
+    src = udatasmith.parent / "Content" / "Twinmotion"
+    dst = project_dir / "Content" / "Twinmotion"
+    if not src.is_dir() or src.resolve() == dst.resolve():
+        return
+    files = sum(1 for p in src.rglob("*") if p.is_file())
+    say(f"Copying Twinmotion assets ({files} files) to {dst} ...")
+    shutil.copytree(src, dst, dirs_exist_ok=True)
+
+
+def run_import(uproject: Path, udatasmith: Path, name: str) -> dict:
+    env = dict(os.environ, WEBSHIP_UDATASMITH=str(udatasmith), WEBSHIP_MAP_NAME=name)
+    script = (WEBSHIP / "Tools" / "editor" / "tm_import.py").as_posix()
+    cmd = [str(EDITOR_CMD), str(uproject), "-run=pythonscript", f"-script={script}",
+           "-unattended", "-nop4", "-nosplash", "-nullrhi"]
+    say("Importing (headless editor, no window) ...")
+    t0 = time.time()
+    subprocess.run(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    log = uproject.parent / "Saved" / "Logs" / f"{uproject.stem}.log"
+    lines = [l for l in log.read_text(encoding="utf-8", errors="replace").splitlines() if "WEBSHIP_IMPORT" in l]
+    for l in lines:
+        if "WEBSHIP_IMPORT {" in l:
+            result = json.loads(l.split("WEBSHIP_IMPORT ", 1)[1])
+            say(f"Import done in {time.time() - t0:.0f} s: map {result['map']}")
+            return result
+    raise RuntimeError("import failed: " + (next((l for l in lines if "FAIL" in l), "") or f"see {log}")[:2000])
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("tm", nargs="?", help="the Twinmotion project (.tm) or a SketchUp model (.skp)")
+    ap.add_argument("--name")
+    ap.add_argument("--projects", default=r"E:\UE5Projects")
+    ap.add_argument("--exports", default=r"E:\UE5Projects\TwinmotionExports")
+    ap.add_argument("--udatasmith", help="use this export instead of opening Twinmotion")
+    args = ap.parse_args(argv)
+    if args.tm and args.tm.lower().endswith(".skp") and not args.udatasmith:
+        return main_skp(args)
+    already_open = tmfile.open_project_in_twinmotion()
+    if not args.tm and not args.udatasmith:
+        if not already_open:
+            ap.error("give a .tm file (or --udatasmith), or open the project in Twinmotion first")
+        args.tm = already_open
+        say(f"Using the project open in Twinmotion: {already_open}")
+
+    info = tmfile.tm_info(args.tm) if args.tm else None
+    name = args.name or tmfile.project_name_for(args.tm or args.udatasmith)
+    if info:
+        say(f"Twinmotion project: {info['path']} (Twinmotion {info['version']}, saved {info['saved']}, {info['size_mb']} MB)")
+
+    if args.udatasmith:
+        udatasmith = Path(args.udatasmith)
+    else:
+        export_dir = Path(args.exports) / name
+        # Twinmotion's "Export to Datasmith file" only accepts an Unreal project root, i.e. a folder with a Content
+        # subfolder ("Please select the root folder of your Unreal Engine project"); it also writes its assets
+        # into Content/Twinmotion.
+        (export_dir / "Content").mkdir(parents=True, exist_ok=True)
+        export_file = export_dir / f"{name}.udatasmith"
+        set_clipboard(str(export_dir))
+        started = time.time()
+        if already_open and Path(already_open).resolve() == Path(args.tm).resolve():
+            say("This project is already open in Twinmotion: switch to its window.")
+        else:
+            tmfile.open_in_twinmotion(args.tm)
+        say("")
+        say("=" * 78)
+        say(" In Twinmotion (your project). ONE action, then WebShip continues alone:")
+        say("   File > Export to Datasmith file  (Standard)")
+        say("   In the window: paste the folder in the address bar (Ctrl+V, Enter) to go INSIDE it,")
+        say(f"   file name: {name}, Save.   (clipboard: {export_dir})")
+        say("=" * 78)
+        udatasmith = wait_for_export(export_dir, started)
+
+    return finish(args, name, udatasmith, info and Path(args.tm).stem or name, {"twinmotion": info} if info else {})
+
+
+def main_skp(args) -> int:
+    """SketchUp model -> Twinmotion (import + Datasmith export: two actions in its window) -> new project."""
+    skp = Path(args.tm).resolve()
+    info = tmfile.skp_info(skp)
+    name = args.name or tmfile.project_name_for(skp)
+    api = tmfile.twinmotion_sketchup_api()
+    say(f"SketchUp model: {skp} (SketchUp {info['sketchup_year'] or '?'} / {info['sketchup_version']}, {info['size_mb']} MB)")
+    say(f"Twinmotion's SketchUp reader: {api or 'not found'}   Project name: {name}")
+    export_dir = Path(args.exports) / name
+    (export_dir / "Content").mkdir(parents=True, exist_ok=True)
+    set_clipboard(str(skp))
+    started = time.time()
+    launched_at = None
+    if tmfile.twinmotion_running():
+        say("Twinmotion is already running: use its window (File > New project first if a project is open).")
+    else:
+        tmfile.open_twinmotion()
+        launched_at = started
+        say("Starting Twinmotion ...")
+    say("")
+    say("=" * 78)
+    say(" Step 1 in Twinmotion (clipboard holds the .skp path):")
+    say("   new project (any template, e.g. empty), then Import (File > Import, or the Import panel)")
+    say("   paste the path in the file name (Ctrl+V), Open; keep the default options, Import.")
+    say(" WebShip watches Twinmotion's log and gives you step 2 (export) when the import is done.")
+    say(f" (If it doesn't: step 2 = File > Export to Datasmith file, Standard, into {export_dir}, name {name}.)")
+    say("=" * 78)
+    watch = SkpImportWatch(skp, export_dir, name, launched_at)
+    udatasmith = wait_for_export(export_dir, started, tick=watch)
+    return finish(args, name, udatasmith, skp.stem, {"sketchup": info, "twinmotion_sketchup_api": api})
+
+
+def finish(args, name: str, udatasmith: Path, app_name: str, source: dict) -> int:
+    # AutoPrep pre-import check (seconds, no Unreal): stop before making a project from a broken export
+    facts = check.check(udatasmith)
+    cls = classify.classify(facts)
+    say("")
+    say(f"Scene check: {facts['status'].upper()}; looks like: {cls['profile']} ({cls['confidence']:.0%}, "
+        "confirmed after the import)")
+    for i in facts["issues"]:
+        if i["severity"] != "info":
+            say(f"  {i['severity'].upper()}: {i['message']}")
+    if facts["status"] == "fail":
+        raise RuntimeError("the export can't be used (see above)")
+
+    uproject = ensure_project(Path(args.projects), name, app_name)
+    copy_twinmotion_assets(udatasmith, uproject.parent)
+    result = run_import(uproject, udatasmith, name)
+
+    reports = uproject.parent / "WebShip" / "reports"
+    reports.mkdir(parents=True, exist_ok=True)
+    (reports / "check.md").write_text(check.to_markdown(facts, cls), encoding="utf-8")
+    intake_file = uproject.parent / "WebShip" / "intake.json"
+    data = json.loads(intake_file.read_text(encoding="utf-8")) if intake_file.exists() else {}
+    data.update(source)
+    data["check"] = {"status": facts["status"], "issues": [i["code"] for i in facts["issues"]],
+                     "guess": cls["profile"], "confidence": cls["confidence"]}
+    intake_file.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+    report = result["report"]
+    say("")
+    say(f"Done. Project: {uproject}")
+    say(f"Import report: {report}")
+    say(f"Scene check: {uproject.parent / 'WebShip' / 'reports' / 'check.md'}")
+    say(f"Next: {WEBSHIP / 'Tools' / 'tm-step.ps1'} -Project {uproject.parent} -Step all   (plan, optimize, materials, lighting, start, vr, ship, bake; or one -Step at a time)")
+    try:
+        os.startfile(report)  # noqa: S606
+    except OSError:
+        pass
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception as e:  # noqa: BLE001 - shown in the console window
+        say(f"\nFAILED: {e}")
+        sys.exit(1)

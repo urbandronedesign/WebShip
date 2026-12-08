@@ -2,6 +2,8 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "Engine/HitResult.h"
+#include "InputCoreTypes.h"
 #include "WebShipXRVisuals.h"
 #include "WebShipHandInteraction.generated.h"
 

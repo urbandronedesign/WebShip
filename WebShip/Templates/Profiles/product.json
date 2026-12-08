@@ -1,0 +1,18 @@
+{
+  "name": "product",
+  "description": "One object looked at from around it (car, furniture, machine). Baked lighting, play zone around the object.",
+  "lighting": "baked",
+  "zones": {"play_margin_m": 3.0, "mid_radius_m": 30.0},
+  "budgets": {
+    "quest": {"triangles": 1000000, "draw_calls": 400, "texture_mpix": 250.0},
+    "web":   {"triangles": 2500000, "draw_calls": 1500, "texture_mpix": 300.0}
+  },
+  "prep": {"far_max_tris": 10000, "mid_max_tris": 30000, "veg_cull_start_m": 40.0, "veg_cull_end_m": 60.0,
+           "quest_veg_cull_m": 40.0, "quest_min_lod_tris": 20000, "quest_texture_cap": 2048, "web_texture_cap": 2048},
+  "levers": [
+    {"key": "quest_min_lod_tris", "steps": [20000, 10000, 5000],          "targets": ["quest"], "why": "more meshes drawn from LOD1 on Quest"},
+    {"key": "quest_min_lod",      "steps": [1, 2],                        "targets": ["quest"], "why": "those meshes drawn from LOD2 on Quest"},
+    {"key": "quest_texture_cap",  "steps": [2048, 1024],                  "targets": ["quest"], "why": "Quest textures capped lower"},
+    {"key": "web_texture_cap",    "steps": [2048, 1024],                  "targets": ["web"],   "why": "web textures capped lower"}
+  ]
+}

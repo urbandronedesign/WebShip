@@ -1,0 +1,547 @@
+"""WebShip panel: a dockable editor tab with the project's Quest/web status and the WebShip actions.
+
+The tab is the Editor Utility Widget /WebShip/EUW_WebShip (layout: panel_build.py; restyle it in the UMG designer,
+keeping the widget names). This module fills it in and wires its buttons; the actions are the same functions as the
+WebShip menu (menu.py). Nothing here blocks the editor: the setup checks and the headset check run in threads, the
+builds in their own windows.
+
+State shown comes from files (collect_files: pure Python, testable headless) and from doctor() (thread).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import threading
+import time
+
+import unreal
+
+from webship import doctor as _doctor
+from webship import guide_html as _guide
+from webship import menu as _menu
+from webship import panel_build as _pb
+from webship import three as _three
+
+FILES_EVERY_S = 2.0      # re-read build outputs / config files
+QUEST_EVERY_S = 10.0     # adb devices
+LOOK_EVERY_S = 1.0       # is the tab open? (it can be restored by the editor layout at start)
+
+COLORS = {"ok": (0.10, 0.75, 0.25), "warn": (1.0, 0.55, 0.05), "fail": (0.90, 0.12, 0.10), "unknown": (0.35, 0.35, 0.35)}
+CHECK, CROSS = "✓", "✗"
+
+_S: dict = {
+    "widget": None, "bp": None, "tick": None, "last_look": 0.0, "last_files": 0.0, "last_quest": 0.0,
+    "doctor": None, "doctor_busy": False, "quest": None, "quest_busy": False, "dirty": True,
+    "files": None, "build": None, "guide_loaded": False, "error_logged": False,
+}
+
+
+# ============================================================================================ state from files
+
+def _read(path: str) -> str:
+    try:
+        with open(path, encoding="utf-8-sig", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def _ini_value(path: str, key: str) -> str | None:
+    m = re.search(rf"^{re.escape(key)}=(.*)$", _read(path), re.M)
+    return m.group(1).strip() if m else None
+
+
+def _newest(folder: str, pattern: str) -> str | None:
+    best = None
+    for dirpath, _dirs, files in os.walk(folder):
+        for f in files:
+            if re.search(pattern, f):
+                p = os.path.join(dirpath, f)
+                if best is None or os.path.getmtime(p) > os.path.getmtime(best):
+                    best = p
+    return best
+
+
+def when(t: float | None) -> str:
+    if not t:
+        return "-"
+    lt = time.localtime(t)
+    return time.strftime("today %H:%M" if time.strftime("%Y%m%d", lt) == time.strftime("%Y%m%d") else "%d/%m %H:%M", lt)
+
+
+def collect_files(project_dir: str) -> dict:
+    """Everything the panel shows that comes from files. No editor calls: safe in tests and threads."""
+    uprojects = [f for f in os.listdir(project_dir) if f.endswith(".uproject")]
+    name = os.path.splitext(uprojects[0])[0] if uprojects else os.path.basename(project_dir)
+    try:
+        uproject = json.loads(_read(os.path.join(project_dir, uprojects[0]))) if uprojects else {}
+    except ValueError:
+        uproject = {}
+    plugins = {p.get("Name"): p for p in uproject.get("Plugins", [])}
+    default_map = _ini_value(os.path.join(project_dir, "Config", "DefaultEngine.ini"), "GameDefaultMap") or ""
+    out = {
+        "name": name,
+        "map": re.sub(r"\.[^/]+$", "", default_map),
+        "quest_profile": "WebShipXR" in plugins and "webship-managed" in _read(
+            os.path.join(project_dir, "Config", "Android", "AndroidEngine.ini")),
+        "variants": None, "vr_applied": None, "apk": None, "web": None,
+        "three": _three.status(project_dir),
+    }
+
+    vpath = os.path.join(project_dir, "WebShip", "variants.json")
+    if os.path.exists(vpath):
+        try:
+            spec = json.loads(_read(vpath))
+            out["variants"] = {"groups": len(spec.get("groups", [])), "grabbable": len(spec.get("grabbable", [])),
+                               "mtime": os.path.getmtime(vpath)}
+        except ValueError as e:
+            out["variants"] = {"error": f"variants.json is not valid JSON ({e})", "mtime": os.path.getmtime(vpath)}
+        gm = os.path.join(project_dir, "Content", "WebShip", "BP_WebShipXRGameMode.uasset")
+        out["vr_applied"] = os.path.exists(gm) and os.path.getmtime(gm) >= out["variants"]["mtime"] - 1
+
+    saved = os.path.join(project_dir, "Saved", "WebShip")
+    for cfg in ("Development", "Shipping"):
+        apk = _newest(os.path.join(saved, f"Quest-{cfg}"), r"\.apk$")
+        if apk:
+            item = {"config": cfg, "path": apk, "mb": os.path.getsize(apk) / 2**20, "mtime": os.path.getmtime(apk)}
+            out.setdefault("apks", {})[cfg] = item
+            if out["apk"] is None or item["mtime"] > out["apk"]["mtime"]:
+                out["apk"] = item
+        index = os.path.join(saved, f"Web-{cfg}", "Wasm", "index.html")
+        if os.path.exists(index):
+            report = _read(os.path.join(saved, f"Web-{cfg}", "WebShipReport.txt"))
+            m = re.search(r"([\d.]+) MB downloaded", report)
+            item = {"config": cfg, "mtime": os.path.getmtime(index), "mb": float(m.group(1)) if m else None,
+                    "no_vr": True if "OK: no never-cook" in report else (False if "FAIL: never-cook" in report else None),
+                    "stage_ok": True if "check_stage.py: passed" in report else (False if "check_stage.py: FAILED" in report else None)}
+            out.setdefault("webs", {})[cfg] = item
+            if out["web"] is None or item["mtime"] > out["web"]["mtime"]:
+                out["web"] = item
+    return out
+
+
+# ============================================================================================ doctor summaries
+
+def _worst(checks: list[dict]) -> str:
+    order = {"ok": 0, "warn": 1, "fail": 2}
+    return max((c["status"] for c in checks), key=lambda s: order.get(s, 0), default="unknown")
+
+
+def headset_label(adb_detail: str) -> str:
+    """'192.168.0.10:5555 device product:eureka model:Quest_3 ...' -> 'Quest 3 over Wi-Fi (192.168.0.10)' (F10)."""
+    labels = []
+    for dev in adb_detail.split(";"):
+        parts = dev.split()
+        if not parts:
+            continue
+        serial = parts[0]
+        model = next((p.split(":", 1)[1] for p in parts if p.startswith("model:")), "headset").replace("_", " ")
+        ip = re.match(r"^(\d+\.\d+\.\d+\.\d+):\d+$", serial)
+        labels.append(f"{model} over Wi-Fi ({ip.group(1)})" if ip else f"{model} over USB")
+    return ", ".join(labels) or adb_detail
+
+
+def summarize(doctor: dict | None, quest: dict | None) -> list[tuple[str, str]]:
+    """(status, detail) for the 4 setup rows: Android toolchain, Web toolchain, Project, Quest headset."""
+    if doctor is None:
+        rows = [("unknown", "checking...")] * 3
+    elif "error" in doctor:
+        rows = [("fail", f"check failed: {doctor['error']}")] * 3
+    else:
+        rows = []
+        android = [c for c in doctor.get("android", []) if c["name"] != "Quest (adb)"]
+        for checks in (android, doctor.get("web", []), doctor.get("project", [])):
+            bad = [c for c in checks if c["status"] != "ok"]
+            if not checks:
+                rows.append(("unknown", "not checked"))
+            elif not bad:
+                rows.append(("ok", "OK"))
+            else:
+                more = f" (+{len(bad) - 1} more: Details)" if len(bad) > 1 else ""
+                word = "Blocks builds" if _worst(checks) == "fail" else "Warning"   # not by colour alone (F11)
+                rows.append((_worst(checks), f"{word}: {bad[0]['name']}: {bad[0]['detail']}{more}"))
+        if quest is None:
+            quest = next((c for c in doctor.get("android", []) if c["name"] == "Quest (adb)"), None)
+    if quest is None:
+        rows.append(("unknown", "checking..."))
+    elif quest["status"] == "ok":
+        rows.append(("ok", "Connected: " + headset_label(quest["detail"])))
+    else:
+        rows.append(("warn", quest["detail"][:1].upper() + quest["detail"][1:]))
+    return rows
+
+
+# ============================================================================================ threads
+
+def _paths() -> tuple[str, str]:
+    return _menu._project_dir(), _menu._engine_dir()
+
+
+def run_doctor_async() -> None:
+    if _S["doctor_busy"]:
+        return
+    _S["doctor_busy"], _S["doctor"], _S["quest"], _S["dirty"] = True, None, None, True
+    project_dir, engine_dir = _paths()
+
+    def work():
+        try:
+            result = _doctor.doctor(project_dir, engine_dir, check_device=True)
+        except Exception as e:  # noqa: BLE001 - shown in the panel
+            result = {"error": repr(e)}
+        _S["doctor"], _S["doctor_busy"], _S["dirty"] = result, False, True
+        _S["last_quest"] = time.time()
+
+    threading.Thread(target=work, name="WebShipDoctor", daemon=True).start()
+
+
+def _poll_quest_async() -> None:
+    if _S["quest_busy"] or _S["doctor_busy"]:
+        return
+    sdk = _doctor._user_env("ANDROID_HOME")
+    if not sdk:
+        return
+    adb = os.path.join(sdk, "platform-tools", "adb.exe")
+    _S["quest_busy"] = True
+
+    def work():
+        try:
+            from pathlib import Path
+            _S["quest"] = _doctor.check_quest(Path(adb))
+        except Exception as e:  # noqa: BLE001
+            _S["quest"] = {"name": "Quest (adb)", "status": "warn", "detail": f"adb failed: {e!r}"}
+        _S["quest_busy"], _S["dirty"] = False, True
+
+    threading.Thread(target=work, name="WebShipQuest", daemon=True).start()
+
+
+# ============================================================================================ UI helpers
+
+def _w(name: str):
+    w = _S["widget"]
+    return w.find_child_widget_by_name(name) if w is not None else None
+
+
+def _set_text(name: str, text: str, color: tuple | None = None) -> None:
+    t = _w(name)
+    if t is None:
+        return
+    t.set_text(unreal.Text(text))
+    if color is not None:
+        c = unreal.SlateColor()
+        c.set_editor_property("specified_color", unreal.LinearColor(color[0], color[1], color[2], 1.0))
+        t.set_color_and_opacity(c)
+
+
+def _set_button(name: str, enabled: bool, tip: str) -> None:
+    b = _w(name)
+    if b is not None:
+        b.set_is_enabled(enabled)
+        b.set_tool_tip_text(unreal.Text(tip))
+
+
+def _combo(name: str, default: str = "Shipping") -> str:
+    c = _w(name)
+    return (c.get_selected_option() if c is not None else "") or default
+
+
+def _build_running() -> bool:
+    b = _S["build"]
+    return bool(b) and b["proc"].poll() is None and not _build_output_newer(b)
+
+
+def _build_output_newer(b: dict) -> bool:
+    files = _S["files"] or {}
+    if b["target"] == "Three":
+        report = os.path.join(_three.out_dir(_menu._project_dir()), "export.json")   # written when the export ends
+        return os.path.exists(report) and os.path.getmtime(report) > b["started"]
+    item = (files.get("apks" if b["target"] == "Quest" else "webs") or {}).get(b["config"])
+    return bool(item) and item["mtime"] > b["started"]
+
+
+def refresh_ui() -> None:
+    """Write the current state into the tab. Main thread only."""
+    if _S["widget"] is None:
+        return
+    f = _S["files"] or collect_files(_menu._project_dir())
+    _S["files"] = f
+    xr_loaded = hasattr(unreal, "WebShipVariantSet")
+
+    _set_text("VersionText", "v" + __import__("webship").__version__)
+    _set_text("ProjectText", f"PROJECT  {f['name']}")
+    _set_text("MapText", f"MAP  {f['map'] or '(no Game Default Map set)'}" + ("   (game default map)" if f["map"] else ""))
+
+    for i, (status, detail) in enumerate(summarize(_S["doctor"], _S["quest"])):
+        _set_text(f"Dot{i}", "●", COLORS.get(status, COLORS["unknown"]))
+        _set_text(f"Detail{i}", detail)
+    quest_ok = (_S["quest"] or {}).get("status") == "ok" or (
+        _S["quest"] is None and any(c["name"] == "Quest (adb)" and c["status"] == "ok"
+                                    for c in (_S["doctor"] or {}).get("android", [])))
+
+    # ---- three.js card
+    t = f.get("three") or {}
+    if not t.get("exported"):
+        _set_text("ThreeText", "Not exported yet: Export + preview (the map must be baked)", COLORS["warn"])
+        _set_text("ThreeDetailText", "")
+    else:
+        sc = t["files"].get("scene_c.glb") or t["files"].get("scene.glb")
+        size = f"{sc['mb']:.0f} MB scene" + ("" if t["compressed"] else " (not compressed)") if sc else "no lit scene"
+        bad = t.get("ok") is False
+        stale = t.get("stale") and not bad
+        head = ("Export FAILED (" + ", ".join(t["failed"]) + ")" if bad else
+                "Out of date: the map was saved after this export" if stale else "Last export")
+        text = f"{head} · {size} · {when(t['mtime'])}" + (" · Export again to update" if stale else "")
+        _set_text("ThreeText", text, COLORS["fail"] if bad else COLORS["warn"] if stale or not t["compressed"] else COLORS["ok"])
+        bits = []
+        if t.get("map"):
+            bits.append(t["map"].rsplit("/", 1)[-1])
+        if t.get("groups") or t.get("grabbable"):
+            bits.append(f"{t['groups']} variant groups · {t['grabbable']} grabbable patterns")
+        if t.get("site"):
+            bits.append("site folder ready")
+        _set_text("ThreeDetailText", "   ".join(bits))
+
+    # ---- Quest card
+    if not f["quest_profile"]:
+        _set_text("QuestProfileText", "Project not set up for Quest yet", COLORS["warn"])
+    elif not xr_loaded:
+        _set_text("QuestProfileText", "Set up for Quest: restart the editor (compiles WebShipXR)", COLORS["warn"])
+    else:
+        _set_text("QuestProfileText", f"Project set up for Quest  {CHECK}", COLORS["ok"])
+    v = f["variants"]
+    if v is None:
+        _set_text("QuestVrText", "Grab and variants: no variants.json yet (Edit variants.json makes a draft)", COLORS["warn"])
+    elif "error" in v:
+        _set_text("QuestVrText", "variants.json: " + v["error"], COLORS["fail"])
+    elif f["vr_applied"]:
+        _set_text("QuestVrText", f"Grab and variants in the APK  {v['groups']} groups · {v['grabbable']} grabbable patterns  {CHECK}", COLORS["ok"])
+    else:
+        _set_text("QuestVrText", f"Grab and variants  {v['groups']} groups · {v['grabbable']} grabbable patterns: "
+                                 "changed, press Set up VR", COLORS["warn"])
+    apk = f["apk"]
+    _set_text("QuestLastText", f"{apk['config']} · {apk['mb']:.0f} MB · {when(apk['mtime'])}" if apk else "none yet")
+
+    # ---- Web card
+    web = f["web"]
+    if web:
+        size = f"{web['mb']:.0f} MB download" if web["mb"] else "size unknown"
+        _set_text("WebLastText", f"{web['config']} · {size} · {when(web['mtime'])}")
+        marks = []
+        for key, label in (("stage_ok", "stage check"), ("no_vr", "no VR content")):
+            if web[key] is not None:
+                marks.append(f"{CHECK if web[key] else CROSS} {label}")
+        bad = web["stage_ok"] is False or web["no_vr"] is False
+        _set_text("WebChecksText", "   ".join(marks) or "(built before WebShip checks)",
+                  COLORS["fail"] if bad else COLORS["ok"] if marks else COLORS["unknown"])
+    else:
+        _set_text("WebLastText", "none yet")
+        _set_text("WebChecksText", "")
+
+    # ---- Buttons
+    running = _build_running()
+    busy_tip = "A build is running in its own window."
+    profile_ready = f["quest_profile"] and xr_loaded
+    _set_button("BtnSetupVr", profile_ready and v is not None and "error" not in (v or {}),
+                "Apply variants.json to the Quest APK (variant menu, grabbable objects) and add NavMesh bounds to the map."
+                if profile_ready and v else "Needs: Set up project for Quest (and an editor restart), then Edit variants.json.")
+    _set_button("BtnEditVr", True, "Open variants.json (a draft is made from the open map if missing).")
+    _set_button("BtnBuildApk", f["quest_profile"] and not running,
+                busy_tip if running else ("Build the APK in its own window (saves first)." if f["quest_profile"]
+                                          else "Needs: Set up project for Quest."))
+    cfg = _combo("QuestConfig")
+    has_apk = cfg in (f.get("apks") or {})
+    _set_button("BtnInstall", has_apk and quest_ok,
+                f"Install the last {cfg} APK on the Quest and start it." if has_apk and quest_ok else
+                (f"No {cfg} APK yet: build one." if not has_apk else "The Quest isn't connected (developer mode, USB debugging)."))
+    _set_button("BtnCheckQuest", True, "Show what the PC sees of the headset (adb, USB).")
+    _set_button("BtnBuildWeb", not running, busy_tip if running else "Build the web version in its own window (saves first).")
+    _set_button("BtnPlayWeb", web is not None, "Serve the newest web build and open it in the browser." if web
+                else "No web build yet.")
+    exported = bool((f.get("three") or {}).get("exported"))
+    _set_button("BtnThreeExport", not running, busy_tip if running else
+                "Export the open map for the three.js viewer (own window, a few minutes; saves first), then open it.")
+    _set_button("BtnThreePreview", exported, "Open the last export in the browser." if exported else "Export first.")
+    _set_button("BtnThreeQuest", exported and quest_ok,
+                "Serve it and adb reverse; then in the headset Browser open http://localhost:8960/ and ENTER VR."
+                if exported and quest_ok else ("Export first." if not exported else "The Quest isn't connected (adb)."))
+    _set_button("BtnThreeSite", exported, "Copy viewer + scene into Saved/WebShip/Three-Site for GitHub Pages."
+                if exported else "Export first.")
+    _set_button("BtnGrabAdd", True, "Select objects in the viewport, then click: they can be picked up (three.js + APK).")
+    _set_button("BtnGrabRemove", True, "Select objects in the viewport, then click: they can't be picked up any more.")
+    _set_button("BtnVariantAdd", True, "Select the object (viewport) and the new materials (Content Browser), "
+                "then click: adds a material swap to the variant menu.")
+    _set_button("BtnThreeEditVr", True, "Open variants.json (rename groups and options, edit wildcards).")
+    _set_button("BtnQuestProfile", True, "Add the Quest settings to this project (asks first). Doesn't change the web build.")
+    _set_button("BtnOutput", True, "Open Saved/WebShip: APKs, web builds, logs, reports.")
+    _set_button("BtnCheck", not _S["doctor_busy"], "Run the setup checks again.")
+    _set_button("BtnDetails", _S["doctor"] is not None, "Full report of every check.")
+
+    # ---- Status line
+    b = _S["build"]
+    if b is None:
+        status = ""
+    elif _build_output_newer(b):
+        status = f"{CHECK} {b['label']} finished {when(time.time())}. You can close its window."
+    elif b["proc"].poll() is None:
+        status = f"{b['label']} running in its own window (started {when(b['started'])})..."
+    else:
+        status = f"{b['label']}: window closed with no new output. If it failed, see Saved/WebShip/Logs."
+    _set_text("StatusText", status)
+    _S["dirty"] = False
+
+
+# ============================================================================================ actions
+
+def _after(fn):
+    """Menu action, then refresh the panel."""
+    def run():
+        fn()
+        _S["files"] = None
+        refresh_ui()
+    run.__name__ = getattr(fn, "__name__", "action")
+    return _menu._guard(run)
+
+
+def _start_build(target: str, combo: str) -> None:
+    cfg = _combo(combo)
+    proc = _menu._build(target, cfg)
+    if proc is not None:
+        _S["build"] = {"proc": proc, "target": target, "config": cfg, "started": time.time(),
+                       "label": f"{'Quest APK' if target == 'Quest' else 'Web'} {cfg} build"}
+
+
+def _three_export() -> None:
+    proc = _menu.export_three(serve=True)
+    if proc is not None:
+        _S["build"] = {"proc": proc, "target": "Three", "config": "", "started": time.time(),
+                       "label": "three.js export"}
+
+
+def _install() -> None:
+    cfg = _combo("QuestConfig")
+    _menu._open_console(["-Target", "Quest", "-Project", _menu._uproject(), "-Config", cfg, "-InstallOnly", "-Launch"],
+                        f"install {cfg} APK")
+
+
+def _details() -> None:
+    d = _S["doctor"]
+    text = _doctor.format_report(d) if d and "error" not in d else str(d)
+    unreal.EditorDialog.show_message("WebShip: setup details", text, unreal.AppMsgType.OK)
+
+
+def _check_quest() -> None:
+    _menu.check_quest()
+    _poll_quest_async()
+
+
+def _show_page(index: int) -> None:
+    pages = _w("Pages")
+    if pages is not None:
+        pages.set_active_widget_index(index)
+    if index == 1 and not _S["guide_loaded"]:
+        browser = _w("GuideBrowser")
+        md = _read(os.path.join(_menu.webship_root(), "Docs", "USER_GUIDE.md"))
+        if browser is not None and md:
+            browser.load_string(_guide.markdown_to_html(md), "https://webship.local/guide.html")
+            _S["guide_loaded"] = True
+
+
+ACTIONS = {
+    "BtnThreeExport": _three_export,
+    "BtnThreePreview": _menu.three_preview,
+    "BtnThreeQuest": _menu.three_preview_quest,
+    "BtnThreeSite": _menu.three_site,
+    "BtnGrabAdd": _menu.grab_add_selected,
+    "BtnGrabRemove": _menu.grab_remove_selected,
+    "BtnVariantAdd": _menu.variant_add_from_selection,
+    "BtnThreeEditVr": _menu.edit_variants,
+    "TabShip": lambda: _show_page(0),
+    "TabGuide": lambda: _show_page(1),
+    "BtnCheck": run_doctor_async,
+    "BtnDetails": _details,
+    "BtnEditVr": _menu.edit_variants,
+    "BtnSetupVr": _menu.setup_vr,
+    "BtnBuildApk": lambda: _start_build("Quest", "QuestConfig"),
+    "BtnInstall": _install,
+    "BtnCheckQuest": _check_quest,
+    "BtnBuildWeb": lambda: _start_build("Web", "WebConfig"),
+    "BtnPlayWeb": _menu.play_web,
+    "BtnQuestProfile": _menu.apply_quest_profile,
+    "BtnOutput": _menu.open_output_folder,
+}
+
+
+def _bind(widget) -> None:
+    _S["widget"], _S["guide_loaded"], _S["files"] = widget, False, None
+    for name, fn in ACTIONS.items():
+        b = widget.find_child_widget_by_name(name)
+        if b is None:
+            unreal.log_warning(f"WebShip panel: no widget named {name} (renamed in the designer?)")
+            continue
+        b.on_clicked.clear()
+        b.on_clicked.add_callable(_after(fn))
+    if _S["doctor"] is None and not _S["doctor_busy"]:
+        run_doctor_async()
+    # the Build combos start on the configuration built last (F09), not always Shipping
+    files = collect_files(_menu._project_dir())
+    for combo, key in (("QuestConfig", "apk"), ("WebConfig", "web")):
+        c = widget.find_child_widget_by_name(combo)
+        if c is not None and files.get(key):
+            c.set_selected_option(files[key]["config"])
+    _S["files"] = files
+    refresh_ui()
+    unreal.log("WebShip: panel ready")
+
+
+# ============================================================================================ tick / open
+
+def _find_open_widget():
+    if _S["bp"] is None:
+        if not _pb.asset_file_exists():
+            return None
+        _S["bp"] = unreal.load_asset(_pb.ASSET_PATH)
+        if _S["bp"] is None:
+            return None
+    return unreal.get_editor_subsystem(unreal.EditorUtilitySubsystem).find_utility_widget_from_blueprint(_S["bp"])
+
+
+def _tick(_delta: float) -> None:
+    try:
+        now = time.time()
+        if now - _S["last_look"] >= LOOK_EVERY_S:
+            _S["last_look"] = now
+            w = _find_open_widget()
+            if w is None:
+                _S["widget"] = None
+                return
+            if _S["widget"] is None or w != _S["widget"]:
+                _bind(w)
+        if _S["widget"] is None:
+            return
+        if now - _S["last_files"] >= FILES_EVERY_S:
+            _S["last_files"], _S["files"], _S["dirty"] = now, collect_files(_menu._project_dir()), True
+        if now - _S["last_quest"] >= QUEST_EVERY_S:
+            _S["last_quest"] = now
+            _poll_quest_async()
+        if _S["dirty"]:
+            refresh_ui()
+    except Exception as e:  # noqa: BLE001 - never spam: log the first error only
+        if not _S["error_logged"]:
+            _S["error_logged"] = True
+            unreal.log_error(f"WebShip panel: {e!r}")
+
+
+def ensure_tick() -> None:
+    """Keep the panel alive: binds it when it opens (or is restored by the editor layout) and refreshes it."""
+    if _S["tick"] is None:
+        _S["tick"] = unreal.register_slate_post_tick_callback(_tick)
+
+
+def open_panel() -> None:
+    bp = _pb.build()   # creates the asset the first time
+    _S["bp"] = bp
+    widget = unreal.get_editor_subsystem(unreal.EditorUtilitySubsystem).spawn_and_register_tab(bp)
+    ensure_tick()
+    if widget is not None and widget != _S["widget"]:
+        _bind(widget)

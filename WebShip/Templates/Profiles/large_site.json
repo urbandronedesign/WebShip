@@ -1,0 +1,23 @@
+{
+  "name": "large_site",
+  "description": "Exterior where people move over hundreds of metres (campus, master plan, long road). Like exterior, with a bigger play zone and harder far-scenery cuts.",
+  "lighting": "dynamic",
+  "zones": {"play_margin_m": 50.0, "mid_radius_m": 800.0},
+  "budgets": {
+    "quest": {"triangles": 1000000, "draw_calls": 400, "texture_mpix": 250.0},
+    "web":   {"triangles": 2500000, "draw_calls": 1500, "texture_mpix": 300.0}
+  },
+  "prep": {"far_max_tris": 5000, "mid_max_tris": 30000, "veg_cull_start_m": 100.0, "veg_cull_end_m": 160.0,
+           "quest_veg_cull_m": 60.0, "quest_min_lod_tris": 5000, "quest_texture_cap": 2048, "web_texture_cap": 2048},
+  "levers": [
+    {"key": "quest_veg_cull_m",   "steps": [60, 50, 40],                  "targets": ["quest"], "why": "vegetation drawn closer on Quest"},
+    {"key": "quest_min_lod_tris", "steps": [5000, 2000],                  "targets": ["quest"], "why": "more meshes drawn from LOD1 on Quest"},
+    {"key": "quest_min_lod",      "steps": [1, 2],                        "targets": ["quest"], "why": "those meshes drawn from LOD2 on Quest"},
+    {"key": "far_max_tris",       "steps": [5000, 2500],                  "targets": ["web", "quest"], "why": "far scenery reduced further"},
+    {"key": "mid_max_tris",       "steps": [30000, 15000, 8000],          "targets": ["web", "quest"], "why": "mid-zone meshes reduced further"},
+    {"key": "mid_radius_m",       "steps": [800, 600, 400],               "targets": ["web", "quest"], "why": "mid zone smaller"},
+    {"key": "veg_cull_end_m",     "steps": [160, 120, 100],               "targets": ["web"],   "why": "vegetation drawn closer on the web"},
+    {"key": "quest_texture_cap",  "steps": [2048, 1024],                  "targets": ["quest"], "why": "Quest textures capped lower"},
+    {"key": "web_texture_cap",    "steps": [2048, 1024],                  "targets": ["web"],   "why": "web textures capped lower"}
+  ]
+}

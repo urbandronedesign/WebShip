@@ -1,0 +1,10 @@
+# WebShip: folders that must never be cooked for the Quest (Android). Passed to the Quest cook only:
+#   BuildCookRun ... -AdditionalCookerOptions="-NeverCookListFile=<this file>"
+# WebShip's editor panel uses the engine Web Browser plugin, whose config always-cooks /Engine/WebBrowser (3 small
+# assets + a material). The plugin is editor-only for WebShip, so this content is never needed in the APK.
+/Engine/WebBrowser
+# Twinmotion's own content (master materials with weather/seasons/car paint, environment). Projects made by the
+# Twinmotion intake don't use it once materials are converted (webship/materials.py detach_twinmotion copies the few
+# generic textures still needed), but converted instances keep a soft reference to their old master, which the
+# cooker follows: 102 MB on Desert's web build.
+/Game/Twinmotion

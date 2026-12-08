@@ -1,0 +1,345 @@
+"""HDRI daylight for baked interiors (SUITE_1, 2026-11-13: a lamp-less interior lit by the engine sky sphere was black).
+
+apply(world, hdr_path, exposure_bias):
+- imports the equirectangular .hdr as a TextureCube /Game/WebShip/Lighting/HDRI_<name>;
+- sky dome WS_HDRISky: engine sphere, 1 km radius, Movable (kept out of Lightmass), unlit two-sided material
+  M_WS_HDRISky sampling the cube with the view direction (same mapping as the sky light: they line up);
+  removes the engine sky sphere (WS_SkySphere);
+- WS_SkyLight: source = that cubemap (stays Static: baked);
+- WS_Sun: rotated to the HDRI's sun (`Tools/hdri_sun.py` writes <hdr>.json; UE's long-lat mapping);
+- Lightmass Portals (WS_Portal_*) on the openings of the building's outer walls (wall_openings: empty or glazed
+  holes in each side of its box);
+- manual exposure bias on the WebShip post-process.
+Every actor change is one undo step; nothing is saved. Then bake (Build > Build Lighting Only, Production).
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+
+import unreal
+
+LIGHTING_DIR = "/Game/WebShip/Lighting"
+DOME_LABEL = "WS_HDRISky"
+PORTAL_PREFIX = "WS_Portal_"
+DOME_RADIUS_M = 1000.0
+GLASS_MASTER = "M_WS_Glass"
+PORTAL_NEAR_OUTSIDE_CM = 80.0     # glass this close to the building's outer box counts as a window
+PORTAL_MIN_AREA_M2 = 0.2
+CLUSTER_CM = 30.0
+
+
+def _log(report: list, s: str) -> None:
+    report.append(s)
+    unreal.log("WebShip HDRI: " + s)
+
+
+def _actors(world, cls):
+    return list(unreal.GameplayStatics.get_all_actors_of_class(world, cls))
+
+
+def import_cube(hdr_path: Path, report: list):
+    name = "HDRI_" + hdr_path.stem.replace("-", "_")
+    task = unreal.AssetImportTask()
+    for k, v in (("filename", str(hdr_path)), ("destination_path", LIGHTING_DIR), ("destination_name", name),
+                 ("automated", True), ("replace_existing", True), ("save", True)):
+        task.set_editor_property(k, v)
+    unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks([task])
+    cube = unreal.load_asset(f"{LIGHTING_DIR}/{name}")
+    if not isinstance(cube, unreal.TextureCube):
+        raise RuntimeError(f"{hdr_path.name} imported as {type(cube).__name__}, expected a TextureCube")
+    _log(report, f"imported {hdr_path.name} as cubemap {cube.get_path_name()}")
+    return cube
+
+
+def build_dome_material(cube, report: list):
+    mel = unreal.MaterialEditingLibrary
+    path = f"{LIGHTING_DIR}/M_WS_HDRISky"
+    mat = unreal.load_asset(path) if unreal.EditorAssetLibrary.does_asset_exist(path) else None
+    if mat is None:
+        mat = unreal.AssetToolsHelpers.get_asset_tools().create_asset("M_WS_HDRISky", LIGHTING_DIR, unreal.Material,
+                                                                      unreal.MaterialFactoryNew())
+    else:
+        mel.delete_all_material_expressions(mat)
+    mat.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+    mat.set_editor_property("two_sided", True)
+    cam = mel.create_material_expression(mat, unreal.MaterialExpressionCameraVectorWS, -900, 0)
+    neg = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply, -700, 0)
+    neg.set_editor_property("const_b", -1.0)                 # camera vector points to the camera: flip it
+    mel.connect_material_expressions(cam, "", neg, "A")
+    tex = mel.create_material_expression(mat, unreal.MaterialExpressionTextureSampleParameterCube, -500, 0)
+    tex.set_editor_property("parameter_name", "HDRI")
+    tex.set_editor_property("texture", cube)
+    mel.connect_material_expressions(neg, "", tex, "UVs")
+    inten = mel.create_material_expression(mat, unreal.MaterialExpressionScalarParameter, -500, 250)
+    inten.set_editor_property("parameter_name", "Intensity")
+    inten.set_editor_property("default_value", 1.0)
+    mul = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply, -250, 0)
+    mel.connect_material_expressions(tex, "RGB", mul, "A")
+    mel.connect_material_expressions(inten, "", mul, "B")
+    mel.connect_material_property(mul, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    mel.recompile_material(mat)
+    unreal.EditorAssetLibrary.save_loaded_asset(mat)
+    _log(report, f"sky dome material {path} (unlit, view-direction cubemap)")
+    return mat
+
+
+def _house_box(world):
+    lo, hi = [1e18, 1e18, 1e18], [-1e18, -1e18, -1e18]
+    for a in _actors(world, unreal.StaticMeshActor):
+        o, e = a.get_actor_bounds(False)
+        if max(e.x, e.y, e.z) > 25000 or e.x + e.y + e.z <= 0:
+            continue
+        for i, (c, x) in enumerate(((o.x, e.x), (o.y, e.y), (o.z, e.z))):
+            lo[i], hi[i] = min(lo[i], c - x), max(hi[i], c + x)
+    return lo, hi
+
+
+def _is_glass(material) -> bool:
+    m = material
+    while isinstance(m, unreal.MaterialInstance) and m.get_editor_property("parent"):
+        m = m.get_editor_property("parent")
+    return m is not None and m.get_name() == GLASS_MASTER
+
+
+WALL_CELL_CM = 10.0
+WALL_NEAR_CM = 60.0               # triangles within this of a side of the building's box belong to that wall
+
+
+def wall_openings(world, report: list) -> list:
+    """Windows = holes in the building's outer walls. Each side of the building's box (x-, x+, y-, y+, roof) is
+    rasterized (10 cm) from every triangle lying within WALL_NEAR_CM of it, opaque or glass; window glass counts as an
+    opening (light goes through). Openings = connected glass/empty regions that don't touch the edge of the face (the
+    edge = outside an L-shaped footprint). SUITE_1: its glass-object search found showers and partitions, while the
+    real daylight comes through a 4 m unglazed opening; sides of an L-shape's notch are not covered."""
+    from webship import start as _start
+    q, lists = unreal.GeometryScript_MeshQueries, unreal.GeometryScript_List
+    read = unreal.GeometryScriptMeshReadLOD()
+    read.set_editor_property("lod_type", unreal.GeometryScriptLODType.RENDER_DATA)
+    lo, hi = _house_box(world)
+    g_cm = WALL_CELL_CM
+    faces = []
+    for ax, val, name in ((0, lo[0], "x-"), (0, hi[0], "x+"), (1, lo[1], "y-"), (1, hi[1], "y+"), (2, hi[2], "roof")):
+        a1, a2 = [i for i in range(3) if i != ax]
+        n1, n2 = int((hi[a1] - lo[a1]) / g_cm) + 1, int((hi[a2] - lo[a2]) / g_cm) + 1
+        faces.append({"ax": ax, "val": val, "name": name, "a1": a1, "a2": a2, "n1": n1, "n2": n2,
+                      "solid": bytearray(n1 * n2), "glass": bytearray(n1 * n2)})
+    for mesh, t in _start._mesh_placements(world):
+        dm, outcome = unreal.GeometryScript_AssetUtils.copy_mesh_from_static_mesh(
+            mesh, unreal.DynamicMesh(), unreal.GeometryScriptCopyMeshFromAssetOptions(), read)
+        if outcome != unreal.GeometryScriptOutcomePins.SUCCESS:
+            continue
+        glass_ids = {i for i, m in enumerate(mesh.get_editor_property("static_materials"))
+                     if _is_glass(m.get_editor_property("material_interface"))}
+        ids = lists.convert_index_list_to_array(unreal.GeometryScript_Materials.get_all_triangle_material_i_ds(dm)[1])
+        xf = _start._transform_fn(t)
+        w = [xf((v.x, v.y, v.z)) for v in lists.convert_vector_list_to_array(q.get_all_vertex_positions(dm, False)[1])]
+        for tri, mid in zip(lists.convert_triangle_list_to_array(q.get_all_triangle_indices(dm, False)[1]), ids):
+            pa, pb, pc = w[tri.x], w[tri.y], w[tri.z]
+            for f in faces:
+                ax, val, a1, a2, n1 = f["ax"], f["val"], f["a1"], f["a2"], f["n1"]
+                if max(abs(pa[ax] - val), abs(pb[ax] - val), abs(pc[ax] - val)) > WALL_NEAR_CM:
+                    continue
+                grid = f["glass"] if mid in glass_ids else f["solid"]
+                ext = max(max(pa[a1], pb[a1], pc[a1]) - min(pa[a1], pb[a1], pc[a1]),
+                          max(pa[a2], pb[a2], pc[a2]) - min(pa[a2], pb[a2], pc[a2]))
+                n = max(1, int(ext / (g_cm / 2)) + 1)
+                for i in range(n + 1):
+                    for j in range(n + 1 - i):
+                        u, v = i / n, j / n
+                        c1 = int((pa[a1] + (pb[a1] - pa[a1]) * u + (pc[a1] - pa[a1]) * v - lo[a1]) / g_cm)
+                        c2 = int((pa[a2] + (pb[a2] - pa[a2]) * u + (pc[a2] - pa[a2]) * v - lo[a2]) / g_cm)
+                        if 0 <= c1 < n1 and 0 <= c2 < f["n2"]:
+                            grid[c2 * n1 + c1] = 1
+    boxes = []
+    for f in faces:
+        n1, n2, solid = f["n1"], f["n2"], f["solid"]
+        seen = bytearray(n1 * n2)
+        for start in range(n1 * n2):
+            if solid[start] or seen[start]:
+                continue
+            stack, cells, edge = [start], [], False
+            seen[start] = 1
+            while stack:
+                k = stack.pop()
+                cells.append(k)
+                k1, k2 = k % n1, k // n1
+                if k1 in (0, n1 - 1) or k2 in (0, n2 - 1):
+                    edge = True
+                for d1, d2 in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    m1, m2 = k1 + d1, k2 + d2
+                    if 0 <= m1 < n1 and 0 <= m2 < n2:
+                        m = m2 * n1 + m1
+                        if not solid[m] and not seen[m]:
+                            seen[m] = 1
+                            stack.append(m)
+            area = len(cells) * g_cm * g_cm / 1e4
+            if edge or area < PORTAL_MIN_AREA_M2:
+                continue
+            c1s, c2s = [k % n1 for k in cells], [k // n1 for k in cells]
+            bmin, bmax = [0.0] * 3, [0.0] * 3
+            bmin[f["ax"]], bmax[f["ax"]] = f["val"] - WALL_NEAR_CM / 2, f["val"] + WALL_NEAR_CM / 2
+            bmin[f["a1"]], bmax[f["a1"]] = lo[f["a1"]] + min(c1s) * g_cm, lo[f["a1"]] + (max(c1s) + 1) * g_cm
+            bmin[f["a2"]], bmax[f["a2"]] = lo[f["a2"]] + min(c2s) * g_cm, lo[f["a2"]] + (max(c2s) + 1) * g_cm
+            glazed = sum(f["glass"][k] for k in cells) * 100 // len(cells)
+            boxes.append((bmin, bmax, round(area, 2)))
+            _log(report, f"opening in the {f['name']} wall: {round(area, 2)} m2 ({glazed}% glazed), "
+                         f"{[round(x) for x in bmin]} .. {[round(x) for x in bmax]}")
+    if not boxes:
+        _log(report, "no opening found in the outer walls: daylight can't come in, the interior needs lamps")
+    return boxes
+
+
+def window_boxes(world, report: list) -> list:
+    """(Unused: found showers and partitions on SUITE_1; see wall_openings.) Boxes of glass triangles, clustered."""
+    q = unreal.GeometryScript_MeshQueries
+    lists = unreal.GeometryScript_List
+    read = unreal.GeometryScriptMeshReadLOD()
+    read.set_editor_property("lod_type", unreal.GeometryScriptLODType.RENDER_DATA)
+    from webship.start import _transform_fn
+    tris_world = []
+    for actor in _actors(world, unreal.Actor):
+        for comp in actor.get_components_by_class(unreal.StaticMeshComponent):
+            mesh = comp.static_mesh
+            if mesh is None or isinstance(comp, unreal.InstancedStaticMeshComponent):
+                continue
+            glass_slots = {i for i in range(comp.get_num_materials()) if _is_glass(comp.get_material(i))}
+            if not glass_slots:
+                continue
+            dm, outcome = unreal.GeometryScript_AssetUtils.copy_mesh_from_static_mesh(
+                mesh, unreal.DynamicMesh(), unreal.GeometryScriptCopyMeshFromAssetOptions(), read)
+            if outcome != unreal.GeometryScriptOutcomePins.SUCCESS:
+                continue
+            ids = lists.convert_index_list_to_array(unreal.GeometryScript_Materials.get_all_triangle_material_i_ds(dm)[1])
+            verts = lists.convert_vector_list_to_array(q.get_all_vertex_positions(dm, False)[1])
+            tris = lists.convert_triangle_list_to_array(q.get_all_triangle_indices(dm, False)[1])
+            xf = _transform_fn(comp.get_world_transform())
+            for t, mid in zip(tris, ids):
+                if mid in glass_slots:
+                    tris_world.append(tuple(xf((verts[i].x, verts[i].y, verts[i].z)) for i in (t.x, t.y, t.z)))
+    # cluster: triangles whose centroids fall in touching CLUSTER_CM voxels
+    parent = {}
+
+    def find(k):
+        while parent[k] != k:
+            parent[k] = parent[parent[k]]
+            k = parent[k]
+        return k
+    vox_tris = {}
+    for n, tri in enumerate(tris_world):
+        c = tuple(int(math.floor(sum(p[i] for p in tri) / 3 / CLUSTER_CM)) for i in range(3))
+        vox_tris.setdefault(c, []).append(n)
+        parent.setdefault(c, c)
+    for c in list(vox_tris):
+        for d in [(dx, dy, dz) for dx in (-1, 0, 1) for dy in (-1, 0, 1) for dz in (-1, 0, 1)]:
+            nb = (c[0] + d[0], c[1] + d[1], c[2] + d[2])
+            if nb in parent:
+                ra, rb = find(c), find(nb)
+                if ra != rb:
+                    parent[ra] = rb
+    clusters = {}
+    for c, ns in vox_tris.items():
+        clusters.setdefault(find(c), []).extend(ns)
+    hlo, hhi = _house_box(world)
+    boxes = []
+    for ns in clusters.values():
+        pts = [p for n in ns for p in tris_world[n]]
+        lo = [min(p[i] for p in pts) for i in range(3)]
+        hi = [max(p[i] for p in pts) for i in range(3)]
+        area = 0.0
+        for n in ns:
+            a, b, c = tris_world[n]
+            u = [b[i] - a[i] for i in range(3)]
+            v = [c[i] - a[i] for i in range(3)]
+            cr = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+            area += 0.5 * math.sqrt(sum(x * x for x in cr)) / 1e4
+        near_out = min(lo[0] - hlo[0], hhi[0] - hi[0], lo[1] - hlo[1], hhi[1] - hi[1]) <= PORTAL_NEAR_OUTSIDE_CM
+        if area / 2 >= PORTAL_MIN_AREA_M2 and near_out:          # / 2: panes usually have two faces
+            boxes.append((lo, hi, round(area / 2, 2)))
+    _log(report, f"glass: {len(tris_world)} triangles, {len(clusters)} groups, {len(boxes)} windows on the outside")
+    return boxes
+
+
+def place_portals(world, boxes, report: list) -> int:
+    eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
+    for a in _actors(world, unreal.LightmassPortal):
+        if a.get_actor_label().startswith(PORTAL_PREFIX):
+            eas.destroy_actor(a)
+    for n, (lo, hi, _area) in enumerate(boxes):
+        centre = unreal.Vector(*[(lo[i] + hi[i]) / 2 for i in range(3)])
+        half = [max((hi[i] - lo[i]) / 2 + 5.0, 10.0) for i in range(3)]     # 5 cm margin, >= 20 cm thick
+        portal = eas.spawn_actor_from_class(unreal.LightmassPortal, centre)
+        portal.set_actor_label(f"{PORTAL_PREFIX}{n}")
+        comp = portal.get_component_by_class(unreal.LightmassPortalComponent)
+        comp.set_relative_scale3d(unreal.Vector(*half))                     # the portal box is +/-1 x scale
+    _log(report, f"{len(boxes)} Lightmass Portals ({PORTAL_PREFIX}*), "
+                 f"{round(sum(b[2] for b in boxes), 1)} m2 of window")
+    return len(boxes)
+
+
+def apply(world=None, hdr_path: str | Path | None = None, exposure_bias: float = 2.0) -> list:
+    world = world or unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
+    hdr = Path(hdr_path) if hdr_path else \
+        Path(__file__).resolve().parents[3] / "Templates" / "HDRI" / "kloofendal_48d_partly_cloudy_puresky_2k.hdr"
+    report: list = []
+    sun_info = json.loads(hdr.with_suffix(".json").read_text(encoding="utf-8"))
+    cube = import_cube(hdr, report)
+    mat = build_dome_material(cube, report)
+    eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
+    hlo, hhi = _house_box(world)
+    centre = unreal.Vector(*[(hlo[i] + hhi[i]) / 2 for i in range(3)])
+    with unreal.ScopedEditorTransaction("WebShip: HDRI daylight"):
+        for a in _actors(world, unreal.Actor):
+            if a.get_actor_label() in ("WS_SkySphere", DOME_LABEL):
+                eas.destroy_actor(a)
+        dome = eas.spawn_actor_from_class(unreal.StaticMeshActor, centre)
+        dome.set_actor_label(DOME_LABEL)
+        smc = dome.static_mesh_component
+        smc.set_mobility(unreal.ComponentMobility.MOVABLE)                 # out of Lightmass
+        smc.set_static_mesh(unreal.load_asset("/Engine/BasicShapes/Sphere"))
+        smc.set_material(0, mat)
+        smc.set_editor_property("cast_shadow", False)
+        smc.set_collision_enabled(unreal.CollisionEnabled.NO_COLLISION)
+        dome.set_actor_scale3d(unreal.Vector(1, 1, 1) * (DOME_RADIUS_M * 100 / 50))
+        _log(report, f"sky dome {DOME_LABEL}: {DOME_RADIUS_M:.0f} m radius, Movable, no shadow; engine sky sphere removed")
+
+        skies = _actors(world, unreal.SkyLight)
+        if not skies:
+            skies = [eas.spawn_actor_from_class(unreal.SkyLight, centre)]
+            skies[0].set_actor_label("WS_SkyLight")
+        for sky in skies:
+            sc = sky.get_component_by_class(unreal.SkyLightComponent)
+            sky.modify()
+            sc.set_editor_property("source_type", unreal.SkyLightSourceType.SLS_SPECIFIED_CUBEMAP)
+            sc.set_editor_property("cubemap", cube)
+            sc.recapture_sky()
+            _log(report, f"{sky.get_actor_label()}: specified cubemap {cube.get_name()}, "
+                         f"{sc.get_editor_property('mobility')}, intensity {sc.get_editor_property('intensity')}")
+
+        suns = [a for a in _actors(world, unreal.DirectionalLight)]
+        for sun in suns:
+            sun.modify()
+            sun.set_actor_rotation(unreal.Rotator(roll=0.0, pitch=sun_info["sun_pitch"], yaw=sun_info["sun_yaw"]), False)
+            _log(report, f"{sun.get_actor_label()}: aimed like the HDRI sun (pitch {sun_info['sun_pitch']}, "
+                         f"yaw {sun_info['sun_yaw']})")
+        for light_cls in (unreal.PointLight, unreal.SpotLight, unreal.RectLight):
+            for a in _actors(world, light_cls):
+                c = a.get_component_by_class(unreal.LightComponent)
+                _log(report, f"kept {light_cls.__name__} {a.get_actor_label()}: {c.get_editor_property('mobility')}, "
+                             f"intensity {c.get_editor_property('intensity')}")
+
+        place_portals(world, wall_openings(world, report), report)
+
+        for p in _actors(world, unreal.PostProcessVolume):
+            if p.get_actor_label().startswith("WS_"):
+                p.modify()
+                s = p.get_editor_property("settings")
+                s.set_editor_property("override_auto_exposure_method", True)
+                s.set_editor_property("auto_exposure_method", unreal.AutoExposureMethod.AEM_MANUAL)
+                s.set_editor_property("override_auto_exposure_bias", True)
+                s.set_editor_property("auto_exposure_bias", exposure_bias)
+                p.set_editor_property("settings", s)
+                _log(report, f"{p.get_actor_label()}: manual exposure {exposure_bias:+.1f}")
+    return report

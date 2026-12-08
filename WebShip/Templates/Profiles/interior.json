@@ -1,0 +1,139 @@
+{
+  "name": "interior",
+  "description": "Rooms under a roof (flat, house, office, shop). Baked lighting (Lightmass) for both targets; everything is play zone, so meshes are never reduced, only given LODs.",
+  "lighting": "baked",
+  "zones": {
+    "play_margin_m": 5.0,
+    "mid_radius_m": 50.0
+  },
+  "budgets": {
+    "quest": {
+      "triangles": 1000000,
+      "draw_calls": 400,
+      "texture_mpix": 250.0
+    },
+    "web": {
+      "triangles": 2500000,
+      "draw_calls": 1500,
+      "texture_mpix": 300.0
+    }
+  },
+  "prep": {
+    "far_max_tris": 10000,
+    "mid_max_tris": 30000,
+    "veg_cull_start_m": 40.0,
+    "veg_cull_end_m": 60.0,
+    "quest_veg_cull_m": 40.0,
+    "quest_min_lod_tris": 10000,
+    "quest_texture_cap": 2048,
+    "web_texture_cap": 2048,
+    "merge_cell_m": 0,
+    "merge_max_m": 2.5,
+    "play_max_tris": 0,
+    "dedupe_materials": 0,
+    "instance_min": 4
+  },
+  "levers": [
+    {
+      "key": "dedupe_materials",
+      "steps": [
+        0,
+        1
+      ],
+      "targets": [
+        "web",
+        "quest"
+      ],
+      "why": "identical materials merged (no visible change)"
+    },
+    {
+      "key": "merge_cell_m",
+      "steps": [
+        0,
+        2,
+        3,
+        4,
+        6
+      ],
+      "targets": [
+        "web",
+        "quest"
+      ],
+      "why": "small objects merged per cell of the room (fewer draw calls, coarser culling)"
+    },
+    {
+      "key": "instance_min",
+      "steps": [
+        4,
+        8,
+        16
+      ],
+      "targets": [
+        "web",
+        "quest"
+      ],
+      "why": "only objects repeated this often are instanced; fewer copies go into the merged cells"
+    },
+    {
+      "key": "play_max_tris",
+      "steps": [
+        0,
+        100000,
+        50000,
+        25000,
+        12000
+      ],
+      "targets": [
+        "web",
+        "quest"
+      ],
+      "why": "dense objects reduced (LOD0) to this many triangles"
+    },
+    {
+      "key": "quest_min_lod_tris",
+      "steps": [
+        10000,
+        5000,
+        2000
+      ],
+      "targets": [
+        "quest"
+      ],
+      "why": "more meshes drawn from a lower LOD on Quest"
+    },
+    {
+      "key": "quest_min_lod",
+      "steps": [
+        1,
+        2,
+        3
+      ],
+      "targets": [
+        "quest"
+      ],
+      "why": "those meshes drawn from a lower LOD on Quest (LOD2 = 25%, LOD3 = 12% of the triangles)"
+    },
+    {
+      "key": "quest_texture_cap",
+      "steps": [
+        2048,
+        1024
+      ],
+      "targets": [
+        "quest"
+      ],
+      "why": "Quest textures capped lower"
+    },
+    {
+      "key": "web_texture_cap",
+      "steps": [
+        2048,
+        1024
+      ],
+      "targets": [
+        "web"
+      ],
+      "why": "web textures capped lower"
+    }
+  ]
+}

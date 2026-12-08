@@ -1,0 +1,546 @@
+"""The WebShip menu in the Level Editor menu bar. Each entry calls one function below; nothing here needs Claude/MCP.
+
+Builds don't run inside the editor: they open a PowerShell window running Tools/webship.ps1 (the same script used
+headless), so the editor stays usable and the build log stays visible.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+
+import unreal
+
+from webship import config as _config
+from webship import doctor as _doctor
+from webship import three as _three
+from webship import vr as _vr
+
+MENU_PARENT = "LevelEditor.MainMenu"
+MENU_NAME = "WebShip"
+
+
+# --------------------------------------------------------------------------------------------- helpers
+
+def _project_dir() -> str:
+    return os.path.normpath(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir()))
+
+
+def _engine_dir() -> str:
+    return os.path.normpath(unreal.Paths.convert_relative_path_to_full(unreal.Paths.engine_dir()))
+
+
+def _uproject() -> str:
+    return os.path.normpath(unreal.Paths.convert_relative_path_to_full(unreal.Paths.get_project_file_path()))
+
+
+def webship_root() -> str:
+    """The WebShip folder (Tools/, Docs/). The plugin reaches projects through a junction: resolve it."""
+    here = os.path.realpath(__file__)                      # <WebShip>/Plugins/WebShip/Content/Python/webship/menu.py
+    root = os.path.normpath(os.path.join(os.path.dirname(here), *[".."] * 5))
+    if not os.path.isfile(os.path.join(root, "Tools", "webship.ps1")):
+        raise RuntimeError(f"Tools/webship.ps1 not found under {root} (is Plugins/WebShip a junction to WebShip?)")
+    return root
+
+
+def _say(title: str, text: str, kind=unreal.AppMsgType.OK):
+    unreal.log(f"WebShip: {title}\n{text}")
+    return unreal.EditorDialog.show_message(f"WebShip: {title}", text, kind)
+
+
+def _ask(title: str, text: str) -> bool:
+    return _say(title, text, unreal.AppMsgType.YES_NO) == unreal.AppReturnType.YES
+
+
+def _guard(fn):
+    """Menu actions report errors in a dialog instead of a Python traceback in the log only."""
+    def run(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except Exception as e:  # noqa: BLE001 - shown to the user
+            _say("error", f"{fn.__name__} failed:\n\n{e}")
+    run.__name__ = fn.__name__
+    run.__doc__ = fn.__doc__
+    return run
+
+
+def _editor_world() -> unreal.World:
+    return unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
+
+
+def _save_before_build() -> bool:
+    """Builds cook what's on disk: offer to save unsaved changes first."""
+    return unreal.EditorLoadingAndSavingUtils.save_dirty_packages_with_dialog(True, True)
+
+
+def _open_console(args: list[str], title: str) -> subprocess.Popen:
+    """Run Tools/webship.ps1 (or a .cmd) in a new console window that stays open at the end."""
+    root = webship_root()
+    if args[0].endswith(".cmd"):
+        cmd = ["cmd.exe", "/k", os.path.join(root, "Tools", args[0]), *args[1:]]
+    else:
+        script = "webship.ps1"
+        if args[0].endswith(".ps1"):            # another script under Tools/ (e.g. three/export-all.ps1)
+            script, args = args[0], args[1:]
+        ps_cmd = "& '{}' {}; Write-Host ''; Write-Host 'Done. Close this window when finished.'".format(
+            os.path.join(root, "Tools", script), " ".join(_ps_quote(a) for a in args))
+        cmd = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-NoExit", "-Command",
+               f"$Host.UI.RawUI.WindowTitle = 'WebShip: {title}'; {ps_cmd}"]
+    proc = subprocess.Popen(cmd, cwd=root, creationflags=subprocess.CREATE_NEW_CONSOLE)
+    unreal.log(f"WebShip: started '{title}' in a new window: {' '.join(cmd)}")
+    return proc
+
+
+def _ps_quote(a: str) -> str:
+    return a if a.startswith("-") and " " not in a else "'" + a.replace("'", "''") + "'"
+
+
+def _has_app(ext: str) -> bool:
+    """Does Windows have an app for this file type? (Without one, os.startfile shows the "pick an app" dialog.)"""
+    import ctypes
+    size = ctypes.c_ulong(260)
+    buf = ctypes.create_unicode_buffer(260)
+    # AssocQueryStringW(ASSOCF_INIT_IGNOREUNKNOWN, ASSOCSTR_EXECUTABLE, ext, "open", ...) == S_OK
+    return ctypes.windll.shlwapi.AssocQueryStringW(0x400, 2, ext, "open", buf, ctypes.byref(size)) == 0
+
+
+def open_text_file(path: str) -> None:
+    """Open with the app Windows has for the file type; otherwise VS Code if installed, else Notepad."""
+    import shutil
+    if _has_app(os.path.splitext(path)[1]):
+        unreal.log(f"WebShip: opening {path} with its default app")
+        os.startfile(path)  # noqa: S606
+        return
+    code = shutil.which("code.cmd") or shutil.which("code")
+    unreal.log(f"WebShip: opening {path} with {'VS Code' if code else 'Notepad'} (no default app for this file type)")
+    subprocess.Popen([code, path] if code else ["notepad.exe", path], creationflags=subprocess.CREATE_NO_WINDOW)
+
+
+def _newest(paths: list[str]) -> str | None:
+    found = [(os.path.getmtime(p), p) for p in paths if os.path.exists(p)]
+    return max(found)[1] if found else None
+
+
+def _last_quest_config() -> str | None:
+    """Development or Shipping: whichever has the newest APK."""
+    best = None
+    for cfg in ("Development", "Shipping"):
+        folder = os.path.join(_project_dir(), "Saved", "WebShip", f"Quest-{cfg}")
+        for dirpath, _dirs, files in os.walk(folder):
+            for f in files:
+                if f.endswith(".apk"):
+                    t = os.path.getmtime(os.path.join(dirpath, f))
+                    if best is None or t > best[0]:
+                        best = (t, cfg)
+    return best[1] if best else None
+
+
+def _last_web_config() -> str | None:
+    pick = _newest([os.path.join(_project_dir(), "Saved", "WebShip", f"Web-{c}", "Wasm", "index.html")
+                    for c in ("Development", "Shipping")])
+    return None if pick is None else ("Shipping" if "Web-Shipping" in pick else "Development")
+
+
+# --------------------------------------------------------------------------------------------- actions: three.js / WebXR
+
+THREE_SCRIPT = os.path.join("three", "export-all.ps1")
+
+
+def _open_map_path() -> str:
+    return _vr.map_path(_editor_world())
+
+
+def export_three(serve: bool = False) -> subprocess.Popen | None:
+    """Export the open map for the three.js / WebXR viewer (collision, lit scene with lightmaps, reflections, lights,
+    GPU compression) in its own window. Saves first; the editor stays usable."""
+    if not _save_before_build():
+        return None
+    current = _open_map_path()
+    extra = ["-Serve"] if serve else []
+    return _open_console([THREE_SCRIPT, "-Project", _uproject(), "-Map", current, *extra], "three.js export")
+
+
+@_guard
+def three_export():
+    """Export the open map for the three.js / WebXR viewer (web + Quest Browser): collision, lit scene with UE
+    lightmaps, reflection probes, lights, then GPU compression. Runs in its own window (a few minutes); the map must
+    be baked. Opens the browser when done."""
+    export_three(serve=True)
+
+
+def _need_export() -> bool:
+    if _three.status(_project_dir())["exported"]:
+        return True
+    _say("three.js", "Nothing exported yet for this project: use WebShip > Export for three.js / WebXR first.")
+    return False
+
+
+@_guard
+def three_preview():
+    """Open the last three.js export in the browser (local server; WASD walk, F grab, V variant menu)."""
+    if _need_export():
+        _open_console([THREE_SCRIPT, "-Project", _uproject(), "-ServeOnly"], "three.js viewer")
+
+
+@_guard
+def three_preview_quest():
+    """Show the last three.js export on the Quest: local server + adb reverse; then in the headset open the Browser at
+    http://localhost:8960/ and press ENTER VR (adb over USB or Wi-Fi)."""
+    if _need_export():
+        _open_console([THREE_SCRIPT, "-Project", _uproject(), "-ServeOnly", "-Quest"], "three.js on Quest")
+
+
+@_guard
+def three_site():
+    """Assemble the static web site (viewer + scene + .nojekyll) for GitHub Pages in Saved/WebShip/Three-Site and
+    check GitHub's size limits. Publishing it stays manual (Docs/PUBLISH_THREE_WEBXR.md)."""
+    if not _need_export():
+        return
+    if not _ask("Prepare web site folder", (
+            "Copies the three.js viewer and this project's last export into\n"
+            f"{_three.default_site_dir(_project_dir())}\n\n"
+            "Only publish scenes you have the rights to: everything in the site can be downloaded "
+            "(marketplace packs can't go on a public site). Nothing is uploaded. Continue?")):
+        return
+    r = _three.make_site(_project_dir())
+    head = "Ready." if r["ok"] else "Made, but NOT publishable as is:\n- " + "\n- ".join(r["problems"])
+    _say("Prepare web site folder", f"{head}\n\n{r['site']}\n{r['mb']:.0f} MB, scene: {', '.join(r['files'])}\n\n"
+         "To publish: Docs/PUBLISH_THREE_WEBXR.md section 5 (one public repo per scene).")
+    os.startfile(r["site"])  # noqa: S606
+
+
+# --------------------------------------------------------------------------------------------- actions: grab / variants
+
+def _spec_for_edit():
+    from webship import variants_edit as ve
+    path = _vr.variants_path(_project_dir())
+    current = _open_map_path()
+    spec = ve.load_spec(path, current)
+    if spec.get("map") and spec["map"] != current:
+        if not _ask("Grab and variants", f"variants.json is for {spec['map']}, but the open map is {current}.\n\n"
+                                "Switch the file to the open map?"):
+            return None, None
+        spec["map"] = current
+    return spec, path
+
+
+_NEXT = ("Next: reload the three.js preview (no export needed). For the Quest APK: Set up VR for this map, then "
+         "build.\nUndo: WebShip > Undo last grab / variant change.")
+
+
+@_guard
+def variants_undo():
+    """Undo the last change made by the grab / variant buttons (restores the previous variants.json; again = redo)."""
+    from webship import variants_edit as ve
+    path = _vr.variants_path(_project_dir())
+    if ve.undo_last(path):
+        _say("Grab and variants", "Last change undone (variants.json restored). Doing it again redoes it.\n\n"
+             "Reload the three.js preview to see it.")
+    else:
+        _say("Grab and variants", "Nothing to undo yet.")
+
+
+@_guard
+def grab_add_selected():
+    """Make the objects selected in the viewport grabbable (Quest APK + three.js): adds them to variants.json."""
+    from webship import variants_edit as ve
+    objs = ve.selected_objects()
+    if not objs:
+        _say("Grabbable", "Select the objects to pick up in the viewport (static meshes) first.")
+        return
+    spec, path = _spec_for_edit()
+    if spec is None:
+        return
+    added = ve.add_grabbable(spec, objs)
+    ve.save_spec(path, spec)
+    names = ", ".join(o["label"] for o in objs[:8]) + (" ..." if len(objs) > 8 else "")
+    body = ("Added: " + ", ".join(added)) if added else "Already grabbable: nothing to add."
+    _say("Grabbable", f"{len(objs)} selected ({names}).\n\n{body}\n\n"
+         f"{len(spec['grabbable'])} patterns in variants.json.\n\n{_NEXT}")
+
+
+@_guard
+def grab_remove_selected():
+    """Make the objects selected in the viewport not grabbable any more (removes their names from variants.json)."""
+    from webship import variants_edit as ve
+    objs = ve.selected_objects()
+    if not objs:
+        _say("Grabbable", "Select the objects in the viewport first.")
+        return
+    spec, path = _spec_for_edit()
+    if spec is None:
+        return
+    removed, kept = ve.remove_grabbable(spec, objs)
+    ve.save_spec(path, spec)
+    text = ("Removed: " + ", ".join(removed)) if removed else "Nothing removed."
+    if kept:
+        text += ("\n\nStill grabbable through these wildcard patterns (they also cover other objects; edit them in "
+                 "Edit variants.json): " + ", ".join(kept))
+    _say("Grabbable", f"{text}\n\n{_NEXT}")
+
+
+@_guard
+def variant_add_from_selection():
+    """Add a variant (material swap) group: select the object in the viewport and the new materials in the Content
+    Browser. If the object has several materials, also select the one to swap. Running it again with the same
+    surface adds options to its group."""
+    from webship import variants_edit as ve
+    objs, picked = ve.selected_objects(), ve.selected_materials()
+    if not objs or not picked:
+        _say("Variant group", "Select:\n1. in the viewport, the object whose surface switches (e.g. the floor);\n"
+                              "2. in the Content Browser, the materials to offer (Ctrl+click several).\n\n"
+                              "If the object has several materials, also select the one to swap in the Content Browser.")
+        return
+    target, options, problem = ve.pick_target(objs, picked)
+    if problem:
+        _say("Variant group", problem)
+        return
+    if not options:
+        _say("Variant group", f"Swaps {ve.short_name(target)}: select at least one other material in the Content "
+                              "Browser to offer.")
+        return
+    spec, path = _spec_for_edit()
+    if spec is None:
+        return
+    r = ve.add_variant_group(spec, target, options)
+    ve.save_spec(path, spec)
+    used = ve.materials_in_map(_editor_world())
+    unused = [ve.short_name(m) for m in r["added"] if m not in used]
+    group = next(g for g in spec["groups"] if g["name"] == r["group"])
+    lines = [f"{'New group' if r['created'] else 'Group'} \"{r['group']}\" swaps {ve.short_name(target)}.",
+             "Options: " + ", ".join(o["name"] for o in group["options"])]
+    if not r["added"]:
+        lines.append("(those materials were already in the group)")
+    if unused:
+        lines.append("\nNot used anywhere in this map, so missing from the three.js export (button shows n/a): "
+                     + ", ".join(unused) + ". The Quest APK is fine. For three.js: put them on any object in the "
+                     "map (even hidden), save, export again.")
+    lines.append("\nRename the group or options with Edit variants.json.\n\n" + _NEXT)
+    _say("Variant group", "\n".join(lines))
+
+
+# --------------------------------------------------------------------------------------------- actions
+
+@_guard
+def run_doctor():
+    """Check the machine (Android SDK, JDK, Emscripten, headset) and this project."""
+    result = _doctor.doctor(_project_dir(), _engine_dir(), check_device=True)
+    full = _doctor.format_report(result)
+    unreal.log(full)
+    problems = [l for l in full.splitlines() if l.strip().startswith(("FAIL", "WARN"))]
+    n_ok = sum(1 for l in full.splitlines() if l.strip().startswith("OK"))
+    head = "Everything needed is in place." if result["ok"] else "Something blocks a build (FAIL lines)."
+    body = "\n".join(problems) if problems else "No warnings."
+    unreal.EditorDialog.show_message("WebShip: doctor", f"{head}\n\n{body}\n\n{n_ok} checks OK. Full report in the Output Log.",
+                                     unreal.AppMsgType.OK)
+
+
+@_guard
+def apply_quest_profile():
+    """Set the project up for Quest (XR plugins, Android config, VR template content). Web build unaffected."""
+    if not _ask("Set up for Quest", (
+            "This changes the project for a Meta Quest 3 build, without changing the web build:\n\n"
+            "- .uproject: OpenXR, OpenXRHandTracking and WebShipXR (Windows + Android only)\n"
+            "- Config/DefaultEngine.ini: Android packaging settings (Quest, Vulkan, arm64)\n"
+            "- Config/DefaultDeviceProfiles.ini: Android texture size caps\n"
+            "- Config/Android/*.ini: VR game mode and mobile VR rendering\n"
+            "- Content: copies the VR template packs (XRFramework, XRMannequins)\n\n"
+            "Run it again at any time; it only rewrites WebShip's own settings. Continue?")):
+        return
+    result = _config.apply_quest_profile(_project_dir(), None, None, _engine_dir())
+    changes = "\n".join(f"- {c}" for c in result.get("changes", [])) or "- nothing (already set up)"
+    _say("Set up for Quest", f"Package: {result.get('package_name')}\n\n{changes}\n\n"
+         "Restart the editor now (it will offer to compile WebShipXR: answer Yes). "
+         "Then: WebShip > Edit variants.json, and WebShip > Set up VR for this map.")
+
+
+@_guard
+def edit_variants():
+    """Open <Project>/WebShip/variants.json; if missing, write a draft from the open map first."""
+    path = _vr.variants_path(_project_dir())
+    if not os.path.exists(path):
+        world = _editor_world()
+        if not _ask("Edit variants.json", (
+                f"No variants.json yet. Make a draft from the open map ({_vr.map_path(world)})?\n\n"
+                "It lists the 3 largest materials as variant groups and the small meshes as grabbable. "
+                "Review it before running Set up VR.")):
+            return
+        spec = _vr.draft_variants(world)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(spec, f, indent=2)
+            f.write("\n")
+        unreal.log(f"WebShip: draft written to {path}")
+    open_text_file(path)
+
+
+@_guard
+def setup_vr():
+    """Apply variants.json to the Quest APK (its variant menu and grabbable objects) and add NavMesh bounds to the open map."""
+    path = _vr.variants_path(_project_dir())
+    if not os.path.exists(path):
+        _say("Set up VR", "No variants.json yet: use WebShip > Edit variants.json first.")
+        return
+    with open(path, encoding="utf-8") as f:
+        spec = json.load(f)
+    world = _editor_world()
+    current = _vr.map_path(world)
+    if spec.get("map") and spec["map"] != current:
+        _say("Set up VR", f"variants.json is for {spec['map']}, but the open map is {current}.\n\n"
+             "Open that map first, or change \"map\" in variants.json.")
+        return
+    if not _ask("Set up VR", (
+            f"Writes the Quest variant menu and the VR game mode (/Game/WebShip/VR) from variants.json "
+            f"({len(spec.get('groups', []))} variant groups, {len(spec.get('grabbable', []))} grabbable patterns).\n\n"
+            f"If {current} has no NavMesh bounds yet, adds one (for teleport) and saves the map. Continue?")):
+        return
+    summary = _vr.setup_from_spec(spec, world)
+    _say("Set up VR", "Done.\n\n" + "\n".join(f"{k}: {v}" for k, v in summary.items()) +
+         "\n\nNext: WebShip > Build Quest APK.")
+
+
+def _build(target: str, config: str, *extra: str) -> subprocess.Popen | None:
+    """Save (dialog), then run the build in its own window. None if the save was cancelled."""
+    if not _save_before_build():
+        return None
+    return _open_console(["-Target", target, "-Project", _uproject(), "-Config", config, *extra],
+                         f"{target} {config} build")
+
+
+@_guard
+def build_quest_development():
+    """Build the Quest APK (Development: logs and console, bigger) in a separate window."""
+    _build("Quest", "Development")
+
+
+@_guard
+def build_quest_shipping():
+    """Build the Quest APK (Shipping: the one to hand out) in a separate window."""
+    _build("Quest", "Shipping")
+
+
+@_guard
+def install_quest():
+    """Install the newest APK on the Quest over USB and start it."""
+    cfg = _last_quest_config()
+    if not cfg:
+        _say("Install on Quest", "No APK yet: build one first.")
+        return
+    _open_console(["-Target", "Quest", "-Project", _uproject(), "-Config", cfg, "-InstallOnly", "-Launch"],
+                  f"install {cfg} APK")
+
+
+@_guard
+def check_quest():
+    """Is the headset reachable over USB (developer mode, USB debugging)?"""
+    _open_console(["quest-check.cmd"], "Quest connection")
+
+
+@_guard
+def new_from_twinmotion():
+    """Pick a Twinmotion project (.tm) or a SketchUp model (.skp): WebShip opens it in Twinmotion for the Datasmith export (one action), then
+    creates a new web + Quest project and imports the scene (Tools/tm-intake.ps1)."""
+    root = webship_root()
+    cmd = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-NoExit", "-File",
+           os.path.join(root, "Tools", "tm-intake.ps1")]
+    subprocess.Popen(cmd, cwd=root, creationflags=subprocess.CREATE_NEW_CONSOLE)
+    unreal.log("WebShip: started Twinmotion intake in a new window")
+
+
+@_guard
+def build_web_development():
+    """Build the web version (Development: console and stats) and open it in the browser."""
+    _build("Web", "Development", "-Serve")
+
+
+@_guard
+def build_web_shipping():
+    """Build the web version to publish (Shipping), checked and measured."""
+    _build("Web", "Shipping")
+
+
+@_guard
+def play_web():
+    """Serve the newest web build locally and open it in the browser."""
+    cfg = _last_web_config()
+    if not cfg:
+        _say("Play web build", "No web build yet: build one first.")
+        return
+    _open_console(["-Target", "Web", "-Project", _uproject(), "-Config", cfg, "-ServeOnly"], f"serve web {cfg}")
+
+
+@_guard
+def open_output_folder():
+    """Open <Project>/Saved/WebShip (APKs, web builds, logs, reports)."""
+    folder = os.path.join(_project_dir(), "Saved", "WebShip")
+    os.makedirs(folder, exist_ok=True)
+    os.startfile(folder)  # noqa: S606
+
+
+@_guard
+def open_panel():
+    """Open the WebShip panel: status of the project, Quest and web builds, and every action as a button."""
+    from webship import panel   # lazy: panel imports this module
+    panel.open_panel()
+
+
+@_guard
+def open_guide():
+    """Open the WebShip user guide, inside the editor (the panel's Guide page)."""
+    from webship import panel
+    panel.open_panel()
+    panel._show_page(1)
+
+
+# --------------------------------------------------------------------------------------------- menu
+
+# (section, label, function); the tooltip is the function's docstring.
+ENTRIES = [
+    ("Three", "Export for three.js / WebXR (and preview)", three_export),
+    ("Three", "Preview three.js in the browser", three_preview),
+    ("Three", "Preview three.js on Quest (Browser, WebXR)", three_preview_quest),
+    ("Three", "Prepare web site folder (GitHub Pages)...", three_site),
+    ("Interact", "Make selected objects grabbable", grab_add_selected),
+    ("Interact", "Make selected objects not grabbable", grab_remove_selected),
+    ("Interact", "Add variant group from selection (object + materials)", variant_add_from_selection),
+    ("Interact", "Undo last grab / variant change", variants_undo),
+    ("Interact", "Edit variants.json (rename groups, options, wildcards)", edit_variants),
+    ("Setup", "Open WebShip panel", open_panel),
+    ("Setup", "New project from Twinmotion / SketchUp...", new_from_twinmotion),
+    ("Setup", "Check setup (doctor)", run_doctor),
+    ("Quest", "Set up project for Quest...", apply_quest_profile),
+    ("Quest", "Set up VR for this map", setup_vr),
+    ("Quest", "Build Quest APK (Development)", build_quest_development),
+    ("Quest", "Build Quest APK (Shipping)", build_quest_shipping),
+    ("Quest", "Install and launch on Quest", install_quest),
+    ("Quest", "Check Quest connection", check_quest),
+    ("Web", "Build web (Development) and play", build_web_development),
+    ("Web", "Build web (Shipping)", build_web_shipping),
+    ("Web", "Play last web build", play_web),
+    ("Help", "Open output folder", open_output_folder),
+    ("Help", "Open WebShip guide", open_guide),
+]
+SECTION_LABELS = {"Three": "three.js / WebXR (web + Quest Browser)",
+                  "Interact": "Grab and variants (three.js + Quest APK)", "Setup": "Setup", "Quest": "Meta Quest 3 (VR)", "Web": "Web (Wasm/WebGPU)", "Help": "Help"}
+
+
+def register(parent_name: str = MENU_PARENT) -> bool:
+    """Adds the WebShip submenu to the Level Editor menu bar. False when there's no Level Editor (commandlet)."""
+    menus = unreal.ToolMenus.get()
+    parent = menus.find_menu(parent_name)
+    if parent is None:
+        return False
+    menu = parent.add_sub_menu(parent.get_name(), "", MENU_NAME, "WebShip",
+                               "Build this project for Meta Quest 3 (VR) and the web")
+    for section in SECTION_LABELS:
+        menu.add_section(section, SECTION_LABELS[section])
+    for section, label, fn in ENTRIES:
+        entry = unreal.ToolMenuEntry(name=f"WebShip.{fn.__name__}", type=unreal.MultiBlockType.MENU_ENTRY)
+        entry.set_label(label)
+        entry.set_tool_tip((fn.__doc__ or "").strip())
+        entry.set_string_command(unreal.ToolMenuStringCommandType.PYTHON, "",
+                                 f"import webship.menu; webship.menu.{fn.__name__}()")
+        menu.add_menu_entry(section, entry)
+    menus.refresh_all_widgets()
+    return True

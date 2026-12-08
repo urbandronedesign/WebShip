@@ -1,0 +1,21 @@
+# WebShip: folders that must never be cooked for the web (Wasm). Passed to the web cook only:
+#   BuildCookRun ... -AdditionalCookerOptions="-NeverCookListFile=<this file>"
+# Why: a .uproject PlatformAllowList doesn't stop the cooker from cooking an enabled plugin's content for a platform
+# (the cooker only reads the plugin's own SupportedTargetPlatforms). Measured 2026-11-12 on Vol3: without this list,
+# /OpenXR/Devices (controller meshes, 28 MB source) and /Game/XRFramework/VFX/NPC_VRTemplate got into the web build.
+/OpenXR
+/OpenXRHandTracking
+/WebShipXR
+/Game/XRFramework
+/Game/XRMannequins
+# WebShip's VR-only assets (Quest game mode, variant set). Only this subfolder: /Game/WebShip also holds what
+# the web needs (master materials, placeholder textures, instancer Blueprint, Twinmotion intake).
+/Game/WebShip/VR
+# WebShip's editor panel uses the engine Web Browser plugin, whose config always-cooks /Engine/WebBrowser (3 small
+# assets + a material): editor-only for WebShip, so never cooked.
+/Engine/WebBrowser
+# Twinmotion's own content (master materials with weather/seasons/car paint, environment). Projects made by the
+# Twinmotion intake don't use it once materials are converted (webship/materials.py detach_twinmotion copies the few
+# generic textures still needed), but converted instances keep a soft reference to their old master, which the
+# cooker follows: 102 MB on Desert's web build.
+/Game/Twinmotion

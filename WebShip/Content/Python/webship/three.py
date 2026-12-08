@@ -1,0 +1,191 @@
+"""three.js / WebXR viewer: status of a project's export, setup checks, and the site folder for GitHub Pages.
+
+Plain Python (no unreal import): used by the menu, the panel, doctor and the tests. The export itself runs headless
+through Tools/three/export-all.ps1 (four read-only exporters + compress.mjs). Reference: Docs/THREE_VIEWER.md.
+
+CLI: python three.py status <project> | site <project> [<site dir>] | check <project>
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import sys
+import time
+
+SCENE_FILES = ("collision.glb", "collision.json", "scene_c.glb", "probes.json", "lights.json")
+NEVER_PUBLISH = ("scene.glb", "collision_raw.glb")       # uncompressed / test files
+PAGES_FILE_LIMIT = 100 * 2**20                            # GitHub: hard limit per file
+PAGES_SITE_LIMIT = 1024 * 2**20                           # GitHub Pages: published site size
+
+
+def webship_root() -> str:
+    """WebShip folder (Tools/, Docs/), through the plugin junction."""
+    here = os.path.realpath(__file__)                     # <WebShip>/Plugins/WebShip/Content/Python/webship/three.py
+    return os.path.normpath(os.path.join(os.path.dirname(here), *[".."] * 5))
+
+
+def tools_dir() -> str:
+    return os.path.join(webship_root(), "Tools", "three")
+
+
+def out_dir(project_dir: str) -> str:
+    return os.path.join(project_dir, "WebShip", "three")
+
+
+def default_site_dir(project_dir: str) -> str:
+    """Outside WebShip (WebShip stays private; the site becomes its own public repo)."""
+    return os.path.join(project_dir, "Saved", "WebShip", "Three-Site")
+
+
+def _json(path: str) -> dict | None:
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def map_saved_time(project_dir: str, map_path: str | None) -> float | None:
+    """Last save of a /Game/... map: its .umap or its _BuiltData (a bake), whichever is newer."""
+    if not map_path or not map_path.startswith("/Game/"):
+        return None
+    base = os.path.join(project_dir, "Content", *map_path[len("/Game/"):].split("/"))
+    times = [os.path.getmtime(p) for p in (base + ".umap", base + "_BuiltData.uasset") if os.path.exists(p)]
+    return max(times) if times else None
+
+
+def status(project_dir: str) -> dict:
+    """What the panel shows: last export (export.json from export-all.ps1, else the files), counts, site folder."""
+    out = out_dir(project_dir)
+    files = {}
+    for f in ("collision.glb", "scene.glb", "scene_c.glb", "probes.json", "lights.json"):
+        p = os.path.join(out, f)
+        if os.path.exists(p):
+            files[f] = {"mb": os.path.getsize(p) / 2**20, "mtime": os.path.getmtime(p)}
+    report = _json(os.path.join(out, "export.json"))
+    steps = (report or {}).get("steps") or {}
+    variants = _json(os.path.join(project_dir, "WebShip", "variants.json")) or {}
+    site = default_site_dir(project_dir)
+    exported_at = max((v["mtime"] for v in files.values()), default=None)
+    map_saved = map_saved_time(project_dir, (report or {}).get("map"))
+    return {
+        "map_saved": map_saved,
+        # the map (or its baked lighting) was saved after the export: the preview shows an older version (F15)
+        "stale": bool(exported_at and map_saved and map_saved > exported_at + 5),
+        "exported": "collision.glb" in files,
+        "lit": "scene_c.glb" in files or "scene.glb" in files,
+        "compressed": "scene_c.glb" in files,
+        "files": files,
+        "mtime": max((v["mtime"] for v in files.values()), default=None),
+        "map": (report or {}).get("map"),
+        "ok": (report or {}).get("ok"),
+        "failed": [k for k, v in steps.items() if not v.get("ok")],
+        "gltf": (steps.get("gltf") or {}).get("result"),
+        "grabbable": len(variants.get("grabbable", [])),
+        "groups": len(variants.get("groups", [])),
+        "site": site if os.path.isfile(os.path.join(site, "index.html")) else None,
+    }
+
+
+def checks(project_dir: str | None = None) -> list[dict]:
+    """Doctor rows for the three.js export (warn only: the viewer is optional)."""
+    def c(name, ok, detail, bad="warn"):
+        return {"name": name, "status": "ok" if ok else bad, "detail": detail}
+    rows = []
+    node = shutil.which("node")
+    rows.append(c("three.js: Node.js", bool(node), node or "not on PATH (https://nodejs.org): needed by compress.mjs"))
+    nm = os.path.join(tools_dir(), "node_modules", "@gltf-transform")
+    rows.append(c("three.js: packages", os.path.isdir(nm),
+                  "Tools/three/node_modules OK" if os.path.isdir(nm) else "run `npm ci` in Tools/three"))
+    ktx = os.path.join(os.environ.get("LOCALAPPDATA", ""), "WebShip", "KTX-Software-4.4.2", "bin", "ktx.exe")
+    rows.append(c("three.js: KTX-Software", os.path.isfile(ktx) or bool(shutil.which("ktx")),
+                  ktx if os.path.isfile(ktx) else "KTX-Software 4.4.2 not found (THREE_VIEWER.md section 1)"))
+    if project_dir:
+        try:
+            names = [f for f in os.listdir(project_dir) if f.endswith(".uproject")]
+            data = _json(os.path.join(project_dir, names[0])) if names else {}
+        except OSError:
+            data = {}
+        gs = any(p.get("Name") == "GeometryScripting" and p.get("Enabled", True) for p in (data or {}).get("Plugins", []))
+        rows.append(c("three.js: GeometryScripting", gs, "enabled" if gs else
+                      "not in the .uproject: the collision export needs it (editor-only entry)"))
+    return rows
+
+
+def make_site(project_dir: str, site_dir: str | None = None) -> dict:
+    """Assemble the static site (viewer + scene/ + .nojekyll) for GitHub Pages. Never copies the uncompressed glb.
+
+    The folder is emptied first (only if it looks like a WebShip site or is empty). Returns sizes and problems."""
+    site = os.path.normpath(site_dir or default_site_dir(project_dir))
+    src = out_dir(project_dir)
+    if not os.path.isfile(os.path.join(src, "collision.glb")):
+        raise RuntimeError(f"nothing exported yet in {src}: run the three.js export first")
+    if not os.path.isfile(os.path.join(src, "scene_c.glb")):
+        raise RuntimeError("no scene_c.glb (compressed scene): the export's compress step must pass "
+                           "(scene.glb is too big for GitHub)")
+    if os.path.isdir(site) and os.listdir(site):
+        if not os.path.isfile(os.path.join(site, ".webship-site")):
+            raise RuntimeError(f"{site} is not empty and wasn't made by WebShip: pick another folder")
+        for name in os.listdir(site):
+            if name == ".git":
+                continue                                  # keep the repo: updating = copy + commit + push
+            p = os.path.join(site, name)
+            shutil.rmtree(p) if os.path.isdir(p) else os.remove(p)
+    os.makedirs(os.path.join(site, "scene"), exist_ok=True)
+
+    viewer = os.path.join(tools_dir(), "viewer")
+    for name in os.listdir(viewer):
+        if os.path.isfile(os.path.join(viewer, name)):
+            shutil.copy2(os.path.join(viewer, name), site)
+    copied = []
+    for f in SCENE_FILES:
+        if os.path.isfile(os.path.join(src, f)):
+            shutil.copy2(os.path.join(src, f), os.path.join(site, "scene"))
+            copied.append(f)
+    vpath = os.path.join(project_dir, "WebShip", "variants.json")
+    if os.path.isfile(vpath):
+        shutil.copy2(vpath, os.path.join(site, "scene"))
+        copied.append("variants.json")
+    open(os.path.join(site, ".nojekyll"), "w").close()
+    with open(os.path.join(site, ".webship-site"), "w", encoding="utf-8") as f:
+        f.write(f"WebShip three.js site of {project_dir}, {time.strftime('%Y-%m-%d %H:%M')}\n")
+
+    total, big, problems = 0, [], []
+    for dirpath, dirs, names in os.walk(site):
+        dirs[:] = [d for d in dirs if d != ".git"]
+        for n in names:
+            size = os.path.getsize(os.path.join(dirpath, n))
+            total += size
+            if size > PAGES_FILE_LIMIT:
+                big.append(f"{n} {size / 2**20:.0f} MB")
+            if n in NEVER_PUBLISH:
+                problems.append(f"{n} must not be published")
+    if big:
+        problems.append("over GitHub's 100 MB file limit: " + ", ".join(big) +
+                        " (re-export with a lower texture cap: node compress.mjs <Project> --cap 1024)")
+    if total > PAGES_SITE_LIMIT:
+        problems.append(f"site {total / 2**20:.0f} MB is over GitHub Pages' 1 GB limit")
+    return {"site": site, "files": copied, "mb": total / 2**20, "problems": problems, "ok": not problems}
+
+
+def _main(argv: list[str]) -> int:
+    if len(argv) < 2 or argv[0] not in ("status", "site", "check"):
+        print(__doc__)
+        return 2
+    cmd, project = argv[0], os.path.abspath(argv[1])
+    if cmd == "status":
+        print(json.dumps(status(project), indent=2))
+    elif cmd == "check":
+        for r in checks(project):
+            print(f"{r['status'].upper():4} {r['name']}: {r['detail']}")
+    else:
+        r = make_site(project, argv[2] if len(argv) > 2 else None)
+        print(json.dumps(r, indent=2))
+        return 0 if r["ok"] else 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(_main(sys.argv[1:]))

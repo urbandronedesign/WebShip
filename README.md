@@ -16,3 +16,7 @@ Status: experimental, version 0.1.0.
 3. Open the project. WebShip needs the **Python Editor Script Plugin** and **Editor Scripting Utilities**, both of which ship with the engine.
 
 The WebShipXR zip includes prebuilt binaries for UE 5.9.0. On another engine version, build it from source: put this repo's `WebShipXR/` folder in a C++ project's `Plugins/` folder and compile.
+
+## License
+
+[MIT](LICENSE). The bundled sky HDRI (`WebShip/Templates/HDRI/`) is from Poly Haven under CC0; see its own `LICENSE.txt`.

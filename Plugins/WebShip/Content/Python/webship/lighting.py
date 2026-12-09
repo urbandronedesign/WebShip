@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import math
 import time
 
 import unreal
@@ -38,6 +39,24 @@ DEFAULTS = {
                            "indirect_lighting_smoothness": 0.8, "num_indirect_lighting_bounces": 4,
                            "num_sky_lighting_bounces": 2, "use_ambient_occlusion": True,
                            "volumetric_lightmap_detail_cell_size": 100.0},
+    # "bake": "fast" (Serre_GRP01, 2026-12-09: a 577 x 1045 m site baked as an interior ran > 2 h at Production
+    # with 29 cores busy): Twinmotion lamps off (sun + sky only), fast_lightmass, lightmaps in the play zone only
+    # (mid/far: volumetric lightmap), no shadows from instanced vegetation, bake_quality Medium (tm-step bake)
+    "bake": "full",
+    "fast_lightmass": {"static_lighting_level_scale": 2.0, "indirect_lighting_quality": 1.0,
+                       "indirect_lighting_smoothness": 1.0, "num_indirect_lighting_bounces": 2,
+                       "num_sky_lighting_bounces": 1, "use_ambient_occlusion": True,
+                       "volumetric_lightmap_detail_cell_size": 400.0},
+    # "bake": "quest" (Serre_GRP01 for Quest 3, 2026-12-09): the fast bake's scene changes (sun + sky only, lightmaps
+    # in the play zone only, no vegetation shadows) at Production quality, quest_lightmass, and lightmaps sized by
+    # surface: lightmap_density texels per metre of sqrt(surface area), a power of 2 in [lightmap_min, lightmap_max].
+    # Plants and objects under volumetric_below_m get no lightmap. The fast bake's 807 MB of _BuiltData was 65 M
+    # texels, much of it 1024 x 1024 lightmaps on 10 cm soda cans (Datasmith's per-mesh resolution).
+    "quest_lightmass": {"static_lighting_level_scale": 1.0, "indirect_lighting_quality": 2.0,
+                        "indirect_lighting_smoothness": 0.8, "num_indirect_lighting_bounces": 3,
+                        "num_sky_lighting_bounces": 2, "use_ambient_occlusion": True,
+                        "volumetric_lightmap_detail_cell_size": 100.0},
+    "lightmap_density": 10.0, "lightmap_min": 32, "lightmap_max": 1024, "volumetric_below_m": 0.6,
     "big_mesh_m": 2.0, "big_lightmap_x": 2, "max_lightmap": 2048, "ground_lightmap": 1024,
 }
 
@@ -180,6 +199,8 @@ def _lightmass(world, kind, cfg, zones, report):
         ls.set_editor_property(prop, value)
     ws.set_editor_property("lightmass_settings", ls)
     report.append(f"Lightmass ({kind}): " + ", ".join(f"{k}={v}" for k, v in preset.items()))
+    if kind == "quest":
+        return                                       # lightmap sizes: _lightmap_density
     # lightmap resolution: play-zone meshes >= big_mesh_m get x2 (cap max_lightmap); huge ground meshes crossing the
     # play zone get ground_lightmap (they span kilometres: their texels are coarse anyway)
     changed = 0
@@ -215,11 +236,166 @@ def _vegetation_volumetric(world, report):
         if actor.get_class().get_name().startswith("BP_WebShipInstances"):
             continue   # merged rocks etc. (few, big instances): keep lightmaps
         for comp in actor.get_components_by_class(unreal.InstancedStaticMeshComponent):
-            if comp.get_editor_property("lightmap_type") != unreal.LightmapType.FORCE_VOLUMETRIC:
+            # Movable as well: Lightmass ignores FORCE_VOLUMETRIC on instanced components (Serre_GRP01, 2026-12-09:
+            # 5 grass HISMs of 3,387 instances still got per-instance lightmaps, three 8192 x 8192 atlases, 400 of
+            # the 555 MB of _BuiltData). A Movable component never gets a lightmap; it is lit by the volumetric
+            # lightmap, and with a Static sun it casts no dynamic shadow either: no runtime cost on Quest.
+            if comp.get_editor_property("lightmap_type") != unreal.LightmapType.FORCE_VOLUMETRIC                     or comp.get_editor_property("mobility") != unreal.ComponentMobility.MOVABLE:
                 comp.modify()
                 comp.set_editor_property("lightmap_type", unreal.LightmapType.FORCE_VOLUMETRIC)
+                comp.set_mobility(unreal.ComponentMobility.MOVABLE)
                 n += 1
-    report.append(f"{n} instanced vegetation components lit by the volumetric lightmap (no per-instance lightmaps)")
+    report.append(f"{n} instanced vegetation components Movable, lit by the volumetric lightmap (no per-instance lightmaps)")
+
+
+def _fast_bake(world, zones, report):
+    """lighting "bake": "fast" (see DEFAULTS). Lamps are switched off (affects_world False), not deleted: setting
+    "bake" back to "full" and re-running the step turns them on again."""
+    lamp_types = (unreal.PointLight, unreal.SpotLight, unreal.RectLight)
+    off = 0
+    for a in _actors(world, unreal.Light):
+        if isinstance(a, lamp_types) and not a.get_actor_label().startswith("WS_"):
+            comp = a.get_component_by_class(unreal.LightComponent)
+            if comp.get_editor_property("affects_world"):
+                a.modify()
+                comp.set_editor_property("affects_world", False)
+                off += 1
+    vol = shadows = 0
+    for actor in _actors(world, unreal.Actor):
+        comps = actor.get_components_by_class(unreal.StaticMeshComponent)
+        if not comps:
+            continue
+        origin, extent = actor.get_actor_bounds(False)
+        outside = _zones.zone_of(origin, extent, zones) != "play"
+        for c in comps:
+            inst = isinstance(c, unreal.InstancedStaticMeshComponent)
+            if inst and not actor.get_class().get_name().startswith("BP_WebShipInstances")                     and c.get_editor_property("cast_shadow"):
+                c.modify()
+                c.set_editor_property("cast_shadow", False)
+                shadows += 1
+            if outside and c.get_editor_property("lightmap_type") != unreal.LightmapType.FORCE_VOLUMETRIC:
+                c.modify()
+                c.set_editor_property("lightmap_type", unreal.LightmapType.FORCE_VOLUMETRIC)
+                vol += 1
+    report.append(f"fast bake: {off} Twinmotion lamps off (sun + sky only), {vol} mid/far components lit by the "
+                  f"volumetric lightmap (no lightmaps), {shadows} instanced vegetation components without shadows")
+
+
+def _surface_m2(mesh, cache: dict) -> float:
+    """Surface area of a mesh (m2, at scale 1), from its smallest LOD that is still the plant/object (not cards)."""
+    key = mesh.get_path_name()
+    if key not in cache:
+        lod = 0
+        for i in range(mesh.get_num_lods()):
+            if mesh.get_num_triangles(i) < 0.4 * mesh.get_num_triangles(0) or mesh.get_num_triangles(i) < 64:
+                break
+            lod = i
+        read = unreal.GeometryScriptMeshReadLOD()
+        read.set_editor_property("lod_type", unreal.GeometryScriptLODType.RENDER_DATA)
+        read.set_editor_property("lod_index", lod)
+        dm, outcome = unreal.GeometryScript_AssetUtils.copy_mesh_from_static_mesh(
+            mesh, unreal.DynamicMesh(), unreal.GeometryScriptCopyMeshFromAssetOptions(), read)
+        area = 0.0
+        if outcome == unreal.GeometryScriptOutcomePins.SUCCESS:
+            r = unreal.GeometryScript_MeshQueries.get_mesh_volume_area(dm)
+            area = (r[0] if isinstance(r, tuple) else r) / 1e4
+        cache[key] = area
+    return cache[key]
+
+
+def _pow2(x: float) -> int:
+    return 2 ** max(0, round(math.log2(max(x, 1.0))))
+
+
+def _lightmap_density(world, zones, cfg, report):
+    """bake "quest": each play-zone component's lightmap from its surface (see DEFAULTS). Plants (M_WS_Foliage) and
+    small objects: volumetric lightmap (trees' lightmap UVs overlapped up to 83%; a can doesn't need its own map)."""
+    from webship import impostors
+    cache: dict = {}
+    before = after = 0
+    vol = sized = 0
+    small_cm = cfg["volumetric_below_m"] * 100
+    for actor in _actors(world, unreal.Actor):
+        if actor.get_class().get_name().startswith("BP_WebShipInstances"):
+            continue
+        for c in actor.get_components_by_class(unreal.StaticMeshComponent):
+            m = c.static_mesh
+            if not m or isinstance(c, unreal.InstancedStaticMeshComponent)                     or c.get_editor_property("mobility") != unreal.ComponentMobility.STATIC                     or c.get_editor_property("lightmap_type") == unreal.LightmapType.FORCE_VOLUMETRIC:
+                continue
+            res0 = c.get_editor_property("overridden_light_map_res") if c.get_editor_property("override_light_map_res")                 else m.get_editor_property("light_map_resolution")
+            before += res0 * res0
+            _origin, extent, _r = unreal.SystemLibrary.get_component_bounds(c)
+            foliage = impostors.FOLIAGE_MASTER in {impostors._root_name(x) for x in c.get_materials() if x}
+            if foliage or 2 * max(extent.x, extent.y, extent.z) < small_cm:
+                c.modify()
+                c.set_editor_property("lightmap_type", unreal.LightmapType.FORCE_VOLUMETRIC)
+                vol += 1
+                continue
+            scale = c.get_world_scale()
+            s2 = abs(scale.x * scale.y + scale.y * scale.z + scale.x * scale.z) / 3     # ~ area scale
+            area = _surface_m2(m, cache) * s2
+            res = min(cfg["lightmap_max"], max(cfg["lightmap_min"], _pow2(math.sqrt(area) * cfg["lightmap_density"])))
+            after += res * res
+            if res != res0 or not c.get_editor_property("override_light_map_res"):
+                c.modify()
+                c.set_editor_property("override_light_map_res", True)
+                c.set_editor_property("overridden_light_map_res", res)
+                sized += 1
+    report.append(f"lightmaps by surface ({cfg['lightmap_density']} texels/m, {cfg['lightmap_min']}-"
+                  f"{cfg['lightmap_max']}): {sized} resized, {vol} plants/small objects on the volumetric lightmap; "
+                  f"{before / 1e6:.1f} -> {after / 1e6:.1f} M texels")
+
+
+def _lamps_back_on(world, report):
+    """"bake": "full" after a fast bake: the Twinmotion lamps _fast_bake switched off light the scene again."""
+    lamp_types = (unreal.PointLight, unreal.SpotLight, unreal.RectLight)
+    n = 0
+    for a in _actors(world, unreal.Light):
+        if isinstance(a, lamp_types) and not a.get_actor_label().startswith("WS_"):
+            comp = a.get_component_by_class(unreal.LightComponent)
+            if not comp.get_editor_property("affects_world"):
+                a.modify()
+                comp.set_editor_property("affects_world", True)
+                n += 1
+    if n:
+        report.append(f"{n} Twinmotion lamps on again (full bake)")
+
+
+def _make_static(world, report):
+    """Baked mode after a dynamic run (Serre_GRP01, 2026-12-09: set up as an exterior, then baked): undo what
+    _make_dynamic did. Lights Movable -> sun/sky Static when WebShip added them (fully baked), else Stationary, lamps
+    Static; instanced vegetation casts shadows again; r.AllowStaticLighting back on (lightmaps need it: without it a
+    bake is ignored at runtime). A map never set dynamic has nothing Movable and the flag never written: no change."""
+    lamp_types = (unreal.PointLight, unreal.SpotLight, unreal.RectLight)
+    moved = 0
+    for a in _actors(world, unreal.Light) + _actors(world, unreal.SkyLight):
+        comp = a.get_component_by_class(unreal.SkyLightComponent) if isinstance(a, unreal.SkyLight)             else a.get_component_by_class(unreal.LightComponent)
+        if comp.get_editor_property("mobility") != unreal.ComponentMobility.MOVABLE:
+            continue
+        if isinstance(a, lamp_types) or a.get_actor_label().startswith("WS_"):
+            mob = unreal.ComponentMobility.STATIC
+        else:
+            mob = unreal.ComponentMobility.STATIONARY
+        a.modify()
+        comp.set_editor_property("mobility", mob)
+        a.root_component.set_editor_property("mobility", mob)
+        moved += 1
+    from pathlib import Path
+    from webship import config as _config
+    ini = Path(_intake._project_dir()) / "Config" / "DefaultEngine.ini"
+    if ini.exists() and "r.AllowStaticLighting=False" in ini.read_text(encoding="utf-8-sig") and             _config.set_ini_keys(ini, "/Script/Engine.RendererSettings", {"r.AllowStaticLighting": "True"}):
+        report.append("Config/DefaultEngine.ini: r.AllowStaticLighting=True (lightmaps; takes effect at the next start)")
+    if not moved:
+        return
+    n = 0
+    for actor in _actors(world, unreal.Actor):
+        for comp in actor.get_components_by_class(unreal.InstancedStaticMeshComponent):
+            if not comp.get_editor_property("cast_shadow"):
+                comp.modify()
+                comp.set_editor_property("cast_shadow", True)
+                n += 1
+    report.append(f"baked after dynamic: {moved} Movable lights back to Static/Stationary, {n} instanced components "
+                  f"cast shadows again")
 
 
 def _make_dynamic(world, cfg, report):
@@ -281,9 +457,22 @@ def setup(world=None) -> dict:
             _make_dynamic(world, cfg, report)
             kind = "exterior-dynamic"
         else:
+            _make_static(world, report)
             _volumes(world, zones, report)
-            _lightmass(world, kind, cfg, zones, report)
+            bake = cfg.get("bake")
+            fast = bake in ("fast", "quest")
+            _lightmass(world, bake if fast else kind, cfg, zones, report)
             _vegetation_volumetric(world, report)
+            if fast:
+                _fast_bake(world, zones, report)
+            if bake == "quest":
+                _lightmap_density(world, zones, cfg, report)
+            else:
+                _lamps_back_on(world, report)
+            if cfg.get("hdri"):
+                from webship import hdri
+                hdr = cfg["hdri"] if isinstance(cfg["hdri"], str) else None
+                report.extend(hdri.apply(world, hdr_path=hdr, exposure_bias=float(cfg.get("hdri_exposure", 2.0))))
     unreal.EditorLoadingAndSavingUtils.save_map(world, world.get_path_name().split(".")[0])
     data = _intake.load_intake()
     data.setdefault("steps", {})["lighting_setup"] = {"done": time.strftime("%Y-%m-%d %H:%M"), "kind": kind}

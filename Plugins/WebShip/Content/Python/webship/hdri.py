@@ -279,7 +279,13 @@ def place_portals(world, boxes, report: list) -> int:
     return len(boxes)
 
 
-def apply(world=None, hdr_path: str | Path | None = None, exposure_bias: float = 2.0) -> list:
+SITE_M = 150.0                    # a "house" box wider than this is a site (Serre_GRP01: 1.8 km): no portals
+
+
+def apply(world=None, hdr_path: str | Path | None = None, exposure_bias: float = 2.0,
+          portals: bool | None = None) -> list:
+    """portals None = only for a building (box up to SITE_M wide): wall_openings rasterizes each side of the box at
+    10 cm, which a 1.8 km site box can't afford, and a site's daylight doesn't come in through windows anyway."""
     world = world or unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
     hdr = Path(hdr_path) if hdr_path else \
         Path(__file__).resolve().parents[3] / "Templates" / "HDRI" / "kloofendal_48d_partly_cloudy_puresky_2k.hdr"
@@ -290,6 +296,10 @@ def apply(world=None, hdr_path: str | Path | None = None, exposure_bias: float =
     eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
     hlo, hhi = _house_box(world)
     centre = unreal.Vector(*[(hlo[i] + hhi[i]) / 2 for i in range(3)])
+    half_diag_m = math.sqrt(sum((hhi[i] - hlo[i]) ** 2 for i in range(3))) / 200.0
+    dome_m = min(5000.0, max(DOME_RADIUS_M, 1.2 * half_diag_m))     # a site must fit inside the dome
+    if portals is None:
+        portals = max(hhi[0] - hlo[0], hhi[1] - hlo[1]) <= SITE_M * 100
     with unreal.ScopedEditorTransaction("WebShip: HDRI daylight"):
         for a in _actors(world, unreal.Actor):
             if a.get_actor_label() in ("WS_SkySphere", DOME_LABEL):
@@ -302,8 +312,8 @@ def apply(world=None, hdr_path: str | Path | None = None, exposure_bias: float =
         smc.set_material(0, mat)
         smc.set_editor_property("cast_shadow", False)
         smc.set_collision_enabled(unreal.CollisionEnabled.NO_COLLISION)
-        dome.set_actor_scale3d(unreal.Vector(1, 1, 1) * (DOME_RADIUS_M * 100 / 50))
-        _log(report, f"sky dome {DOME_LABEL}: {DOME_RADIUS_M:.0f} m radius, Movable, no shadow; engine sky sphere removed")
+        dome.set_actor_scale3d(unreal.Vector(1, 1, 1) * (dome_m * 100 / 50))
+        _log(report, f"sky dome {DOME_LABEL}: {dome_m:.0f} m radius, Movable, no shadow; engine sky sphere removed")
 
         skies = _actors(world, unreal.SkyLight)
         if not skies:
@@ -330,7 +340,11 @@ def apply(world=None, hdr_path: str | Path | None = None, exposure_bias: float =
                 _log(report, f"kept {light_cls.__name__} {a.get_actor_label()}: {c.get_editor_property('mobility')}, "
                              f"intensity {c.get_editor_property('intensity')}")
 
-        place_portals(world, wall_openings(world, report), report)
+        if portals:
+            place_portals(world, wall_openings(world, report), report)
+        else:
+            _log(report, f"no Lightmass Portals: a site ({(hhi[0] - hlo[0]) / 100:.0f} x {(hhi[1] - hlo[1]) / 100:.0f} m), "
+                         f"not one building")
 
         for p in _actors(world, unreal.PostProcessVolume):
             if p.get_actor_label().startswith("WS_"):

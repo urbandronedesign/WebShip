@@ -8,7 +8,9 @@
     plan       AutoPrep: scene check, scene type, strategy within budget (read-only; optimize applies it)
     optimize   zones, LODs, Nanite fallback for huge meshes, instancing, vegetation culling   (webship\prep.py)
     materials  Twinmotion master materials -> WebShip masters                                 (webship\materials.py)
+    impostors  vegetation: textured cards as the last LOD of every plant of 5,000+ triangles  (webship\impostors.py)
     lighting   post-process, sun/sky (exteriors: dynamic, no bake), bake volume (interiors)  (webship\lighting.py)
+               intake.json "lighting": {"hdri": true} = HDRI sky dome + sky light (baked only; webship\hdri.py)
     bake       interiors only: Lightmass bake, CPU, Production (30+ min)
     start      start point below the camera in intake.json "start_camera" + default map      (webship\start.py)
     vr         VR game mode, variant set, NavMesh bounds over the play zone                   (webship\vr.py)
@@ -17,7 +19,7 @@
   The Quest horizon (exteriors) needs the editor: py "E:/UE5Projects/WebShip/Tools/editor/tm_horizon.py".
   Each step writes <Project>\WebShip\reports\<step>.md and records itself in <Project>\WebShip\intake.json.
 
-    all        every step after the import, in the order that works: plan, optimize, materials, lighting, start,
+    all        every step after the import, in the order that works: plan, optimize, materials, impostors, lighting, start,
                vr, ship (only with intake.json "prep_stage": "edit"), bake (skipped when lighting chose dynamic,
                i.e. exteriors). Stops at the first step that fails; resume with -From <step>.
 
@@ -29,8 +31,8 @@
 #>
 param(
     [Parameter(Mandatory = $true)] [string] $Project,
-    [Parameter(Mandatory = $true)] [ValidateSet("survey", "plan", "optimize", "materials", "lighting", "bake", "start", "vr", "ship", "all")] [string] $Step,
-    [ValidateSet("plan", "optimize", "materials", "lighting", "start", "vr", "ship", "bake")] [string] $From,
+    [Parameter(Mandatory = $true)] [ValidateSet("survey", "plan", "optimize", "materials", "impostors", "lighting", "bake", "start", "vr", "ship", "all")] [string] $Step,
+    [ValidateSet("plan", "optimize", "materials", "impostors", "lighting", "start", "vr", "ship", "bake")] [string] $From,
     [string] $EngineDir = "C:\Program Files\Epic Games\UE_5.9\Engine"
 )
 $ErrorActionPreference = "Stop"
@@ -59,7 +61,7 @@ if ($Step -eq "all") {
     # Order: ship before bake (the bake lights the ship map), start + vr before ship (ship copies the edit map).
     $intakePath = Join-Path (Split-Path $uproject) "WebShip\intake.json"
     if (-not (Test-Path $intakePath)) { throw "No WebShip\intake.json in ${name}: import the scene first (tm-intake.ps1)." }
-    $order = @("plan", "optimize", "materials", "lighting", "start", "vr", "ship", "bake")
+    $order = @("plan", "optimize", "materials", "impostors", "lighting", "start", "vr", "ship", "bake")
     $i0 = if ($From) { [array]::IndexOf($order, $From) } else { 0 }
     $tAll = Get-Date
     foreach ($s in $order[$i0..($order.Count - 1)]) {
@@ -91,7 +93,10 @@ switch ($Step) {
     "optimize"  { $args2 = @("-run=pythonscript", "-script=$scripts/tm_prep.py", "-nullrhi"); $tag = "WEBSHIP_PREP" }
     # compiling materials needs a renderer: no -nullrhi
     "materials" { $args2 = @("-run=pythonscript", "-script=$scripts/tm_materials.py", "-AllowCommandletRendering"); $tag = "WEBSHIP_MATERIALS" }
-    "lighting"  { $args2 = @("-run=pythonscript", "-script=$scripts/tm_lighting.py", "-nullrhi"); $tag = "WEBSHIP_LIGHTING" }
+    # captures the plants: needs a renderer
+    "impostors" { $args2 = @("-run=pythonscript", "-script=$scripts/tm_impostors.py", "-AllowCommandletRendering"); $tag = "WEBSHIP_IMPOSTORS" }
+    # the HDRI sky dome compiles a material: needs a renderer
+    "lighting"  { $args2 = @("-run=pythonscript", "-script=$scripts/tm_lighting.py", "-AllowCommandletRendering"); $tag = "WEBSHIP_LIGHTING" }
     "start"     { $args2 = @("-run=pythonscript", "-script=$scripts/tm_start.py", "-nullrhi"); $tag = "WEBSHIP_START" }
     "vr"        { $args2 = @("-run=pythonscript", "-script=$scripts/tm_vr.py", "-nullrhi"); $tag = "WEBSHIP_VR" }
     "ship"      { $args2 = @("-run=pythonscript", "-script=$scripts/tm_ship.py", "-nullrhi"); $tag = "WEBSHIP_SHIP" }
@@ -99,7 +104,10 @@ switch ($Step) {
         # the ship map when there is one (builds cook it), else the map
         $intakeJson = Get-Content (Join-Path (Split-Path $uproject) "WebShip\intake.json") -Raw -Encoding UTF8 | ConvertFrom-Json
         $map = if ($intakeJson.ship_map) { $intakeJson.ship_map } else { $intakeJson.map }
-        $args2 = @("-run=resavepackages", "-buildlighting", "-quality=Production", "-map=$($map.Split('/')[-1])", "-allowcommandletrendering")
+        # quality: intake.json "lighting": "bake_quality", else Medium for "bake": "fast", else Production
+        $quality = if ($intakeJson.lighting.bake_quality) { $intakeJson.lighting.bake_quality } elseif ($intakeJson.lighting.bake -eq "fast") { "Medium" } else { "Production" }   # "quest": Production
+        Write-Host "WebShip bake: quality $quality"
+        $args2 = @("-run=resavepackages", "-buildlighting", "-quality=$quality", "-map=$($map.Split('/')[-1])", "-allowcommandletrendering")
         $tag = "Lightmass on|storing lightmap data|Success - |Failure - "
         $fail = "Failure - |error code: -?[1-9]"  # an alternation tag would match "$tag FAIL" on any line
     }

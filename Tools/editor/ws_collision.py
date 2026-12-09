@@ -34,7 +34,8 @@ try:
         world = vr.load_map(_map_to_load())
     else:
         world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
-    tol = float(os.environ.get("WEBSHIP_COLLISION_TOLERANCE_CM", collision_export.TOLERANCE_CM))
+    env_tol = os.environ.get("WEBSHIP_COLLISION_TOLERANCE_CM")
+    tol = float(env_tol) if env_tol else None          # None: intake.json "web" collision_tolerance_cm, else 1 cm
     r = collision_export.export(world, tolerance_cm=tol, name=os.environ.get("WEBSHIP_COLLISION_NAME", "collision"))
     s = r.get("start") or {}
     msg = (f"{r['solid_triangles']:,} solid / {r['walkable_triangles']:,} walkable triangles, {r['bytes'] / 1e6:.1f} MB, "

@@ -43,11 +43,44 @@ function patchedChunks() {
   const line = 'reflectVec = transformDirectionByInverseViewMatrix( reflectVec, viewMatrix );';
   if (env.split(line).length !== 2) throw new Error('three.js envmap_physical_pars_fragment changed: update lightmap.js');
   env = env.replace(line, BOX_PROJECT);             // getIBLRadiance (the anisotropic variant isn't used here)
-  return { maps, env };
+  const fill = THREE.ShaderChunk.lights_fragment_maps.replace('iblIrradiance += getIBLIrradiance( geometryNormal );', '')
+    + FILL_GLSL;
+  return { maps, env, fill };
 }
 let CHUNKS = null;
 
 const materialCache = new Map();
+
+// Meshes WITHOUT a lightmap (foliage, small props: UE lights them from its volumetric lightmap, which isn't
+// exported): the baked (Static) sun, unshadowed, plus a sky/ground fill measured at eye level once the scene is
+// up (setUnlitFill) replace the probe's diffuse, which alone left them ~100x darker than the lightmapped floor.
+// Shared uniform objects: setUnlitFill updates every material already compiled.
+export const FILL = {
+  on: false,
+  uWsSunDir: { value: new THREE.Vector3(0, 1, 0) },   // towards the sun, world
+  uWsSun: { value: new THREE.Color(0, 0, 0) },        // irradiance (lux, the lightmaps' scale)
+  uWsSky: { value: new THREE.Color(0, 0, 0) },        // irradiance on an up-facing surface
+  uWsGround: { value: new THREE.Color(0, 0, 0) },     // ... on a down-facing one
+};
+// lights.json: the Static directional light (its direct light is in the lightmaps, nowhere else)
+export function setUnlitSun(lights) {
+  const sun = (lights || []).find(l => l.type === 'directional' &&
+    String(l.mobility || '').toLowerCase().includes('static'));
+  if (!sun) return false;
+  FILL.uWsSunDir.value.set(...sun.direction).negate().normalize();
+  FILL.uWsSun.value.setRGB(...(sun.color || [1, 1, 1])).multiplyScalar(sun.intensity);
+  FILL.on = true;
+  return true;
+}
+export function setUnlitFill(sky, ground) { FILL.uWsSky.value.copy(sky); FILL.uWsGround.value.copy(ground); }
+const FILL_GLSL = /* glsl */`
+	{
+		vec3 wsN = inverseTransformDirection( geometryNormal, viewMatrix );
+		float nd = dot( wsN, uWsSunDir );
+		irradiance += uWsSun * ( max( nd, 0.0 ) + WS_WRAP * max( -nd, 0.0 ) )
+			+ mix( uWsGround, uWsSky, wsN.y * 0.5 + 0.5 );
+	}
+`;
 
 // a lightmapped (and optionally probe-reflected) copy of a glTF material; tex/lm may be null (probe only)
 export function makeMaterial(src, tex, lm, lmIndex, probe) {
@@ -74,18 +107,26 @@ export function makeMaterial(src, tex, lm, lmIndex, probe) {
     });
     c.defines = Object.assign({}, c.defines, { WS_BOX_PROBE: '' });
   }
+  const fill = !tex && FILL.on;
+  if (fill) {
+    const { on, ...uniforms } = FILL;
+    Object.assign(u, uniforms);
+    // leaves: some sun through the back of the card (UE's two-sided foliage); props: none
+    c.defines = Object.assign({}, c.defines, { WS_WRAP: c.alphaTest > 0 || c.side === THREE.DoubleSide ? '0.35' : '0.0' });
+  }
   c.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, u);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWsPos;')
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWsPos = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWsPos;\nuniform vec4 uLmScaleBias;\nuniform vec4 uLmScale;\nuniform vec4 uLmAdd;\nuniform vec3 uProbeMin;\nuniform vec3 uProbeMax;\nuniform vec3 uProbePos;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWsPos;\nuniform vec3 uWsSunDir;\nuniform vec3 uWsSun;\nuniform vec3 uWsSky;\nuniform vec3 uWsGround;\nuniform vec4 uLmScaleBias;\nuniform vec4 uLmScale;\nuniform vec4 uLmAdd;\nuniform vec3 uProbeMin;\nuniform vec3 uProbeMax;\nuniform vec3 uProbePos;')
       .replace('#include <envmap_physical_pars_fragment>', CHUNKS.env)
-      // without a lightmap the environment's diffuse part is the only ambient light: keep it
-      .replace('#include <lights_fragment_maps>', tex ? CHUNKS.maps : '#include <lights_fragment_maps>');
+      // without a lightmap: the fill above (the probe's diffuse is then dropped: the fill holds the ambient), or,
+      // when the bake had no Static sun, the environment's diffuse part as the only ambient light
+      .replace('#include <lights_fragment_maps>', tex ? CHUNKS.maps : fill ? CHUNKS.fill : '#include <lights_fragment_maps>');
   };
-  c.customProgramCacheKey = () => 'ws-lightmap' + (tex ? '-lm' : '') + (probe ? '-box' : '');
+  c.customProgramCacheKey = () => 'ws-lightmap' + (tex ? '-lm' : '') + (probe ? '-box' : '') + (fill ? '-fill' + c.defines.WS_WRAP : '');
   materialCache.set(key, c);
   return c;
 }
@@ -101,8 +142,10 @@ export async function applyEpicLightmaps(gltf, make = makeMaterial) {
   }
   const textures = new Map();
   const getTexture = async (idx, channel) => {
-    if (!textures.has(idx)) {
-      textures.set(idx, parser.getDependency('texture', idx).then(t => {
+    // keyed by channel too: UE packs meshes whose lightmap UVs are in different channels into one atlas, and a
+    // copy made for UV2 would sample a UV1-only mesh with a missing attribute (a black trunk in Serre_GRP01)
+    if (!textures.has(`${idx}/${channel}`)) {
+      textures.set(`${idx}/${channel}`, parser.getDependency('texture', idx).then(t => {
         t = t.clone();                       // shared textures stay untouched (color space, channel)
         t.colorSpace = THREE.NoColorSpace;
         t.channel = channel;
@@ -110,7 +153,7 @@ export async function applyEpicLightmaps(gltf, make = makeMaterial) {
         return t;
       }));
     }
-    return textures.get(idx);
+    return textures.get(`${idx}/${channel}`);
   };
 
   const entries = [];

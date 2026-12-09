@@ -176,6 +176,11 @@ def _play_box() -> tuple | None:
     return (lo[0] - PLAY_MARGIN_CM, lo[1] - PLAY_MARGIN_CM, hi[0] + PLAY_MARGIN_CM, hi[1] + PLAY_MARGIN_CM)
 
 
+def _is_plant(comp) -> bool:
+    from webship import impostors
+    return impostors.FOLIAGE_MASTER in {impostors._root_name(x) for x in comp.get_materials() if x}
+
+
 def _placements(world, stats: dict):
     """(static mesh, world transform) to keep, with the reasons for what's left out counted in stats."""
     grab = _grab_patterns()
@@ -186,6 +191,11 @@ def _placements(world, stats: dict):
         for comp in actor.get_components_by_class(unreal.StaticMeshComponent):
             mesh = comp.static_mesh
             if mesh is None or not comp.is_visible():
+                continue
+            # plants (any M_WS_Foliage material): walked through, and their leaves were most of the triangles
+            # (Serre_GRP01: 19.8 M with trees and 17k grass clumps)
+            if _is_plant(comp):
+                stats["left_out"]["plant"] += 1
                 continue
             name = mesh.get_name()
             if any(fnmatch.fnmatchcase(name, p) for p in grab):
@@ -300,15 +310,18 @@ def _write_glb(path: str, positions_gltf: list, groups: dict) -> int:
 
 # ------------------------------------------------------------------------------------------------ main
 
-def export(world, out_dir: str | None = None, tolerance_cm: float = TOLERANCE_CM, name: str = "collision") -> dict:
-    """tolerance_cm 0 = no simplification (reference export for checking the simplified one)."""
+def export(world, out_dir: str | None = None, tolerance_cm: float | None = None, name: str = "collision") -> dict:
+    """tolerance_cm 0 = no simplification (reference export for checking the simplified one); None = intake.json
+    "web": {"collision_tolerance_cm"}, else TOLERANCE_CM."""
+    if tolerance_cm is None:
+        tolerance_cm = float((_intake.load_intake().get("web") or {}).get("collision_tolerance_cm", TOLERANCE_CM))
     t0 = time.time()
     if not hasattr(unreal, "GeometryScript_MeshSimplification"):
         raise RuntimeError("Geometry Script is missing: enable the GeometryScripting plugin (editor-only) in the project")
     out_dir = out_dir or os.path.join(_intake._project_dir(), "WebShip", "three")
     stats = {"meshes": 0, "mesh_tris_before": 0, "mesh_tris_after": 0, "unreadable": [], "tolerance_cm": tolerance_cm,
              "planar_fallback": [], "finer_tolerance": [], "area_before_m2": 0.0, "area_after_m2": 0.0,
-             "left_out": {"grabbable": 0, "backdrop": 0, "small": 0, "outside play zone": 0}}
+             "left_out": {"plant": 0, "grabbable": 0, "backdrop": 0, "small": 0, "outside play zone": 0}}
     placements = _placements(world, stats)
     if not placements:
         raise RuntimeError("no mesh to build collision from (all left out: " + json.dumps(stats["left_out"]) + ")")

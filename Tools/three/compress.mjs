@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { NodeIO } from '@gltf-transform/core';
-import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
+import { ALL_EXTENSIONS, EXTMeshGPUInstancing } from '@gltf-transform/extensions';
 import { dedup, prune, meshopt, listTextureSlots } from '@gltf-transform/functions';
 import { toktx, Mode } from '@gltf-transform/cli';
 import { MeshoptEncoder, MeshoptDecoder } from 'meshoptimizer';
@@ -20,8 +20,11 @@ import { EpicLightmapTextures } from './epic_lightmaps.mjs';
 const args = process.argv.slice(2);
 const project = args[0];
 const opt = (name, def) => { const i = args.indexOf('--' + name); return i > 0 ? args[i + 1] : def; };
-const cap = Number(opt('cap', 2048));
-const normalCap = Number(opt('normal-cap', 1024));
+// --cap, else <Project>/WebShip/intake.json "web": {"texture_cap"} (Quest 3: 1024), else 2048
+const intakeWeb = (() => { try { return JSON.parse(fs.readFileSync(path.join(args[0], 'WebShip', 'intake.json'), 'utf8')).web || {}; } catch { return {}; } })();
+const cap = Number(opt('cap', intakeWeb.texture_cap || 2048));
+const instanceMin = Number(opt('instance-min', intakeWeb.instance_min || 4));
+const normalCap = Number(opt('normal-cap', intakeWeb.normal_cap || 1024));
 const colorMode = opt('color', 'etc1s');
 if (!project) { console.error('usage: node compress.mjs <Project> [--cap 2048] [--color etc1s|uastc]'); process.exit(2); }
 
@@ -50,6 +53,42 @@ for (const t of lmTextures) {
 console.log(`lightmap textures: ${[...lmTextures].map(t => t.getName()).join(', ')}`);
 const sizes = () => doc.getRoot().listTextures().reduce((s, t) => s + t.getImage().byteLength, 0);
 const before = { textures: doc.getRoot().listTextures().length, textureBytes: sizes() };
+
+// GPU instancing (EXT_mesh_gpu_instancing; three's GLTFLoader makes an InstancedMesh): nodes that share a mesh and a
+// parent, have no lightmap (its per-node scale/bias can't be instanced), no children, no skin. Serre_GRP01: thousands
+// of grass clumps, one node and one draw call each.
+let instanced = 0, instanceNodes = 0;
+{
+  const root = doc.getRoot();
+  const groups = new Map();
+  for (const node of root.listNodes()) {
+    const mesh = node.getMesh();
+    if (!mesh || node.getSkin() || node.listChildren().length || node.getExtension('EPIC_lightmap_textures')) continue;
+    const parent = node.getParentNode();
+    const key = mesh;
+    if (!groups.has(key)) groups.set(key, new Map());
+    const byParent = groups.get(key);
+    if (!byParent.has(parent)) byParent.set(parent, []);
+    byParent.get(parent).push(node);
+  }
+  const ext = doc.createExtension(EXTMeshGPUInstancing).setRequired(true);
+  for (const [mesh, byParent] of groups) for (const [parent, nodes] of byParent) {
+    if (nodes.length < instanceMin) continue;
+    const n = nodes.length, T = new Float32Array(n * 3), R = new Float32Array(n * 4), S = new Float32Array(n * 3);
+    nodes.forEach((nd, i) => { T.set(nd.getTranslation(), i * 3); R.set(nd.getRotation(), i * 4); S.set(nd.getScale(), i * 3); });
+    const buf = root.listBuffers()[0];
+    const batch = ext.createInstancedMesh()
+      .setAttribute('TRANSLATION', doc.createAccessor().setType('VEC3').setArray(T).setBuffer(buf))
+      .setAttribute('ROTATION', doc.createAccessor().setType('VEC4').setArray(R).setBuffer(buf))
+      .setAttribute('SCALE', doc.createAccessor().setType('VEC3').setArray(S).setBuffer(buf));
+    const inst = doc.createNode(`${mesh.getName() || 'mesh'}_instances`).setMesh(mesh).setExtension('EXT_mesh_gpu_instancing', batch);
+    if (parent) parent.addChild(inst); else for (const sc of root.listScenes()) if (sc.listChildren().includes(nodes[0])) sc.addChild(inst);
+    for (const nd of nodes) nd.dispose();
+    instanced++; instanceNodes += n;
+  }
+  if (!instanced) ext.dispose();
+  console.log(`instancing: ${instanceNodes} nodes -> ${instanced} instanced meshes (min ${instanceMin})`);
+}
 
 const sizeCap = [cap, cap];
 const doKtx = !args.includes('--no-ktx'), doMeshopt = !args.includes('--no-meshopt');
@@ -83,7 +122,7 @@ const out = {
   src: fs.statSync(src).size, dst: fs.statSync(dst).size, seconds: Math.round((Date.now() - t0) / 1000),
   texturesBefore: before.textures, textureMBBefore: +(before.textureBytes / 1e6).toFixed(1),
   texturesAfter: doc.getRoot().listTextures().length, textureMBAfter: +(sizes() / 1e6).toFixed(1),
-  lightmappedNodes: lmAfter, notKtx2: notKtx, cap, colorMode,
+  lightmappedNodes: lmAfter, notKtx2: notKtx, cap, colorMode, instancedMeshes: instanced, instancedNodes: instanceNodes,
 };
 fs.writeFileSync(path.join(dir, 'scene_c.json'), JSON.stringify(out, null, 2) + '\n');
 console.log(`${(out.src / 1e6).toFixed(1)} MB -> ${(out.dst / 1e6).toFixed(1)} MB in ${out.seconds} s; textures ` +

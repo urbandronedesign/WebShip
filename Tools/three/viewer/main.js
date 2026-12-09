@@ -10,7 +10,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { createWalker, teleportTarget, HEIGHT, WALK, RUN } from './physics.js';
-import { applyEpicLightmaps, makeMaterial } from './lightmap.js';
+import { applyEpicLightmaps, makeMaterial, setUnlitSun, setUnlitFill } from './lightmap.js';
 import { loadProbes, captureProbes, useProbes, probePicker } from './reflections.js';
 import { addMirrors } from './mirrors.js';
 import { addUnbakedLights } from './lights.js';
@@ -221,6 +221,60 @@ function inputMove(dt) {
   return move;
 }
 
+// log-average scene luminance of a small linear (not tone-mapped: render targets skip it) render of the current
+// view, a few yaw angles around it so one dark wall doesn't decide; exposure puts that average at middle grey.
+function measureExposure() {
+  const rt = new THREE.WebGLRenderTarget(96, 54, { type: THREE.FloatType });
+  const px = new Float32Array(96 * 54 * 4);
+  const q = camera.quaternion.clone();
+  const logs = [];
+  let sum = 0, n = 0;
+  try {
+    for (const yaw of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+      camera.quaternion.copy(q).premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw));
+      camera.updateMatrixWorld(true);
+      renderer.setRenderTarget(rt);
+      renderer.render(scene, camera);
+      renderer.readRenderTargetPixels(rt, 0, 0, 96, 54, px);
+      for (let i = 0; i < px.length; i += 4) {
+        const l = 0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2];
+        if (l > 1e-6 && Number.isFinite(l)) logs.push(Math.log(l));
+      }
+    }
+  } catch (err) { console.warn('auto exposure failed', err); return null; }
+  finally { renderer.setRenderTarget(null); camera.quaternion.copy(q); camera.updateMatrixWorld(true); rt.dispose(); }
+  if (logs.length < 100) return null;
+  // like UE's histogram eye adaptation: the darkest and brightest 10 % (sky, deep shadow) don't count
+  logs.sort((a, b) => a - b);
+  for (let i = Math.floor(logs.length * 0.1); i < Math.floor(logs.length * 0.9); i++) { sum += logs[i]; n++; }
+  const avg = Math.exp(sum / n);
+  return Math.min(Math.max(0.18 / avg, 0.25), 64);
+}
+
+// sky/ground fill for the meshes without a lightmap: the light arriving at eye height over the start point (a cube
+// render of the lit scene -> spherical harmonics), up and down (lightmap.js setUnlitFill)
+async function measureFill() {
+  const { LightProbeGenerator } = await import('three/addons/lights/LightProbeGenerator.js');
+  const s = info.start, b = info.bounds_gltf;
+  const p = s && s.walkable_under_start ? new THREE.Vector3(...s.floor_gltf)
+    : new THREE.Vector3((b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2);
+  p.y += 1.6;
+  const rt = new THREE.WebGLCubeRenderTarget(64, { type: THREE.HalfFloatType });
+  const cam = new THREE.CubeCamera(0.05, 500, rt);
+  cam.position.copy(p);
+  const hide = [collider, walkable, viewLights].filter(Boolean), was = hide.map(o => o.visible);
+  hide.forEach(o => { o.visible = false; });
+  scene.add(cam); cam.update(renderer, scene); scene.remove(cam);
+  hide.forEach((o, i) => { o.visible = was[i]; });
+  const sh = (await LightProbeGenerator.fromCubeRenderTarget(renderer, rt)).sh;
+  rt.dispose();
+  const up = sh.getIrradianceAt(new THREE.Vector3(0, 1, 0), new THREE.Vector3());
+  const down = sh.getIrradianceAt(new THREE.Vector3(0, -1, 0), new THREE.Vector3());
+  const col = v => new THREE.Color(Math.max(v.x, 0), Math.max(v.y, 0), Math.max(v.z, 0));
+  setUnlitFill(col(up), col(down));
+  console.log('[webship] unlit fill sky', up.toArray().map(v => v.toFixed(3)), 'ground', down.toArray().map(v => v.toFixed(3)));
+}
+
 async function main() {
   info = await (await fetch('scene/collision.json')).json();
   const gltf = await new GLTFLoader().loadAsync('scene/collision.glb');
@@ -252,6 +306,10 @@ async function main() {
       if (ev.total) hud.textContent = `Loading the lit scene… ${Math.round(100 * ev.loaded / ev.total)}%`;
     });
     makeMat = WGPU ? (await import('./lightmap_node.js')).makeNodeMaterial : makeMaterial;
+    // the baked sun for the meshes without a lightmap (lightmap.js FILL): set before their materials are made
+    const lr = await fetch('scene/lights.json');
+    const lightData = lr.ok ? await lr.json() : null;
+    const unlitSun = !WGPU && params.get('fill') !== '0' && lightData && setUnlitSun(lightData.lights);
     const r = await applyEpicLightmaps(sg, makeMat);
     litEntries = r.entries;
     sg.scene.traverse(o => { if (o.isMesh) o.raycast = () => {}; });   // walking and teleport use the collision
@@ -263,10 +321,9 @@ async function main() {
 
     // lights the lightmaps don't hold: Stationary / Movable direct light, e.g. the sun (Tools/editor/ws_lights.py).
     // Before the probe capture, so the probes see the sun patches too.
-    const lr = await fetch('scene/lights.json');
-    if (lr.ok && params.get('lights') !== '0') {
+    if (lightData && params.get('lights') !== '0') {
       const b = info.bounds_gltf;
-      unbaked = addUnbakedLights(scene, visual, await lr.json(),
+      unbaked = addUnbakedLights(scene, visual, lightData,
         new THREE.Box3(new THREE.Vector3(...b.min), new THREE.Vector3(...b.max)),
         { shadowSize: Number(params.get('shadow') || 4096) });
       if (unbaked.added.length) {
@@ -292,6 +349,7 @@ async function main() {
       // planar mirrors at UE's PlanarReflection actors (after the probe capture: no mirror inside the cube maps)
       if (params.get('mirrors') !== '0') mirrors = await addMirrors(scene, visual, probeData.planar, WGPU);
     }
+    if (unlitSun) await measureFill();
     if (params.get('exposure')) renderer.toneMappingExposure = Number(params.get('exposure'));
 
     // interaction, from the project's variants.json (same file as the Unreal APK): grabbable props + variant menu
@@ -365,6 +423,12 @@ async function main() {
     walker.eye(camera.position);
   }
   if (params.get('dir')) camera.lookAt(camera.position.clone().add(new THREE.Vector3(...params.get('dir').split(',').map(Number))));
+  // auto exposure, once, from the start view: UE's eye adaptation brightens a dim (sun + sky only) interior bake,
+  // a fixed exposure 1.0 here leaves it near black. ?exposure= wins; [ ] still adjust it.
+  if (visual && !WGPU && !params.get('exposure') && params.get('autoexposure') !== '0') {
+    const e = measureExposure();
+    if (e) { renderer.toneMappingExposure = e; console.log(`[webship] auto exposure ${e.toFixed(2)}`); }
+  }
   window.__app = { THREE, scene, rig, camera, renderer, walker, grab, variants, xr, collider };
   window.__ready = true;
 

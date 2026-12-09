@@ -65,6 +65,29 @@ The step-by-step commands (without the script) are in [PUBLISH_THREE_WEBXR.md](P
 
 `WEBSHIP_MAP` (environment) picks the map; the default is the project's `GameDefaultMap`.
 
+### Lighter scenes for the Quest: intake.json `"web"`
+
+The lit-scene export runs `webship\web_trim.py` first, **in memory only** (the map isn't saved). It changes what the
+glTF exporter sees. The collision export and `compress.mjs` read the same block:
+
+| Key | Default | Effect |
+| --- | --- | --- |
+| `max_tris` | 20000 | Non-foliage meshes above it are exported at their first LOD under it |
+| `grass_keep` | 0.15 | Share of the grass instances kept, play zone only, at their lightest real LOD |
+| `play_plant_lod` | 2 | LOD of impostor plants in the play zone; outside it they export as their impostor cards |
+| `texture_cap` | 2048 | Largest texture side after compression (`--cap` wins) |
+| `normal_cap` | 1024 | Same for normal maps (`--normal-cap` wins) |
+| `collision_tolerance_cm` | 1 | Collision simplification tolerance (env `WEBSHIP_COLLISION_TOLERANCE_CM` wins) |
+
+Also:
+- **Collision** leaves foliage out.
+- **`compress.mjs`** turns 4 or more copies of a mesh under one parent into one `EXT_mesh_gpu_instancing` node.
+  Lightmapped, skinned and parent nodes are left alone.
+
+Serre_GRP01 (`texture_cap` 1024, `normal_cap` 512, `collision_tolerance_cm` 5):
+- lit scene 392 → 146.5 MB, 17,878 → 713 mesh nodes;
+- collision 572 → 39.4 MB.
+
 ## 2. Running it locally
 
 ```powershell
@@ -173,7 +196,9 @@ Combine with `&`, e.g. `?xrscale=0.8&mirrors=0`.
 | `file=<name>` | `scene_c.glb`, then `scene.glb` | Lit scene file to load from `/scene/` |
 | `raw=1` | | Load the uncompressed `scene.glb` |
 | `view=scene\|collision` | `scene` when there is one | Start view |
-| `exposure=<x>` | 1.0 | Tone-mapping exposure |
+| `exposure=<x>` | auto | Tone-mapping exposure. Default: measured once at the start view (log average of the middle 80 % of the linear luminance, set to 0.18; clamped 0.25-64), like UE's eye adaptation |
+| `autoexposure=0` | on | Exposure 1.0 instead of the measured one |
+| `fill=0` | on | No sun / sky fill on the meshes without a lightmap (they get the probe's diffuse only) |
 | `probes=0` | on | No reflection probes (generic environment) |
 | `probesize=<px>` | 256 | Probe cube size |
 | `mirrors=0` | on | No planar mirrors (saves one scene render per frame, per eye in VR) |
@@ -205,7 +230,7 @@ and the Lightmass bake already has the bounce and AO.
 | `index.html` | Import map (three 0.186.1, three-mesh-bvh 0.9.16), HUD, help line |
 | `main.js` | Loads everything, desktop walk / orbit, keys, the render loop, the WebXR block; `window.__app` for tests |
 | `physics.js` | Capsule walker (three-mesh-bvh shapecast on "solid"), `teleportTarget`, `standProblem` |
-| `lightmap.js` | Decodes `EPIC_lightmap_textures` (UE `GetLightMapColorHQ`) for WebGL; `makeMaterial`, `applyEpicLightmaps`, `assignMaterials` |
+| `lightmap.js` | Decodes `EPIC_lightmap_textures` (UE `GetLightMapColorHQ`) for WebGL; `makeMaterial`, `applyEpicLightmaps`, `assignMaterials`. One lightmap texture copy per UV channel (UE packs UV1 and UV2 meshes into one atlas). `FILL`: meshes without a lightmap (UE lights them from the volumetric lightmap, not exported) get the Static sun from `lights.json`, unshadowed, plus a sky/ground fill measured at eye height over the start (`setUnlitSun`, `setUnlitFill`). WebGL only |
 | `lightmap_node.js` | Same decode as TSL node materials for WebGPU (`makeNodeMaterial`) |
 | `reflections.js` | Renders one HDR cube per probe from the lightmapped scene; box projection; `probePicker` (smallest box containing a point) |
 | `mirrors.js` | Replaces the mirror-like surface at each planar reflection actor by a live planar reflection |

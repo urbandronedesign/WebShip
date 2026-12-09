@@ -58,6 +58,10 @@ def export(world, out_dir: str | None = None, name: str = "scene") -> dict:
     path = os.path.join(out_dir, f"{name}.glb")
     if os.path.exists(path):
         os.remove(path)
+    trimmed = []
+    if unreal.SystemLibrary.is_unattended():          # headless: the loaded map is never saved (webship.web_trim)
+        from webship import web_trim
+        trimmed = web_trim.trim(world)
     r = unreal.GLTFExporter.export_to_gltf(world, path, options(), set())
     ok, messages = (r if isinstance(r, tuple) else (r, None))
     warnings = list(messages.warnings) if messages is not None else []
@@ -79,7 +83,7 @@ def export(world, out_dir: str | None = None, name: str = "scene") -> dict:
         "images": len(images), "png_images": sum(1 for i in images if i.get("mimeType") == "image/png"),
         "extensions_used": gltf.get("extensionsUsed", []),
         "warnings": len(warnings), "errors": len(errors), "first_warnings": [str(w) for w in warnings[:15]],
-        "seconds": round(time.time() - t0, 1),
+        "seconds": round(time.time() - t0, 1), "web_trim": trimmed,
     }
     if lightmaps:
         info["lightmap_example"] = lightmaps[0]
@@ -92,6 +96,7 @@ def export(world, out_dir: str | None = None, name: str = "scene") -> dict:
              f"{info['materials']} materials; {len(images)} images ({info['png_images']} PNG)",
              f"- Extensions: {', '.join(info['extensions_used'])}",
              f"- Exporter: {len(errors)} errors, {len(warnings)} warnings", f"- {info['seconds']} s"]
+    lines += [f"- web trim: {t}" for t in trimmed]
     lines += [f"  - {w}" for w in info["first_warnings"]]
     _intake.write_report(name, "\n".join(lines) + "\n")
     return info

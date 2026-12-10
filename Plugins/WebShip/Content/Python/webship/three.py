@@ -15,9 +15,17 @@ import sys
 import time
 
 SCENE_FILES = ("collision.glb", "collision.json", "scene_c.glb", "probes.json", "lights.json", "sky.hdr")
+SCENE_DIRS = ("scene_c",)    # compress.mjs: scene.gltf + scene_<n>.bin + tex/ (no file near the 100 MB limit)
 NEVER_PUBLISH = ("scene.glb", "collision_raw.glb")       # uncompressed / test files
 PAGES_FILE_LIMIT = 100 * 2**20                            # GitHub: hard limit per file
 PAGES_SITE_LIMIT = 1024 * 2**20                           # GitHub Pages: published site size
+
+
+def limits(project_dir: str) -> tuple[int, int]:
+    """(file, site) limits in bytes: intake.json "web" file_limit_mb / site_limit_mb, never above GitHub's."""
+    web = (_json(os.path.join(project_dir, "WebShip", "intake.json")) or {}).get("web") or {}
+    return (min(PAGES_FILE_LIMIT, int(float(web.get("file_limit_mb", 100)) * 2**20)),
+            min(PAGES_SITE_LIMIT, int(float(web.get("site_limit_mb", 1024)) * 2**20)))
 
 
 def webship_root() -> str:
@@ -64,6 +72,10 @@ def status(project_dir: str) -> dict:
         p = os.path.join(out, f)
         if os.path.exists(p):
             files[f] = {"mb": os.path.getsize(p) / 2**20, "mtime": os.path.getmtime(p)}
+    gl = os.path.join(out, "scene_c", "scene.gltf")
+    if os.path.isfile(gl):
+        size = sum(os.path.getsize(os.path.join(d, n)) for d, _s, ns in os.walk(os.path.join(out, "scene_c")) for n in ns)
+        files["scene_c"] = {"mb": size / 2**20, "mtime": os.path.getmtime(gl)}
     report = _json(os.path.join(out, "export.json"))
     steps = (report or {}).get("steps") or {}
     variants = _json(os.path.join(project_dir, "WebShip", "variants.json")) or {}
@@ -75,8 +87,8 @@ def status(project_dir: str) -> dict:
         # the map (or its baked lighting) was saved after the export: the preview shows an older version (F15)
         "stale": bool(exported_at and map_saved and map_saved > exported_at + 5),
         "exported": "collision.glb" in files,
-        "lit": "scene_c.glb" in files or "scene.glb" in files,
-        "compressed": "scene_c.glb" in files,
+        "lit": "scene_c" in files or "scene_c.glb" in files or "scene.glb" in files,
+        "compressed": "scene_c" in files or "scene_c.glb" in files,
         "files": files,
         "mtime": max((v["mtime"] for v in files.values()), default=None),
         "map": (report or {}).get("map"),
@@ -122,9 +134,10 @@ def make_site(project_dir: str, site_dir: str | None = None) -> dict:
     src = out_dir(project_dir)
     if not os.path.isfile(os.path.join(src, "collision.glb")):
         raise RuntimeError(f"nothing exported yet in {src}: run the three.js export first")
-    if not os.path.isfile(os.path.join(src, "scene_c.glb")):
-        raise RuntimeError("no scene_c.glb (compressed scene): the export's compress step must pass "
+    if not os.path.isfile(os.path.join(src, "scene_c", "scene.gltf")) and not os.path.isfile(os.path.join(src, "scene_c.glb")):
+        raise RuntimeError("no compressed scene (scene_c/): the export's compress step must pass "
                            "(scene.glb is too big for GitHub)")
+    file_limit, site_limit = limits(project_dir)
     if os.path.isdir(site) and os.listdir(site):
         if not os.path.isfile(os.path.join(site, ".webship-site")):
             raise RuntimeError(f"{site} is not empty and wasn't made by WebShip: pick another folder")
@@ -144,6 +157,10 @@ def make_site(project_dir: str, site_dir: str | None = None) -> dict:
         if os.path.isfile(os.path.join(src, f)):
             shutil.copy2(os.path.join(src, f), os.path.join(site, "scene"))
             copied.append(f)
+    for d in SCENE_DIRS:
+        if os.path.isfile(os.path.join(src, d, "scene.gltf")):
+            shutil.copytree(os.path.join(src, d), os.path.join(site, "scene", d))
+            copied.append(d + "/")
     vpath = os.path.join(project_dir, "WebShip", "variants.json")
     if os.path.isfile(vpath):
         shutil.copy2(vpath, os.path.join(site, "scene"))
@@ -158,15 +175,16 @@ def make_site(project_dir: str, site_dir: str | None = None) -> dict:
         for n in names:
             size = os.path.getsize(os.path.join(dirpath, n))
             total += size
-            if size > PAGES_FILE_LIMIT:
+            if size > file_limit:
                 big.append(f"{n} {size / 2**20:.0f} MB")
             if n in NEVER_PUBLISH:
                 problems.append(f"{n} must not be published")
     if big:
-        problems.append("over GitHub's 100 MB file limit: " + ", ".join(big) +
-                        " (re-export with a lower texture cap: node compress.mjs <Project> --cap 1024)")
-    if total > PAGES_SITE_LIMIT:
-        problems.append(f"site {total / 2**20:.0f} MB is over GitHub Pages' 1 GB limit")
+        problems.append(f"over the {file_limit / 2**20:.0f} MB file limit: " + ", ".join(big) +
+                        " (collision: raise intake.json web collision_tolerance_cm; a texture: lower web texture_cap)")
+    if total > site_limit:
+        problems.append(f"site {total / 2**20:.0f} MB is over the {site_limit / 2**20:.0f} MB site limit "
+                        "(lower web texture_cap / normal_cap, grass_keep or max_tris, then export again)")
     return {"site": site, "files": copied, "mb": total / 2**20, "problems": problems, "ok": not problems}
 
 

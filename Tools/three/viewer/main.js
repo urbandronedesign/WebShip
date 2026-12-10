@@ -12,7 +12,7 @@ import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { createWalker, teleportTarget, HEIGHT, WALK, RUN } from './physics.js';
 import { applyEpicLightmaps, makeMaterial, setUnlitSun, setUnlitFill } from './lightmap.js';
-import { loadProbes, captureProbes, useProbes, probePicker } from './reflections.js';
+import { loadProbes, captureProbes, useProbes, probePicker, autoProbes } from './reflections.js';
 import { addMirrors } from './mirrors.js';
 import { addUnbakedLights } from './lights.js';
 import { createGrab } from './grab.js';
@@ -402,7 +402,7 @@ async function main() {
 
   // lit scene (Tools/editor/ws_gltf.py), GPU-compressed by Tools/three/compress.mjs when available (?raw=1: original)
   let sceneFile = null;
-  for (const f of params.get('file') ? [params.get('file')] : params.get('raw') ? ['scene.glb'] : ['scene_c.glb', 'scene.glb']) {
+  for (const f of params.get('file') ? [params.get('file')] : params.get('raw') ? ['scene.glb'] : ['scene_c/scene.gltf', 'scene_c.glb', 'scene.glb']) {
     if ((await fetch('scene/' + f, { method: 'HEAD' })).ok) { sceneFile = f; break; }
   }
   if (sceneFile) {
@@ -461,6 +461,15 @@ async function main() {
     if (pr.ok && params.get('probes') !== '0') {
       const probeData = await pr.json();
       probes = loadProbes(probeData);
+      // plus automatic box probes over the walkable floor (reflections.js autoProbes): ?autoprobes=<max> (default
+      // 12, 0 = off), ?probecell=<m> (default 10)
+      const autoMax = Number(params.get('autoprobes') ?? 12);
+      if (autoMax > 0) {
+        const auto = autoProbes(walkable, collider, { maxProbes: autoMax, cell: Number(params.get('probecell') || 10),
+                                                      first: probes.length });
+        probes.push(...auto);
+        console.log(`[webship] probes: ${probes.length - auto.length} from UE + ${auto.length} automatic`);
+      }
       if (probes.length) {
         hud.textContent = `Capturing ${probes.length} reflection probes…`;
         captureProbes(renderer, scene, probes, { WGPU, size: Number(params.get('probesize') || 256),

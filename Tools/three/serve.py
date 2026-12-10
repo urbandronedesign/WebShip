@@ -19,7 +19,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     scene_dir = ""
     extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map,
                       ".js": "text/javascript", ".glb": "model/gltf-binary", ".json": "application/json",
-                      ".ply": "application/octet-stream", ".spz": "application/octet-stream"}
+                      ".ply": "application/octet-stream", ".spz": "application/octet-stream",
+                      ".gltf": "model/gltf+json", ".bin": "application/octet-stream", ".ktx2": "image/ktx2",
+                      ".hdr": "application/octet-stream"}
 
     def translate_path(self, path):
         p = path.split("?", 1)[0].split("#", 1)[0]

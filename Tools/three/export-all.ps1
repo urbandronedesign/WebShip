@@ -177,10 +177,16 @@ foreach ($s in $steps) {
         $code = $LASTEXITCODE
         Pop-Location
         $secs = [int]((Get-Date) - $t0).TotalSeconds
-        $c = Join-Path $Out "scene_c.glb"
+        # scene_c/ (scene.gltf + .bin parts + textures; compress.mjs) or the old single scene_c.glb (--glb)
+        $c = Join-Path $Out "scene_c\scene.gltf"
+        if (-not (Test-Path $c)) { $c = Join-Path $Out "scene_c.glb" }
         $ok = ($code -eq 0) -and (Test-Path $c) -and ((Get-Item $c).LastWriteTime -gt $t0)
-        $text = if ($ok) { "{0:N1} MB -> {1:N1} MB" -f ((Get-Item (Join-Path $Out "scene.glb")).Length / 1MB), ((Get-Item $c).Length / 1MB) }
+        $cmb = if (Test-Path (Join-Path $Out "scene_c")) { ((Get-ChildItem (Join-Path $Out "scene_c") -Recurse -File | Measure-Object Length -Sum).Sum) / 1MB } elseif (Test-Path $c) { (Get-Item $c).Length / 1MB } else { 0 }
+        $pages = (Select-String -Path $log -Pattern '^GitHub Pages: (.*)$' | Select-Object -Last 1)
+        $text = if ($ok) { "{0:N1} MB -> {1:N1} MB" -f ((Get-Item (Join-Path $Out "scene.glb")).Length / 1MB), $cmb }
+                elseif ($code -eq 3) { "over the GitHub Pages limits: " + ((Select-String -Path $log -Pattern '^OVER ' | ForEach-Object { $_.Line }) -join " | ") }
                 else { "exit code ${code}: " + ((Get-Content $log -Tail 3) -join " | ") }
+        if ($ok -and $pages) { $text += "; " + $pages.Matches[0].Groups[1].Value }
         Write-Host ("   {0} in {1} s: {2}" -f $(if ($ok) { "PASS" } else { "FAIL" }), $secs, $text)
         $report.steps["compress"] = [ordered]@{ ok = [bool]$ok; seconds = $secs; result = $text; log = $log }
         if (-not $ok) { $failed += "compress" }
@@ -194,6 +200,11 @@ $report.files = [ordered]@{}
 foreach ($f in "collision.glb", "scene.glb", "scene_c.glb", "probes.json", "lights.json") {
     $p = Join-Path $Out $f
     if (Test-Path $p) { $report.files[$f] = [ordered]@{ mb = [math]::Round((Get-Item $p).Length / 1MB, 1); time = (Get-Item $p).LastWriteTime.ToString("s") } }
+}
+$sc = Join-Path $Out "scene_c"
+if (Test-Path (Join-Path $sc "scene.gltf")) {
+    $sum = (Get-ChildItem $sc -Recurse -File | Measure-Object Length -Sum).Sum
+    $report.files["scene_c"] = [ordered]@{ mb = [math]::Round($sum / 1MB, 1); time = (Get-Item (Join-Path $sc "scene.gltf")).LastWriteTime.ToString("s") }
 }
 $report | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $Out "export.json") -Encoding UTF8
 $lines = @("WebShip three.js export: $ProjectName, map $MapPath, $($report.finished)")

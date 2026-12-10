@@ -10,7 +10,7 @@ no PC, cable or adb.
 
 ## 1. Before anything else: may this scene be published?
 
-A published scene is **downloadable by anyone**. The browser has to fetch `scene_c.glb`, so the meshes, textures
+A published scene is **downloadable by anyone**. The browser has to fetch the compressed scene (`scene_c/`), so the meshes, textures
 and lightmaps can be saved and opened in Blender in a minute. A GitHub Pages site is **always public**, even when its
 repo is private.
 
@@ -50,7 +50,7 @@ $Common = "-unattended", "-nop4", "-nosplash", "-stdout"
 # reflection probes + planar mirrors, and the lights the lightmaps don't hold
 & $UE $UP -run=pythonscript -script="E:/UE5Projects/WebShip/Tools/editor/ws_probes.py" -nullrhi @Common
 & $UE $UP -run=pythonscript -script="E:/UE5Projects/WebShip/Tools/editor/ws_lights.py" -nullrhi @Common
-# GPU compression (KTX2 + meshopt): scene.glb (~140 MB) -> scene_c.glb (~65 MB)
+# GPU compression (KTX2 + meshopt): scene.glb -> scene_c\ (scene.gltf + .bin parts + tex\*.ktx2; checks the limits below)
 cd Tools\three; node compress.mjs $Proj; cd ..\..
 ```
 
@@ -81,30 +81,37 @@ $Site = "E:\WebShipSites\suite1"                       # one folder (= one repo)
 New-Item -ItemType Directory -Force "$Site\scene" | Out-Null
 Copy-Item E:\UE5Projects\WebShip\Tools\three\viewer\* $Site -Force
 $src = "$Proj\WebShip\three"
-foreach ($f in "collision.glb", "collision.json", "scene_c.glb", "probes.json", "lights.json") {
+foreach ($f in "collision.glb", "collision.json", "probes.json", "lights.json", "sky.hdr") {
   if (Test-Path "$src\$f") { Copy-Item "$src\$f" "$Site\scene\" -Force }
 }
+Copy-Item "$src\scene_c" "$Site\scene\" -Recurse -Force
 if (Test-Path "$Proj\WebShip\variants.json") { Copy-Item "$Proj\WebShip\variants.json" "$Site\scene\" -Force }
 New-Item -ItemType File -Force "$Site\.nojekyll" | Out-Null   # serve the files as they are (no Jekyll)
 ```
 
 | Copy | Never copy |
 | --- | --- |
-| `scene_c.glb` (compressed) | `scene.glb` (uncompressed, ~140 MB: over GitHub's 100 MB file limit) |
+| `scene_c\` (compressed: `scene.gltf`, `scene_<n>.bin`, `tex\`) | `scene.glb` (uncompressed, ~500 MB) |
 | `collision.glb` | `collision_raw.glb` (a test reference) |
 
-The viewer falls back to `scene.glb` only when `scene_c.glb` is missing.
+The viewer loads `scene_c/scene.gltf`, else an older single `scene_c.glb`, else `scene.glb`.
 
-**Size limits (GitHub):**
-- Files: **100 MB per file** (hard limit; a warning from 50 MB).
-- Site: **1 GB** in total.
-- Bandwidth: **100 GB / month** (soft limit). At 65 MB per visit, that's ~1,500 full loads a month.
-- **Don't use Git LFS:** Pages doesn't serve LFS files, so the browser would get a text pointer instead of the glb.
+**Hard limits, enforced by the export** (`compress.mjs` exits with code 3 and names the culprit; `three.py site`
+refuses too):
+- **100 MB per file**: GitHub refuses larger files. The compressed scene is written in parts (geometry in `.bin`
+  files of ~40 MB before compression, every texture its own file), so only a single huge file can still trip it:
+  `collision.glb` (raise `"web": {"collision_tolerance_cm"}`) or one texture (lower `"texture_cap"`).
+- **1 GB for the whole site** (scene + collision + json + sky + viewer): lower `"texture_cap"` / `"normal_cap"`,
+  `"grass_keep"` or `"max_tris"`, then export again.
+- Both in `WebShip\intake.json`: `"web": {"file_limit_mb": 100, "site_limit_mb": 1024}`; lower values tighten
+  them, higher ones are ignored (GitHub's limits are the ceiling). One-off: `node compress.mjs <Project>
+  --file-limit-mb 50 --site-limit-mb 500`.
+- Serre_GRP01: 548 scene files, biggest `collision.glb` 37.6 MB, site 185 MB.
 
-A scene too big for 100 MB needs a lower texture cap:
-```powershell
-node compress.mjs <Project> --cap 1024
-```
+Also from GitHub: a warning from 50 MB per file; bandwidth **100 GB / month** (soft), about 500 full loads of a
+185 MB site. The **repo** should stay under 1 GB too: every re-publish adds the changed files to its history, so
+replace the history now and then (orphan branch + force push) rather than letting it grow.
+**Don't use Git LFS:** Pages doesn't serve LFS files, so the browser would get a text pointer instead of the file.
 
 ## 5. Create the repo and turn Pages on
 
@@ -184,8 +191,8 @@ The first deployment takes 1–2 minutes. Follow it in the repo's **Actions** ta
 | Symptom | Cause / fix |
 | --- | --- |
 | Page loads, no ENTER VR button, or "VR NOT SUPPORTED" | Not HTTPS (use the github.io link, not http), or a desktop browser without a headset. |
-| Stuck on "Loading the lit scene…" | Slow network (65 MB). Or a 404: check `https://<...>/scene/scene_c.glb` opens. |
-| `scene_c.glb` is a tiny text file on the site | It went through Git LFS: remove LFS and commit the real file. |
+| Stuck on "Loading the lit scene…" | Slow network (the whole scene loads first). Or a 404: check `https://<...>/scene/scene_c/scene.gltf` opens. |
+| A `.bin` or `.ktx2` is a tiny text file on the site | It went through Git LFS: remove LFS and commit the real file. |
 | Black or grey scene | Wrong scene file (uncompressed `scene.glb` missing its lightmaps?) or exposure: try `?exposure=1.5`. |
 | Push refused: "file exceeds 100 MB" | A raw `scene.glb` / `collision_raw.glb` got copied: delete it, amend the commit, push. |
 | Changes don't show | Pages cache (10 min) or the deployment is still running (Actions tab). |

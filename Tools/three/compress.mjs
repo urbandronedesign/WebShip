@@ -1,7 +1,11 @@
 // GPU compression of a WebShip scene.glb (Tools/editor/ws_gltf.py):
 //   node Tools/three/compress.mjs <Project> [--cap 2048] [--color etc1s|uastc]
-// reads <Project>/WebShip/three/scene.glb, writes scene_c.glb next to it (the viewer prefers it; ?raw=1 loads the
-// original). Textures -> KTX2 (KHR_texture_basisu; transcoded on the device to BC7/BC3 on desktop, ASTC on Quest):
+// reads <Project>/WebShip/three/scene.glb, writes the folder scene_c/ next to it: scene.gltf + scene_<n>.bin (geometry
+// in parts of at most BIN_MB) + tex/<n>.ktx2, so that no file comes near GitHub's 100 MB file limit (a single
+// scene_c.glb was 142 MB for Serre_GRP01). --glb writes the old single scene_c.glb instead (the viewer reads either;
+// ?raw=1 loads the original). GitHub Pages limits, checked after the write (exit 3 when over):
+//   every published file <= intake.json "web" file_limit_mb (default 100, GitHub refuses larger files)
+//   the published site (scene_c/ + collision + json + sky + viewer) <= "web" site_limit_mb (default 1024) Textures -> KTX2 (KHR_texture_basisu; transcoded on the device to BC7/BC3 on desktop, ASTC on Quest):
 //   lightmaps (EPIC_lightmap_textures)  UASTC, full size, no RDO (log-luminance in alpha must stay precise)
 //   normal maps                         UASTC + RDO, capped
 //   other maps                          ETC1S (default) or UASTC, capped
@@ -9,6 +13,7 @@
 // Needs KTX-Software 4.3+ (ktx.exe): %LOCALAPPDATA%\WebShip\KTX-Software-4.4.2\bin, else on PATH.
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { NodeIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS, EXTMeshGPUInstancing } from '@gltf-transform/extensions';
 import { dedup, prune, meshopt, listTextureSlots } from '@gltf-transform/functions';
@@ -32,7 +37,13 @@ const ktxBin = path.join(process.env.LOCALAPPDATA || '', 'WebShip', 'KTX-Softwar
 if (fs.existsSync(path.join(ktxBin, 'ktx.exe'))) process.env.PATH = ktxBin + path.delimiter + process.env.PATH;
 
 const dir = path.join(project, 'WebShip', 'three');
-const src = path.join(dir, 'scene.glb'), dst = path.join(dir, opt('out', 'scene_c.glb'));
+const single = args.includes('--glb');
+const outDir = path.join(dir, 'scene_c');
+const src = path.join(dir, 'scene.glb'), dst = single ? path.join(dir, opt('out', 'scene_c.glb')) : path.join(outDir, 'scene.gltf');
+const MB = 2 ** 20;
+const fileLimit = Number(opt('file-limit-mb', intakeWeb.file_limit_mb || 100)) * MB;
+const siteLimit = Number(opt('site-limit-mb', intakeWeb.site_limit_mb || 1024)) * MB;
+const BIN_MB = Number(opt('bin-mb', 40));   // uncompressed geometry per .bin (meshopt makes it smaller)
 await MeshoptEncoder.ready;
 const io = new NodeIO()
   .registerExtensions([EpicLightmapTextures, ...ALL_EXTENSIONS])   // ours first: KHR_texture_basisu rewrites its textures after
@@ -143,9 +154,50 @@ for (const node of doc.getRoot().listNodes()) {
   for (const prim of mesh.listPrimitives()) if (!prim.getAttribute(attr)) missingUv++;
 }
 if (missingUv) throw new Error(`${missingUv} lightmapped primitives lost their lightmap UVs`);
+if (!single) {
+  // geometry in several buffers, each its own .bin; every texture its own file
+  const root = doc.getRoot();
+  const bufs = [root.listBuffers()[0] || doc.createBuffer()];
+  let used = 0;
+  const seen = new Set();
+  const take = acc => {
+    if (!acc || seen.has(acc)) return;
+    seen.add(acc);
+    const n = acc.getByteLength();
+    if (used + n > BIN_MB * MB && used > 0) { bufs.push(doc.createBuffer()); used = 0; }
+    acc.setBuffer(bufs[bufs.length - 1]);
+    used += n;
+  };
+  for (const mesh of root.listMeshes()) for (const prim of mesh.listPrimitives()) {   // a primitive's data together
+    take(prim.getIndices());
+    for (const a of prim.listAttributes()) take(a);
+  }
+  for (const a of root.listAccessors()) take(a);                                    // instances, animation...
+  bufs.forEach((b, i) => b.setURI(`scene_${i}.bin`));
+  for (const b of root.listBuffers()) if (!bufs.includes(b)) b.dispose();
+  root.listTextures().forEach((t, i) => t.setURI(`tex/${i}.${t.getMimeType() === 'image/ktx2' ? 'ktx2' :
+    t.getMimeType() === 'image/png' ? 'png' : 'jpg'}`));
+  fs.rmSync(outDir, { recursive: true, force: true });
+  fs.mkdirSync(path.join(outDir, 'tex'), { recursive: true });
+  if (fs.existsSync(path.join(dir, 'scene_c.glb'))) fs.rmSync(path.join(dir, 'scene_c.glb'));   // no stale single file
+}
 await io.write(dst, doc);
+
+// GitHub Pages limits on what make_site publishes
+const walk = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(path.join(d, e.name))
+  : [{ path: path.join(d, e.name), size: fs.statSync(path.join(d, e.name)).size }]);
+const sceneFiles = single ? [{ path: dst, size: fs.statSync(dst).size }] : walk(outDir);
+const published = [...sceneFiles,
+  ...['collision.glb', 'collision.json', 'probes.json', 'lights.json', 'sky.hdr', 'variants.json'].map(f => path.join(dir, f))
+    .filter(f => fs.existsSync(f)).map(f => ({ path: f, size: fs.statSync(f).size })),
+  ...walk(path.join(path.dirname(fileURLToPath(import.meta.url)), 'viewer'))];
+const sceneBytes = sceneFiles.reduce((s, f) => s + f.size, 0), siteBytes = published.reduce((s, f) => s + f.size, 0);
+const biggest = published.reduce((m, f) => (f.size > m.size ? f : m), { size: 0 });
+const over = published.filter(f => f.size > fileLimit);
+const limits = { fileLimitMB: fileLimit / MB, siteLimitMB: siteLimit / MB, files: sceneFiles.length,
+  biggestFile: path.relative(dir, biggest.path), biggestMB: +(biggest.size / MB).toFixed(1), siteMB: +(siteBytes / MB).toFixed(1) };
 const out = {
-  src: fs.statSync(src).size, dst: fs.statSync(dst).size, seconds: Math.round((Date.now() - t0) / 1000),
+  src: fs.statSync(src).size, dst: sceneBytes, limits, seconds: Math.round((Date.now() - t0) / 1000),
   texturesBefore: before.textures, textureMBBefore: +(before.textureBytes / 1e6).toFixed(1),
   texturesAfter: doc.getRoot().listTextures().length, textureMBAfter: +(sizes() / 1e6).toFixed(1),
   lightmappedNodes: lmAfter, notKtx2: notKtx, cap, colorMode, instancedMeshes: instanced, instancedNodes: instanceNodes, lightmappedInstanced: globalThis.__lmInstanced,
@@ -154,3 +206,13 @@ fs.writeFileSync(path.join(dir, 'scene_c.json'), JSON.stringify(out, null, 2) + 
 console.log(`${(out.src / 1e6).toFixed(1)} MB -> ${(out.dst / 1e6).toFixed(1)} MB in ${out.seconds} s; textures ` +
   `${out.textureMBBefore} -> ${out.textureMBAfter} MB (${out.texturesAfter}); lightmapped nodes ${lmAfter}; ` +
   `not KTX2: ${notKtx.length ? notKtx.join(', ') : 'none'}`);
+console.log(`GitHub Pages: ${limits.files} scene files, biggest ${limits.biggestFile} ${limits.biggestMB} MB ` +
+  `(limit ${limits.fileLimitMB}), site ${limits.siteMB} MB (limit ${limits.siteLimitMB})`);
+if (over.length || siteBytes > siteLimit) {
+  if (over.length) console.error(`OVER THE FILE LIMIT (${limits.fileLimitMB} MB): ` +
+    over.map(f => `${path.relative(dir, f.path)} ${(f.size / MB).toFixed(0)} MB`).join(', ') +
+    ' (collision: raise "web" collision_tolerance_cm; scene: split is automatic, a lone texture over the limit needs a lower texture_cap)');
+  if (siteBytes > siteLimit) console.error(`OVER THE SITE LIMIT: ${limits.siteMB} MB > ${limits.siteLimitMB} MB ` +
+    '(lower "web" texture_cap / normal_cap, grass_keep, max_tris)');
+  process.exit(3);
+}

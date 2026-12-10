@@ -285,7 +285,7 @@ def refresh_ui() -> None:
         _set_text("ThreeText", "Not exported yet: Export + preview (the map must be baked)", COLORS["warn"])
         _set_text("ThreeDetailText", "")
     else:
-        sc = t["files"].get("scene_c.glb") or t["files"].get("scene.glb")
+        sc = t["files"].get("scene_c") or t["files"].get("scene_c.glb") or t["files"].get("scene.glb")
         size = f"{sc['mb']:.0f} MB scene" + ("" if t["compressed"] else " (not compressed)") if sc else "no lit scene"
         bad = t.get("ok") is False
         stale = t.get("stale") and not bad

@@ -20,7 +20,7 @@ Unreal project (baked map)
   ├─ ws_gltf.py ──────► scene.glb + scene.json           lit scene with UE lightmaps (EPIC_lightmap_textures)
   ├─ ws_probes.py ────► probes.json                      reflection captures + planar mirrors
   └─ ws_lights.py ────► lights.json                      lights NOT in the lightmaps (Stationary / Movable)
-compress.mjs: scene.glb ─► scene_c.glb                   KTX2 textures + meshopt geometry (~2x smaller)
+compress.mjs: scene.glb ─► scene_c/scene.gltf            KTX2 textures + meshopt geometry, in files < 100 MB
 <Project>\WebShip\variants.json                          grabbables + variant groups (shared with the APK)
             │
             ▼
@@ -202,7 +202,7 @@ Combine with `&`, e.g. `?xrscale=0.8&mirrors=0`.
 
 | Parameter | Default | Effect |
 | --- | --- | --- |
-| `file=<name>` | `scene_c.glb`, then `scene.glb` | Lit scene file to load from `/scene/` |
+| `file=<name>` | `scene_c/scene.gltf`, then `scene_c.glb`, then `scene.glb` | Lit scene file to load from `/scene/` |
 | `raw=1` | | Load the uncompressed `scene.glb` |
 | `view=scene\|collision` | `scene` when there is one | Start view |
 | `exposure=<x>` | auto | Tone-mapping exposure. Default: measured once at the start view (log average of the middle 80 % of the linear luminance, set to 0.18; clamped 0.25-64), like UE's eye adaptation |

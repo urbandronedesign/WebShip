@@ -34,7 +34,7 @@ MASTERS = {   # name: (blend, two_sided, domain, emissive, opacity)
     "M_WS_Glass": ("BLEND_TRANSLUCENT", False, "MD_SURFACE", False, "glass"),
 }
 TEXTURES = ("ColorMap", "NormalMap", "RoughnessMap", "MetallicMap", "AmbientOcclusionMap", "OpacityMap", "LuminanceFilterMap")
-SCALARS = {"RoughnessAmount": 1.0, "MetallicAmount": 0.0, "NormalMapAmount": 1.0, "InvertNormal": 0.0,
+SCALARS = {"RoughnessAmount": 1.0, "RoughnessMin": 0.0, "MetallicAmount": 0.0, "NormalMapAmount": 1.0, "InvertNormal": 0.0,
            "AmbientOcclusionAmount": 1.0, "SpecularAmount": 0.5, "ColorMapSaturation": 1.0, "UVRotation": 0.0,
            "LuminanceAmount": 1.0, "Opacity": 1.0, "UseOpacityMap": 0.0, "OpacityAmount": 0.3, "InvertOpacity": 0.0}
 VECTORS = {"TintColor": (1, 1, 1, 1), "UVOffsetAndScale": (0, 0, 1, 1), "LuminanceFilter": (1, 1, 1, 1)}
@@ -235,8 +235,12 @@ def _build_master(name: str) -> unreal.Material:
         g.link(flat, "", nl, "A"); g.link(nflip, "", nl, "B"); g.link(g.scalar("NormalMapAmount"), "", nl, "Alpha")
         g.out(nl, "", P.MP_NORMAL)
 
+    # RoughnessMin: a floor (roughness_floor): Twinmotion woods came through near-mirror (a fence at 0.036)
     rough = g.node(unreal.MaterialExpressionClamp)
-    g.link(g.mul(g.tex("RoughnessMap", uv, srgb=False), g.scalar("RoughnessAmount"), "R"), "", rough, "")
+    rmax = g.node(unreal.MaterialExpressionMax)
+    g.link(g.mul(g.tex("RoughnessMap", uv, srgb=False), g.scalar("RoughnessAmount"), "R"), "", rmax, "A")
+    g.link(g.scalar("RoughnessMin"), "", rmax, "B")
+    g.link(rmax, "", rough, "")
     g.out(rough, "", P.MP_ROUGHNESS)
     g.out(g.mul(g.tex("MetallicMap", uv, srgb=False), g.scalar("MetallicAmount"), "R"), "", P.MP_METALLIC)
     g.out(g.scalar("SpecularAmount"), "", P.MP_SPECULAR)
@@ -421,6 +425,45 @@ def detach_twinmotion(content_root: str = "/Game/TM") -> list[str]:
     return [f"{len(copies)} textures copied, {len(changed)} instances repointed"]
 
 
+# natural wood / bark / timber: a minimum roughness (intake.json "materials": {"roughness_floor": 0.55}). Serre_GRP01
+# (2026-12-10): Twinmotion's Modular_Wooden_Fence had RoughnessAmount 0.036, and Oak / Wenge / Chestnut roughness maps
+# average 0.28-0.36: near-mirror wood in reflections (web viewer and UE alike). Real untreated wood is 0.6-0.9.
+WOOD = ("wood", "oak", "wenge", "chestnut", "pine", "plank", "bark", "timber", "walnut", "teak", "bamboo", "cedar",
+        "fence", "trunk", "branch", "board", "deck", "crate", "pallet", "beech", "birch", "spruce", "maple")
+GLOSSY = ("varnish", "lacquer", "polish", "gloss", "laminate", "paint", "glass", "metal", "steel", "iron", "chrome",
+          "alu", "brass", "copper")
+
+
+def roughness_floor(content_root: str = "/Game", floor: float | None = None) -> list[str]:
+    """Set RoughnessMin on WebShip-master instances that are natural wood (material or colour-map name), not
+    varnished / lacquered / polished. Returns one line per change."""
+    if floor is None:
+        floor = float((_intake.load_intake().get("materials") or {}).get("roughness_floor", 0.55))
+    reg = unreal.AssetRegistryHelpers.get_asset_registry()
+    out = []
+    for a in reg.get_assets_by_class(unreal.TopLevelAssetPath("/Script/Engine", "MaterialInstanceConstant")):
+        if not str(a.package_name).startswith(content_root):
+            continue
+        mi = a.get_asset()
+        root = _root(mi)
+        if root is None or root.get_name() not in ("M_WS_Opaque", "M_WS_Masked"):
+            continue
+        cmap = MEL.get_material_instance_texture_parameter_value(mi, "ColorMap")
+        names = (mi.get_name() + " " + (cmap.get_name() if cmap else "")).lower()
+        if not any(w in names for w in WOOD) or any(g in names for g in GLOSSY):
+            continue
+        if MEL.get_material_instance_scalar_parameter_value(mi, "MetallicAmount") > 0.5:
+            continue
+        if abs(MEL.get_material_instance_scalar_parameter_value(mi, "RoughnessMin") - floor) < 1e-4:
+            continue
+        MEL.set_material_instance_scalar_parameter_value(mi, "RoughnessMin", floor)
+        MEL.update_material_instance(mi)
+        unreal.EditorAssetLibrary.save_loaded_asset(mi, False)
+        out.append(f"{mi.get_name()}: roughness at least {floor} (RoughnessAmount "
+                   f"{MEL.get_material_instance_scalar_parameter_value(mi, 'RoughnessAmount'):.3f})")
+    return out
+
+
 def run(world=None) -> dict:
     """Step 5 for the intake: convert, then survey and report."""
     from webship import survey as _survey
@@ -429,6 +472,7 @@ def run(world=None) -> dict:
     world = world or unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
     before = _survey.survey(world)
     result = convert()
+    result["roughness_floor"] = roughness_floor()
     zones = _zones.get(world)
     after = _survey.survey(world, center=_zones.center(world, zones))
     seconds = round(time.time() - t0, 1)

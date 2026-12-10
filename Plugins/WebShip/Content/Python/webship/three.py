@@ -14,7 +14,7 @@ import shutil
 import sys
 import time
 
-SCENE_FILES = ("collision.glb", "collision.json", "scene_c.glb", "probes.json", "lights.json")
+SCENE_FILES = ("collision.glb", "collision.json", "scene_c.glb", "probes.json", "lights.json", "sky.hdr")
 NEVER_PUBLISH = ("scene.glb", "collision_raw.glb")       # uncompressed / test files
 PAGES_FILE_LIMIT = 100 * 2**20                            # GitHub: hard limit per file
 PAGES_SITE_LIMIT = 1024 * 2**20                           # GitHub Pages: published site size

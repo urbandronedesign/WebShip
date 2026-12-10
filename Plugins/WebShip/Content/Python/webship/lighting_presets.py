@@ -1,0 +1,122 @@
+"""Lighting presets and Twinmotion lighting removal (menu WebShip > Light baking).
+
+A preset is a set of intake.json "lighting" keys: the sky (a CC0 Poly Haven sky-only HDRI in the plugin's
+Templates/HDRI, its sun found by Tools/hdri_sun.py), the sun (intensity, colour temperature, 0 = none), the sky light,
+the exposure and whether Twinmotion's lamps light the bake. apply_preset() writes them and re-runs the lighting step
+in the open editor (webship.lighting.setup: one undo step, then the map is saved); then bake (bake_now, or
+Tools/tm-step.ps1 -Step bake with the editor closed). The keys stay in intake.json, so later headless runs
+(tm-step lighting / all) keep the preset; any key can be adjusted there by hand.
+
+Exposure values are starting points (UE manual exposure bias, EV); the three.js viewer measures its own.
+
+remove_twinmotion_lighting(): deletes what the Datasmith import brought for lighting (lamps, sun, sky light, fog,
+atmosphere, clouds, post-process volumes): everything not made by WebShip (WS_*). One undo step. A Datasmith
+reimport would bring them back.
+"""
+
+from __future__ import annotations
+
+import unreal
+
+from webship import intake as _intake
+
+PRESETS = {
+    "day": {
+        "label": "Day, partly cloudy",
+        "hdri": "kloofendal_48d_partly_cloudy_puresky_2k.hdr", "hdri_exposure": 1.5,
+        "sun_intensity": 3.14, "sun_temperature": None, "sky_intensity": 1.0, "twinmotion_lights": "off",
+    },
+    "clear": {
+        "label": "Day, clear sky",
+        "hdri": "qwantani_noon_puresky_2k.hdr", "hdri_exposure": 1.0,
+        "sun_intensity": 3.14, "sun_temperature": None, "sky_intensity": 1.0, "twinmotion_lights": "off",
+    },
+    "overcast": {
+        "label": "Overcast (soft, no hard shadows)",
+        "hdri": "kloofendal_overcast_puresky_2k.hdr", "hdri_exposure": 3.0,
+        "sun_intensity": 0.5, "sun_temperature": 6500.0, "sky_intensity": 1.0, "twinmotion_lights": "off",
+    },
+    "golden_hour": {
+        "label": "Golden hour (low warm sun)",
+        # tuned on Serre_GRP01 (2026-12-10): at 2 lux and +2.5 EV the 6-degree sun barely reached the interior and the
+        # sky burned out; 6 lux and +1.5 EV
+        "hdri": "qwantani_sunset_puresky_2k.hdr", "hdri_exposure": 1.5,
+        "sun_intensity": 6.0, "sun_temperature": 3200.0, "sky_intensity": 1.0, "twinmotion_lights": "off",
+    },
+    "night": {
+        "label": "Night (Twinmotion lamps on)",
+        "hdri": "qwantani_night_puresky_2k.hdr", "hdri_exposure": 3.0,
+        "sun_intensity": 0.0, "sun_temperature": None, "sky_intensity": 1.0, "twinmotion_lights": "on",
+    },
+}
+LAMP_TYPES = (unreal.PointLight, unreal.SpotLight, unreal.RectLight)
+TWINMOTION_ENV = (unreal.DirectionalLight, unreal.SkyLight, unreal.ExponentialHeightFog, unreal.SkyAtmosphere,
+                  unreal.VolumetricCloud, unreal.PostProcessVolume)
+
+
+def _world():
+    return unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
+
+
+def current() -> str | None:
+    return (_intake.load_intake().get("lighting") or {}).get("preset")
+
+
+def twinmotion_lighting(world=None) -> dict:
+    """What the import brought for lighting, by kind: {"lamps": [...], "environment": [...]} (actors)."""
+    world = world or _world()
+    lamps, env = [], []
+    for a in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.Actor):
+        if a.get_actor_label().startswith("WS_"):
+            continue
+        if isinstance(a, LAMP_TYPES):
+            lamps.append(a)
+        elif isinstance(a, TWINMOTION_ENV):
+            env.append(a)
+    return {"lamps": lamps, "environment": env}
+
+
+def apply_preset(name: str, world=None) -> dict:
+    """Write the preset into intake.json "lighting" and re-run the lighting step (one undo step, saves the map)."""
+    from webship import lighting
+    p = PRESETS[name]
+    world = world or _world()
+    data = _intake.load_intake()
+    cfg = data.setdefault("lighting", {})
+    cfg.update({k: v for k, v in p.items() if k != "label"})
+    cfg["hdri"] = p["hdri"]
+    cfg["preset"] = name
+    warn = []
+    if p["twinmotion_lights"] == "on" and not twinmotion_lighting(world)["lamps"]:
+        warn.append("this preset expects the Twinmotion lamps, but the map has none (removed?): only the night sky "
+                    "lights it")
+    _intake.save_intake(data)
+    r = lighting.setup(world)
+    r["warnings"] = warn
+    r["preset"] = p["label"]
+    return r
+
+
+def remove_twinmotion_lighting(world=None) -> list[str]:
+    """Delete the imported lighting (not WS_*). One undo step. Returns what was removed."""
+    world = world or _world()
+    found = twinmotion_lighting(world)
+    eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
+    out = []
+    with unreal.ScopedEditorTransaction("WebShip: remove Twinmotion lighting"):
+        for a in found["lamps"] + found["environment"]:
+            out.append(f"{a.get_class().get_name()} {a.get_actor_label()}")
+            eas.destroy_actor(a)
+    data = _intake.load_intake()
+    data.setdefault("lighting", {})["twinmotion_lights"] = "off"
+    data["lighting"]["twinmotion_removed"] = len(out)
+    _intake.save_intake(data)
+    return out
+
+
+def bake_now(quality: str = "Production") -> None:
+    """Build the lighting in the open editor (Build > Build Lighting Only)."""
+    q = {"Preview": unreal.LightingBuildQuality.QUALITY_PREVIEW, "Medium": unreal.LightingBuildQuality.QUALITY_MEDIUM,
+         "High": unreal.LightingBuildQuality.QUALITY_HIGH,
+         "Production": unreal.LightingBuildQuality.QUALITY_PRODUCTION}[quality]
+    unreal.get_editor_subsystem(unreal.LevelEditorSubsystem).build_light_maps(q, True)

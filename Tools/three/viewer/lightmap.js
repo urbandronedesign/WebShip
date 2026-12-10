@@ -7,6 +7,7 @@
 // Reflections: an optional local probe per material (reflections.js): its PMREM cube as envMap, box-projected
 // (parallax-corrected) in the probe's box; the environment's diffuse part is dropped (the lightmap has it).
 import * as THREE from 'three';
+import { kelvinToRGB } from './lights.js';
 
 const DECODE = /* glsl */`
 		vec2 lmUv0 = ( vLightMapUv * uLmScaleBias.xy + uLmScaleBias.zw ) * vec2( 1.0, 0.5 );
@@ -45,7 +46,12 @@ function patchedChunks() {
   env = env.replace(line, BOX_PROJECT);             // getIBLRadiance (the anisotropic variant isn't used here)
   const fill = THREE.ShaderChunk.lights_fragment_maps.replace('iblIrradiance += getIBLIrradiance( geometryNormal );', '')
     + FILL_GLSL;
-  return { maps, env, fill };
+  // lightmapped materials with WS_NO_DIRECT: no directional light (the baked sun is in the lightmap)
+  const dirLine = '#if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )';
+  let begin = THREE.ShaderChunk.lights_fragment_begin;
+  if (begin.split(dirLine).length !== 2) throw new Error('three.js lights_fragment_begin changed: update lightmap.js');
+  begin = begin.replace(dirLine, dirLine + ' && !defined( WS_NO_DIRECT )');
+  return { maps, env, fill, begin };
 }
 let CHUNKS = null;
 
@@ -62,15 +68,24 @@ export const FILL = {
   uWsSky: { value: new THREE.Color(0, 0, 0) },        // irradiance on an up-facing surface
   uWsGround: { value: new THREE.Color(0, 0, 0) },     // ... on a down-facing one
 };
-// lights.json: the Static directional light (its direct light is in the lightmaps, nowhere else)
-export function setUnlitSun(lights) {
+// lights.json: the Static directional light (its direct light is in the lightmaps, nowhere else).
+// shadowed: the caller adds that sun as a real shadow-casting light for the meshes without a lightmap (main.js
+// addBakedSun); the fill then holds only the sky / ground, and lightmapped materials skip directional lights
+// (WS_NO_DIRECT: their sun is baked). Unshadowed, the fill's sun lit every leaf: under a 6-degree golden-hour sun
+// the plants glowed while the baked floor next to them lay in shade (Serre_GRP01, 2026-12-10).
+// Returns null, or { toSun (Vector3), color (Color, with the colour temperature), intensity }.
+export function setUnlitSun(lights, { shadowed = false } = {}) {
   const sun = (lights || []).find(l => l.type === 'directional' &&
     String(l.mobility || '').toLowerCase().includes('static'));
-  if (!sun) return false;
+  if (!sun || !(sun.intensity > 0)) return null;
+  const color = new THREE.Color().setRGB(...(sun.color || [1, 1, 1]));
+  // the colour temperature too (golden hour: 3200 K), as lights.js does for live lights
+  if (sun.use_temperature && sun.temperature) color.multiply(kelvinToRGB(sun.temperature));
   FILL.uWsSunDir.value.set(...sun.direction).negate().normalize();
-  FILL.uWsSun.value.setRGB(...(sun.color || [1, 1, 1])).multiplyScalar(sun.intensity);
+  if (!shadowed) FILL.uWsSun.value.copy(color).multiplyScalar(sun.intensity);
+  FILL.shadowedSun = shadowed;
   FILL.on = true;
-  return true;
+  return { toSun: FILL.uWsSunDir.value.clone(), color, intensity: sun.intensity };
 }
 export function setUnlitFill(sky, ground) { FILL.uWsSky.value.copy(sky); FILL.uWsGround.value.copy(ground); }
 const FILL_GLSL = /* glsl */`
@@ -82,6 +97,39 @@ const FILL_GLSL = /* glsl */`
 	}
 `;
 
+// Clear glass: UE's translucent glass exports as a white BLEND material at 10-25 % opacity with ior 1 (no
+// reflection at all), which three draws as a milky veil over the view. Drawn instead as UE's glass looks: the scene
+// behind it barely dimmed, plus a Fresnel reflection of the probe / sky (ior 1.5) that isn't faded by the opacity:
+// black diffuse, premultiplied-style blending (src ONE: the reflection as is; dst 1 - alpha: a light dimming).
+const GLASS_ALPHA = 0.08;
+function isClearGlass(m) {
+  // metalness is ignored: a see-through metal doesn't exist, and Twinmotion's greenhouse film (plastic_serre6,
+  // Serre_GRP01) comes through Datasmith as metallic 1 = a 42 % chrome mirror of the whole interior
+  return m.transparent && m.opacity < 0.6 && (m.roughness ?? 1) < 0.3 && !m.map;
+}
+function makeClearGlass(c) {
+  c.color.setRGB(0, 0, 0);
+  c.metalness = 0;
+  c.metalnessMap = null;
+  c.opacity = Math.min(c.opacity, GLASS_ALPHA);
+  if ('ior' in c) c.ior = 1.5;
+  c.blending = THREE.CustomBlending;
+  c.blendSrc = THREE.OneFactor;
+  c.blendDst = THREE.OneMinusSrcAlphaFactor;
+  c.blendSrcAlpha = THREE.OneFactor;
+  c.blendDstAlpha = THREE.OneMinusSrcAlphaFactor;
+  c.depthWrite = false;
+  c.userData.wsGlass = true;
+}
+
+// lm.instanced: an InstancedMesh of lightmapped copies (compress.mjs): each copy's lightmap entry comes from the
+// instance attributes wsLmSB / wsLmScale / wsLmAdd, passed to the fragment as varyings with the uniforms' names
+const LM_INST_VERT_DECL = '\nattribute vec4 wsLmSB;\nattribute vec4 wsLmScale;\nattribute vec4 wsLmAdd;' +
+  '\nvarying vec4 uLmScaleBias;\nvarying vec4 uLmScale;\nvarying vec4 uLmAdd;';
+const LM_INST_VERT_MAIN = '\nuLmScaleBias = wsLmSB;\nuLmScale = wsLmScale;\nuLmAdd = wsLmAdd;';
+const LM_DECL = '\nuniform vec4 uLmScaleBias;\nuniform vec4 uLmScale;\nuniform vec4 uLmAdd;';
+const LM_INST_FRAG_DECL = '\nvarying vec4 uLmScaleBias;\nvarying vec4 uLmScale;\nvarying vec4 uLmAdd;';
+
 // a lightmapped (and optionally probe-reflected) copy of a glTF material; tex/lm may be null (probe only)
 export function makeMaterial(src, tex, lm, lmIndex, probe) {
   const key = `${src.uuid}/${lmIndex}/${probe ? probe.index : -1}`;
@@ -89,9 +137,13 @@ export function makeMaterial(src, tex, lm, lmIndex, probe) {
   CHUNKS = CHUNKS || patchedChunks();
   const c = src.clone();
   const u = {};
+  if (isClearGlass(src)) makeClearGlass(c);
+  const inst = !!(tex && lm.instanced);
   if (tex) {
     c.lightMap = tex;
     c.lightMapIntensity = 1;
+  }
+  if (tex && !inst) {
     Object.assign(u, {
       uLmScaleBias: { value: new THREE.Vector4(...lm.coordinateScaleBias) },
       uLmScale: { value: new THREE.Vector4(...lm.lightmapScale) },
@@ -109,24 +161,29 @@ export function makeMaterial(src, tex, lm, lmIndex, probe) {
   }
   const fill = !tex && FILL.on;
   if (fill) {
-    const { on, ...uniforms } = FILL;
+    const { on, shadowedSun, ...uniforms } = FILL;
     Object.assign(u, uniforms);
     // leaves: some sun through the back of the card (UE's two-sided foliage); props: none
     c.defines = Object.assign({}, c.defines, { WS_WRAP: c.alphaTest > 0 || c.side === THREE.DoubleSide ? '0.35' : '0.0' });
   }
+  const noDirect = !!(tex && FILL.shadowedSun);   // the live sun is for the unlit meshes; this one has it baked
+  if (noDirect) c.defines = Object.assign({}, c.defines, { WS_NO_DIRECT: '' });
   c.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, u);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWsPos;')
-      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWsPos = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;');
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWsPos;' + (inst ? LM_INST_VERT_DECL : ''))
+      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWsPos = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;' +
+        (inst ? LM_INST_VERT_MAIN : ''));
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWsPos;\nuniform vec3 uWsSunDir;\nuniform vec3 uWsSun;\nuniform vec3 uWsSky;\nuniform vec3 uWsGround;\nuniform vec4 uLmScaleBias;\nuniform vec4 uLmScale;\nuniform vec4 uLmAdd;\nuniform vec3 uProbeMin;\nuniform vec3 uProbeMax;\nuniform vec3 uProbePos;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWsPos;\nuniform vec3 uWsSunDir;\nuniform vec3 uWsSun;\nuniform vec3 uWsSky;\nuniform vec3 uWsGround;' + (inst ? LM_INST_FRAG_DECL : LM_DECL) + '\nuniform vec3 uProbeMin;\nuniform vec3 uProbeMax;\nuniform vec3 uProbePos;')
       .replace('#include <envmap_physical_pars_fragment>', CHUNKS.env)
       // without a lightmap: the fill above (the probe's diffuse is then dropped: the fill holds the ambient), or,
       // when the bake had no Static sun, the environment's diffuse part as the only ambient light
-      .replace('#include <lights_fragment_maps>', tex ? CHUNKS.maps : fill ? CHUNKS.fill : '#include <lights_fragment_maps>');
+      .replace('#include <lights_fragment_maps>', tex ? CHUNKS.maps : fill ? CHUNKS.fill : '#include <lights_fragment_maps>')
+      .replace('#include <lights_fragment_begin>', noDirect ? CHUNKS.begin : '#include <lights_fragment_begin>');
   };
-  c.customProgramCacheKey = () => 'ws-lightmap' + (tex ? '-lm' : '') + (probe ? '-box' : '') + (fill ? '-fill' + c.defines.WS_WRAP : '');
+  c.customProgramCacheKey = () => 'ws-lightmap' + (tex ? (inst ? '-lmi' : '-lm') : '') + (probe ? '-box' : '') +
+    (fill ? '-fill' + c.defines.WS_WRAP : '') + (noDirect ? '-nd' : '');
   materialCache.set(key, c);
   return c;
 }
@@ -167,7 +224,19 @@ export async function applyEpicLightmaps(gltf, make = makeMaterial) {
     const tex = await getTexture(lm.texture.index, lm.texture.texCoord || 0);
     // the node's own primitives: the node object itself, or its mesh children that aren't other nodes
     const meshes = obj.isMesh ? [obj] : obj.children.filter(c => c.isMesh && !(parser.associations.get(c) || {}).nodes);
-    for (const mesh of meshes) lmOfMesh.set(mesh, { tex, lm, lmIndex: e.lightmap });
+    for (const mesh of meshes) {
+      const g = mesh.geometry;
+      if (mesh.isInstancedMesh && g.getAttribute('_LM_SB')) {
+        // compress.mjs: one lightmap entry per instance; GLSL-friendly names for the shader
+        for (const [from, to] of [['_LM_SB', 'wsLmSB'], ['_LM_SCALE', 'wsLmScale'], ['_LM_ADD', 'wsLmAdd']]) {
+          g.setAttribute(to, g.getAttribute(from));
+          g.deleteAttribute(from);
+        }
+      }
+      if (mesh.isInstancedMesh && g.getAttribute('wsLmSB')) {
+        lmOfMesh.set(mesh, { tex, lm: { ...lm, instanced: true }, lmIndex: `${e.lightmap}i` });
+      } else lmOfMesh.set(mesh, { tex, lm, lmIndex: e.lightmap });
+    }
   }
   let lit = 0, skipped = 0;
   gltf.scene.traverse(mesh => {

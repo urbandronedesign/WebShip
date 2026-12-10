@@ -80,6 +80,15 @@ glTF exporter sees. The collision export and `compress.mjs` read the same block:
 | `collision_tolerance_cm` | 1 | Collision simplification tolerance (env `WEBSHIP_COLLISION_TOLERANCE_CM` wins) |
 
 Also:
+- **LOD lightmaps:** a lightmapped component drawn at a lower LOD keeps its lightmap only if that LOD's lightmap
+  UVs follow LOD0's (the exporter always writes the LOD0 lightmap); otherwise it goes out unlit and the viewer's fill
+  lights it.
+- **Lightmapped instancing:** copies of a mesh that share a lightmap texture become one `EXT_mesh_gpu_instancing` node
+  with their lightmap entries per instance (`_LM_SB`, `_LM_SCALE`, `_LM_ADD`); `lightmap.js` reads them as instance
+  attributes. Instanced components exported by UE carry no per-instance lightmap, hence the quest bake's expanded
+  instancers.
+- **Sky:** `lights.json` `"sky"` names `sky.hdr` (the dome's HDRI, copied by the lights export) and its sun pixel; the
+  viewer turns it so that pixel faces the baked sun.
 - **Collision** leaves foliage out.
 - **`compress.mjs`** turns 4 or more copies of a mesh under one parent into one `EXT_mesh_gpu_instancing` node.
   Lightmapped, skinned and parent nodes are left alone.
@@ -199,6 +208,10 @@ Combine with `&`, e.g. `?xrscale=0.8&mirrors=0`.
 | `exposure=<x>` | auto | Tone-mapping exposure. Default: measured once at the start view (log average of the middle 80 % of the linear luminance, set to 0.18; clamped 0.25-64), like UE's eye adaptation |
 | `autoexposure=0` | on | Exposure 1.0 instead of the measured one |
 | `fill=0` | on | No sun / sky fill on the meshes without a lightmap (they get the probe's diffuse only) |
+| `sunshadow=0` | on | The baked sun lights the meshes without a lightmap unshadowed (default: a real light with a static shadow map, for those meshes only; lightmapped materials skip directional lights) |
+| `shadow=<px>` | 4096 | Shadow map size (baked sun for unlit meshes, unbaked lights) |
+| `sky=0` | on | No HDRI background (`sky.hdr` from lights.json `"sky"`) |
+| `skykey=0` | on | The sky at the interior's exposure (default: the background alone dimmed until the HDRI's median sits at 0.6 after exposure; never brightened) |
 | `probes=0` | on | No reflection probes (generic environment) |
 | `probesize=<px>` | 256 | Probe cube size |
 | `mirrors=0` | on | No planar mirrors (saves one scene render per frame, per eye in VR) |

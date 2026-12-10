@@ -8,6 +8,7 @@ import { PointerLockControls } from 'three/addons/controls/PointerLockControls.j
 import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
+import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { createWalker, teleportTarget, HEIGHT, WALK, RUN } from './physics.js';
 import { applyEpicLightmaps, makeMaterial, setUnlitSun, setUnlitFill } from './lightmap.js';
@@ -68,6 +69,8 @@ viewLights.add(sun);
 viewLights.add(new THREE.AmbientLight(0xffffff, 0.25));
 scene.add(viewLights);
 let envMap = null;                   // reflections only (lightmap.js drops its diffuse part)
+let skyTex = null;                   // the project's HDRI (lights.json "sky"): background of the lit view
+const darkBackground = scene.background;
 
 const orbit = new OrbitControls(camera, renderer.domElement);
 orbit.enableDamping = true;
@@ -115,6 +118,7 @@ function setView(v) {
   if (lit) walkable.visible = false;
   viewLights.visible = !lit;
   scene.environment = lit && !probesOn ? envMap : null;
+  scene.background = lit && skyTex ? skyTex : darkBackground;
   renderer.toneMapping = lit ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
   if (fx) fx.pipeline.needsUpdate = true;
 }
@@ -223,12 +227,19 @@ function inputMove(dt) {
 
 // log-average scene luminance of a small linear (not tone-mapped: render targets skip it) render of the current
 // view, a few yaw angles around it so one dark wall doesn't decide; exposure puts that average at middle grey.
+// The sky doesn't count (no background, glass hidden: those pixels stay black and are skipped): measured with it, a
+// shaded interior under a sunset sky got an exposure that burned the sky out (Serre_GRP01 golden hour, 2026-12-10).
 function measureExposure() {
   const rt = new THREE.WebGLRenderTarget(96, 54, { type: THREE.FloatType });
   const px = new Float32Array(96 * 54 * 4);
   const q = camera.quaternion.clone();
   const logs = [];
   let sum = 0, n = 0;
+  const bg = scene.background, glass = [];
+  scene.background = null;
+  visual.traverse(o => {
+    if (o.isMesh) for (const m of [].concat(o.material)) if (m && m.userData.wsGlass && m.visible) { m.visible = false; glass.push(m); }
+  });
   try {
     for (const yaw of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
       camera.quaternion.copy(q).premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw));
@@ -242,7 +253,11 @@ function measureExposure() {
       }
     }
   } catch (err) { console.warn('auto exposure failed', err); return null; }
-  finally { renderer.setRenderTarget(null); camera.quaternion.copy(q); camera.updateMatrixWorld(true); rt.dispose(); }
+  finally {
+    renderer.setRenderTarget(null); camera.quaternion.copy(q); camera.updateMatrixWorld(true); rt.dispose();
+    scene.background = bg;
+    glass.forEach(m => { m.visible = true; });
+  }
   if (logs.length < 100) return null;
   // like UE's histogram eye adaptation: the darkest and brightest 10 % (sky, deep shadow) don't count
   logs.sort((a, b) => a - b);
@@ -253,6 +268,99 @@ function measureExposure() {
 
 // sky/ground fill for the meshes without a lightmap: the light arriving at eye height over the start point (a cube
 // render of the lit scene -> spherical harmonics), up and down (lightmap.js setUnlitFill)
+// lights.json "sky" (webship/lights_export.py): the HDRI the UE dome shows, as an equirect background. UE samples
+// its cubemap with no rotation and its sun was aimed at the HDRI's sun pixel (hdri.py), so turning the background
+// about Y until that pixel sits towards the baked sun reproduces the dome. three's lookup: u = atan(z, x)/2pi + .5,
+// v (from the bottom) = asin(y)/pi + .5; backgroundRotation turns the sky by +yaw (the lookup uses its inverse).
+async function loadSky(data) {
+  const sky = data.sky;
+  const tex = await new HDRLoader().loadAsync('scene/' + sky.hdri);
+  tex.mapping = THREE.EquirectangularReflectionMapping;
+  const sun = (data.lights || []).find(l => l.type === 'directional');
+  let uv = sky.sun_uv;                                   // [u, v from the top]
+  if (!uv) {                                             // no hdri_sun.py metadata: the brightest pixel
+    const { width: w, height: h, data: px } = tex.image;
+    const val = tex.type === THREE.HalfFloatType ? i => THREE.DataUtils.fromHalfFloat(px[i]) : i => px[i];
+    let best = -1, bi = 0;
+    for (let i = 0; i < w * h; i++) { const l = val(4 * i) + val(4 * i + 1) + val(4 * i + 2); if (l > best) { best = l; bi = i; } }
+    uv = [(bi % w + 0.5) / w, 1 - (Math.floor(bi / w) + 0.5) / h];   // HDR rows run top to bottom, data is flipped
+  }
+  if (sun) {
+    const phiSky = (uv[0] - 0.5) * 2 * Math.PI;
+    const toSun = new THREE.Vector3(...sun.direction).negate();
+    const yaw = phiSky - Math.atan2(toSun.z, toSun.x);
+    scene.backgroundRotation.set(0, yaw, 0);
+    scene.environmentRotation.set(0, yaw, 0);
+  }
+  scene.backgroundIntensity = sky.intensity || 1;
+  console.log(`[webship] sky ${sky.source || sky.hdri}, yaw ${THREE.MathUtils.radToDeg(scene.backgroundRotation.y).toFixed(1)} deg`);
+  return tex;
+}
+
+// The sky exposed on its own, like an HDR photo: the interior's exposure (often 3-6 for a baked interior) burns a
+// sunset sky out to white (Serre_GRP01 golden hour). The background only (not the lighting, not the probes) is
+// dimmed until the median of the upper half of the HDRI lands at SKY_KEY after exposure; never brightened.
+const SKY_KEY = 0.6;
+function skyKey() {
+  const { width: w, height: h, data: px } = skyTex.image;
+  const val = skyTex.type === THREE.HalfFloatType ? i => THREE.DataUtils.fromHalfFloat(px[i]) : i => px[i];
+  const ls = [];
+  // rows run top to bottom in the file, but the loader may flip: take the rows whose luminance is the sky's (the
+  // brighter half of the image)
+  const half = [[0, h / 2], [h / 2, h]].map(([a, b]) => {
+    const l = [];
+    for (let y = Math.floor(a); y < b; y += 4) for (let x = 0; x < w; x += 8) {
+      const i = 4 * (y * w + x);
+      l.push(0.2126 * val(i) + 0.7152 * val(i + 1) + 0.0722 * val(i + 2));
+    }
+    return l.sort((p, q) => p - q);
+  });
+  const up = half[0][half[0].length >> 1] > half[1][half[1].length >> 1] ? half[0] : half[1];
+  ls.push(...up);
+  const median = ls[ls.length >> 1] * (scene.backgroundIntensity || 1);
+  const k = Math.min(1, SKY_KEY / Math.max(median * renderer.toneMappingExposure, 1e-6));
+  scene.backgroundIntensity *= k;
+  console.log(`[webship] sky key: median ${median.toFixed(3)}, background x${k.toFixed(2)}`);
+}
+
+// The baked sun as a real light for the meshes without a lightmap (lightmap.js setUnlitSun shadowed): with a shadow
+// map, so a plant in the shade of a wall, a roof or a tree gets no sun, like the baked floor beside it. Everything
+// opaque casts (cut-out leaves included); glass doesn't. Only the unlit meshes receive; lightmapped materials skip
+// directional lights (WS_NO_DIRECT). The scene is static: the shadow map is rendered once (autoUpdate off), so it
+// costs one texture lookup per pixel of those meshes, also on Quest. ?shadow=<px> sets its size (default 4096).
+function addBakedSun(sun) {
+  const b = info.bounds_gltf;
+  const box = new THREE.Box3(new THREE.Vector3(...b.min), new THREE.Vector3(...b.max));
+  const centre = box.getCenter(new THREE.Vector3()), radius = box.getSize(new THREE.Vector3()).length() / 2;
+  const light = new THREE.DirectionalLight(sun.color, sun.intensity);
+  light.name = 'WS_BakedSun_unlit';
+  light.position.copy(centre).addScaledVector(sun.toSun, radius * 2);
+  light.target.position.copy(centre);
+  const cam = light.shadow.camera;
+  cam.left = -radius; cam.right = radius; cam.top = radius; cam.bottom = -radius;
+  cam.near = 0.1; cam.far = radius * 4;
+  const size = Number(params.get('shadow') || 4096);
+  light.shadow.mapSize.set(size, size);
+  light.shadow.bias = -0.0005;
+  light.shadow.normalBias = 0.03;
+  light.castShadow = true;
+  scene.add(light, light.target);
+  let casters = 0, receivers = 0;
+  visual.traverse(o => {
+    if (!o.isMesh || !o.visible) return;
+    const mats = [].concat(o.material);
+    o.castShadow = !mats.some(m => m && (m.userData.wsGlass || (m.transparent && !m.alphaTest) || m.transmission > 0));
+    o.receiveShadow = !mats.some(m => m && m.lightMap);
+    casters += o.castShadow; receivers += o.receiveShadow;
+  });
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.shadowMap.autoUpdate = false;     // static scene: once
+  renderer.shadowMap.needsUpdate = true;
+  console.log(`[webship] baked sun for unlit meshes: ${sun.intensity} lux, shadow ${size}px over ${(2 * radius).toFixed(0)} m, ` +
+              `${casters} casters, ${receivers} receivers`);
+}
+
 async function measureFill() {
   const { LightProbeGenerator } = await import('three/addons/lights/LightProbeGenerator.js');
   const s = info.start, b = info.bounds_gltf;
@@ -309,7 +417,12 @@ async function main() {
     // the baked sun for the meshes without a lightmap (lightmap.js FILL): set before their materials are made
     const lr = await fetch('scene/lights.json');
     const lightData = lr.ok ? await lr.json() : null;
-    const unlitSun = !WGPU && params.get('fill') !== '0' && lightData && setUnlitSun(lightData.lights);
+    // shadowed (default): the baked sun as a real light with a static shadow map, for the unlit meshes only; not when
+    // the map has an unbaked (Stationary / Movable) directional light, which must light the lightmapped meshes too
+    const liveSun = lightData && (lightData.lights || []).some(l => l.type === 'directional' &&
+      !String(l.mobility || '').toLowerCase().includes('static'));
+    const unlitSun = !WGPU && params.get('fill') !== '0' && lightData &&
+      setUnlitSun(lightData.lights, { shadowed: !liveSun && params.get('sunshadow') !== '0' });
     const r = await applyEpicLightmaps(sg, makeMat);
     litEntries = r.entries;
     sg.scene.traverse(o => { if (o.isMesh) o.raycast = () => {}; });   // walking and teleport use the collision
@@ -317,6 +430,15 @@ async function main() {
     scene.add(visual);
     const pm = new (WGPU ? WGPU.PMREMGenerator : THREE.PMREMGenerator)(renderer);
     envMap = pm.fromScene(new RoomEnvironment(), 0.04).texture;     // fallback when there are no probes (P)
+    // the real sky (before the probe capture, so the probes and the glass reflect it too)
+    if (lightData && lightData.sky && params.get('sky') !== '0') {
+      try {
+        skyTex = await loadSky(lightData);
+        envMap = pm.fromEquirectangular(skyTex).texture;              // the fallback environment is the sky too
+        visual.traverse(o => { if (/^WS_HDRISky/.test(o.name)) o.visible = false; });   // the flat-colour dome
+        scene.background = skyTex;
+      } catch (err) { console.warn('sky.hdr not loaded', err); }
+    }
     visualInfo = `${sceneFile}: ${r.lit} meshes with lightmaps` + (r.skipped ? `, ${r.skipped} without` : '');
 
     // lights the lightmaps don't hold: Stationary / Movable direct light, e.g. the sun (Tools/editor/ws_lights.py).
@@ -328,10 +450,11 @@ async function main() {
         { shadowSize: Number(params.get('shadow') || 4096) });
       if (unbaked.added.length) {
         renderer.shadowMap.enabled = true;
-        if (!WGPU) renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        if (!WGPU) renderer.shadowMap.type = THREE.PCFShadowMap;
       }
       console.log('unbaked lights', unbaked.added, 'skipped', unbaked.skipped);
     }
+    if (unlitSun && !liveSun && params.get('sunshadow') !== '0') addBakedSun(unlitSun);
 
     // local reflection probes from UE's reflection captures (Tools/editor/ws_probes.py)
     const pr = await fetch('scene/probes.json');
@@ -429,6 +552,7 @@ async function main() {
     const e = measureExposure();
     if (e) { renderer.toneMappingExposure = e; console.log(`[webship] auto exposure ${e.toFixed(2)}`); }
   }
+  if (skyTex && params.get('skykey') !== '0') skyKey();
   window.__app = { THREE, scene, rig, camera, renderer, walker, grab, variants, xr, collider };
   window.__ready = true;
 

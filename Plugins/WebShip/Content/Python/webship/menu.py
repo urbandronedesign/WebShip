@@ -336,6 +336,110 @@ def run_doctor():
                                      unreal.AppMsgType.OK)
 
 
+_last_audit: dict = {}
+
+
+@_guard
+def bake_audit():
+    """List the meshes that should stay out of the light bake (instanced grass, plants, small objects, people,
+    broken lightmap UVs), select them in the level and write WebShip/reports/bake_audit.md. Changes nothing."""
+    from webship import bake_audit as _ba
+    with unreal.ScopedSlowTask(1, "WebShip: bake audit (checking lightmap UVs)...") as task:
+        task.make_dialog(False)
+        r = _ba.audit(_editor_world())
+    _last_audit.clear()
+    _last_audit.update(r)
+    n = _ba.select(r["rows"])
+    counts = {}
+    for row in r["rows"]:
+        counts[row["category"]] = counts.get(row["category"], 0) + 1
+    lines = [f"{_ba.CATEGORY_LABEL[k]}: {v}" for k, v in counts.items()]
+    nl = "\n"
+    _say("WebShip: bake audit", f"{r['summary']}{nl}{nl}{nl.join(lines)}{nl}{nl}{n} actors selected. "
+         f"Details: {r['report']}{nl}{nl}WebShip > Apply bake audit advice makes the change "
+         "(one undo step); then rebuild the lighting.")
+    open_text_file(r["report"])
+
+
+@_guard
+def bake_audit_apply():
+    """Apply the last bake audit: instanced vegetation Movable, the other listed meshes on the volumetric lightmap.
+    One undo step. Rebuild the lighting afterwards."""
+    from webship import bake_audit as _ba
+    if not _last_audit:
+        bake_audit()
+        if not _last_audit:
+            return
+    todo = [r for r in _last_audit["rows"] if r["action"]]
+    if not todo:
+        _say("WebShip: bake audit", "Nothing to change.")
+        return
+    nl = "\n"
+    if not _ask("WebShip: bake audit", f"Keep {len(todo)} components out of the light bake?{nl}{nl}"
+                f"{_last_audit['summary']}{nl}{nl}One undo step (Ctrl+Z). Then rebuild the lighting."):
+        return
+    n = _ba.apply(_editor_world(), todo)
+    _last_audit.clear()
+    _say("WebShip: bake audit", f"{n} components changed. Rebuild the lighting (Build > Build Lighting Only) to see it.")
+
+
+def _preset_entry(name: str):
+    from webship import lighting_presets as _lp
+    p = _lp.PRESETS[name]
+
+    @_guard
+    def run():
+        if not _ask("WebShip: lighting preset", f"Light this map as: {p['label']}?" + chr(10) + chr(10) +
+                    f"Sky {p['hdri']}, exposure {p['hdri_exposure']:+.1f}, sun "
+                    f"{'off' if not p['sun_intensity'] else str(p['sun_intensity']) + ' lux'}, Twinmotion lamps "
+                    f"{p['twinmotion_lights']}. Re-runs the lighting setup (one undo step) and saves the map; "
+                    "then bake (WebShip > Bake lighting now)."):
+            return
+        with unreal.ScopedSlowTask(1, f"WebShip: lighting preset {p['label']}...") as task:
+            task.make_dialog(False)
+            r = _lp.apply_preset(name, _editor_world())
+        warn = (chr(10) + chr(10) + "Warning: " + chr(10).join(r["warnings"])) if r["warnings"] else ""
+        _say("WebShip: lighting preset", f"{r['preset']} set up. Report: {r['report']}{warn}" + chr(10) + chr(10) +
+             "Bake to see it: WebShip > Bake lighting now.")
+    run.__name__ = f"lighting_preset_{name}"
+    run.__doc__ = (f"Lighting preset: {p['label']}. Sky {p['hdri']} (Poly Haven, CC0), exposure "
+                   f"{p['hdri_exposure']:+.1f}, Twinmotion lamps {p['twinmotion_lights']}. Saved in intake.json "
+                   "lighting, re-runs the lighting setup; bake afterwards.")
+    globals()[run.__name__] = run
+    return run
+
+
+@_guard
+def remove_twinmotion_lighting():
+    """Delete the lighting the Twinmotion import brought (lamps, sun, sky light, fog, atmosphere, post-process): all
+    but WebShip's own (WS_*). One undo step. The presets then light the map with the sky and WebShip's sun only."""
+    from webship import lighting_presets as _lp
+    found = _lp.twinmotion_lighting(_editor_world())
+    n = len(found["lamps"]) + len(found["environment"])
+    if not n:
+        _say("WebShip: Twinmotion lighting", "There is no imported lighting left in this map.")
+        return
+    names = sorted({a.get_class().get_name() for a in found["lamps"] + found["environment"]})
+    if not _ask("WebShip: Twinmotion lighting", f"Delete {len(found['lamps'])} lamps and {len(found['environment'])} "
+                f"other lighting actors ({', '.join(names)})?" + chr(10) + chr(10) +
+                "One undo step (Ctrl+Z). A Datasmith reimport would bring them back. Then pick a lighting preset "
+                "and bake."):
+        return
+    out = _lp.remove_twinmotion_lighting(_editor_world())
+    _say("WebShip: Twinmotion lighting", f"{len(out)} actors deleted. Pick a lighting preset, then bake.")
+
+
+@_guard
+def bake_lighting_now():
+    """Build the lighting of the open map here in the editor (Production quality). A big map can take a while;
+    Tools/tm-step.ps1 -Step bake does the same headless with the editor closed."""
+    from webship import lighting_presets as _lp
+    if not _ask("WebShip: bake", "Build the lighting of this map now (Production quality)? The editor stays busy "
+                "until it's done."):
+        return
+    _lp.bake_now("Production")
+
+
 @_guard
 def apply_quest_profile():
     """Set the project up for Quest (XR plugins, Android config, VR template content). Web build unaffected."""
@@ -509,6 +613,12 @@ ENTRIES = [
     ("Setup", "Open WebShip panel", open_panel),
     ("Setup", "New project from Twinmotion / SketchUp...", new_from_twinmotion),
     ("Setup", "Check setup (doctor)", run_doctor),
+    ("Lighting", "Bake audit: what to keep out of the light bake", bake_audit),
+    ("Lighting", "Apply bake audit advice", bake_audit_apply),
+    *[("Lighting", "Lighting preset: " + __import__("webship.lighting_presets", fromlist=["PRESETS"]).PRESETS[n]["label"],
+       _preset_entry(n)) for n in ("day", "clear", "overcast", "golden_hour", "night")],
+    ("Lighting", "Remove Twinmotion lighting...", remove_twinmotion_lighting),
+    ("Lighting", "Bake lighting now (in the editor)", bake_lighting_now),
     ("Quest", "Set up project for Quest...", apply_quest_profile),
     ("Quest", "Set up VR for this map", setup_vr),
     ("Quest", "Build Quest APK (Development)", build_quest_development),
@@ -521,7 +631,7 @@ ENTRIES = [
     ("Help", "Open output folder", open_output_folder),
     ("Help", "Open WebShip guide", open_guide),
 ]
-SECTION_LABELS = {"Three": "three.js / WebXR (web + Quest Browser)",
+SECTION_LABELS = {"Three": "three.js / WebXR (web + Quest Browser)", "Lighting": "Light baking",
                   "Interact": "Grab and variants (three.js + Quest APK)", "Setup": "Setup", "Quest": "Meta Quest 3 (VR)", "Web": "Web (Wasm/WebGPU)", "Help": "Help"}
 
 

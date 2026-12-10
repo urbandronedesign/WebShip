@@ -6,8 +6,8 @@
 //    for reflections only (its diffuse part would add to the lightmap).
 // Use: applyEpicLightmaps(gltf, makeNodeMaterial) (lightmap.js), then assignMaterials(..., makeNodeMaterial).
 import { MeshStandardNodeMaterial, EnvironmentNode, IrradianceNode, Vector4 } from 'three/webgpu';
-import { texture, uv, uniform, vec2, vec3, exp2, max, min, normalize, pmremTexture, reflectVector, positionWorld, Fn }
-  from 'three/tsl';
+import { texture, uv, uniform, vec2, vec3, exp2, max, min, normalize, pmremTexture, reflectVector, positionWorld, Fn,
+  attribute } from 'three/tsl';
 
 class SpecularOnlyEnvironmentNode extends EnvironmentNode {
   setup(builder) {
@@ -40,9 +40,10 @@ export class LightmappedMaterial extends MeshStandardNodeMaterial {
     this.lmTexture = lmTexture;
     if (lmTexture) {
       this.lmChannel = lm.texture.texCoord || 0;
-      this.lmScaleBias = uniform(new Vector4(...lm.coordinateScaleBias));
-      this.lmScale = uniform(new Vector4(...lm.lightmapScale));
-      this.lmAdd = uniform(new Vector4(...lm.lightmapAdd));
+      // instanced lightmapped copies (compress.mjs): the entry is per instance (lightmap.js renames the attributes)
+      this.lmScaleBias = lm.instanced ? attribute('wsLmSB', 'vec4') : uniform(new Vector4(...lm.coordinateScaleBias));
+      this.lmScale = lm.instanced ? attribute('wsLmScale', 'vec4') : uniform(new Vector4(...lm.lightmapScale));
+      this.lmAdd = lm.instanced ? attribute('wsLmAdd', 'vec4') : uniform(new Vector4(...lm.lightmapAdd));
     }
     if (probe) {
       const dir = boxProject(reflectVector, uniform(probe.box.min.clone()), uniform(probe.box.max.clone()),

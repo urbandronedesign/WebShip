@@ -8,6 +8,11 @@ Per light: type (spot | point | rect | directional | sky), mobility, position, d
 color (linear 0-1), intensity + units as set in UE (converted in the viewer), range
 (attenuation radius, m), inner/outer cone (degrees, spot), source radius / width / height (m), cast_shadows,
 ies (texture name if any), use_temperature/temperature. Read-only.
+
+"sky" (when the map has WebShip's HDRI dome, webship/hdri.py): the dome's .hdr is copied next to lights.json as
+sky.hdr, with its intensity and the sun's pixel (from the <hdr>.json hdri_sun.py wrote), so the viewer shows the
+real sky as its background (the dome itself exports as a flat unlit colour: the glTF exporter can't bake a
+view-direction cubemap) and turns it until that pixel lines up with the sun.
 """
 
 from __future__ import annotations
@@ -15,6 +20,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import shutil
 
 import unreal
 
@@ -93,6 +99,9 @@ def export(world, out_dir: str | None = None) -> dict:
             lights.append(e)
     data = {"frame": "glTF, metres, Y up; (x, y, z) = (X, Z, Y)_ue / 100", "map": world.get_path_name().split(".")[0],
             "lights": lights}
+    sky = _sky_dome(world, out_dir)
+    if sky:
+        data["sky"] = sky
     path = os.path.join(out_dir, "lights.json")
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
@@ -101,4 +110,32 @@ def export(world, out_dir: str | None = None) -> dict:
     for l in lights:
         k = f"{l['type']}/{l['mobility']}"
         summary[k] = summary.get(k, 0) + 1
-    return {"path": path, "count": len(lights), "by_type": summary}
+    return {"path": path, "count": len(lights), "by_type": summary, "sky": bool(sky)}
+
+
+def _sky_dome(world, out_dir: str) -> dict | None:
+    from webship import hdri
+    dome = next((a for a in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.StaticMeshActor)
+                 if a.get_actor_label() == hdri.DOME_LABEL), None)
+    if dome is None:
+        return None
+    mat = dome.static_mesh_component.get_material(0)
+    mel = unreal.MaterialEditingLibrary
+    try:
+        cube = mel.get_material_instance_texture_parameter_value(mat, "HDRI")             if isinstance(mat, unreal.MaterialInstance) else mel.get_material_default_texture_parameter_value(mat, "HDRI")
+        inten = mel.get_material_instance_scalar_parameter_value(mat, "Intensity")             if isinstance(mat, unreal.MaterialInstance) else mel.get_material_default_scalar_parameter_value(mat, "Intensity")
+    except Exception as e:
+        unreal.log_warning(f"WebShip lights: sky dome material unreadable: {e}")
+        return None
+    src = cube.get_editor_property("asset_import_data").get_first_filename() if cube else ""
+    if not src or not os.path.isfile(src):
+        unreal.log_warning(f"WebShip lights: the sky dome's .hdr isn't on disk ({src!r}): no sky for the viewer")
+        return None
+    shutil.copyfile(src, os.path.join(out_dir, "sky.hdr"))
+    sky = {"hdri": "sky.hdr", "source": os.path.basename(src), "intensity": inten or 1.0}
+    meta = os.path.splitext(src)[0] + ".json"
+    if os.path.isfile(meta):
+        with open(meta, encoding="utf-8") as f:
+            m = json.load(f)
+        sky["sun_uv"] = [m["u"], m["v"]]
+    return sky

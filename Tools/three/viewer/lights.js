@@ -7,7 +7,7 @@
 // the same scale, so intensities are used as set in UE. UE colour temperature is applied when enabled.
 import * as THREE from 'three';
 
-function kelvinToRGB(k) {                 // Tanner Helland's fit, enough for a light tint
+export function kelvinToRGB(k) {                 // Tanner Helland's fit, enough for a light tint
   const t = k / 100;
   const r = t <= 66 ? 255 : 329.698727446 * Math.pow(t - 60, -0.1332047592);
   const g = t <= 66 ? 99.4708025861 * Math.log(t) - 161.1195681661 : 288.1221695283 * Math.pow(t - 60, -0.0755148492);

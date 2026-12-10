@@ -40,7 +40,7 @@ const io = new NodeIO()
 
 const t0 = Date.now();
 const doc = await io.read(src);
-const lmBefore = doc.getRoot().listNodes().filter(n => n.getExtension('EPIC_lightmap_textures')).length;
+let lmBefore = doc.getRoot().listNodes().filter(n => n.getExtension('EPIC_lightmap_textures')).length;
 // a lightmap texture must be used as a lightmap only (first version read the wrong textures: base colours became
 // "lightmaps" and were encoded as such)
 const lmTextures = new Set(doc.getRoot().listNodes().map(n => n.getExtension('EPIC_lightmap_textures'))
@@ -54,25 +54,36 @@ console.log(`lightmap textures: ${[...lmTextures].map(t => t.getName()).join(', 
 const sizes = () => doc.getRoot().listTextures().reduce((s, t) => s + t.getImage().byteLength, 0);
 const before = { textures: doc.getRoot().listTextures().length, textureBytes: sizes() };
 
-// GPU instancing (EXT_mesh_gpu_instancing; three's GLTFLoader makes an InstancedMesh): nodes that share a mesh and a
-// parent, have no lightmap (its per-node scale/bias can't be instanced), no children, no skin. Serre_GRP01: thousands
-// of grass clumps, one node and one draw call each.
+// GPU instancing (EXT_mesh_gpu_instancing; three's GLTFLoader makes an InstancedMesh): nodes that share a mesh, a
+// parent and (if lightmapped) a lightmap texture, with no children, no skin. Serre_GRP01: thousands of grass clumps,
+// one node and one draw call each. Lightmapped copies (chairs, benches, tables: each reads its own part of the atlas)
+// carry their lightmap entry per instance: _LM_SB = coordinateScaleBias, _LM_SCALE = lightmapScale, _LM_ADD =
+// lightmapAdd (vec4 each; GLTFLoader puts them on the geometry as instanced attributes, viewer/lightmap.js reads them).
+// The instanced node keeps the first copy's EPIC_lightmap_textures entry for the texture and its UV channel.
 let instanced = 0, instanceNodes = 0;
+// identical meshes / materials merged first: the UE exporter writes a copy of a mesh per component when a material
+// needs mesh data to bake, and copies only group if they share one mesh
+await doc.transform(dedup());
 {
   const root = doc.getRoot();
   const groups = new Map();
   for (const node of root.listNodes()) {
     const mesh = node.getMesh();
-    if (!mesh || node.getSkin() || node.listChildren().length || node.getExtension('EPIC_lightmap_textures')) continue;
+    if (!mesh || node.getSkin() || node.listChildren().length) continue;
+    const lm = node.getExtension('EPIC_lightmap_textures');
+    if (lm && !lm.getTexture()) continue;
     const parent = node.getParentNode();
-    const key = mesh;
-    if (!groups.has(key)) groups.set(key, new Map());
-    const byParent = groups.get(key);
-    if (!byParent.has(parent)) byParent.set(parent, []);
-    byParent.get(parent).push(node);
+    const lmTex = lm ? lm.getTexture() : null;
+    if (!groups.has(mesh)) groups.set(mesh, new Map());
+    const byParent = groups.get(mesh);
+    if (!byParent.has(parent)) byParent.set(parent, new Map());
+    const byLightmap = byParent.get(parent);
+    if (!byLightmap.has(lmTex)) byLightmap.set(lmTex, []);
+    byLightmap.get(lmTex).push(node);
   }
   const ext = doc.createExtension(EXTMeshGPUInstancing).setRequired(true);
-  for (const [mesh, byParent] of groups) for (const [parent, nodes] of byParent) {
+  let lmInstanced = 0, lmInstanceNodes = 0;
+  for (const [mesh, byParent] of groups) for (const [parent, byLightmap] of byParent) for (const [lmTex, nodes] of byLightmap) {
     if (nodes.length < instanceMin) continue;
     const n = nodes.length, T = new Float32Array(n * 3), R = new Float32Array(n * 4), S = new Float32Array(n * 3);
     nodes.forEach((nd, i) => { T.set(nd.getTranslation(), i * 3); R.set(nd.getRotation(), i * 4); S.set(nd.getScale(), i * 3); });
@@ -82,12 +93,27 @@ let instanced = 0, instanceNodes = 0;
       .setAttribute('ROTATION', doc.createAccessor().setType('VEC4').setArray(R).setBuffer(buf))
       .setAttribute('SCALE', doc.createAccessor().setType('VEC3').setArray(S).setBuffer(buf));
     const inst = doc.createNode(`${mesh.getName() || 'mesh'}_instances`).setMesh(mesh).setExtension('EXT_mesh_gpu_instancing', batch);
+    if (lmTex) {
+      const SB = new Float32Array(n * 4), SC = new Float32Array(n * 4), AD = new Float32Array(n * 4);
+      nodes.forEach((nd, i) => {
+        const l = nd.getExtension('EPIC_lightmap_textures');
+        SB.set(l.get('coordinateScaleBias'), i * 4); SC.set(l.get('lightmapScale'), i * 4); AD.set(l.get('lightmapAdd'), i * 4);
+      });
+      batch.setAttribute('_LM_SB', doc.createAccessor().setType('VEC4').setArray(SB).setBuffer(buf))
+        .setAttribute('_LM_SCALE', doc.createAccessor().setType('VEC4').setArray(SC).setBuffer(buf))
+        .setAttribute('_LM_ADD', doc.createAccessor().setType('VEC4').setArray(AD).setBuffer(buf));
+      inst.setExtension('EPIC_lightmap_textures', nodes[0].getExtension('EPIC_lightmap_textures'));
+      lmInstanced++; lmInstanceNodes += n;
+    }
     if (parent) parent.addChild(inst); else for (const sc of root.listScenes()) if (sc.listChildren().includes(nodes[0])) sc.addChild(inst);
     for (const nd of nodes) nd.dispose();
     instanced++; instanceNodes += n;
   }
   if (!instanced) ext.dispose();
-  console.log(`instancing: ${instanceNodes} nodes -> ${instanced} instanced meshes (min ${instanceMin})`);
+  console.log(`instancing: ${instanceNodes} nodes -> ${instanced} instanced meshes (min ${instanceMin}); ` +
+              `lightmapped: ${lmInstanceNodes} nodes -> ${lmInstanced}`);
+  globalThis.__lmInstanced = { lmInstanced, lmInstanceNodes };
+  lmBefore -= lmInstanceNodes - lmInstanced;         // merged on purpose: n lightmapped nodes -> 1
 }
 
 const sizeCap = [cap, cap];
@@ -122,7 +148,7 @@ const out = {
   src: fs.statSync(src).size, dst: fs.statSync(dst).size, seconds: Math.round((Date.now() - t0) / 1000),
   texturesBefore: before.textures, textureMBBefore: +(before.textureBytes / 1e6).toFixed(1),
   texturesAfter: doc.getRoot().listTextures().length, textureMBAfter: +(sizes() / 1e6).toFixed(1),
-  lightmappedNodes: lmAfter, notKtx2: notKtx, cap, colorMode, instancedMeshes: instanced, instancedNodes: instanceNodes,
+  lightmappedNodes: lmAfter, notKtx2: notKtx, cap, colorMode, instancedMeshes: instanced, instancedNodes: instanceNodes, lightmappedInstanced: globalThis.__lmInstanced,
 };
 fs.writeFileSync(path.join(dir, 'scene_c.json'), JSON.stringify(out, null, 2) + '\n');
 console.log(`${(out.src / 1e6).toFixed(1)} MB -> ${(out.dst / 1e6).toFixed(1)} MB in ${out.seconds} s; textures ` +

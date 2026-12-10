@@ -313,6 +313,21 @@ Open the project. Check the look (Twinmotion camera: right-click it in the Outli
    run it again.
 3. **VR setup**: `py "E:/UE5Projects/WebShip/Tools/editor/tm_vr.py"` (Quest game mode, teleport area).
 
+**Light baking menu (WebShip ▸ Light baking, open editor):**
+
+| Entry | What it does |
+| --- | --- |
+| **Bake audit** | Lists what should stay out of the bake and why: instanced grass and plants, plant materials, small objects (under 0.6 m), dense person-size objects (Twinmotion's people), broken lightmap UVs (overlap over 10 %, NaN, a missing lightmap channel). Selects them in the level and writes `WebShip
+eportsake_audit.md`. Changes nothing. |
+| **Apply bake audit advice** | Instanced vegetation Movable, the rest on the volumetric lightmap. One undo step. Then bake. |
+| **Lighting preset: ...** | Day partly cloudy, Day clear, Overcast, Golden hour, Night. Each sets the sky (a Poly Haven CC0 HDRI in `Templates\HDRI`), the sun (intensity, colour temperature, none at night), the exposure and whether Twinmotion's lamps light the bake (on for Night). Saved in `intake.json` `"lighting"` (`"preset"`, `"hdri"`, `"hdri_exposure"`, `"sun_intensity"`, `"sun_temperature"`, `"sky_intensity"`, `"twinmotion_lights"`), then the lighting setup runs again (one undo step, map saved). Bake afterwards. |
+| **Remove Twinmotion lighting...** | Deletes the imported lamps, sun, sky light, fog, atmosphere, clouds and post-process volumes (everything not `WS_*`). One undo step; a Datasmith reimport brings them back. |
+| **Bake lighting now** | Build Lighting (Production) in the open editor. With the editor closed: `tm-step.ps1 -Step bake`. |
+
+The `"quest"` bake also puts dense person-size objects on the volumetric lightmap (by surface they got 32 x 32 lightmaps:
+blotchy) and turns prep's lightmapped instancers back into one actor per copy, so each copy's lightmap reaches the
+web export (which instances them again).
+
 **Lighting tools (open editor, Output Log ▸ Cmd, `py "E:/UE5Projects/WebShip/Tools/editor/<script>"`):** each one
 is one undo step and saves nothing.
 

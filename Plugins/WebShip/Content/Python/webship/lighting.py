@@ -57,7 +57,18 @@ DEFAULTS = {
                         "num_sky_lighting_bounces": 2, "use_ambient_occlusion": True,
                         "volumetric_lightmap_detail_cell_size": 100.0},
     "lightmap_density": 10.0, "lightmap_min": 32, "lightmap_max": 1024, "volumetric_below_m": 0.6,
+    # detailed objects up to person size (over lightmap_detail_tris_m2 triangles per m2 of surface and under
+    # lightmap_detail_below_m: Twinmotion's people, 40-160 k triangles) go on the volumetric lightmap, like UE
+    # characters. By surface a person got 32 x 32: blotchy clothes; 256-512 by triangles (tried 2026-12-10) only
+    # made the blotches sharper, and their LODs' lightmap UVs don't match LOD0's anyway (web_trim).
+    "lightmap_detail_tris_m2": 1500.0, "lightmap_detail_below_m": 3.0, "lightmap_detail_min_tris": 5000,
     "big_mesh_m": 2.0, "big_lightmap_x": 2, "max_lightmap": 2048, "ground_lightmap": 1024,
+    # Twinmotion's lamps: "auto" = off for the fast / quest bakes (sun + sky only), on for a full bake; "on" / "off"
+    # force it (a night preset needs them on). lighting_presets.remove_twinmotion_lighting deletes them instead.
+    "twinmotion_lights": "auto",
+    # the HDRI daylight's sun (WS_Sun) and sky light, applied on every run (lighting presets change them):
+    # sun_temperature in K (None: white), sun_intensity 0 = no sun (night)
+    "sun_temperature": None,
 }
 
 
@@ -248,12 +259,12 @@ def _vegetation_volumetric(world, report):
     report.append(f"{n} instanced vegetation components Movable, lit by the volumetric lightmap (no per-instance lightmaps)")
 
 
-def _fast_bake(world, zones, report):
+def _fast_bake(world, zones, report, lamps_off: bool = True):
     """lighting "bake": "fast" (see DEFAULTS). Lamps are switched off (affects_world False), not deleted: setting
-    "bake" back to "full" and re-running the step turns them on again."""
+    "bake" back to "full" (or "twinmotion_lights": "on") and re-running the step turns them on again."""
     lamp_types = (unreal.PointLight, unreal.SpotLight, unreal.RectLight)
     off = 0
-    for a in _actors(world, unreal.Light):
+    for a in _actors(world, unreal.Light) if lamps_off else []:
         if isinstance(a, lamp_types) and not a.get_actor_label().startswith("WS_"):
             comp = a.get_component_by_class(unreal.LightComponent)
             if comp.get_editor_property("affects_world"):
@@ -307,13 +318,51 @@ def _pow2(x: float) -> int:
     return 2 ** max(0, round(math.log2(max(x, 1.0))))
 
 
+def _expand_instancers(world, report):
+    """bake "quest" (a web build): prep's lightmapped instancers (BP_WebShipInstances, WS_Inst_*) back into one
+    StaticMeshActor per copy. UE bakes each instance into its own tile of the atlas, but that tile's position
+    (PerInstanceLightmapData) can't be read from Python and the glTF exporter doesn't write it: the props came out
+    unlit on the web (Serre_GRP01: 253 tables, benches, counters). As separate actors each copy exports its own
+    lightmap entry, and Tools/three/compress.mjs instances them again with that entry per instance."""
+    eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
+    holders = copies = 0
+    for actor in _actors(world, unreal.Actor):
+        if not actor.get_class().get_name().startswith("BP_WebShipInstances"):
+            continue
+        ism = actor.get_component_by_class(unreal.InstancedStaticMeshComponent)
+        if not ism or not ism.static_mesh or ism.get_editor_property("mobility") != unreal.ComponentMobility.STATIC:
+            continue
+        mesh, mats = ism.static_mesh, ism.get_materials()
+        base = actor.get_actor_label().removeprefix("WS_Inst_")
+        for i in range(ism.get_instance_count()):
+            t = ism.get_instance_transform(i, True)
+            t = t[-1] if isinstance(t, tuple) else t
+            a = eas.spawn_actor_from_class(unreal.StaticMeshActor, t.translation, t.rotation.rotator())
+            a.set_actor_scale3d(t.scale3d)
+            a.set_actor_label(f"{base}_{i}")
+            c = a.static_mesh_component
+            c.set_mobility(unreal.ComponentMobility.STATIC)
+            c.set_static_mesh(mesh)
+            for k, m in enumerate(mats):
+                if m:
+                    c.set_material(k, m)
+            c.set_editor_property("cast_static_shadow", ism.get_editor_property("cast_static_shadow"))
+            c.set_collision_enabled(ism.get_collision_enabled())
+            copies += 1
+        eas.destroy_actor(actor)
+        holders += 1
+    if holders:
+        report.append(f"instancers expanded for the web: {holders} instanced actors -> {copies} actors, each with its own "
+                      f"lightmap (the web export instances them again)")
+
+
 def _lightmap_density(world, zones, cfg, report):
     """bake "quest": each play-zone component's lightmap from its surface (see DEFAULTS). Plants (M_WS_Foliage) and
     small objects: volumetric lightmap (trees' lightmap UVs overlapped up to 83%; a can doesn't need its own map)."""
     from webship import impostors
     cache: dict = {}
     before = after = 0
-    vol = sized = 0
+    vol = sized = detailed = 0
     small_cm = cfg["volumetric_below_m"] * 100
     for actor in _actors(world, unreal.Actor):
         if actor.get_class().get_name().startswith("BP_WebShipInstances"):
@@ -326,7 +375,12 @@ def _lightmap_density(world, zones, cfg, report):
             before += res0 * res0
             _origin, extent, _r = unreal.SystemLibrary.get_component_bounds(c)
             foliage = impostors.FOLIAGE_MASTER in {impostors._root_name(x) for x in c.get_materials() if x}
-            if foliage or 2 * max(extent.x, extent.y, extent.z) < small_cm:
+            size_cm = 2 * max(extent.x, extent.y, extent.z)
+            detail = size_cm < cfg["lightmap_detail_below_m"] * 100 \
+                and m.get_num_triangles(0) >= cfg["lightmap_detail_min_tris"] \
+                and m.get_num_triangles(0) / max(_surface_m2(m, cache), 1e-3) > cfg["lightmap_detail_tris_m2"]
+            detailed += detail
+            if foliage or detail or size_cm < small_cm:
                 c.modify()
                 c.set_editor_property("lightmap_type", unreal.LightmapType.FORCE_VOLUMETRIC)
                 vol += 1
@@ -342,8 +396,33 @@ def _lightmap_density(world, zones, cfg, report):
                 c.set_editor_property("overridden_light_map_res", res)
                 sized += 1
     report.append(f"lightmaps by surface ({cfg['lightmap_density']} texels/m, {cfg['lightmap_min']}-"
-                  f"{cfg['lightmap_max']}): {sized} resized, {vol} plants/small objects on the volumetric lightmap; "
+                  f"{cfg['lightmap_max']}): {sized} resized ({detailed} detailed objects, e.g. people, volumetric), "
+                  f"{vol} plants/small objects on the volumetric lightmap; "
                   f"{before / 1e6:.1f} -> {after / 1e6:.1f} M texels")
+
+
+def _sun_sky(world, cfg, report):
+    """WebShip's sun (WS_Sun) and sky light from the settings: intensity, colour temperature, off at 0 (night)."""
+    for a in _actors(world, unreal.DirectionalLight):
+        if not a.get_actor_label().startswith("WS_"):
+            continue
+        c = a.get_component_by_class(unreal.DirectionalLightComponent)
+        a.modify()
+        on = cfg["sun_intensity"] > 0
+        c.set_editor_property("affects_world", on)
+        if on:
+            c.set_editor_property("intensity", cfg["sun_intensity"])
+        t = cfg.get("sun_temperature")
+        c.set_editor_property("use_temperature", bool(t))
+        if t:
+            c.set_editor_property("temperature", float(t))
+        report.append(f"{a.get_actor_label()}: " + (f"{cfg['sun_intensity']} lux" + (f", {t:.0f} K" if t else "")
+                                                     if on else "off (no sun)"))
+    for a in _actors(world, unreal.SkyLight):
+        c = a.get_component_by_class(unreal.SkyLightComponent)
+        a.modify()
+        c.set_editor_property("intensity", cfg["sky_intensity"])
+        report.append(f"{a.get_actor_label()}: sky intensity {cfg['sky_intensity']}")
 
 
 def _lamps_back_on(world, report):
@@ -463,16 +542,22 @@ def setup(world=None) -> dict:
             fast = bake in ("fast", "quest")
             _lightmass(world, bake if fast else kind, cfg, zones, report)
             _vegetation_volumetric(world, report)
+            lamps = cfg.get("twinmotion_lights", "auto")
+            lamps_on = lamps == "on" or (lamps == "auto" and not fast)
             if fast:
-                _fast_bake(world, zones, report)
+                _fast_bake(world, zones, report, lamps_off=not lamps_on)
             if bake == "quest":
+                _expand_instancers(world, report)
                 _lightmap_density(world, zones, cfg, report)
-            else:
+            if lamps_on:
                 _lamps_back_on(world, report)
             if cfg.get("hdri"):
                 from webship import hdri
                 hdr = cfg["hdri"] if isinstance(cfg["hdri"], str) else None
+                if hdr and not os.path.isabs(hdr):           # a preset's file name: the plugin's Templates/HDRI
+                    hdr = os.path.join(os.path.dirname(hdri.__file__), "..", "..", "..", "Templates", "HDRI", hdr)
                 report.extend(hdri.apply(world, hdr_path=hdr, exposure_bias=float(cfg.get("hdri_exposure", 2.0))))
+                _sun_sky(world, cfg, report)
     unreal.EditorLoadingAndSavingUtils.save_map(world, world.get_path_name().split(".")[0])
     data = _intake.load_intake()
     data.setdefault("steps", {})["lighting_setup"] = {"done": time.strftime("%Y-%m-%d %H:%M"), "kind": kind}

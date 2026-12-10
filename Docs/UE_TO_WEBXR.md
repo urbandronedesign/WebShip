@@ -161,7 +161,8 @@ GitHub Pages serves HTTPS, so ENTER VR works there with no warning page.
 
 ## 7. In the headset
 
-Controllers: right stick forward = aim the teleport arc, release = go; left/right = 45° turn; grip = grab; left
+Controllers: left stick = walk where you look (click it to run); right stick forward = aim the teleport arc,
+release = go; left/right = 45° turn; grip = grab; left
 **X** = variant menu, trigger = press a button. Hands: right pinch held = teleport; pinch near an object = grab;
 left pinch = menu.
 

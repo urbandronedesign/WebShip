@@ -1,6 +1,8 @@
 // WebXR for the viewer (Quest Browser, any WebXR headset): the three.js port of Plugins/WebShipXR
 // (AWebShipXRGameMode + UWebShipHandInteraction), same thresholds as the Unreal APK.
-//   Controllers: right stick forward = aim a teleport arc, release = teleport; stick left/right = snap turn 45°;
+//   Controllers: right stick forward = aim a teleport arc, release = teleport; stick left/right = snap turn 45°
+//                (or smooth turn, opts.turn); left stick = walk where you look, with collision, stairs and gravity
+//                (the desktop's capsule walker), left stick click = run; a comfort vignette closes in while moving;
 //                grip = grab within 10 cm; trigger = press a menu button; X / A... (left X) = menu on/off.
 //   Hands:       pinch (thumb-index < 1.5 cm, release > 3.0 cm) within 5 cm of a grabbable = grab;
 //                pinch on a menu button = press; right pinch elsewhere = aim teleport (shoulder-to-knuckle ray),
@@ -11,13 +13,17 @@
 import * as THREE from 'three';
 import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js';
 import { XRHandModelFactory } from 'three/addons/webxr/XRHandModelFactory.js';
-import { teleportTarget } from './physics.js';
+import { teleportTarget, createWalker, WALK, RUN } from './physics.js';
 
 const PINCH_ON = 0.015, PINCH_OFF = 0.030;          // m, as UWebShipHandInteraction
 const GRAB_HAND = 0.05, GRAB_GRIP = 0.10;          // m from the object's bounds
 const SNAP_DEG = 45, ARC_SPEED = 7, ARC_G = 9.81, ARC_STEP = 0.03, ARC_MAX_T = 2.0;
 const BUTTON_TOUCH = 0.03;                          // m: a pinch this close to a menu button presses it (nearest wins)
 const BUTTON_HOVER = 0.06;                          // m: a hand this close to a button highlights it
+const STICK_DEAD = 0.15;                            // stick deflection ignored (drift)
+const SMOOTH_TURN_DPS = 120;                        // smooth turn at full deflection, degrees per second
+const XR_WALK = WALK, XR_RUN = Math.min(RUN, 3.0);  // m/s at full deflection; running in VR kept under 3 m/s
+const STEPS = 5;                                    // walker substeps per frame, as the desktop loop
 
 // short controller vibration (Gamepad hapticActuators; no-op for hands or browsers without it)
 function pulse(s, intensity = 0.3, ms = 25) {
@@ -25,9 +31,15 @@ function pulse(s, intensity = 0.3, ms = 25) {
   if (a && a.pulse) a.pulse(intensity, ms).catch(() => {});
 }
 
-// ctx: { renderer, scene, rig, camera, collider, grab (grab.js), menu (variants.js), onTeleport?(point) }
-export function createXR(ctx) {
+// ctx: { renderer, scene, rig, camera, collider, grab (grab.js), menu (variants.js), onTeleport?(point),
+//        floorY? (lowest floor: falling 10 m under it calls onFall), onFall?() }
+// opts: { move: 'both' | 'teleport' (no stick walking), turn: 'snap' | 'smooth', snapDeg, vignette (0..1, 0 = off) }
+export function createXR(ctx, opts = {}) {
   const { renderer, scene, rig, camera, collider } = ctx;
+  const stickWalk = opts.move !== 'teleport';
+  const smoothTurn = opts.turn === 'smooth';
+  const snapDeg = opts.snapDeg || SNAP_DEG;
+  const vignetteMax = opts.vignette == null ? 0.85 : opts.vignette;
   renderer.xr.enabled = true;
   renderer.xr.setReferenceSpaceType('local-floor');
 
@@ -79,6 +91,34 @@ export function createXR(ctx) {
   cross.visible = false;
   scene.add(arc, ring, cross);
   let aimTarget = null, aimWasOk = false;
+
+  // smooth walking: the desktop's capsule walker (physics.js) follows the head; only its displacement moves the
+  // rig, so the visitor slides along walls, climbs stairs and steps down / falls, and room-scale movement is free
+  const walker = createWalker(collider);
+  let walkerSynced = false, running = false, stepped = false;
+  const move = new THREE.Vector3();
+
+  // comfort vignette: a dark ring around the view while the stick moves or turns the visitor (the standard cure for
+  // smooth-locomotion sickness). A camera child, so it follows the head; drawn last, over everything.
+  // The fade is by angle from the gaze: clear within mix(70°, 30°, amount), black 20° further out (Quest eyes see
+  // about ±50° horizontally, ±60° in the corners). The quad spans ±75° at 0.3 m.
+  const VIG_D = 0.3, VIG_HALF = VIG_D * Math.tan(THREE.MathUtils.degToRad(75));
+  const vigMat = new THREE.ShaderMaterial({
+    transparent: true, depthTest: false, depthWrite: false, toneMapped: false,
+    uniforms: { uAmount: { value: 0 } },
+    vertexShader: 'varying vec2 vP; void main() { vP = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `uniform float uAmount; varying vec2 vP;
+      void main() {
+        float ang = degrees(atan(length(vP), ${VIG_D.toFixed(2)}));
+        float clear = mix(70.0, 30.0, uAmount);
+        gl_FragColor = vec4(0.0, 0.0, 0.0, smoothstep(clear, clear + 20.0, ang) * min(1.0, uAmount * 2.0));
+      }`,
+  });
+  const vignette = new THREE.Mesh(new THREE.PlaneGeometry(2 * VIG_HALF, 2 * VIG_HALF), vigMat);
+  vignette.position.z = -VIG_D; vignette.renderOrder = 1e9; vignette.frustumCulled = false; vignette.visible = false;
+  camera.add(vignette);
+  if (!camera.parent) scene.add(camera);        // a camera child is only drawn when the camera is in the scene
+  let vigAmount = 0;
 
   const ray = new THREE.Raycaster();
   const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), v3 = new THREE.Vector3(), q1 = new THREE.Quaternion();
@@ -133,12 +173,14 @@ export function createXR(ctx) {
     rig.position.x += point.x - head.x;
     rig.position.z += point.z - head.z;
     rig.position.y = point.y;
+    walkerSynced = false;
     if (ctx.onTeleport) ctx.onTeleport(point);
   }
 
-  function snapTurn(sign) {
+  function snapTurn(sign) { turnBy(THREE.MathUtils.degToRad(snapDeg) * -sign); }
+  // rotate the rig about the head (not the rig origin), so the visitor turns on the spot
+  function turnBy(a) {
     const head = headWorld(v1);
-    const a = THREE.MathUtils.degToRad(SNAP_DEG) * -sign;
     q1.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, a);
     rig.position.sub(head).applyQuaternion(q1).add(head);
     rig.quaternion.premultiply(q1);
@@ -148,6 +190,38 @@ export function createXR(ctx) {
   function enterAt(feet, yaw) {
     rig.position.copy(feet);
     rig.rotation.set(0, yaw, 0);
+    walkerSynced = false;
+  }
+
+  // left stick → walk in the head's yaw (stick up = forward). Steps the walker while the stick moves or the visitor
+  // is in the air; standing still nothing pushes the rig, so leaning into a wall or a table doesn't shove the room.
+  function locomote(dt, sx, sy) {
+    const mag = Math.min(1, Math.hypot(sx, sy));
+    const moving = mag > STICK_DEAD;
+    if (!moving && walkerSynced && walker.onGround) return 0;
+    const head = headWorld(v1);
+    rig.updateMatrixWorld(true);
+    if (!walkerSynced) { walker.placeOnFloor(v2.set(head.x, rig.position.y, head.z)); walkerSynced = true; }
+    walker.player.position.x = head.x; walker.player.position.z = head.z;
+    move.set(0, 0, 0);
+    if (moving) {
+      const fwd = camera.getWorldDirection(v2); fwd.y = 0;
+      if (fwd.lengthSq() > 1e-6) {
+        fwd.normalize();
+        const k = ((mag - STICK_DEAD) / (1 - STICK_DEAD)) / mag;       // rescale past the dead zone
+        const speed = running ? XR_RUN : XR_WALK;
+        move.copy(fwd).multiplyScalar(-sy * k).add(v3.set(-fwd.z, 0, fwd.x).multiplyScalar(sx * k))
+            .multiplyScalar(speed * dt / STEPS);
+      }
+    }
+    for (let i = 0; i < STEPS; i++) walker.step(dt / STEPS, move);
+    stepped = true;
+    const feet = walker.feet();
+    rig.position.x += walker.player.position.x - head.x;
+    rig.position.z += walker.player.position.z - head.z;
+    rig.position.y = feet.y;
+    if (ctx.floorY != null && feet.y < ctx.floorY - 10) { walkerSynced = false; if (ctx.onFall) ctx.onFall(); }
+    return moving ? (running ? 1 : 0.7) * mag : 0;
   }
 
   // ---- grab helpers
@@ -192,7 +266,8 @@ export function createXR(ctx) {
   function update(dt) {
     if (!renderer.xr.isPresenting) return;
     const menuOpen = ctx.menu && ctx.menu.visible();
-    let anyAim = false;
+    let anyAim = false, motion = 0;
+    stepped = false;
     for (const s of slots) {
       if (!s.source) continue;
       const right = s.handedness === 'right';
@@ -255,6 +330,12 @@ export function createXR(ctx) {
         if (down(0) && hit && ctx.menu.press(hit)) pulse(s, 0.4, 30);
         // X on the left (button 4) toggles the menu, like the APK
         if (!right && down(4) && ctx.menu) ctx.menu.toggle(camera);
+        // left stick: walk; left stick click (button 3) = run on / off
+        if (!right && stickWalk) {
+          if (down(3)) { running = !running; pulse(s, running ? 0.4 : 0.15, 30); }
+          motion = Math.max(motion, locomote(dt, gp.axes[2] || 0, gp.axes[3] || 0));
+          if (Math.hypot(gp.axes[2] || 0, gp.axes[3] || 0) < STICK_DEAD) running = false;
+        }
         // right stick: forward = aim, release = teleport; left/right = snap turn
         if (right) {
           const x = gp.axes[2] || 0, y = gp.axes[3] || 0;
@@ -265,12 +346,27 @@ export function createXR(ctx) {
             anyAim = true;
           } else if (s.wasStickFwd && aimTarget) { teleportTo(aimTarget); pulse(s, 0.3, 25); }
           s.wasStickFwd = fwd;
-          if (Math.abs(x) > 0.7 && !s.stickTurned) { snapTurn(Math.sign(x)); s.stickTurned = true; pulse(s, 0.1, 10); }
-          if (Math.abs(x) < 0.3) s.stickTurned = false;
+          if (smoothTurn) {
+            if (!fwd && Math.abs(x) > STICK_DEAD) {
+              const k = Math.sign(x) * (Math.abs(x) - STICK_DEAD) / (1 - STICK_DEAD);
+              turnBy(-THREE.MathUtils.degToRad(SMOOTH_TURN_DPS) * k * dt);
+              motion = Math.max(motion, Math.abs(k));
+            }
+          } else {
+            if (Math.abs(x) > 0.7 && !s.stickTurned) { snapTurn(Math.sign(x)); s.stickTurned = true; pulse(s, 0.1, 10); }
+            if (Math.abs(x) < 0.3) s.stickTurned = false;
+          }
         }
       }
     }
     if (!anyAim) { hideAim(); aimTarget = null; }
+    // no stick walking this frame (hands, or the stick at rest): still settle a visitor left in the air
+    if (stickWalk && !stepped && !(walkerSynced && walker.onGround)) locomote(dt, 0, 0);
+    // vignette eases in fast, out slower
+    const target = motion * vignetteMax;
+    vigAmount += (target - vigAmount) * Math.min(1, dt * (target > vigAmount ? 12 : 4));
+    vigMat.uniforms.uAmount.value = vigAmount;
+    vignette.visible = vigAmount > 0.01;
     if (ctx.grab) ctx.grab.update(dt);
   }
 
@@ -291,5 +387,5 @@ export function createXR(ctx) {
     return o;
   }
 
-  return { update, enterAt, teleportTo, snapTurn, slots };
+  return { update, enterAt, teleportTo, snapTurn, turnBy, locomote, walker, vignette, slots, opts: { stickWalk, smoothTurn, snapDeg, vignetteMax } };
 }

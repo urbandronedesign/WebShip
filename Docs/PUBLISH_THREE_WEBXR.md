@@ -141,8 +141,8 @@ The first deployment takes 1–2 minutes. Follow it in the repo's **Actions** ta
      link from the phone app.
   2. Wait for the page to load (65 MB the first time; the browser caches it afterwards).
   3. Press **ENTER VR** (top right) and allow the hand-tracking prompt if it appears.
-  4. Controllers: right stick forward = teleport, left/right = turn, grip = grab, left X = menu, trigger = press a
-     button. Hands: pinch to grab or press; right pinch = teleport; left pinch = menu.
+  4. Controllers: left stick = walk (click it to run), right stick forward = teleport, left/right = turn, grip =
+     grab, left X = menu, trigger = press a button. Hands: pinch to grab or press; right pinch = teleport; left pinch = menu.
 - **Frame rate on the Quest:**
   - With the headset connected to the PC (`adb`): `adb logcat -s VrApi`.
   - Without the PC: the headset's Developer settings → Performance overlay.

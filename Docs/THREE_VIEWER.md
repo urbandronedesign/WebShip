@@ -1,7 +1,8 @@
 # WebShip three.js viewer (web + Quest WebXR): reference
 
 The three.js viewer shows an Unreal scene exported by WebShip in a browser: a desktop browser, or a Quest 3 through
-WebXR. It has the Quest APK's features: start on the floor, teleport and snap turn, grab, the variant menu, and hands.
+WebXR. It has the Quest APK's features: start on the floor, teleport and snap turn, grab, the variant menu, and hands,
+plus stick walking with collision (stairs, gravity), run, optional smooth turn and a comfort vignette.
 
 Plain three.js **0.186.1** and three-mesh-bvh **0.9.16** load from the jsDelivr CDN (import map in `index.html`).
 There is no bundler, and no npm in the browser. `npm` is used only for the headless tests and `compress.mjs`.
@@ -188,13 +189,20 @@ desktop.
 | | Controllers | Hands |
 | --- | --- | --- |
 | Teleport | Right stick forward = aim the arc, release = go | Right pinch held (not on an object or button) = aim along shoulder → knuckle, release = go |
-| Turn | Right stick left / right = 45° snap | (turn your body) |
+| Walk | Left stick = walk where you look (1.6 m/s); click the left stick = run (3 m/s) until the stick is released. Walls stop you, stairs and slopes are climbed, a drop is fallen down (the desktop's capsule walker) | (teleport) |
+| Turn | Right stick left / right = 45° snap (`?turn=smooth`: 120°/s smooth) | (turn your body) |
 | Grab | Grip within 10 cm of an object's bounds; release = drop | Pinch within 5 cm of an object's bounds; release = drop |
 | Menu | Left X toggles; point + trigger presses a button | Left pinch toggles; pinch on a button, or right ray + pinch |
 
 Pinch = thumb tip to index tip under **1.5 cm**; release over **3.0 cm** (same as `UWebShipHandInteraction`).
 Teleport targets must be walkable **and** have room to stand (`physics.teleportTarget` / `standProblem`), so the arc
 refuses ceilings, tables and roof tops.
+
+**Comfort:** while the stick walks or smooth-turns you, a dark vignette closes in on the edges of the view (sharper
+when running) and fades out when you stop. Turning always pivots on your head, not on the play-area centre. Only
+the stick's movement is checked against walls: walking around the room physically is never pushed back. Falling
+10 m under the model's lowest floor returns you to the start point. Options: `move`, `turn`, `snap`, `vignette`
+in section 4.
 
 ## 4. URL parameters
 
@@ -221,6 +229,10 @@ Combine with `&`, e.g. `?xrscale=0.8&mirrors=0`.
 | `strength=<x>` | effect default | Post effect strength |
 | `foveation=<0..1>` | browser default | WebXR fixed foveation (1 = strongest) |
 | `xrscale=<x>` | 1.0 | WebXR framebuffer scale (eye resolution) |
+| `move=teleport` | `both` | VR: teleport only, no walking with the left stick |
+| `turn=smooth` | `snap` | VR: smooth turn with the right stick instead of snap turns |
+| `snap=<deg>` | 45 | VR: snap turn angle |
+| `vignette=<0..1>` | 0.85 | VR: comfort vignette strength while moving (0 = off) |
 | `pos=x,y,z` / `dir=x,y,z` | start point | Camera position (placed on the floor) and look direction, glTF metres. Used for headless screenshots |
 
 ## 5. Renderer paths
@@ -249,7 +261,7 @@ and the Lightmass bake already has the bounce and AO.
 | `mirrors.js` | Replaces the mirror-like surface at each planar reflection actor by a live planar reflection |
 | `lights.js` | Adds Stationary / Movable lights from `lights.json` (sun with shadows, spots, points; rect lights not yet) |
 | `post.js` | GTAO / SSR / SSGI pipelines (WebGPU only) |
-| `xr.js` | WebXR: rig on `local-floor`, controllers, hands, pinch, teleport arc, snap turn, grab and menu input |
+| `xr.js` | WebXR: rig on `local-floor`, controllers, hands, pinch, teleport arc, stick walking (capsule walker), snap / smooth turn, comfort vignette, grab and menu input |
 | `grab.js` | Grabbables: matching, pick, drop with a ballistic fall against "solid", reset |
 | `variants.js` | Variant groups, material swaps that keep the lightmap, 3D canvas-button menu |
 

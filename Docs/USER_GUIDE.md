@@ -141,7 +141,8 @@ cross-origin headers listed in `RUNBOOK.md` §6.
 
 ## 4. In the headset
 
-- **Controllers:** point and push the thumbstick to teleport, turn with the stick; grip picks up objects;
+- **Controllers:** walk with the **left** stick (click it to run); push the **right** stick forward to aim a
+  teleport and release to go, push it left or right to turn; grip picks up objects;
   **X** (left) opens the variant menu, the right trigger selects.
 - **Hands:** pinch thumb and index of the **right** hand: on a menu button it selects; elsewhere hold the pinch to
   aim, release to teleport. Pinch near a small object to pick it up. Pinch with the **left** hand to open or close

@@ -496,8 +496,14 @@ async function main() {
 
   // WebXR (Quest Browser...): WebGLRenderer only; the WebGPU post-effects path stays desktop
   if (!WGPU && navigator.xr && collider) {
+    // comfort options: ?move=teleport (no stick walking), ?turn=smooth, ?snap=<deg>, ?vignette=<0..1> (0 = off)
     xr = createXR({ renderer, scene, rig, camera, collider, grab, menu: variants,
-                    onTeleport: p => { marker.position.copy(p); marker.visible = true; } });
+                    onTeleport: p => { marker.position.copy(p); marker.visible = true; },
+                    floorY: info.bounds_gltf.min[1],
+                    onFall: () => { flash('fell out of the model: back to start'); xr.teleportTo(startPos); } },
+                  { move: params.get('move') || 'both', turn: params.get('turn') || 'snap',
+                    snapDeg: Number(params.get('snap')) || undefined,
+                    vignette: params.get('vignette') != null ? Number(params.get('vignette')) : undefined });
     if (params.get('foveation')) renderer.xr.setFoveation(Number(params.get('foveation')));
     if (params.get('xrscale')) renderer.xr.setFramebufferScaleFactor(Number(params.get('xrscale')));
     const vrb = VRButton.createButton(renderer, { optionalFeatures: ['hand-tracking'] });

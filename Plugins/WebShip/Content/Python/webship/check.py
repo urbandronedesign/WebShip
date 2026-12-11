@@ -56,6 +56,58 @@ def _walk(elem):
             yield from _walk(kids)
 
 
+DUP_CM = 1.0      # "sitting on its twin": translation within 1 cm (Datasmith units are cm)
+DUP_EPS = 1e-3    # rotation quaternion and scale tolerance
+
+
+def _pose(t) -> tuple:
+    """(tx, ty, tz, qx, qy, qz, qw, sx, sy, sz) of a <Transform>; a missing attribute is the identity default."""
+    if t is None:
+        return (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0)
+    g = lambda k, d: float(t.get(k, d))  # noqa: E731
+    return (g("tx", 0), g("ty", 0), g("tz", 0), g("qx", 0), g("qy", 0), g("qz", 0), g("qw", 1),
+            g("sx", 1), g("sy", 1), g("sz", 1))
+
+
+def _mirrored(p) -> bool:
+    """A negative scale product is a mirrored copy: its faces are inside out, and Lightmass lights the back face so
+    the mesh bakes black. Serre_GRP01 (944 ActorMesh, 18k transforms) has none, so this is for other exports."""
+    return p[7] * p[8] * p[9] < 0
+
+
+def _same_placement(p, q) -> bool:
+    if any(abs(p[i] - q[i]) >= DUP_CM for i in range(3)):
+        return False
+    if any(abs(p[i] - q[i]) >= DUP_EPS for i in range(7, 10)):
+        return False
+    # q and -q are the same rotation, so a quaternion sign flip is still the same placement
+    same = all(abs(p[i] - q[i]) < DUP_EPS for i in range(3, 7))
+    flip = all(abs(p[i] + q[i]) < DUP_EPS for i in range(3, 7))
+    return same or flip
+
+
+def _find_duplicates(actors: list) -> list:
+    """[(label, mesh, pose)] -> [(kept_label, duplicate_label)]. A grid of 1 cm cells per mesh: an actor is only
+    compared with the 27 cells around it, not with every other actor, so it stays O(n) on a 900+ actor export.
+    The duplicate is not stored, so a third twin pairs with the one kept actor."""
+    grid: dict = {}
+    pairs: list = []
+    for label, mesh, p in actors:
+        cx, cy, cz = (math.floor(v) for v in p[:3])
+        twin = None
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for dz in (-1, 0, 1):
+                    for kept, q in grid.get((mesh, cx + dx, cy + dy, cz + dz), ()):
+                        if twin is None and _same_placement(p, q):
+                            twin = kept
+        if twin is None:
+            grid.setdefault((mesh, cx, cy, cz), []).append((label, p))
+        else:
+            pairs.append((twin, label))
+    return pairs
+
+
 def check(udatasmith: str | Path) -> dict:
     path = Path(udatasmith)
     root_dir = path.parent
@@ -88,11 +140,18 @@ def check(udatasmith: str | Path) -> dict:
 
     # --- actors (world-space transforms; nested under <children>)
     placed, veg_instances, decals, cameras, lights, points = 0, 0, 0, [], {}, []
+    mirrored, actor_meshes, intensities = [], [], {}
     for a in _walk(scene):
         tag = a.tag
         if tag == "ActorMesh":
             ref = a.find("mesh")
             m = meshes.get(ref.get("name")) if ref is not None else None
+            label = a.get("label") or a.get("name") or "?"
+            pose = _pose(a.find("Transform"))
+            if _mirrored(pose):
+                mirrored.append(label)
+            if ref is not None:
+                actor_meshes.append((label, ref.get("name"), pose))
             x, y, z, s = _pos(a.find("Transform"))
             if m:
                 m["copies"] += 1
@@ -104,6 +163,8 @@ def check(udatasmith: str | Path) -> dict:
             inst = a.find("Instances")
             if m is not None and inst is not None:
                 for t in inst.findall("Transform"):
+                    if _mirrored(_pose(t)):
+                        mirrored.append(a.get("label") or a.get("name") or "?")
                     x, y, z, s = _pos(t)
                     m["veg_instances"] += 1
                     veg_instances += 1
@@ -116,6 +177,14 @@ def check(udatasmith: str | Path) -> dict:
         elif tag in LIGHT_TAGS:
             kind = a.get("type") or tag
             lights[kind] = lights.get(kind, 0) + 1
+            # <Intensity value="..."/> is a CHILD element (Serre_GRP01: 14 lights, values 36.5 to 583.9 lm)
+            inten = a.find("Intensity")
+            if inten is not None and float(inten.get("value", 0)) > 0:
+                intensities.setdefault(kind, []).append(float(inten.get("value")))
+
+    duplicates = _find_duplicates(actor_meshes)
+    light_intensity = {k: {"min": round(min(v), 2), "max": round(max(v), 2), "count": len(v)}
+                       for k, v in intensities.items()}
 
     # --- materials and textures
     parents: dict[str, int] = {}
@@ -168,6 +237,9 @@ def check(udatasmith: str | Path) -> dict:
         "backdrops": backdrops,
         "radius_m": {"p50": pct(0.5), "p90": pct(0.9), "p100": pct(1.0)},
         "uses_twinmotion_content": uses_tm_content,
+        "mirrored": mirrored, "mirrored_count": len(mirrored),
+        "duplicates": duplicates, "duplicate_count": len(duplicates),
+        "light_intensity": light_intensity,
     })
 
     # --- issues
@@ -197,6 +269,19 @@ def check(udatasmith: str | Path) -> dict:
               "opaque/masked masters for now; check them")
     if not lights and host == "Twinmotion":
         issue("info", "no-lights", "no lights exported (Twinmotion's sun and sky don't export): the lighting step creates them", auto=True)
+    if mirrored:
+        issue("warn", "mirrored-actors", f"{len(mirrored)} mirrored actors (negative scale: {', '.join(mirrored[:5])}): "
+              "they bake black unless the audit un-mirrors them; else mirror the object in the source instead of scaling by -1",
+              auto=False)   # auto=True once the audit step's fix_mirrored action exists (bake audit v2, step 5a)
+    if duplicates:
+        issue("warn", "coplanar-duplicates", f"{len(duplicates)} duplicated actor(s) sitting on a twin "
+              f"(e.g. {duplicates[0][0]} / {duplicates[0][1]}): z-fighting and lightmap bleed; the audit hides one, "
+              "or delete it in the source", auto=False)   # auto=True once the audit's hide_duplicate action exists (step 5a)
+    # Lamps of one type spread over more than 10x (36 vs 584 lm in Serre_GRP01) come from mixed units in the source
+    for kind, r in light_intensity.items():
+        if r["max"] / r["min"] > 10:
+            issue("info", "lamp-units", f"{kind} intensities range {r['min']:.0f} to {r['max']:.0f} ({r['count']} lamps): "
+                  "mixed units from the source; check them after the bake")
     if veg_instances:
         issue("info", "vegetation", f"{veg_instances:,} vegetation instances in {facts['veg_components']} instanced "
               "groups: culled by distance (web) and closer on Quest", auto=True)
@@ -220,6 +305,10 @@ def to_markdown(facts: dict, classification: dict | None = None) -> str:
     lines += ["## Issues", ""]
     lines += [f"- **{mark[i['severity']]}** {i['message']}" + (" *(fixed by WebShip)*" if i["auto"] else "")
               for i in facts["issues"]] or ["- none"]
+    if facts["mirrored"] or facts["duplicates"]:
+        lines += ["", "## Fix in the source", ""]
+        lines += [f"- mirrored (negative scale): {label}" for label in facts["mirrored"][:20]]
+        lines += [f"- duplicate on its twin: {kept} / {dup}" for kept, dup in facts["duplicates"][:20]]
     lines += ["", "## Inventory", "",
               f"- Meshes: {facts['meshes']} unique, {facts['placed_copies']:,} placed copies, "
               f"{facts['veg_instances']:,} vegetation instances; ~{facts['triangles_placed_est'] / 1e6:.1f} M triangles placed (estimate)",

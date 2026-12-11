@@ -22,7 +22,8 @@ def _png(path: Path, w: int, h: int) -> None:
                      + chunk(b"IEND", b""))
 
 
-def _export(folder: Path, *, interior: bool, content: bool = True) -> Path:
+def _export(folder: Path, *, interior: bool, content: bool = True, mirror: bool = False,
+            duplicate: bool = False, lamp_intensities: tuple = ()) -> Path:
     assets = folder / "s_Assets"
     assets.mkdir(parents=True)
     if content:
@@ -38,6 +39,18 @@ def _export(folder: Path, *, interior: bool, content: bool = True) -> Path:
                      for i in range(5)) if interior else ""
     walls = "".join(f'<ActorMesh name="w{i}" label="Wall"><mesh name="wall"/><Transform tx="{i * 300}" ty="{(i % 3) * 300}" tz="0" sx="1" sy="1" sz="1"/></ActorMesh>'
                     for i in range(20))
+    # optional extras (defaults add nothing): a mirrored wall, a twin pair on one mesh, spot lamps with Intensity
+    extra = ""
+    if mirror:
+        extra += ('<ActorMesh name="mirror" label="Mirrored Wall"><mesh name="wall"/>'
+                  '<Transform tx="5000" ty="0" tz="0" sx="-1" sy="1" sz="1"/></ActorMesh>')
+    if duplicate:
+        extra += "".join(f'<ActorMesh name="{n}" label="{lab}"><mesh name="wall"/><Transform tx="7000.4" ty="0" tz="0" '
+                         'sx="1" sy="1" sz="1" qx="0" qy="0" qz="0.7071068" qw="0.7071068"/></ActorMesh>'
+                         for n, lab in (("d1", "Desk"), ("d2", "Desk copy")))
+    extra += "".join(f'<Light name="S{i}" label="Spot{i}" type="SpotLight" enabled="1"><Transform tx="{i * 90}" ty="0" tz="300"/>'
+                     f'<Intensity value="{v}"/><IntensityUnits value="Lumens"/></Light>'
+                     for i, v in enumerate(lamp_intensities))
     xml = f"""<DatasmithUnrealScene><Version>0.24</Version><SDKVersion>5.6.1</SDKVersion><Host>Twinmotion</Host>
 <Application Vendor="Epic Games Inc." ProductName="Twinmotion" ProductVersion="2025.2.0"/>
 <StaticMesh name="wall" label="Wall"><file path="s_Assets/wall.udsmesh"/><Size a="1" x="300" y="20" z="280"/><LightmapUV value="-1"/></StaticMesh>
@@ -53,6 +66,7 @@ def _export(folder: Path, *, interior: bool, content: bool = True) -> Path:
 <Camera name="c2" label="Cam2"><Transform tx="900" ty="600" tz="160"/></Camera>
 <DecalActor name="d1" label="Crack"><Transform tx="0" ty="0" tz="0"/></DecalActor>
 {lights}
+{extra}
 </DatasmithUnrealScene>"""
     path = folder / "s.udatasmith"
     path.write_text(xml, encoding="utf-8")
@@ -88,6 +102,38 @@ def test_missing_twinmotion_content_fails():
     with tempfile.TemporaryDirectory() as d:
         f = check.check(_export(Path(d), interior=False, content=False))
         assert f["status"] == "fail" and any(i["code"] == "no-twinmotion-content" for i in f["issues"])
+
+
+def test_mirrored_and_duplicates():
+    with tempfile.TemporaryDirectory() as d:
+        f = check.check(_export(Path(d), interior=False, mirror=True, duplicate=True))
+        codes = {i["code"] for i in f["issues"]}
+        assert {"mirrored-actors", "coplanar-duplicates"} <= codes, codes
+        assert f["mirrored_count"] == 1 and f["mirrored"] == ["Mirrored Wall"], f["mirrored"]
+        assert f["duplicate_count"] == 1 and f["duplicates"] == [("Desk", "Desk copy")], f["duplicates"]
+        md = check.to_markdown(f)
+        assert "## Fix in the source" in md and "Desk copy" in md and "Mirrored Wall" in md
+
+
+def test_clean_export_has_no_fix_section():
+    with tempfile.TemporaryDirectory() as d:
+        f = check.check(_export(Path(d), interior=False))
+        assert f["mirrored_count"] == 0 and f["duplicate_count"] == 0, f
+        assert not {"mirrored-actors", "coplanar-duplicates"} & {i["code"] for i in f["issues"]}
+        assert "Fix in the source" not in check.to_markdown(f)
+
+
+def test_lamp_units():
+    with tempfile.TemporaryDirectory() as d:
+        f = check.check(_export(Path(d), interior=True, lamp_intensities=(30, 600)))
+        assert f["light_intensity"]["SpotLight"] == {"min": 30.0, "max": 600.0, "count": 2}, f["light_intensity"]
+        assert "PointLight" not in f["light_intensity"]  # no <Intensity> child: ignored, not counted as 0
+        issues = [i for i in f["issues"] if i["code"] == "lamp-units"]
+        assert len(issues) == 1 and issues[0]["severity"] == "info" and not issues[0]["auto"], issues
+        assert "SpotLight intensities range 30 to 600 (2 lamps)" in issues[0]["message"], issues[0]["message"]
+        # a 2x spread is one unit system, not a finding
+        f = check.check(_export(Path(d) / "even", interior=True, lamp_intensities=(300, 400)))
+        assert not [i for i in f["issues"] if i["code"] == "lamp-units"]
 
 
 def test_triangle_estimate_calibration():

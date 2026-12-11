@@ -288,6 +288,10 @@ def place(world, anchors: list, catalog: dict | None = None) -> dict:
     copies: dict = {}
     copy_failed: dict = {}
     niagara_actor = getattr(unreal, "NiagaraActor", None)       # absent when the Niagara plugin is not enabled
+    if niagara_actor is not None:
+        # A commandlet's asset registry has not scanned the plugin's content when the step starts (Serre, 2026-12-11:
+        # the library was on disk and does_asset_exist said no): scan the two homes first, synchronously.
+        unreal.AssetRegistryHelpers.get_asset_registry().scan_paths_synchronous([PLUGIN_FX.rstrip("/"), PROJECT_FX.rstrip("/")], True)
     for a in anchors:
         a["niagara_present"] = False
         if a["kind"] != "particle" or not a.get("type"):

@@ -94,7 +94,7 @@ async function toKtx2(glbPath, imageIdx, project) {
   const ktxBin = path.join(process.env.LOCALAPPDATA || '', 'WebShip', 'KTX-Software-4.4.2', 'bin');
   if (fs.existsSync(path.join(ktxBin, 'ktx.exe'))) process.env.PATH = ktxBin + path.delimiter + process.env.PATH;
   let web = {};
-  try { web = JSON.parse(fs.readFileSync(path.join(project, 'WebShip', 'intake.json'), 'utf8')).web || {}; } catch { /* defaults */ }
+  try { web = JSON.parse(fs.readFileSync(path.join(project, 'WebShip', 'intake.json'), 'utf8').replace(/^\uFEFF/, '')).web || {}; } catch { /* defaults */ }
   const io = new NodeIO().registerExtensions([EpicLightmapTextures, ...ALL_EXTENSIONS]);
   const doc = await io.read(glbPath);
   const textures = doc.getRoot().listTextures();          // one per glTF image, in image order

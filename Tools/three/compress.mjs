@@ -45,15 +45,23 @@ const args = process.argv.slice(2);
 const project = args[0];
 const opt = (name, def) => { const i = args.indexOf('--' + name); return i > 0 ? args[i + 1] : def; };
 // --cap, else <Project>/WebShip/intake.json "web": {"texture_cap"} (Quest 3: 1024), else 2048
-const intakeWeb = (() => { try { return JSON.parse(fs.readFileSync(path.join(args[0], 'WebShip', 'intake.json'), 'utf8')).web || {}; } catch { return {}; } })();
+// one read, BOM-tolerant (PowerShell 5.1's -Encoding UTF8 writes one, and a silent fallback to the defaults once compressed
+// Serre without its texture cap: 353 MB instead of 232); unreadable = a loud warning, not silence
+const intakeAll = (() => {
+  const f = path.join(args[0], 'WebShip', 'intake.json');
+  if (!fs.existsSync(f)) return {};
+  try { return JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, '')); }
+  catch (e) { console.warn(`WARN intake.json unreadable (${e.message}): the defaults apply (no profile, no web keys)`); return {}; }
+})();
+const intakeWeb = intakeAll.web || {};
 const cap = Number(opt('cap', intakeWeb.texture_cap || 2048));
 const instanceMin = Number(opt('instance-min', intakeWeb.instance_min || 4));
 const normalCap = Number(opt('normal-cap', intakeWeb.normal_cap || POLICY_DEFAULTS.normal_cap));
-const intakeZones = (() => { try { return JSON.parse(fs.readFileSync(path.join(args[0], 'WebShip', 'intake.json'), 'utf8')).zones || null; } catch { return null; } })();
+const intakeZones = intakeAll.zones || null;
 const webCfg = { ...intakeWeb, normal_cap: normalCap };
 const numOr = (v, d) => (v === undefined || v === null || v === '' ? d : Number(v));
 const colorMode = opt('color', 'etc1s');
-const intakeAll = (() => { try { return JSON.parse(fs.readFileSync(path.join(args[0], 'WebShip', 'intake.json'), 'utf8')); } catch { return {}; } })();
+// (intakeAll: read above)
 if (!project) { console.error('usage: node compress.mjs <Project> [--cap 2048] [--color etc1s|uastc]'); process.exit(2); }
 
 const ktxBin = path.join(process.env.LOCALAPPDATA || '', 'WebShip', 'KTX-Software-4.4.2', 'bin');

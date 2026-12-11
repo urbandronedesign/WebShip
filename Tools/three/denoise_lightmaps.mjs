@@ -549,7 +549,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
     const raw = path.join(path.dirname(glb), path.basename(glb, '.glb') + '_raw.glb');
     if (!fs.existsSync(glb)) throw new Error(`no ${glb} (export the lit scene first)`);
     // --strength, else intake.json "web" denoise_strength, else 1
-    const web = (() => { try { return JSON.parse(fs.readFileSync(path.join(project, 'WebShip', 'intake.json'), 'utf8')).web || {}; } catch { return {}; } })();
+    const web = (() => { try { return JSON.parse(fs.readFileSync(path.join(project, 'WebShip', 'intake.json'), 'utf8').replace(/^\uFEFF/, '')).web || {}; } catch { return {}; } })();
     const strength = Number(opt('strength', web.denoise_strength ?? 1)), radius = Number(opt('radius', 8));
     if (!(strength >= 0 && strength <= 1)) throw new Error('--strength is 0..1');
     // scene.glb denoised by an earlier run (its marker) -> start again from scene_raw.glb, which is left as is; a fresh

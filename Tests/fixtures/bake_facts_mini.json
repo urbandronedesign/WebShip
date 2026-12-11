@@ -1,0 +1,657 @@
+{
+ "version": 1,
+ "world": "/Game/Maps/Mini",
+ "deep": true,
+ "purpose": "audit",
+ "_comment": "Hand-made bake_rules facts (Tests/test_bake_rules.py): one component per rule, Serre_GRP01-style cases (instanced grass, a lightmapped instancer whose mesh overlaps 14 %, a soda can, a person).",
+ "cfg": {},
+ "zones": {
+  "play": {
+   "min": [
+    -1000,
+    -1000
+   ],
+   "max": [
+    1000,
+    1000
+   ]
+  },
+  "mid_radius_m": 50.0,
+  "play_margin_m": 5.0
+ },
+ "play_box": [
+  [
+   -1000,
+   -1000
+  ],
+  [
+   1000,
+   1000
+  ]
+ ],
+ "importance_volume_bounds": [
+  [
+   [
+    -1100,
+    -1100,
+    -100
+   ],
+   [
+    1100,
+    1100,
+    600
+   ]
+  ]
+ ],
+ "world_facts": {
+  "lightmass": {
+   "static_lighting_level_scale": 1.0,
+   "indirect_lighting_quality": 2.0,
+   "num_indirect_lighting_bounces": 3
+  },
+  "compress_lightmaps": true,
+  "importance_volume": true,
+  "lights": [
+   {
+    "label": "WS_Sun",
+    "type": "DirectionalLight",
+    "mobility": "static",
+    "intensity": 3.14,
+    "radius": null
+   },
+   {
+    "label": "WS_SkyLight",
+    "type": "SkyLight",
+    "mobility": "static",
+    "intensity": 1.0,
+    "radius": null
+   },
+   {
+    "label": "Lamp_01",
+    "type": "PointLight",
+    "mobility": "static",
+    "intensity": 8.0,
+    "radius": 10.0
+   }
+  ]
+ },
+ "meshes": {
+  "/Game/TM/Mini/Grass_01.Grass_01": {
+   "name": "Grass_01",
+   "num_tris": 120,
+   "lods": 1,
+   "lm_channel": 1,
+   "n_uv_sets": 2,
+   "base_res": 32,
+   "surface_m2": 0.05,
+   "uv_nan": false,
+   "foliage": true,
+   "instancer_bp": false,
+   "overlap": {}
+  },
+  "/Game/TM/Mini/Bench.Bench": {
+   "name": "Bench",
+   "num_tris": 2400,
+   "lods": 1,
+   "lm_channel": 1,
+   "n_uv_sets": 2,
+   "base_res": 64,
+   "surface_m2": 3.0,
+   "uv_nan": false,
+   "foliage": false,
+   "instancer_bp": true,
+   "overlap": {
+    "128": 0.01
+   }
+  },
+  "/Game/TM/Mini/Rock_5.Rock_5": {
+   "name": "Rock_5",
+   "num_tris": 18000,
+   "lods": 3,
+   "lm_channel": 1,
+   "n_uv_sets": 2,
+   "base_res": 64,
+   "surface_m2": 12.0,
+   "uv_nan": false,
+   "foliage": false,
+   "instancer_bp": true,
+   "overlap": {
+    "128": 0.14
+   }
+  },
+  "/Game/TM/Mini/Plant_01.Plant_01": {
+   "name": "Plant_01",
+   "num_tris": 8000,
+   "lods": 1,
+   "lm_channel": 1,
+   "n_uv_sets": 2,
+   "base_res": 128,
+   "surface_m2": 2.0,
+   "uv_nan": false,
+   "foliage": true,
+   "instancer_bp": false,
+   "overlap": {
+    "128": 0.83
+   }
+  },
+  "/Game/TM/Mini/SodaCan.SodaCan": {
+   "name": "SodaCan",
+   "num_tris": 600,
+   "lods": 1,
+   "lm_channel": 1,
+   "n_uv_sets": 2,
+   "base_res": 1024,
+   "surface_m2": 0.03,
+   "uv_nan": false,
+   "foliage": false,
+   "instancer_bp": false,
+   "overlap": {}
+  },
+  "/Game/TM/Mini/Person_01.Person_01": {
+   "name": "Person_01",
+   "num_tris": 60000,
+   "lods": 4,
+   "lm_channel": 1,
+   "n_uv_sets": 2,
+   "base_res": 32,
+   "surface_m2": 4.0,
+   "uv_nan": false,
+   "foliage": false,
+   "instancer_bp": false,
+   "overlap": {}
+  },
+  "/Game/TM/Mini/Broken.Broken": {
+   "name": "Broken",
+   "num_tris": 900,
+   "lods": 1,
+   "lm_channel": 1,
+   "n_uv_sets": 2,
+   "base_res": 64,
+   "surface_m2": 2.0,
+   "uv_nan": true,
+   "foliage": false,
+   "instancer_bp": false,
+   "overlap": {}
+  },
+  "/Game/TM/Mini/Shed.Shed": {
+   "name": "Shed",
+   "num_tris": 1200,
+   "lods": 1,
+   "lm_channel": 1,
+   "n_uv_sets": 2,
+   "base_res": 64,
+   "surface_m2": 60.0,
+   "uv_nan": false,
+   "foliage": false,
+   "instancer_bp": false,
+   "overlap": {
+    "128": 0.01
+   }
+  },
+  "/Game/TM/Mini/Table_07.Table_07": {
+   "name": "Table_07",
+   "num_tris": 3000,
+   "lods": 1,
+   "lm_channel": 1,
+   "n_uv_sets": 2,
+   "base_res": 128,
+   "surface_m2": 4.0,
+   "uv_nan": false,
+   "foliage": false,
+   "instancer_bp": false,
+   "overlap": {
+    "128": 0.12
+   }
+  },
+  "/Game/TM/Mini/Wall.Wall": {
+   "name": "Wall",
+   "num_tris": 12,
+   "lods": 1,
+   "lm_channel": 1,
+   "n_uv_sets": 2,
+   "base_res": 256,
+   "surface_m2": 30.0,
+   "uv_nan": false,
+   "foliage": false,
+   "instancer_bp": false,
+   "overlap": {
+    "128": 0.0
+   }
+  },
+  "/Game/TM/Mini/WallLong.WallLong": {
+   "name": "WallLong",
+   "num_tris": 12,
+   "lods": 1,
+   "lm_channel": 1,
+   "n_uv_sets": 2,
+   "base_res": 512,
+   "surface_m2": 90.0,
+   "uv_nan": false,
+   "foliage": false,
+   "instancer_bp": false,
+   "overlap": {
+    "128": 0.0
+   }
+  },
+  "/Game/TM/Mini/Chair.Chair": {
+   "name": "Chair",
+   "num_tris": 4000,
+   "lods": 1,
+   "lm_channel": 1,
+   "n_uv_sets": 2,
+   "base_res": 128,
+   "surface_m2": 2.5,
+   "uv_nan": false,
+   "foliage": false,
+   "instancer_bp": false,
+   "overlap": {}
+  },
+  "/Game/TM/Mini/Statue.Statue": {
+   "name": "Statue",
+   "num_tris": 30000,
+   "lods": 1,
+   "lm_channel": 1,
+   "n_uv_sets": 2,
+   "base_res": 128,
+   "surface_m2": 6.0,
+   "uv_nan": false,
+   "foliage": false,
+   "instancer_bp": false,
+   "overlap": {}
+  }
+ },
+ "components": [
+  {
+   "label": "Grass_HISM",
+   "mesh_name": "Grass_01",
+   "mesh_key": "/Game/TM/Mini/Grass_01.Grass_01",
+   "instanced": true,
+   "instancer": false,
+   "instances": 1000,
+   "mobility": "static",
+   "lightmap_type": "default",
+   "res": 32,
+   "override": false,
+   "size_m": 40.0,
+   "bounds": [
+    0,
+    0,
+    0,
+    2000,
+    2000,
+    30
+   ],
+   "zone": "play",
+   "scale_area": 1.0,
+   "class": "foliage",
+   "materials": [
+    "M_WS_Foliage"
+   ],
+   "foliage": true
+  },
+  {
+   "label": "WS_Inst_Bench",
+   "mesh_name": "Bench",
+   "mesh_key": "/Game/TM/Mini/Bench.Bench",
+   "instanced": true,
+   "instancer": true,
+   "instances": 4,
+   "mobility": "static",
+   "lightmap_type": "default",
+   "res": 64,
+   "override": false,
+   "size_m": 6.0,
+   "bounds": [
+    200,
+    0,
+    40,
+    300,
+    50,
+    40
+   ],
+   "zone": "play",
+   "scale_area": 1.0,
+   "class": "structure",
+   "materials": [
+    "M_WS_Opaque"
+   ],
+   "foliage": false
+  },
+  {
+   "label": "WS_Inst_Rock_5",
+   "mesh_name": "Rock_5",
+   "mesh_key": "/Game/TM/Mini/Rock_5.Rock_5",
+   "instanced": true,
+   "instancer": true,
+   "instances": 3,
+   "mobility": "static",
+   "lightmap_type": "default",
+   "res": 64,
+   "override": false,
+   "size_m": 8.0,
+   "bounds": [
+    -300,
+    200,
+    50,
+    400,
+    300,
+    100
+   ],
+   "zone": "play",
+   "scale_area": 1.0,
+   "class": "structure",
+   "materials": [
+    "M_WS_Opaque"
+   ],
+   "foliage": false
+  },
+  {
+   "label": "Plant_01",
+   "mesh_name": "Plant_01",
+   "mesh_key": "/Game/TM/Mini/Plant_01.Plant_01",
+   "instanced": false,
+   "instancer": false,
+   "instances": 1,
+   "mobility": "static",
+   "lightmap_type": "default",
+   "res": 128,
+   "override": false,
+   "size_m": 1.2,
+   "bounds": [
+    100,
+    100,
+    60,
+    60,
+    60,
+    60
+   ],
+   "zone": "play",
+   "scale_area": 1.0,
+   "class": "foliage",
+   "materials": [
+    "M_WS_Foliage"
+   ],
+   "foliage": true
+  },
+  {
+   "label": "SodaCan_12",
+   "mesh_name": "SodaCan",
+   "mesh_key": "/Game/TM/Mini/SodaCan.SodaCan",
+   "instanced": false,
+   "instancer": false,
+   "instances": 1,
+   "mobility": "static",
+   "lightmap_type": "default",
+   "res": 1024,
+   "override": false,
+   "size_m": 0.12,
+   "bounds": [
+    10,
+    20,
+    80,
+    3,
+    3,
+    6
+   ],
+   "zone": "play",
+   "scale_area": 1.0,
+   "class": "small",
+   "materials": [
+    "M_WS_Opaque"
+   ],
+   "foliage": false
+  },
+  {
+   "label": "Person_01",
+   "mesh_name": "Person_01",
+   "mesh_key": "/Game/TM/Mini/Person_01.Person_01",
+   "instanced": false,
+   "instancer": false,
+   "instances": 1,
+   "mobility": "static",
+   "lightmap_type": "default",
+   "res": 32,
+   "override": false,
+   "size_m": 1.8,
+   "bounds": [
+    -50,
+    30,
+    90,
+    30,
+    25,
+    90
+   ],
+   "zone": "play",
+   "scale_area": 1.0,
+   "class": "detailed",
+   "materials": [
+    "M_WS_Opaque"
+   ],
+   "foliage": false
+  },
+  {
+   "label": "Broken_Thing",
+   "mesh_name": "Broken",
+   "mesh_key": "/Game/TM/Mini/Broken.Broken",
+   "instanced": false,
+   "instancer": false,
+   "instances": 1,
+   "mobility": "static",
+   "lightmap_type": "default",
+   "res": 64,
+   "override": false,
+   "size_m": 1.0,
+   "bounds": [
+    300,
+    300,
+    50,
+    50,
+    50,
+    50
+   ],
+   "zone": "play",
+   "scale_area": 1.0,
+   "class": "prop",
+   "materials": [
+    "M_WS_Opaque"
+   ],
+   "foliage": false
+  },
+  {
+   "label": "Far_Shed",
+   "mesh_name": "Shed",
+   "mesh_key": "/Game/TM/Mini/Shed.Shed",
+   "instanced": false,
+   "instancer": false,
+   "instances": 1,
+   "mobility": "static",
+   "lightmap_type": "default",
+   "res": 64,
+   "override": false,
+   "size_m": 5.0,
+   "bounds": [
+    5000,
+    0,
+    150,
+    250,
+    200,
+    150
+   ],
+   "zone": "mid",
+   "scale_area": 1.0,
+   "class": "structure",
+   "materials": [
+    "M_WS_Opaque"
+   ],
+   "foliage": false
+  },
+  {
+   "label": "Table_07",
+   "mesh_name": "Table_07",
+   "mesh_key": "/Game/TM/Mini/Table_07.Table_07",
+   "instanced": false,
+   "instancer": false,
+   "instances": 1,
+   "mobility": "static",
+   "lightmap_type": "default",
+   "res": 128,
+   "override": false,
+   "size_m": 1.6,
+   "bounds": [
+    400,
+    -200,
+    40,
+    80,
+    50,
+    40
+   ],
+   "zone": "play",
+   "scale_area": 1.0,
+   "class": "prop",
+   "materials": [
+    "M_WS_Opaque"
+   ],
+   "foliage": false
+  },
+  {
+   "label": "Wall_A",
+   "mesh_name": "Wall",
+   "mesh_key": "/Game/TM/Mini/Wall.Wall",
+   "instanced": false,
+   "instancer": false,
+   "instances": 1,
+   "mobility": "static",
+   "lightmap_type": "default",
+   "res": 256,
+   "override": false,
+   "size_m": 6.0,
+   "bounds": [
+    0,
+    900,
+    150,
+    300,
+    10,
+    150
+   ],
+   "zone": "play",
+   "scale_area": 1.0,
+   "class": "structure",
+   "materials": [
+    "M_WS_Opaque"
+   ],
+   "foliage": false
+  },
+  {
+   "label": "Wall_B",
+   "mesh_name": "WallLong",
+   "mesh_key": "/Game/TM/Mini/WallLong.WallLong",
+   "instanced": false,
+   "instancer": false,
+   "instances": 1,
+   "mobility": "static",
+   "lightmap_type": "default",
+   "res": 512,
+   "override": false,
+   "size_m": 18.0,
+   "bounds": [
+    0,
+    -900,
+    150,
+    900,
+    10,
+    150
+   ],
+   "zone": "play",
+   "scale_area": 1.0,
+   "class": "structure",
+   "materials": [
+    "M_WS_Opaque"
+   ],
+   "foliage": false
+  },
+  {
+   "label": "Chair_Movable",
+   "mesh_name": "Chair",
+   "mesh_key": "/Game/TM/Mini/Chair.Chair",
+   "instanced": false,
+   "instancer": false,
+   "instances": 1,
+   "mobility": "movable",
+   "lightmap_type": "default",
+   "res": 128,
+   "override": false,
+   "size_m": 0.9,
+   "bounds": [
+    600,
+    0,
+    45,
+    30,
+    30,
+    45
+   ],
+   "zone": "play",
+   "scale_area": 1.0,
+   "class": "prop",
+   "materials": [
+    "M_WS_Opaque"
+   ],
+   "foliage": false
+  },
+  {
+   "label": "Statue_Volumetric",
+   "mesh_name": "Statue",
+   "mesh_key": "/Game/TM/Mini/Statue.Statue",
+   "instanced": false,
+   "instancer": false,
+   "instances": 1,
+   "mobility": "static",
+   "lightmap_type": "volumetric",
+   "res": 128,
+   "override": false,
+   "size_m": 2.2,
+   "bounds": [
+    -600,
+    0,
+    110,
+    50,
+    50,
+    110
+   ],
+   "zone": "play",
+   "scale_area": 1.0,
+   "class": "structure",
+   "materials": [
+    "M_WS_Opaque"
+   ],
+   "foliage": false
+  },
+  {
+   "label": "Grass_Movable",
+   "mesh_name": "Grass_01",
+   "mesh_key": "/Game/TM/Mini/Grass_01.Grass_01",
+   "instanced": true,
+   "instancer": false,
+   "instances": 500,
+   "mobility": "movable",
+   "lightmap_type": "default",
+   "res": 32,
+   "override": false,
+   "size_m": 30.0,
+   "bounds": [
+    0,
+    0,
+    0,
+    1500,
+    1500,
+    30
+   ],
+   "zone": "play",
+   "scale_area": 1.0,
+   "class": "foliage",
+   "materials": [
+    "M_WS_Foliage"
+   ],
+   "foliage": true
+  }
+ ]
+}

@@ -19,5 +19,10 @@
     {"key": "veg_cull_end_m",     "steps": [160, 120, 100],               "targets": ["web"],   "why": "vegetation drawn closer on the web"},
     {"key": "quest_texture_cap",  "steps": [2048, 1024],                  "targets": ["quest"], "why": "Quest textures capped lower"},
     {"key": "web_texture_cap",    "steps": [2048, 1024],                  "targets": ["web"],   "why": "web textures capped lower"}
-  ]
+  ],
+  "bake": {"density_texels_per_m": {"structure": [4, 32], "prop": [2, 12], "mid": [0.5, 2], "far": [0.25, 1], "foliage": null},
+           "texel_budget_m": {"web": 12, "apk": 8}, "overlap_max": 0.10, "tiny_island_texels": 2, "utilisation_min": 0.35,
+           "stretch_p90_p10_max": 4.0, "min_lightmap_resolution": 32, "compress_lightmaps_web": false,
+           "volumetric_below_m": 0.6, "detail_tris_m2": 1500.0, "detail_below_m": 3.0, "detail_min_tris": 5000,
+           "test_bake": {"quality": "Preview", "black_share_max": 0.03, "noise_max": 0.08}}
 }

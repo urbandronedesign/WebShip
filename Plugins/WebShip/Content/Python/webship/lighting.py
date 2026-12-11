@@ -239,26 +239,6 @@ def _lightmass(world, kind, cfg, zones, report):
     report.append(f"{changed} play-zone components got a higher lightmap resolution")
 
 
-def _vegetation_volumetric(world, report):
-    """Instanced vegetation is lit by the volumetric lightmap, not by lightmaps: one lightmap per instance made
-    Desert's _BuiltData 809 MB with 8192x8192 atlases ("total lightmap size ... too big" for each HISM)."""
-    n = 0
-    for actor in _actors(world, unreal.Actor):
-        if actor.get_class().get_name().startswith("BP_WebShipInstances"):
-            continue   # merged rocks etc. (few, big instances): keep lightmaps
-        for comp in actor.get_components_by_class(unreal.InstancedStaticMeshComponent):
-            # Movable as well: Lightmass ignores FORCE_VOLUMETRIC on instanced components (Serre_GRP01, 2026-12-09:
-            # 5 grass HISMs of 3,387 instances still got per-instance lightmaps, three 8192 x 8192 atlases, 400 of
-            # the 555 MB of _BuiltData). A Movable component never gets a lightmap; it is lit by the volumetric
-            # lightmap, and with a Static sun it casts no dynamic shadow either: no runtime cost on Quest.
-            if comp.get_editor_property("lightmap_type") != unreal.LightmapType.FORCE_VOLUMETRIC                     or comp.get_editor_property("mobility") != unreal.ComponentMobility.MOVABLE:
-                comp.modify()
-                comp.set_editor_property("lightmap_type", unreal.LightmapType.FORCE_VOLUMETRIC)
-                comp.set_mobility(unreal.ComponentMobility.MOVABLE)
-                n += 1
-    report.append(f"{n} instanced vegetation components Movable, lit by the volumetric lightmap (no per-instance lightmaps)")
-
-
 def _fast_bake(world, zones, report, lamps_off: bool = True):
     """lighting "bake": "fast" (see DEFAULTS). Lamps are switched off (affects_world False), not deleted: setting
     "bake" back to "full" (or "twinmotion_lights": "on") and re-running the step turns them on again."""
@@ -358,12 +338,19 @@ def _expand_instancers(world, report):
 
 def _lightmap_density(world, zones, cfg, report):
     """bake "quest": each play-zone component's lightmap from its surface (see DEFAULTS). Plants (M_WS_Foliage) and
-    small objects: volumetric lightmap (trees' lightmap UVs overlapped up to 83%; a can doesn't need its own map)."""
-    from webship import impostors
+    small objects: volumetric lightmap (trees' lightmap UVs overlapped up to 83%; a can doesn't need its own map).
+    Which components go volumetric (plants / small / detailed) is bake_rules.volumetric_category, the bake audit's
+    decision: the same tests on the same facts as the code it replaced (plant master on the component's materials;
+    2 x the largest bounds half-extent under volumetric_below_m; detail: under detail_below_m, >= detail_min_tris
+    LOD0 triangles, over detail_tris_m2 per m2 of _surface_m2), with the thresholds from bake_rules.settings(): the
+    profile's "bake" under intake "lighting", whose four values equal lighting.DEFAULTS' unless a profile or the
+    owner changes them. Only the sizing by surface stays here."""
+    from webship import bake_rules
+    bcfg = bake_rules.settings()
     cache: dict = {}
+    facts: dict = {}                                 # mesh -> bake_rules.MeshFacts (sharing cache for the surface)
     before = after = 0
     vol = sized = detailed = 0
-    small_cm = cfg["volumetric_below_m"] * 100
     for actor in _actors(world, unreal.Actor):
         if actor.get_class().get_name().startswith("BP_WebShipInstances"):
             continue
@@ -373,16 +360,11 @@ def _lightmap_density(world, zones, cfg, report):
                 continue
             res0 = c.get_editor_property("overridden_light_map_res") if c.get_editor_property("override_light_map_res")                 else m.get_editor_property("light_map_resolution")
             before += res0 * res0
-            _origin, extent, _r = unreal.SystemLibrary.get_component_bounds(c)
-            foliage = impostors.FOLIAGE_MASTER in {impostors._root_name(x) for x in c.get_materials() if x}
-            size_cm = 2 * max(extent.x, extent.y, extent.z)
-            detail = size_cm < cfg["lightmap_detail_below_m"] * 100 \
-                and m.get_num_triangles(0) >= cfg["lightmap_detail_min_tris"] \
-                and m.get_num_triangles(0) / max(_surface_m2(m, cache), 1e-3) > cfg["lightmap_detail_tris_m2"]
-            detailed += detail
-            if foliage or detail or size_cm < small_cm:
-                c.modify()
-                c.set_editor_property("lightmap_type", unreal.LightmapType.FORCE_VOLUMETRIC)
+            cf = bake_rules.comp_facts(actor, c, facts, area_cache=cache)
+            detailed += bake_rules.is_detailed(cf, bcfg)     # counted on every component, as before (report line)
+            if bake_rules.volumetric_category(cf, bcfg):
+                bake_rules.ACTIONS["volumetric"](bake_rules.row(cf, None, "setup", "setup", "info", "both", "",
+                                                                "volumetric"))
                 vol += 1
                 continue
             scale = c.get_world_scale()
@@ -541,7 +523,19 @@ def setup(world=None) -> dict:
             bake = cfg.get("bake")
             fast = bake in ("fast", "quest")
             _lightmass(world, bake if fast else kind, cfg, zones, report)
-            _vegetation_volumetric(world, report)
+            # instanced vegetation Movable, lit by the volumetric lightmap: decided by bake_rules.rule_vegetation
+            # (the bake audit's rule; evidence there: Desert 809 MB, Serre_GRP01's 8192 x 8192 grass atlases). Same
+            # components as the old _vegetation_volumetric (ISMs outside BP_WebShipInstances not already Force
+            # volumetric + Movable), same change, now re-read after; same report line.
+            from webship import bake_rules
+            n_veg, veg_failed = bake_rules.apply_safe_for_setup(world)
+            report.append(f"{n_veg} instanced vegetation components Movable, lit by the volumetric lightmap "
+                          f"(no per-instance lightmaps)")
+            if veg_failed:                           # reported, not raised: the rest of the setup still runs
+                warn = (f"WARNING: {len(veg_failed)} components could not be changed: "
+                        + bake_rules.describe_failures(veg_failed))
+                report.append(warn)
+                unreal.log_warning("WebShip lighting: " + warn)
             lamps = cfg.get("twinmotion_lights", "auto")
             lamps_on = lamps == "on" or (lamps == "auto" and not fast)
             if fast:

@@ -27,3 +27,45 @@ def settings_for(profile: dict, overrides: dict | None = None) -> dict:
     out["play_margin_m"] = profile["zones"]["play_margin_m"]
     out.update(overrides or {})
     return out
+
+
+# Bake audit settings (bake_rules.py). Fallback for a project without a scene profile: today's behaviour. The four
+# keys lighting.DEFAULTS has always held come from there when it can be imported (inside Unreal; the values below are
+# a copy for the plain-Python tests, held equal to lighting.DEFAULTS by Tests/test_bake_rules.py). overlap_max 0.10 is
+# the old bake_audit.MAX_OVERLAP; the profiles keep it until step 3 (then 5 %, with the faithful measure).
+BAKE_FALLBACK = {
+    "density_texels_per_m": {"structure": [16, 40], "prop": [8, 20], "mid": [2, 6], "far": [1, 2], "foliage": None},
+    "texel_budget_m": {"web": 24, "apk": 16}, "overlap_max": 0.10, "tiny_island_texels": 2, "utilisation_min": 0.35,
+    "stretch_p90_p10_max": 4.0, "min_lightmap_resolution": 32, "compress_lightmaps_web": False,
+    "volumetric_below_m": 0.6, "detail_tris_m2": 1500.0, "detail_below_m": 3.0, "detail_min_tris": 5000,
+    "test_bake": {"quality": "Preview", "black_share_max": 0.03, "noise_max": 0.08},
+}
+# intake.json "lighting" / lighting.DEFAULTS key -> bake key (the old names keep working as overrides)
+LIGHTING_BAKE_KEYS = {"volumetric_below_m": "volumetric_below_m", "lightmap_detail_tris_m2": "detail_tris_m2",
+                      "lightmap_detail_below_m": "detail_below_m", "lightmap_detail_min_tris": "detail_min_tris"}
+
+
+def bake_settings(profile_name: str | None = None, overrides: dict | None = None) -> dict:
+    """Bake audit thresholds: BAKE_FALLBACK, then lighting.DEFAULTS' old keys, then the profile's "bake", then the
+    owner's values (intake.json "lighting", read when overrides is None and Unreal is there): an owner value pins.
+    Only bake keys (and their old lighting names) are taken from the overrides; the rest of "lighting" is ignored."""
+    out = json.loads(json.dumps(BAKE_FALLBACK))
+    try:
+        from webship import lighting                  # imports unreal: absent in the plain-Python tests
+        out.update({new: lighting.DEFAULTS[old] for old, new in LIGHTING_BAKE_KEYS.items() if old in lighting.DEFAULTS})
+    except ImportError:
+        pass
+    if profile_name:
+        out.update(json.loads(json.dumps(load(profile_name).get("bake") or {})))
+    if overrides is None:
+        try:
+            from webship import intake
+            overrides = intake.load_intake().get("lighting") or {}
+        except ImportError:
+            overrides = {}
+    for k, v in overrides.items():
+        if k in LIGHTING_BAKE_KEYS:
+            out[LIGHTING_BAKE_KEYS[k]] = v
+        elif k in BAKE_FALLBACK:
+            out[k] = v
+    return out

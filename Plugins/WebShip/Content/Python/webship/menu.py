@@ -383,6 +383,18 @@ def bake_audit_apply():
     _say("WebShip: bake audit", f"{n} components changed. Rebuild the lighting (Build > Build Lighting Only) to see it.")
 
 
+@_guard
+def bake_audit_report():
+    """Open the last bake audit report (WebShip/reports/bake_audit.md): every finding with its rule, reason, lightmap
+    texels and advised action, what to fix in the source, and the Lightmass settings."""
+    from webship import bake_audit as _ba
+    path = _ba.report_path()
+    if not os.path.isfile(path):
+        _say("WebShip: bake audit", "No bake audit report yet: run WebShip > Bake audit first.")
+        return
+    open_text_file(path)
+
+
 def _preset_entry(name: str):
     from webship import lighting_presets as _lp
     p = _lp.PRESETS[name]
@@ -615,6 +627,7 @@ ENTRIES = [
     ("Setup", "Check setup (doctor)", run_doctor),
     ("Lighting", "Bake audit: what to keep out of the light bake", bake_audit),
     ("Lighting", "Apply bake audit advice", bake_audit_apply),
+    ("Lighting", "Open last bake audit report", bake_audit_report),
     *[("Lighting", "Lighting preset: " + __import__("webship.lighting_presets", fromlist=["PRESETS"]).PRESETS[n]["label"],
        _preset_entry(n)) for n in ("day", "clear", "overcast", "golden_hour", "night")],
     ("Lighting", "Remove Twinmotion lighting...", remove_twinmotion_lighting),

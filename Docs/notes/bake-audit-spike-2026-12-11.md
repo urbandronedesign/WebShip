@@ -270,3 +270,108 @@ Tolerances (fix-up): the render-data re-read matches the generated layout within
 because the engine's build drops degenerate triangles (write_check allows 0.1 %) and that can split or remove an island.
 A regression needs the rule over its limit AND worse by max(0.005, 10 %): the accept test runs on the packing grid, the
 audit on each component's grid (finer above 256), so a layout accepted at 0.048 can read 0.052 later.
+
+## 3e: the overlap warnings after the first full run (2026-12-11, after Serre_GRP01's Production bake)
+
+The bake (Production, 7 min 53 s, 22 warnings) no longer warned on the four original meshes, and warned on four
+others: DishCabinet01Washer 32.3 %, Cabinet_028 21.7 %, Kitchen_Trolley_MHP 8.0 %, Rock_5 1.6 %. The 14:48 audit had
+listed the first two only as uv-islands-tiny **information** (density-sized), the trolley only as uv-utilisation info,
+Rock_5 not at all. Data (read headless, worktree code, map and assets untouched): every LOD of the four meshes and of
+Rock_5_2 (render data, lightmap channel, 3D), every component using them, and their build settings read on copies.
+Recorded in `Tests/fixtures/uv_serre_3e.json.gz` (LODs, engine values); the log lines in
+`Tests/fixtures/lightmass_serre_1211.log`.
+
+What the bake log says per mesh: one line per (component, LOD) mapping, deduplicated values only.
+
+| Mesh | Components @res | LODs | Lines | Values |
+| --- | --- | --- | --- | --- |
+| DishCabinet01Washer | 1 @32 | 5 | 3 | 32.3, 24.7, 2.4 |
+| Cabinet_028 | 2 @32 (same scale) | 5 | 9 | 21.7, 13.5, 12.9, 10.4 (twice each), 12.6 (once) |
+| Kitchen_Trolley_MHP | 1 @32 | 5 | 1 | 8.0 |
+| Rock_5 | 2 @128 (scale 0.66, 0.58) | 4 | 8 | 1.6 (x4), 1.1 (x4) |
+| Rock_5_2 (identical to Rock_5, every LOD) | 1 @128 (scale 0.77) | 4 | 0 | - |
+
+**The layouts are the engine's own, not PatchBuilder's.** On copies, the three meshes read `generate_lightmap_u_vs`
+True, `min_lightmap_resolution` 32 (regen_uvs writes False): Unreal's generator packed them for 32 (consistent with the
+padding rule's `set_min_lightmap_res`). Only Rock_5's LOD0 is a PatchBuilder result (184 islands at 128); its LOD1-3
+are the imported originals (579 / 280 / 22 islands, 17 % / 6 % / 0 % tiny at 128), which regen_uvs never touches.
+
+**The hypothesis (sub-texel charts packed closer than a texel share texels) is refuted by measurement.** At the baked
+32, the charts' texel footprints (triangle touches the texel square) share at most 6 of the 380-650 texels they touch
+(0-1.5 %) on every LOD of the three meshes; texel centres are never claimed by two charts. The engine's generator keeps a gutter of at
+least one texel, even between sub-texel charts. Candidates (LOD0 / worst LOD, % of covered texels, charts = islands
+with 3D corners):
+
+| Mesh @res | Lightmass | real overlap, 256 grid (kept) | centres, per chart | footprint, per chart | footprint, padded grid | 5 samples, padded grid | footprint grown 0.5 texel | footprint at res/2, padded |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| DishCabinet01Washer @32 | 32.3 | 0.0 / 0.3 | 0 / 0 | 1.5 / 1.5 | 1.2 / 1.2 | 0 / 0 | 10.6 / 15.6 | 25.5 / 33.9 |
+| Cabinet_028 @32 | 21.7 | 0.0 / 0.1 | 0 / 0 | 0.5 / 0.5 | 0.6 / 0.6 | 0 / 0 | 8.8 / 13.7 | 26.7 / 28.7 |
+| Kitchen_Trolley_MHP @32 | 8.0 | 0.6 / 0.6 | 0 / 0 | 0.8 / 0.8 | 0.9 / 0.9 | 0 / 0 | 4.3 / 16.5 | 29.3 / 31.6 |
+| Rock_5 @128 | 1.6 | 0.5 / 1.1 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 2.1 / 2.1 | 3.7 / 3.7 |
+| Kids_Game_P7Z @32 (12-10) | 33.3 | 0.2 | 0 | 8.0 | 18.4 | 33.3 | 99.2 | 100 |
+| Rock_3 @64 (12-10) | 14.5 | 0.5 | 0 | 0.1 | 0.1 | 1.2 | 9.6 | 22.8 |
+| Rock_5 @64 (12-10) | 14.2 | 0.9 | 0 | 0.1 | 0.1 | 0.8 | 17.0 | 26.4 |
+| Bridge_01 @64 (12-10) | 12.5 | 0.2 | 0 | 0.4 | 0.5 | 0.4 | 11.4 | 21.1 |
+
+A systematic search over 80 variants (charts with / without 3D corners x grid res / padded res-2 x fill rule: centre,
+centre + 4 corners, 4 and 9 sub-samples, footprint x denominator: covered by that rule / centre-covered x LOD0 / worst
+LOD) found none within 3 points on the seven meshes: best worst-case error **30.8 points** (footprint per chart, which
+reads the three new meshes at 0.5-1.5 %). The other variants tried above do no better. So: **no parity, and our
+measure is unchanged** (no fill rule matched, so none was implemented; the cost stays as in step 3, 0.6 s for
+Kids_Game_P7Z's 85,717 triangles, measured again today). Why it cannot be reached from (UVs, resolution):
+* Rock_5 and Rock_5_2 are identical on every LOD, lit at the same 128: 8 lines against none, the 12-10 asymmetry again.
+* The same bake did NOT warn on 14 BackyardTable meshes (100 % of their surface in tiny islands at 32), Pub_counter_15
+  and _17 (79 %), or the 7 %-utilisation Group meshes, while it warned on DishCabinet01Washer (85 %) and
+  Kitchen_Trolley_MHP (33 %, 4.7 % used). Neither tiny share nor utilisation separates warned from silent meshes.
+* What the engine's lines do show: one value per LOD mapping (Cabinet_028's five values, twice, for two identical
+  components), so the LODs are rated too; the worst value is not always LOD0's.
+The Lightmass source is not shipped (step 0), so the numerator is unknown. The engine stays the oracle: the bake
+report's new line lists its warnings the audit did not act on (below), and Tests/test_bake_uv.py pins the non-parity.
+
+Rule (`rule_uv_islands_tiny`): **stays informational** where it was. A first version of 3e made every row over
+TINY_SHARE_MAX act (regen_uvs on density-sized components and at lightmap_max); it was reverted, because the
+measurement above refutes the premise it rested on: the engine's warning does not follow the tiny share (14 tables at
+100 % tiny baked silent, Kitchen_Trolley_MHP at 33 % warned), so acting on it would regenerate or send to the
+volumetric lightmap 25 meshes of the 14:48 report of which the engine complained about 2. Density-sized rows keep
+action None, their reason now ending "the engine's overlap warning does not follow this share (3e: 14 tables at 100 %
+tiny baked silent)"; raise_res stays where the resolution is the component's own, volumetric / nothing at
+lightmap_max as before. Checked by replaying recorded facts through main's and the amended rules
+(`bake_facts_serre.json`, `_mini`, `_scene`, and the 3e + four-mesh UVs as structure / prop / unclassed components):
+the same rows, rule, label, action and severity, every one; only the density-sized tiny reason text differs. The 14:48
+facts themselves were not recorded, but its 25 uv-islands-tiny rows were all density-sized information rows, the
+branch whose action is unchanged.
+The likelier source of the remaining engine warnings is the LODs: Lightmass rates every LOD mapping (Cabinet_028's
+five values) and regen_uvs writes LOD0 only; Rock_5's 1.6 / 1.1 % come with its untouched imported LOD1-3, and
+`lod_uv_copy` (LOD0's lightmap UVs to the LODs) is not built.
+Kept from 3e: `regen_pack_res` steps up through the mesh's resolutions (now and the density target) to the first one
+PatchBuilder's charts fit (triangles <= res^2 / 2), else the largest; a generated layout's tiny share is judged at the
+**smallest baked resolution** (`tiny_res`; before, at the packing resolution, which let a layout packed for a bigger
+map pass while it was tiny where it is baked); none passes -> UVCollapsed -> the volumetric fallback (plain
+components), warn without action (instancers). These apply whenever regen_uvs runs (collapsed layouts, uv-overlap,
+uv-range).
+
+Gate on copies (`/Game/TM/Serre_GRP01/_AuditGate/`, worktree code, `regen_lightmap_uvs(copy, regen_pack_res(...),
+tiny_res=32)`, saved, re-read in a new process, deleted; run with the first, acting version of the rule, so it shows
+what regen_uvs does with these meshes, not what the audit now asks for):
+
+| Copy @32 | Before (overlap at 32, utilisation, islands, tiny) | Tries | Outcome (re-read after reload) |
+| --- | --- | --- | --- |
+| DishCabinet01Washer, 5,468 tris | 0.03 %, 0.058, 209, 85 % | PatchBuilder 16: 3 % tiny but 40 % overlap; 8: 86 % overlap; xatlas: 434 islands, 79 % tiny | UVCollapsed: nothing written, the volumetric fallback; unchanged |
+| Cabinet_028, 5,784 tris | 0.03 %, 0.054, 227, 48 % | PatchBuilder 16: 43 % overlap; 8: 48 %; xatlas: 302 islands, 100 % tiny | UVCollapsed: volumetric fallback; unchanged |
+| Kitchen_Trolley_MHP, 1,916 tris (the rule does not fire: 33 %) | 0.62 %, 0.047, 155, 33 % | PatchBuilder 16: 24 % overlap; 8: 75 %; xatlas kept | 0 %, 0.050, 160, 33 %, stretch 1.96 -> 1.24, generation off; same after reload. Its LOD1-4 kept their UVs |
+
+0.3-0.4 s per mesh. The engine's number after these changes is **unverified** (no bake was allowed: the map and the
+real assets were not touched). At 64 the existing layouts would clear the limit (Dish 19 %, Cabinet 25 % tiny); the
+density rule chose 32. Under the amended rule neither mesh is regenerated (information).
+
+Oracle line (`bake_log.oracle_left`): after a bake, `WEBSHIP_BAKEREPORT PASS ... oracle: N overlap warnings left
+(names)`, N in intake `steps.bakereport.oracle_left`: the meshes Lightmass warned on that the audit did not turn into a
+fix or fallback, read from intake `steps.audit.uv_handled` (tm_audit now records `bake_rules.uv_handled`: meshes a
+regen / volumetric / resolution action ran on) or, for older runs, from bake_audit.md's Action column. Today's bake:
+4 left (DishCabinet01Washer 32.3 %, Cabinet_028 21.7 %, Kitchen_Trolley_MHP 8.0 %, Rock_5 1.6 %). Exit 0 always.
+
+Found on the way: Serre_GRP01's intake.json (rewritten 15:44) starts with a UTF-8 BOM, which `intake.load_intake` and
+bake_log read as `{}` (the tm steps lose "map"; `bakereport` would have rewritten intake.json with bake_last alone).
+Both now read utf-8-sig, and bake_log refuses to rewrite an intake.json it cannot parse.
+Open: regen_uvs writes LOD0 only, while Lightmass bakes and warns per LOD (Rock_5's 1.6 / 1.1 % come with its untouched
+imported LOD1-3); `lod_uv_copy` is still not built.

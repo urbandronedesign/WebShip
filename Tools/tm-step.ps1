@@ -14,6 +14,8 @@
     bake       interiors only: Lightmass bake, CPU, Production (30+ min); -Quality Preview|Medium|High|Production overrides
     bakereport reads the bake's editor log (no editor): result, Lightmass time, lightmap atlases, meshes whose lightmap
                UVs overlap -> reports\bake_report.md + intake.json "bake_last"                  (webship\bake_log.py)
+               and the oracle line: the meshes Lightmass warned on that the audit did not fix or send to the
+               volumetric lightmap ("oracle: N overlap warnings left", intake steps.bakereport.oracle_left; never a FAIL)
                also scores the lightmaps (Node, Tools\three\lightmap_audit.mjs) when the three.js export (export-all.ps1)
                is newer than the bake; otherwise it says so and skips.
     testbake   NOT in "all": a Preview-quality bake of a COPY of the map (<map>_TestBake; intake.json "lighting":

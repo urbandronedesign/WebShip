@@ -4,6 +4,10 @@ Pure Python, no Unreal (so tm-step.ps1 can run it with the engine's python.exe, 
 
     python bake_log.py <ProjectDir> [/Game/Maps/Map]      ->  WEBSHIP_BAKEREPORT PASS ... | WEBSHIP_BAKEREPORT FAIL ...
 
+The PASS line ends with "oracle: N overlap warnings left (names)": the meshes Lightmass warned on that the bake audit
+had not turned into a fix or fallback (intake steps.audit.uv_handled, else reports/bake_audit.md), N also in intake
+steps.bakereport.oracle_left. It never fails the step: the bake is done, the line is for the next audit.
+
 Why a log reader: the bake step only prints "Success - 0 error(s), 20 warning(s)", yet the log also says which meshes
 have overlapping lightmap UVs, how big the atlases are and which ones are low quality. Serre_GRP01, 2026-12-10: five
 bakes in one morning, every one "Success", and the 20 warnings were four meshes whose lightmap UVs overlap (Rock_5
@@ -343,15 +347,81 @@ def to_markdown(parsed: dict, built_bytes: int | None = None) -> str:
 
 
 def _intake(project_dir: str) -> dict:
-    try:
-        with open(os.path.join(project_dir, "WebShip", "intake.json"), encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, ValueError):
+    """intake.json, {} when there is none. utf-8-sig: a file saved by Windows PowerShell 5.1 starts with a BOM
+    (Serre_GRP01's did on 2026-12-11), which plain utf-8 json.load rejects. A file that exists but does not parse
+    RAISES: report() rewrites intake.json, and reading it as {} would have replaced every step's record with
+    bake_last alone."""
+    path = os.path.join(project_dir, "WebShip", "intake.json")
+    if not os.path.exists(path):
         return {}
+    with open(path, encoding="utf-8-sig") as f:
+        try:
+            return json.load(f)
+        except ValueError as e:
+            raise ValueError(f"{path} does not parse ({e}): not rewritten, fix it first") from e
+
+
+# ------------------------------------------------------------------------------------------------ the oracle line
+# The engine is the oracle the audit is held against (step 3e, Docs/notes/bake-audit-spike-2026-12-11.md): after a
+# bake, every mesh Lightmass warned "overlapping" on that the audit did NOT turn into a fix or a fallback is a miss to
+# study in the next audit. Serre_GRP01, 2026-12-11: the four original warnings were gone, and four new ones were all
+# misses (DishCabinet01Washer and Cabinet_028 "information" rows, Kitchen_Trolley_MHP under every UV limit, Rock_5's
+# untouched LOD1-3), which only a manual read of bake_report.md against bake_audit.md showed.
+_NOT_HANDLED = ("information", "none possible (instanced)")
+
+
+def audit_handled_from_md(text: str) -> set:
+    """Mesh names bake_audit.md shows a fix or fallback for: a table row (| Actor | Mesh | Rule | Why | Lightmap texels
+    | Action |) whose Action is not "information" / "none possible (instanced)" and whose Rule is not "(fail)" (not
+    fixed: fix in the source). The report is the POST-fix one, so a mesh a fix cleared has no row left: prefer intake
+    steps.audit.uv_handled (bake_rules.uv_handled), which tm_audit records; this is the fallback for older runs."""
+    out = set()
+    for line in text.splitlines():
+        if not line.startswith("| ") or line.startswith("| Actor |") or line.startswith("| ---"):
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) < 6:
+            continue
+        mesh, rule, action = cells[1], cells[2], cells[-1]
+        if action and action not in _NOT_HANDLED and "(fail)" not in rule:
+            out.add(mesh)
+    return out
+
+
+def oracle_left(uv_warnings: list, handled) -> list:
+    """[(mesh_name, worst %)] of the engine's lightmap UV warnings (overlap, overlapping / wrapping UVs) on meshes NOT in
+    `handled` (mesh names), worst first (None, a bare "Object has overlapping UVs", last)."""
+    worst: dict = {}
+    for w in uv_warnings:
+        if w["kind"] not in ("overlap", "overlapping_uvs", "wrapping_uvs") or w["mesh_name"] in handled:
+            continue
+        p = w["overlap_pct"]
+        cur = worst.get(w["mesh_name"], -1.0)
+        worst[w["mesh_name"]] = max(cur, p if p is not None else -1.0)
+    return [(m, None if v < 0 else v) for m, v in sorted(worst.items(), key=lambda kv: (-kv[1], kv[0]))]
+
+
+def audit_handled(project_dir: str, intake: dict) -> tuple:
+    """(handled mesh names, where from): intake steps.audit.uv_handled, else reports/bake_audit.md, else nothing."""
+    a = (intake.get("steps") or {}).get("audit") or {}
+    if isinstance(a.get("uv_handled"), list):
+        return set(a["uv_handled"]), "intake steps.audit"
+    md = os.path.join(project_dir, "WebShip", "reports", "bake_audit.md")
+    if os.path.exists(md):
+        with open(md, encoding="utf-8-sig", errors="replace") as f:
+            return audit_handled_from_md(f.read()), "reports/bake_audit.md"
+    return set(), "no audit"
+
+
+def oracle_text(left: list) -> str:
+    names = ", ".join(f"{m} {p}%" if p is not None else m for m, p in left)
+    return f"oracle: {len(left)} overlap warnings left" + (f" ({names})" if left else "")
 
 
 def report(project_dir: str, map_path: str | None = None) -> dict:
-    """Newest log that holds a bake -> parse -> <project>/WebShip/reports/bake_report.md + intake.json "bake_last".
+    """Newest log that holds a bake -> parse -> <project>/WebShip/reports/bake_report.md + intake.json "bake_last" and
+    "steps"."bakereport" (oracle_left: how many meshes the engine warned on that the audit did not handle, oracle_names,
+    oracle_source; see oracle_left / audit_handled).
     Same folder and file style as intake.write_report/save_intake, written here because intake.py imports unreal.
     Raises FileNotFoundError when no log holds a bake."""
     project_dir = os.path.normpath(project_dir)
@@ -382,6 +452,12 @@ def report(project_dir: str, map_path: str | None = None) -> dict:
                            "lightmap_mb": parsed["lightmap_texture_mb"], "built_data_bytes": built,
                            "uv_meshes": len({w["mesh"] for w in parsed["uv_warnings"]}), "worst_overlap_pct": worst,
                            "report": parsed["report"]}
+    handled, source = audit_handled(project_dir, intake)
+    left = oracle_left(parsed["uv_warnings"], handled)
+    parsed["oracle_left"], parsed["oracle_source"] = left, source
+    intake.setdefault("steps", {})["bakereport"] = {
+        "done": time.strftime("%Y-%m-%d %H:%M"), "oracle_left": len(left), "oracle_names": [m for m, _p in left],
+        "oracle_source": source}
     os.makedirs(os.path.join(project_dir, "WebShip"), exist_ok=True)
     with open(os.path.join(project_dir, "WebShip", "intake.json"), "w", encoding="utf-8") as f:
         json.dump(intake, f, indent=2)
@@ -399,9 +475,10 @@ def _main(argv: list[str]) -> int:
         print(f"WEBSHIP_BAKEREPORT FAIL {e}")
         return 1
     n_mesh = len({w["mesh"] for w in r["uv_warnings"]})
+    # the oracle part is for the NEXT audit: the bake is done, so it never turns the line into a FAIL
     print(f"WEBSHIP_BAKEREPORT PASS {r['result'] or 'no result line'}, Lightmass {_dur(r['lightmass_seconds'])}, "
-          f"{r['meshes_stored']} meshes, {len(r['atlases'])} atlases, {n_mesh} mesh(es) with UV warnings "
-          f"report: {r['report']}")
+          f"{r['meshes_stored']} meshes, {len(r['atlases'])} atlases, {n_mesh} mesh(es) with UV warnings; "
+          f"{oracle_text(r['oracle_left'])} [audit: {r['oracle_source']}] report: {r['report']}")
     return 0
 
 

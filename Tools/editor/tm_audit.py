@@ -7,7 +7,8 @@ travel with it and a second audit of the ship copy would only repeat the finding
 1. audit(deep=True)  2. every row whose action is implemented is applied (bake_rules.apply_safe; the gate rows are
 never actions); a mesh regen_uvs cannot lay out goes volumetric instead (bake_rules.fallback_rows: no error)
 3. a quick re-audit, so the report shows what REMAINS, with the fallback rows of step 2 carried into it
-(bake_rules.with_carried: a re-audit cannot see them)  4. save the map, record intake "steps"."audit"
+(bake_rules.with_carried: a re-audit cannot see them)  4. save the map, record intake "steps"."audit" (with
+uv_handled: the meshes a UV fix or fallback ran on, which the bake report holds the engine's warnings against)
 5. log WEBSHIP_AUDIT PASS / FAIL by bake_rules.audit_outcome: FAIL only on "fail" rows (DCC-side problems, Fix in
 the source: "N source-side problems", among them the meshes regen_uvs could not fix, carried from step 2 because the
 re-audit sees them as plain warns) or a real action error ("N fixes applied, then: ...", N from ApplyError.applied),
@@ -53,7 +54,10 @@ try:
     data.setdefault("steps", {})["audit"] = {
         "done": time.strftime("%Y-%m-%d %H:%M"), "applied": applied, "fallbacks": fallbacks,
         "remaining_by_severity": remaining, "fails": [r["label"] or r["mesh_name"] for r in fails],
-        "error": apply_error}
+        "error": apply_error,
+        # meshes whose UV / resolution / volumetric fix or fallback ran: bakereport lists the engine's overlap
+        # warnings on any OTHER mesh ("oracle: N overlap warnings left", bake_log.oracle_left)
+        "uv_handled": bake_rules.uv_handled(first["rows"])}
     intake.save_intake(data)
     passed, line = bake_rules.audit_outcome(applied, fallbacks, apply_error, result, path)
     (unreal.log if passed else unreal.log_error)(line)

@@ -1,0 +1,56 @@
+LogInit: Command Line:  E:\UE5Projects\Serre_GRP01\Serre_GRP01.uproject -run=resavepackages -buildlighting -quality=Production -map=Serre_GRP01 -allowcommandletrendering -unattended -nop4 -nosplash -DisablePlugins=Fab
+[2026.12.11-13.52.50:524][  0]LightingResults: New Page: Lighting Build - 11 déc. 2026, 14:52:50
+[2026.12.11-13.52.58:310][  0]LogStaticLightingSystem: Running Lightmass w/ ImmediateImport mode ENABLED
+[2026.12.11-13.52.58:310][  0]LogStaticLightingSystem: Running Lightmass w/ ImmediateProcess mode ENABLED
+[2026.12.11-13.52.58:310][  0]LogStaticLightingSystem: Running Lightmass w/ Sorting mode ENABLED
+[2026.12.11-13.52.58:310][  0]LogStaticLightingSystem: Running Lightmass w/ Mapping paddings ENABLED
+[2026.12.11-13.52.58:310][  0]LogStaticLightingSystem: Running Lightmass w/ Mapping debug paddings DISABLED
+[2026.12.11-13.56.59:068][  0]LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/Cabinet_028.Cabinet_028 Object has overlapping UVs.
+[2026.12.11-13.56.59:102][  0]LightingResults: /Game/TM/Serre_GRP01/serre/Geometries/Cabinet_028.Cabinet_028 Lightmap UV are overlapping by 12.6%. Please adjust content - Enable Error Coloring to visualize.
+[2026.12.11-13.57.02:669][  0]LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Object has overlapping UVs.
+[2026.12.11-13.57.02:705][  0]LightingResults: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Lightmap UV are overlapping by 1.6%. Please adjust content - Enable Error Coloring to visualize.
+[2026.12.11-13.57.11:366][  0]LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Object has overlapping UVs.
+[2026.12.11-13.57.11:618][  0]LightingResults: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Lightmap UV are overlapping by 1.1%. Please adjust content - Enable Error Coloring to visualize.
+[2026.12.11-13.57.20:249][  0]LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Object has overlapping UVs.
+[2026.12.11-13.57.20:250][  0]LightingResults: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Lightmap UV are overlapping by 1.6%. Please adjust content - Enable Error Coloring to visualize.
+[2026.12.11-13.57.27:799][  0]LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Object has overlapping UVs.
+[2026.12.11-13.57.27:800][  0]LightingResults: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Lightmap UV are overlapping by 1.1%. Please adjust content - Enable Error Coloring to visualize.
+[2026.12.11-13.57.34:676][  0]LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/Cabinet_028.Cabinet_028 Object has overlapping UVs.
+[2026.12.11-13.57.34:697][  0]LightingResults: /Game/TM/Serre_GRP01/serre/Geometries/Cabinet_028.Cabinet_028 Lightmap UV are overlapping by 21.7%. Please adjust content - Enable Error Coloring to visualize.
+[2026.12.11-13.57.43:782][  0]LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Object has overlapping UVs.
+[2026.12.11-13.57.43:809][  0]LightingResults: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Lightmap UV are overlapping by 1.1%. Please adjust content - Enable Error Coloring to visualize.
+[2026.12.11-13.58.12:067][  0]LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Object has overlapping UVs.
+[2026.12.11-13.58.12:100][  0]LightingResults: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Lightmap UV are overlapping by 1.6%. Please adjust content - Enable Error Coloring to visualize.
+[2026.12.11-13.58.24:004][  0]LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/Cabinet_028.Cabinet_028 Object has overlapping UVs.
+[2026.12.11-13.58.24:005][  0]LightingResults: /Game/TM/Serre_GRP01/serre/Geometries/Cabinet_028.Cabinet_028 Lightmap UV are overlapping by 13.5%. Please adjust content - Enable Error Coloring to visualize.
+[2026.12.11-13.58.36:741][  0]LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/Cabinet_028.Cabinet_028 Object has overlapping UVs.
+[2026.12.11-13.58.36:995][  0]LightingResults: /Game/TM/Serre_GRP01/serre/Geometries/Cabinet_028.Cabinet_028 Lightmap UV are overlapping by 10.4%. Please adjust content - Enable Error Coloring to visualize.
+[2026.12.11-13.58.47:131][  0]LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/Cabinet_028.Cabinet_028 Object has overlapping UVs.
+[2026.12.11-13.58.47:378][  0]LightingResults: /Game/TM/Serre_GRP01/serre/Geometries/Cabinet_028.Cabinet_028 Lightmap UV are overlapping by 12.9%. Please adjust content - Enable Error Coloring to visualize.
+[2026.12.11-13.59.20:039][  0]LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/Kitchen_Trolley_MHP.Kitchen_Trolley_MHP Object has overlapping UVs.
+[2026.12.11-13.59.20:088][  0]LightingResults: /Game/TM/Serre_GRP01/serre/Geometries/Kitchen_Trolley_MHP.Kitchen_Trolley_MHP Lightmap UV are overlapping by 8.0%. Please adjust content - Enable Error Coloring to visualize.
+[2026.12.11-13.59.28:406][  0]LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Object has overlapping UVs.
+[2026.12.11-13.59.28:660][  0]LightingResults: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Lightmap UV are overlapping by 1.6%. Please adjust content - Enable Error Coloring to visualize.
+[2026.12.11-13.59.31:185][  0]LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/Cabinet_028.Cabinet_028 Object has overlapping UVs.
+[2026.12.11-13.59.31:554][  0]LightingResults: /Game/TM/Serre_GRP01/serre/Geometries/Cabinet_028.Cabinet_028 Lightmap UV are overlapping by 12.9%. Please adjust content - Enable Error Coloring to visualize.
+[2026.12.11-13.59.43:275][  0]LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/Cabinet_028.Cabinet_028 Object has overlapping UVs.
+[2026.12.11-13.59.43:315][  0]LightingResults: /Game/TM/Serre_GRP01/serre/Geometries/Cabinet_028.Cabinet_028 Lightmap UV are overlapping by 21.7%. Please adjust content - Enable Error Coloring to visualize.
+[2026.12.11-13.59.46:471][  0]LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Object has overlapping UVs.
+[2026.12.11-13.59.46:472][  0]LightingResults: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Lightmap UV are overlapping by 1.1%. Please adjust content - Enable Error Coloring to visualize.
+[2026.12.11-13.59.52:338][  0]LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/DishCabinet01Washer.DishCabinet01Washer Object has overlapping UVs.
+[2026.12.11-13.59.52:591][  0]LightingResults: /Game/TM/Serre_GRP01/serre/Geometries/DishCabinet01Washer.DishCabinet01Washer Lightmap UV are overlapping by 24.7%. Please adjust content - Enable Error Coloring to visualize.
+[2026.12.11-13.59.56:262][  0]LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/Cabinet_028.Cabinet_028 Object has overlapping UVs.
+[2026.12.11-13.59.56:293][  0]LightingResults: /Game/TM/Serre_GRP01/serre/Geometries/Cabinet_028.Cabinet_028 Lightmap UV are overlapping by 13.5%. Please adjust content - Enable Error Coloring to visualize.
+[2026.12.11-13.59.58:487][  0]LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/DishCabinet01Washer.DishCabinet01Washer Object has overlapping UVs.
+[2026.12.11-13.59.58:547][  0]LightingResults: /Game/TM/Serre_GRP01/serre/Geometries/DishCabinet01Washer.DishCabinet01Washer Lightmap UV are overlapping by 32.3%. Please adjust content - Enable Error Coloring to visualize.
+[2026.12.11-14.00.12:323][  0]LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/Cabinet_028.Cabinet_028 Object has overlapping UVs.
+[2026.12.11-14.00.12:348][  0]LightingResults: /Game/TM/Serre_GRP01/serre/Geometries/Cabinet_028.Cabinet_028 Lightmap UV are overlapping by 10.4%. Please adjust content - Enable Error Coloring to visualize.
+[2026.12.11-14.00.12:504][  0]LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/DishCabinet01Washer.DishCabinet01Washer Object has overlapping UVs.
+[2026.12.11-14.00.12:545][  0]LightingResults: /Game/TM/Serre_GRP01/serre/Geometries/DishCabinet01Washer.DishCabinet01Washer Lightmap UV are overlapping by 2.4%. Please adjust content - Enable Error Coloring to visualize.
+[2026.12.11-14.00.53:801][  0]LogStaticLightingSystem: Serre_GRP01_BuiltData storing lightmap data for 1070 meshes in 12 LightmapResourceClusters (89.2 Meshes per cluster).
+[2026.12.11-14.00.55:408][  0]LogInit: Display: LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/Cabinet_028.Cabinet_028 Object has overlapping UVs.
+[2026.12.11-14.00.55:408][  0]LogInit: Display: LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Object has overlapping UVs.
+[2026.12.11-14.00.55:408][  0]LogInit: Display: LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/Kitchen_Trolley_MHP.Kitchen_Trolley_MHP Object has overlapping UVs.
+[2026.12.11-14.00.55:408][  0]LogInit: Display: LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/DishCabinet01Washer.DishCabinet01Washer Object has overlapping UVs.
+[2026.12.11-14.00.55:408][  0]LogInit: Display: 
+[2026.12.11-14.00.55:408][  0]LogInit: Display: Success - 0 error(s), 22 warning(s)

@@ -30,8 +30,10 @@ def intake_path() -> str:
 
 
 def load_intake() -> dict:
+    # utf-8-sig: Windows PowerShell 5.1 saves JSON with a BOM, which plain utf-8 rejects; this read then returned {}
+    # and every step after it lost "map" (Serre_GRP01's intake.json had one on 2026-12-11)
     try:
-        with open(intake_path(), encoding="utf-8") as f:
+        with open(intake_path(), encoding="utf-8-sig") as f:
             return json.load(f)
     except (OSError, ValueError):
         return {}

@@ -4,6 +4,8 @@
 
 Fixture: Tests/fixtures/lightmass_serre.log is the bake of Serre_GRP01, 2026-12-10 (the 5th and last one that day:
 Lightmass 5:40 min, 1087 meshes, 20 warnings), trimmed around the run and redacted (user folder, IPs, host name).
+Tests/fixtures/lightmass_serre_1211.log: the run markers and every LightingResults line of the 2026-12-11 Production bake
+(22 warnings); Tests/fixtures/bake_audit_serre_1211.md: rows of that day's bake_audit.md (14:48) for the oracle line.
 """
 
 import sys
@@ -77,6 +79,71 @@ def test_no_bake_and_failure():
     fail = bake_log.parse("LogStaticLightingSystem: Running Lightmass w/ Sorting mode ENABLED\n"
                           "LogInit: Display: Failure - 2 error(s), 1 warning(s)\n")
     assert fail["result"] == "failure" and fail["errors"] == 2
+
+
+TEXT_1211 = (ROOT / "Tests" / "fixtures" / "lightmass_serre_1211.log").read_text(encoding="utf-8")
+AUDIT_1211 = (ROOT / "Tests" / "fixtures" / "bake_audit_serre_1211.md").read_text(encoding="utf-8")
+
+
+def test_oracle_line_serre_1211():
+    """Step 3e: the 2026-12-11 bake's four warned meshes were all misses of the 14:48 audit: two "information" rows,
+    one under every limit (Kitchen_Trolley_MHP: a uv-utilisation info row), one with no row (Rock_5)."""
+    p = bake_log.parse(TEXT_1211)
+    assert p["bake_found"] and p["result"] == "success" and p["warnings"] == 22 and p["meshes_stored"] == 1070
+    assert {w["overlap_pct"] for w in p["uv_warnings"] if w["mesh_name"] == "Cabinet_028" and w["kind"] == "overlap"} \
+        == {21.7, 13.5, 12.9, 12.6, 10.4}
+    handled = bake_log.audit_handled_from_md(AUDIT_1211)
+    assert handled == {"Kids_Game_S25", "Book03"}, handled         # the two volumetric fallbacks of the fixture
+    left = bake_log.oracle_left(p["uv_warnings"], handled)
+    assert left == [("DishCabinet01Washer", 32.3), ("Cabinet_028", 21.7), ("Kitchen_Trolley_MHP", 8.0),
+                    ("Rock_5", 1.6)], left
+    assert bake_log.oracle_text(left) == ("oracle: 4 overlap warnings left (DishCabinet01Washer 32.3%, Cabinet_028 "
+                                          "21.7%, Kitchen_Trolley_MHP 8.0%, Rock_5 1.6%)")
+    # a mesh the audit handled is not listed; nothing left reads plainly
+    assert [m for m, _ in bake_log.oracle_left(p["uv_warnings"], handled | {"Cabinet_028", "Rock_5"})] == [
+        "DishCabinet01Washer", "Kitchen_Trolley_MHP"]
+    assert bake_log.oracle_text([]) == "oracle: 0 overlap warnings left"
+    # the 2026-12-10 log against an audit that handled three of its four (Rock_5 has no row): one left
+    assert bake_log.oracle_left(P["uv_warnings"], {"Kids_Game_P7Z", "Rock_3", "Bridge_01"}) == [("Rock_5", 14.2)]
+
+
+def test_oracle_in_report_and_intake():
+    """report() on a scratch project: the line's N goes to intake steps.bakereport.oracle_left, from steps.audit.uv_handled
+    when tm_audit recorded it (else bake_audit.md); a BOM-prefixed intake.json (Windows PowerShell 5.1) still reads and
+    keeps its other keys; one that does not parse is NOT rewritten."""
+    import json
+    import os
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        os.makedirs(os.path.join(d, "Saved", "Logs"))
+        os.makedirs(os.path.join(d, "WebShip", "reports"))
+        open(os.path.join(d, "Proj.uproject"), "w").close()
+        with open(os.path.join(d, "Saved", "Logs", "Proj.log"), "w", encoding="utf-8") as f:
+            f.write(TEXT_1211)
+        with open(os.path.join(d, "WebShip", "reports", "bake_audit.md"), "w", encoding="utf-8") as f:
+            f.write(AUDIT_1211)
+        ip = os.path.join(d, "WebShip", "intake.json")
+        with open(ip, "w", encoding="utf-8-sig") as f:
+            json.dump({"map": "/Game/Maps/Serre_GRP01", "steps": {"audit": {"applied": 7}}}, f)
+        r = bake_log.report(d)
+        got = json.load(open(ip, encoding="utf-8"))
+        assert got["map"] == "/Game/Maps/Serre_GRP01" and got["steps"]["audit"] == {"applied": 7}, got
+        b = got["steps"]["bakereport"]
+        assert b["oracle_left"] == 4 and b["oracle_source"] == "reports/bake_audit.md", b
+        assert b["oracle_names"] == ["DishCabinet01Washer", "Cabinet_028", "Kitchen_Trolley_MHP", "Rock_5"], b
+        got["steps"]["audit"]["uv_handled"] = ["DishCabinet01Washer", "Cabinet_028"]
+        json.dump(got, open(ip, "w", encoding="utf-8"))
+        r = bake_log.report(d)
+        assert [m for m, _ in r["oracle_left"]] == ["Kitchen_Trolley_MHP", "Rock_5"], r["oracle_left"]
+        assert json.load(open(ip, encoding="utf-8"))["steps"]["bakereport"]["oracle_source"] == "intake steps.audit"
+        with open(ip, "w", encoding="utf-8") as f:
+            f.write('{"map": "/Game/Maps/X", broken')
+        try:
+            bake_log.report(d)
+            raise AssertionError("no error")
+        except ValueError as e:
+            assert "not rewritten" in str(e), e
+        assert open(ip, encoding="utf-8").read() == '{"map": "/Game/Maps/X", broken'
 
 
 if __name__ == "__main__":

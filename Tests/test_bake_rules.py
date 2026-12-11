@@ -191,8 +191,10 @@ def _regen_harness(before, after, saved=True, regen=None):
                 return saved
 
     bake_rules._uv_scores = lambda mf, resolutions, k: (log.append(("measure", list(resolutions))), next(scores))[1]
-    def fake_regen(mesh, res, k=2, info=None, overlap_max=None):
+    def fake_regen(mesh, res, k=2, info=None, overlap_max=None, tiny_res=None):
         log.append(("regen", res))
+        if info is not None:
+            info["tiny_res_asked"] = tiny_res
         if regen:
             regen(res, info)
         return restore
@@ -264,6 +266,11 @@ def test_regen_generator_by_resolution():
     assert bake_rules.regen_pack_res(13998, [64]) == (64, False)            # nothing bigger to pack for
     assert bake_rules.regen_pack_res(13998, [64, 256]) == (256, True)
     assert bake_rules.regen_pack_res(2048, [64, 256]) == (64, False)        # 64^2 / 2: still fits at 64
+    # step 3e: stepping up through the resolutions, the first one PatchBuilder's charts fit (5,468 triangles:
+    # DishCabinet01Washer), not straight to the largest; none fits -> the largest
+    assert bake_rules.regen_pack_res(5468, [32, 128, 512]) == (128, True)
+    assert bake_rules.regen_pack_res(5468, [32]) == (32, False)
+    assert bake_rules.regen_pack_res(10 ** 6, [32, 64]) == (64, True)
 
 
 _QUAD = ([(0.0, 0.0, 1.0, 0.0, 1.0, 1.0), (0.0, 0.0, 1.0, 1.0, 0.0, 1.0)],
@@ -354,6 +361,56 @@ def test_regen_patchbuilder_for_a_dense_mesh():
         except bake_rules.UVCollapsed as e:
             assert "PatchBuilder 6 patches then PatchBuilder 4 patches" in str(e) and "fix in the source" in str(e), e
         assert [x[0] for x in log] == ["patchbuilder", "repack"] * 2 and "generator" not in info, log
+    finally:
+        undo()
+
+
+def _grid(n=16, side=0.05):
+    """n x n separate square charts of side x side UV (3D squares far apart): at 32 each is 1.6 x 1.6 texels (tiny
+    under 2 x 2), at 128 6.4 x 6.4 (not tiny)."""
+    uvs, pos = [], []
+    for i in range(n):
+        for j in range(n):
+            u, v, z = i / n, j / n, (i * n + j) * 1000
+            uvs += [(u, v, u + side, v, u + side, v + side), (u, v, u + side, v + side, u, v + side)]
+            pos += [(0, 0, z, 100, 0, z, 100, 100, z), (0, 0, z, 100, 100, z, 0, 100, z)]
+    return uvs, pos
+
+
+def test_regen_judged_at_the_baked_resolution():
+    """Step 3e (Serre_GRP01 2026-12-11): a layout packed for a bigger map than the one a component is baked at was
+    saved although it was 85 % tiny at the baked 32 px (DishCabinet01Washer); the next audit only informed, the bake
+    warned 32.3 %. The tiny share is judged at tiny_res (the smallest baked resolution), not at the packing res."""
+    log, undo = _gen_harness([_grid()])
+    try:
+        info = {}
+        bake_rules._generate_lightmap_uvs(None, 1, 128, 100, 2, info)          # judged at 128: kept
+        assert info["generator"] == "xatlas" and info["tried"][0]["tiny_share"] == 0.0, info
+    finally:
+        undo()
+    log, undo = _gen_harness([_grid(), _grid(), _grid(), _grid()])
+    try:
+        info = {}
+        try:
+            bake_rules._generate_lightmap_uvs(None, 1, 128, 100, 2, info, 0.05, 32)
+            raise AssertionError("no error")
+        except bake_rules.UVCollapsed as e:
+            assert "still collapsed at 32" in str(e), e
+        assert all(t["tiny_share"] == 1.0 and t["tiny_res"] == 32 and t["rejected"] == "tiny" for t in info["tried"])
+    finally:
+        undo()
+
+
+def test_regen_asks_for_the_smallest_resolution():
+    mesh = _FakeMesh("Dish")
+    s = lambda tiny: {"uv-overlap": 0.0, "uv-islands-tiny": tiny, "uv-range": 0.0, "uv-stretch": 2.0}  # noqa: E731
+    log, undo = _regen_harness({32: s(0.85), 128: s(0.11)}, {32: s(0.1), 128: s(0.0)})
+    try:
+        bake_rules._REGEN_DONE.clear()
+        r = _uvrow("uv-islands-tiny", mesh, [32, 128], 0.4)
+        bake_rules.act_regen_uvs(r)
+        assert r["severity"] == "warn" and r["metrics"]["pack_res"] == 32, r
+        assert bake_rules._REGEN_DONE[mesh.get_path_name()]["info"]["tiny_res_asked"] == 32
     finally:
         undo()
 
@@ -610,7 +667,7 @@ def _write_harness(before, after, applied=True, same_uvs=False):
     reads = iter(["orig", "copy"])                      # the original kept for restore(), then the one rewritten
     bake_rules._read_source_lod0 = lambda m: next(reads)
     bake_rules._write_lod0 = lambda m, dm: writes.append("new" if dm == "copy" else "orig")
-    bake_rules._generate_lightmap_uvs = lambda dm, ch, res, tris, k, info, ov=None: info.update(
+    bake_rules._generate_lightmap_uvs = lambda dm, ch, res, tris, k, info, ov=None, tiny_res=None: info.update(
         generator="xatlas", generated=dict(GENERATED))
     bake_rules._slot_names = lambda m: list(m.slots)
     bake_rules._uvs_on = lambda dm, ch: [same_uvs] if same_uvs else [dm]   # "orig" / "copy": different layouts
@@ -1056,6 +1113,12 @@ def test_apply_dispatch():
                                     ("uv", "Table_07"), ("uv", "WS_Inst_Rock_5"), ("uv", "Crate_Wrapped"),
                                     ("uv", "(level)"), ("uv", "X"),
                                     ("raise_res", "Fence_Thin"), ("lower_res", "Bin_Sparse"), ("lower_res", "Z")]), calls
+    # what ran is marked (run_actions: "applied"), and uv_handled() names the meshes a UV / resolution / volumetric
+    # action ran on (tm_audit records it for the bake report's oracle line; the padding row names its meshes)
+    handled = bake_rules.uv_handled(rows + extra)
+    assert "Kids_Game" in handled and "Fence" in handled and "Rock_5" in handled, handled
+    assert not [r for r in extra if r["label"] == "Y" and r.get("applied")]      # the "fail" row did not run
+    assert bake_rules.uv_handled([dict(r, applied=False) for r in rows]) == []
     # a failing row doesn't stop the next ones; ONE error at the end lists the failures (10, then "... and N more")
     calls.clear()
 

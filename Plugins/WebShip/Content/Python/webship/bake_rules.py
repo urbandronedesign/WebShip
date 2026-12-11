@@ -72,6 +72,10 @@ KEEPS_BAKE = {"regen_uvs", "raise_res", "lower_res", "set_min_lightmap_res"}
 # What every flagged mesh DOES share is a collapsed layout: 1-3 % of the square used, ~1,000 charts shrunk to sub-texel
 # dots on a 2-texel grid. So overlap() measures real overlap (no false alarm) and the collapse is caught by
 # tiny_islands() + utilisation (rule_uv_islands_tiny), which flag all four meshes Lightmass reported.
+# Step 3e (notes "3e", Tests/fixtures/uv_serre_3e.json.gz): the next bake warned on three meshes at 8-32 % whose charts
+# share at most 1.5 % of their texel footprints under every fill rule tried (80 variants, best worst-case error 30.8
+# points on seven meshes): still no parity, so the measure is unchanged and the engine's warnings the audit did not
+# act on are listed after each bake (bake_log.oracle_left).
 UV_GRID = 256                 # utilisation and overlap sampling grid (overlap: max(UV_GRID, res), at most UV_GRID_MAX)
 UV_GRID_MAX = 512             # above: overlap sampled coarser than the texels (real overlap, so still the same answer)
 UV_RANGE_TOL = 1e-4
@@ -984,7 +988,12 @@ def rule_uv_islands_tiny(ctx: Ctx) -> list:
     Collapsed (utilisation under UV_COLLAPSED) -> regen_uvs, one row per mesh: a bigger map does not help (at twice
     the resolution 47-100 % of their surface is still in tiny islands). Otherwise raise_res one power of two (up to
     lightmap_max), else volumetric (plain) / nothing (instanced); and nothing on a component the density rule sizes
-    (bake_budget decides its resolution)."""
+    (bake_budget decides its resolution).
+    Step 3e kept those information rows on purpose: Serre_GRP01's 2026-12-11 bake warned on two of them
+    (DishCabinet01Washer 85 % tiny at 32 -> 32.3 %, Cabinet_028 48 % -> 21.7 %) but baked 14 tables at 100 % tiny
+    silent, so the engine's overlap warning does not follow this share and acting on it would regenerate (or send to
+    the volumetric lightmap) meshes the engine has no complaint about. The likelier source of the remaining warnings
+    is the LODs' lightmap UVs (Rock_5's untouched imported LOD1-3; lod_uv_copy is not built)."""
     top = int(ctx.cfg.get("lightmap_max") or 1024)
     k = ctx.cfg.get("tiny_island_texels", 2)
 
@@ -1001,7 +1010,8 @@ def rule_uv_islands_tiny(ctx: Ctx) -> list:
             return "warn", f"collapsed lightmap layout: {util:.1%} of the map used, {why}", "regen_uvs", m
         why = f"{why} at {cf['res']}: they bleed or bake black"
         if _density_sized(cf, ctx):
-            return "warn", why + " (its lightmap size is the density rule's)", None, m
+            return "warn", why + (" (its lightmap size is the density rule's; the engine's overlap warning does not "
+                                  "follow this share (3e: 14 tables at 100 % tiny baked silent))"), None, m
         up = _next_pow2(int(cf["res"] or 0))
         if up <= top:
             m["target_res"] = up
@@ -1278,13 +1288,17 @@ def uv_generator(tris: int, res: int) -> tuple:
 
 
 def regen_pack_res(tris: int, resolutions: list) -> tuple:
-    """(res to pack for, raised): the smallest of `resolutions` (where footprints collide), unless the mesh has more
-    triangles than res^2 / PATCH_TRI_TEXELS there (even PATCH_MIN patches would be sub-texel): then the largest one
-    (mesh_res holds the density rule's target, see _pack_res), raised True. The smaller one is still re-measured."""
-    lo, hi = resolutions[0], resolutions[-1]
-    if tris > lo * lo / PATCH_TRI_TEXELS and hi > lo:
-        return hi, True
-    return lo, False
+    """(res to pack for, raised): the smallest of `resolutions` (sorted; mesh_res: where the mesh is lit now and where
+    the density rule will light it, see _pack_res) at which PatchBuilder's charts fit (no more triangles than
+    res^2 / PATCH_TRI_TEXELS), stepping up through them; none fits -> the largest. raised: it is not the smallest.
+    Packing for a bigger map than a component is baked at does NOT make the layout fit that component: the generated
+    layout is judged at the SMALLEST resolution (_generate_lightmap_uvs' tiny_res), so a mesh too dense for its
+    smallest map comes back collapsed and takes the volumetric fallback (step 3e, see act_regen_uvs)."""
+    lo = resolutions[0]
+    for r in resolutions:
+        if tris <= r * r / PATCH_TRI_TEXELS:
+            return r, r > lo
+    return resolutions[-1], resolutions[-1] > lo
 
 
 class UVCollapsed(RuntimeError):
@@ -1368,7 +1382,7 @@ def _overlapped(info: dict) -> bool:
 
 
 def _generate_lightmap_uvs(dm, ch: int, res: int, tris: int, min_texels: float, info: dict,
-                           overlap_max: float | None = OVERLAP_MAX_DEFAULT) -> None:
+                           overlap_max: float | None = OVERLAP_MAX_DEFAULT, tiny_res: int | None = None) -> None:
     """New UVs into dm's channel ch (Unreal, in memory: the asset is not touched), packed for res x res, MEASURED
     before anything is written: islands and their tiny share at res (tiny_islands_of, min_texels) AND their real
     overlap at res (uv_overlap_share on overlap_grid(res)). Tries the generator uv_generator() picks; a try still
@@ -1383,8 +1397,13 @@ def _generate_lightmap_uvs(dm, ch: int, res: int, tris: int, min_texels: float, 
     deterministic PatchBuilder gave back the very same layout ("0.1039 after regenerating (was 0.1039)").
     Each try is appended to info["tried"] ({generator, patches, islands, tiny_share, overlap[, rejected]});
     info["generator"] / ["patches"] are the one kept, info["generated"] its {islands, utilisation} (regen_lightmap_uvs
-    checks the render data against it). All rejected -> UVCollapsed."""
+    checks the render data against it). All rejected -> UVCollapsed.
+    tiny_res (step 3e): the tiny share is judged at the SMALLEST resolution a component bakes the mesh at, not at the
+    packing res. Serre_GRP01 2026-12-11: an earlier run saved PatchBuilder layouts for DishCabinet01Washer and
+    Cabinet_028 that were fine where they were measured and 85 % / 48 % tiny at the 32 px they are baked at; the
+    next audit could only "inform", and the Production bake warned on them (32.3 % / 21.7 % "overlapping")."""
     uvf = unreal.GeometryScript_UVs
+    tiny_res = int(tiny_res or res)
     gen, n = uv_generator(tris, res)
     n = n or patch_count(res)
     plan = ([("xatlas", None)] if gen == "xatlas" else []) + [("patchbuilder", n),
@@ -1422,12 +1441,14 @@ def _generate_lightmap_uvs(dm, ch: int, res: int, tris: int, min_texels: float, 
         uvf.repack_mesh_u_vs(dm, ch, repack)
         uvs, pos = read_lightmap_triangles(dm, ch)
         s = uv_summary(uvs, pos)
-        cnt, share = tiny_islands_of(s["islands_uv"] or [], res, min_texels)
+        cnt, share = tiny_islands_of(s["islands_uv"] or [], tiny_res, min_texels)
         # the summary already rasterised at UV_GRID: reuse it (a pure-Python O(tris) raster per try, 100k triangles)
         ov = ((s["overlap_256"] if overlap_grid(res) == UV_GRID else uv_overlap_share(uvs, overlap_grid(res)))
               if uvs else 0.0)
         t = {"generator": g, "patches": count, "islands": s["islands"], "tiny_share": round(share, 3),
              "overlap": round(ov, 4)}
+        if tiny_res != res:
+            t["tiny_res"] = tiny_res
         info["tried"].append(t)
         if share > TINY_SHARE_MAX:
             t["rejected"] = "tiny"
@@ -1442,12 +1463,12 @@ def _generate_lightmap_uvs(dm, ch: int, res: int, tris: int, min_texels: float, 
     last = info["tried"][-1]
     what = (f"{last['tiny_share']:.0%} of the surface in tiny islands" if last.get("rejected") == "tiny" else
             f"{last['overlap']:.0%} overlap, over {overlap_max:.0%}")
-    raise UVCollapsed(f"still collapsed{' or overlapping' if _overlapped(info) else ''} at {res} "
+    raise UVCollapsed(f"still collapsed{' or overlapping' if _overlapped(info) else ''} at {tiny_res} "
                       f"({_uv_tries_text(info)}: {what}): fix in the source")
 
 
 def regen_lightmap_uvs(mesh, res: int, min_texels: float = 2, info: dict | None = None,
-                       overlap_max: float | None = OVERLAP_MAX_DEFAULT):
+                       overlap_max: float | None = OVERLAP_MAX_DEFAULT, tiny_res: int | None = None):
     """New lightmap UVs for a StaticMesh asset (Unreal), IN MEMORY: LOD0's source model into a DynamicMesh, charts
     into the lightmap channel (created when missing; never UV0, the texture UVs) by xatlas or PatchBuilder, repacked
     for a res x res map and measured there before anything is written (_generate_lightmap_uvs: still collapsed or
@@ -1461,7 +1482,8 @@ def regen_lightmap_uvs(mesh, res: int, min_texels: float = 2, info: dict | None 
     dropped by the write: the degenerate ones; info["dropped_tris"] gets the count). Other LODs keep their
     UVs (lod_uv_copy). Nothing is saved here. Returns restore(why, exc=RuntimeError): puts the original source mesh,
     build settings and lightmap index back, then raises exc(why) (RuntimeError when the restore itself failed).
-    Raises (after restoring) when a step did not take."""
+    Raises (after restoring) when a step did not take. tiny_res: where the tiny share is judged (the smallest
+    resolution the mesh is baked at; default res), see _generate_lightmap_uvs."""
     from webship import prep
     info = info if info is not None else {}
     lib = prep._mesh_lib()                    # writes: synchronous builds, so the re-read sees the rebuilt mesh
@@ -1485,7 +1507,7 @@ def regen_lightmap_uvs(mesh, res: int, min_texels: float = 2, info: dict | None 
     dm = _read_source_lod0(mesh)
     if unreal.GeometryScript_MeshQueries.get_num_uv_sets(dm) <= ch:
         uvf.set_num_uv_sets(dm, ch + 1)
-    _generate_lightmap_uvs(dm, ch, res, tris, min_texels, info, overlap_max)
+    _generate_lightmap_uvs(dm, ch, res, tris, min_texels, info, overlap_max, tiny_res)
     if ch == orig_ch and _uvs_on(dm, ch) == _uvs_on(orig_dm, ch):
         raise UVNotFixed(f"regenerating gives the layout {mesh.get_name()} already has ({_uv_tries_text(info)}): "
                          "nothing to write")
@@ -1537,8 +1559,9 @@ def _regressed(before: dict, after: dict, limits: dict) -> list:
 
 def act_regen_uvs(r: dict) -> None:
     """Regenerate the row's mesh's lightmap UVs ONCE per run, packed for the SMALLEST resolution any component uses
-    it at (metrics mesh_res: where footprints collide; the largest when the mesh has too many triangles for the
-    smallest, regen_pack_res), then re-measure at every one of those resolutions on the rebuilt mesh. Saved only
+    it at (metrics mesh_res: where footprints collide; stepping up to the first one PatchBuilder's charts fit when the
+    mesh has too many triangles for the smallest, regen_pack_res) and judged for tiny islands at that smallest one
+    (tiny_res, step 3e), then re-measure at every one of those resolutions on the rebuilt mesh. Saved only
     when the metric the first row fired on got lower AND no hard rule went over its limit by it (_regressed: overlap
     at metrics overlap_max, tiny share at TINY_SHARE_MAX, range); otherwise, or when the save fails (read-only,
     outside /Game), the original is put back. Each row then gets its outcome: the generator and patch count in its
@@ -1578,7 +1601,7 @@ def act_regen_uvs(r: dict) -> None:
             pack, raised = regen_pack_res(tris, resolutions)
             info.update(pack_res=pack, tris=tris, raised_from=resolutions[0] if raised else None)
             before = _uv_scores(MeshFacts(key, mesh), resolutions, k)
-            restore = regen_lightmap_uvs(mesh, pack, k, info, overlap_max=ov_max)
+            restore = regen_lightmap_uvs(mesh, pack, k, info, overlap_max=ov_max, tiny_res=resolutions[0])
             after = _uv_scores(MeshFacts(key, mesh), resolutions, k)
             b, a = _worst(before, r["rule"]), _worst(after, r["rule"])
             if a is None or (b is not None and a >= b):
@@ -1767,6 +1790,7 @@ def run_actions(rows: list, actions: dict | None = None) -> tuple:
             continue
         if not r.get("fallback"):
             ok.add(key)
+            r["applied"] = True         # uv_handled() / the bake report's oracle line read it
             n += 1
             continue
         for fr in fallback_rows(r):     # nothing was written by the action itself: only the fallbacks count
@@ -1793,6 +1817,27 @@ def run_actions(rows: list, actions: dict | None = None) -> tuple:
                 failures.append((fr["label"], fr["rule"], f"{type(e).__name__}: {e}"))
     rows.extend(extra)
     return n, failures
+
+
+# actions that change what Lightmass does with a mesh's lightmap UVs: a mesh one of them ran on was "handled" by the
+# audit (bake_log.oracle_left lists the engine's overlap warnings on meshes that were not)
+UV_HANDLING_ACTIONS = ("regen_uvs", "volumetric", "movable", "raise_res", "lower_res", "set_min_lightmap_res",
+                       "lod_uv_copy")
+
+
+def uv_handled(rows: list) -> list:
+    """Sorted mesh names (asset names, as the bake log prints them) the audit turned into a fix or a fallback: rows
+    whose action in UV_HANDLING_ACTIONS ran (run_actions marks "applied"; fallback rows "fallback_applied"), the
+    padding row's meshes included. tm_audit records it in intake steps.audit.uv_handled for the bake report."""
+    out = set()
+    for r in rows:
+        if r.get("action") not in UV_HANDLING_ACTIONS or not (r.get("applied") or r.get("fallback_applied")):
+            continue
+        if r["action"] == "set_min_lightmap_res":
+            out.update(m.get("name") for m in (r.get("metrics") or {}).get("meshes") or [] if m.get("name"))
+        elif r.get("mesh_name"):
+            out.add(r["mesh_name"])
+    return sorted(out)
 
 
 def describe_failures(failures: list, limit: int = 10) -> str:

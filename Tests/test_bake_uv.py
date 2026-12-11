@@ -22,6 +22,7 @@ sys.path.insert(0, str(ROOT / "Plugins" / "WebShip" / "Content" / "Python"))
 from webship import bake_rules as br  # noqa: E402
 
 SERRE = ROOT / "Tests" / "fixtures" / "uv_serre_four.json.gz"
+SERRE_3E = ROOT / "Tests" / "fixtures" / "uv_serre_3e.json.gz"
 
 
 def quad(u0, v0, u1, v1, z=0.0, size_cm=100.0):
@@ -174,6 +175,76 @@ def test_serre_rules_on_recorded_uvs():
     pad = [r for r in rows if r["rule"] == "padding"]
     assert len(pad) == 1 and pad[0]["action"] == "set_min_lightmap_res", pad
     assert [m["name"] for m in pad[0]["metrics"]["meshes"]] == ["BackyardTable21Bench_02_8"], pad[0]["metrics"]
+
+
+def _serre_3e():
+    """{name: (mesh record, [(uvs, pos) per LOD])} of uv_serre_3e.json.gz (2026-12-11 Production bake, step 3e)."""
+    with gzip.open(SERRE_3E, "rt", encoding="utf-8") as f:
+        d = json.load(f)
+    out = {}
+    for name, m in d["meshes"].items():
+        lods = []
+        for lo in m["lods"]:
+            v = lo["verts"]
+            lods.append(([tuple(x for i in t for x in (v[i][0] / 1e5, v[i][1] / 1e5)) for t in lo["tris"]],
+                         [tuple(x / 100.0 for i in t for x in v[i][2:]) for t in lo["tris"]]))
+        out[name] = (m, lods)
+    return out
+
+
+def test_serre_3e_vs_lightmass():
+    """Step 3e: the three meshes the 2026-12-11 bake warned on after the four original warnings were gone, and Rock_5
+    (its 14:03 PatchBuilder LOD0; the 1.6 / 1.1 % lines come with 2 components x 4 LODs). Real overlap stays under 2 %
+    on every LOD of all four (1.1 % at most, Rock_5's LOD2) while Lightmass logged up to 32.3 %: no parity (Docs/notes/bake-audit-spike-2026-12-11.md
+    "3e": no fill rule tried comes within 3 points on the seven meshes). Pinned: the layout facts at the baked
+    resolution that the audit acts on, recorded by the headless gate the same day (tiny share 0.852 / 0.477 / 0.332)."""
+    want_tiny = {"DishCabinet01Washer": 0.852, "Cabinet_028": 0.477, "Kitchen_Trolley_MHP": 0.332, "Rock_5": 0.0}
+    for name, (m, lods) in _serre_3e().items():
+        res = m["res"]
+        for li, (uvs, pos) in enumerate(lods):
+            t0 = time.time()
+            s = br.uv_summary(uvs, pos)
+            ov = br.uv_overlap_share(uvs, br.overlap_grid(res))
+            n, share = br.tiny_islands_of(s["islands_uv"], res, 2)
+            print(f"  {name:20} LOD{li} res {res:4} Lightmass {m['engine'] if li == 0 else ''} | overlap {ov:.2%} "
+                  f"util {s['utilisation']:.3f} islands {s['islands']} tiny {n} ({share:.0%}) "
+                  f"{time.time() - t0:.2f} s, {len(uvs):,} tris")
+            assert ov < 0.02, (name, li, ov)
+            if li == 0:
+                assert abs(share - want_tiny[name]) < 0.01, (name, share)
+                assert abs(ov * 100 - m["oracle"]) > 3 or m["oracle"] < 3, (name, ov)   # the non-parity, pinned
+
+
+def test_serre_3e_rules_stay_informational():
+    """The rule half of 3e: DishCabinet01Washer (85 %) and Cabinet_028 (48 %) at 32 fire uv-islands-tiny, and on a
+    density-sized component the row stays information, its reason saying why: the engine's warning does not follow
+    the tiny share (the same bake left 14 tables at 100 % tiny silent). Kitchen_Trolley_MHP (33 %) is under the limit:
+    no tiny row (the bake report's oracle line lists it). Not density-sized, the row raises the resolution."""
+    from webship import profiles
+    for klass, expect in (("structure", None), (None, "raise_res")):
+        comps, meshes = [], {}
+        for name, (m, lods) in _serre_3e().items():
+            uvs, pos = lods[0]
+            s = br.uv_summary(uvs, pos)
+            key = f"/Game/Serre/{name}.{name}"
+            meshes[key] = {"name": name, "num_tris": len(uvs), "lods": len(lods), "lm_channel": m["lm_channel"],
+                           "n_uv_sets": 4, "base_res": 128, "surface_m2": 4.0, "uv_nan": False, "foliage": False,
+                           "instancer_bp": False, "min_lm_res": m["min_lightmap_resolution"], "gen_lm_uvs": True,
+                           "uv_v": br.UV_MEASURE, "overlap": {str(m["res"]): br.uv_overlap_share(
+                               uvs, br.overlap_grid(m["res"]))}, **{k: s[k] for k in br.MeshFacts.UV_FIELDS}}
+            comps.append({"label": name, "mesh_name": name, "mesh_key": key, "instanced": False, "instancer": False,
+                          "instances": 1, "mobility": "static", "lightmap_type": "default", "res": m["res"],
+                          "override": True, "size_m": 1.5, "bounds": [0, 0, 0, 100, 100, 100], "zone": "play",
+                          "scale_area": 1.0, "class": klass, "materials": [], "foliage": False})
+        ctx = br.facts_from_json({"meshes": meshes, "components": comps}, profiles.bake_settings("interior", {}))
+        rows = br.audit(ctx)["rows"]
+        tiny = {r["label"]: r for r in rows if r["rule"] == "uv-islands-tiny"}
+        assert sorted(tiny) == ["Cabinet_028", "DishCabinet01Washer"], sorted(tiny)
+        for r in tiny.values():
+            assert r["action"] == expect and r["severity"] == "warn", (klass, r["action"], r["reason"])
+            if expect is None:
+                assert "does not follow this share" in r["reason"] and "14 tables" in r["reason"], r["reason"]
+        assert not [r for r in rows if r["rule"] == "uv-overlap"]
 
 
 if __name__ == "__main__":

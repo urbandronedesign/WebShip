@@ -64,6 +64,16 @@ UE_TO_WEBXR; the viewer: THREE_VIEWER.
   Serre's 1.59 / 1.41 as DXT evidence is not conclusive on its own (UE_TO_WEBXR, "Known caveat").
 - Foliage wind does not move merged foliage or WebGPU (`?post=`) materials; a live shadow light sees the resting pose.
 
+**Found after the first full run (2026-12-11, `tm-step all -From audit` on Serre_GRP01: audit PASS 4 fixes + 3 fallbacks,
+Production bake 7 min 53 s, 1070 meshes, 24 atlases, `_BuiltData` 85.6 MB against 555 MB before):**
+- The four overlap warnings the plan started from (Rock_5, Rock_3, Kids_Game_P7Z, Bridge_01) are gone from the bake log.
+- Three new ones: DishCabinet01Washer 32 %, Cabinet_028 22 %, Kitchen_Trolley_MHP 8 % (Rock_5 is down to 1.6 %). The audit
+  listed all three, but only as `uv-islands-tiny` information ("its lightmap size is the density rule's"): their saved
+  PatchBuilder layouts are 85-100 % sub-texel charts at 32, and the engine's overlap measure counts adjacent sub-texel
+  charts as overlap where ours does not. Next step (3e, not started): a tiny share over 50 % at the baked resolution must
+  act (regenerate at a higher packing resolution, else the volumetric fallback), and `bakereport` should assert zero
+  overlap warnings as the plan says instead of only counting them.
+
 ## 2026-12-11: bake audit v2
 
 Plan: [PLAN_BAKE_AUDIT.md](PLAN_BAKE_AUDIT.md) (context, decisions, findings). Usage: USER_GUIDE section 6.2 and 6.3.

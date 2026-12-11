@@ -7,7 +7,10 @@ Facts live in ctx.world_facts["scene"] (JSON-safe, so a recorded level replays w
   comps          one entry (or None) per ctx.components, same order: world pose, thin extent, lightmass flags, hidden,
                  material paths. Kept here and not in CompFacts so bake_rules' COMP_KEYS stays untouched.
   materials      material path -> {"root", "tint", "textured", "emissive"} (WebShip master instances only)
-  lod_uv_follow  mesh key -> do LOD1's lightmap UVs follow LOD0's (only on a deep audit)
+  lod_uv_follow  mesh key -> {"lod": n, "follow": bool}: does LOD n's lightmap UVs follow LOD0's, n = the LOD the web
+                 trim draws (only meshes it swaps, only on a deep audit). A bare bool (recorded before 2026-12-11) was
+                 LOD1, checked on every multi-LOD mesh.
+  web_trim       {"max_tris", "play_plant_lod"}: web_trim.settings() when the facts were read
 and the lights of world_facts["lights"] gain "cast_shadows" and "pos" (m).
 
 Rows here have no texels and no index: they do not take a component out of the bake, so texel accounting and
@@ -155,15 +158,22 @@ def scene_facts(world, ctx) -> None:
         refs["lights"][i] = comp
     if ctx.deep:                             # one call per mesh (it reads two LODs' render data)
         from webship import web_trim
+        wt = web_trim.settings()             # intake "web" over web_trim.DEFAULTS, as trim() reads it
+        scene["web_trim"] = {"max_tris": int(wt["max_tris"]), "play_plant_lod": int(wt["play_plant_lod"])}
         cache: dict = {}
+        seen: set = set()
         for cf in ctx.components:
             mf, key = cf["mf"], cf["mesh_key"]
-            if (key and key not in scene["lod_uv_follow"] and bake_rules._baked_single(cf) and cf["_mesh"] is not None
-                    and (mf.lods or 1) > 1):
-                try:
-                    scene["lod_uv_follow"][key] = bool(web_trim.lightmap_uvs_match(cf["_mesh"], 1, cache))
-                except Exception:  # noqa: BLE001 - not measurable: no row
-                    pass
+            if not _trim_swaps(cf, scene["web_trim"]["max_tris"]) or cf["_mesh"] is None or key in seen:
+                continue
+            seen.add(key)
+            try:                             # the LOD trim() would draw, not LOD1 blindly
+                lod = web_trim._lod_under(cf["_mesh"], scene["web_trim"]["max_tris"])
+                if lod > 0:
+                    scene["lod_uv_follow"][key] = {
+                        "lod": lod, "follow": bool(web_trim.lightmap_uvs_match(cf["_mesh"], lod, cache))}
+            except Exception:  # noqa: BLE001 - not measurable: no row
+                pass
     ctx.world_facts["scene"] = scene
     ctx.scene_refs = refs
 
@@ -199,6 +209,19 @@ def _row(cf, rule, category, severity, scope, reason, action, metrics=None, labe
 
 def _plain_static(cf: dict) -> bool:
     return bake_rules._baked_single(cf) and cf["mobility"] == "static"
+
+
+WEB_MAX_TRIS = 20000         # = web_trim.DEFAULTS["max_tris"], for facts recorded before "web_trim" was
+
+
+def _trim_swaps(cf: dict, max_tris: int) -> bool:
+    """Would web_trim.trim() draw this component at a lower LOD while it keeps a lightmap? Only plain lightmapped
+    components that are not plants (M_WS_Foliage) and whose LOD0 is over max_tris with LODs to go to. Plants are the
+    trim's other swap (play_plant_lod), but plants never keep a lightmap (bake_rules' foliage rule), so their LOD UVs
+    do not matter to the bake."""
+    mf = cf["mf"]
+    return (bake_rules._baked_single(cf) and not cf.get("foliage") and (mf.lods or 1) > 1
+            and mf.num_tris is not None and mf.num_tris > max_tris)
 
 
 def _short(path: str) -> str:
@@ -385,16 +408,33 @@ def rule_compress_lightmaps(ctx) -> list:
 
 
 def rule_lod_uv_follow(ctx) -> list:
-    """A lightmapped mesh whose LOD1 lightmap UVs do not follow LOD0's: the web trim (web_trim.lightmap_uvs_match)
-    exports its LOD as unlit instead of mis-lit, so the object is dark at distance. The row makes it visible; the fix
-    (copying LOD0's UVs to the LODs, lod_uv_copy) is step 5b. Deep audits only (the UV match reads two LODs)."""
+    """A lightmapped mesh the web trim draws at a lower LOD whose lightmap UVs do not follow LOD0's: the trim
+    (web_trim.lightmap_uvs_match) exports that LOD unlit instead of mis-lit, so the object is dark on the web. Only
+    the components the trim swaps (_trim_swaps: LOD0 over its max_tris, not plants) and the LOD it would pick (its
+    first LOD under max_tris): checking LOD1 of every multi-LOD mesh fired on 212 of Serre_GRP01's components
+    (2026-12-11), most of which the trim never swaps. The fix (copying LOD0's UVs to the LODs, lod_uv_copy) is a
+    later step. Deep audits only (the UV match reads two LODs). metrics["lod"]: the LOD checked.
+    Facts recorded before 2026-12-11 (no "web_trim", one bool per mesh for LOD1) replay as they were recorded: which
+    LOD the trim picks needs every LOD's triangle count, which they do not hold. The restriction lives in
+    scene_facts (it measures only the meshes the trim swaps) and is checked again here on new facts."""
     if not ctx.deep:
         return []
-    follow = _scene(ctx).get("lod_uv_follow") or {}
-    return [_row(cf, "lod-uv-follow", "web", "warn", "web", "LOD1's lightmap UVs do not follow LOD0's: the web "
-                 "export drops the lightmap on its LODs", "lod_uv_copy")
-            for cf in ctx.components
-            if bake_rules._baked_single(cf) and (cf["mf"].lods or 1) > 1 and follow.get(cf["mesh_key"]) is False]
+    scene = _scene(ctx)
+    follow = scene.get("lod_uv_follow") or {}
+    recorded = scene.get("web_trim")
+    max_tris = int((recorded or {}).get("max_tris", WEB_MAX_TRIS))
+    out = []
+    for cf in ctx.components:
+        v = follow.get(cf["mesh_key"])
+        lod, ok = (v.get("lod"), v.get("follow")) if isinstance(v, dict) else (1, v)
+        due = _trim_swaps(cf, max_tris) if recorded else (bake_rules._baked_single(cf) and (cf["mf"].lods or 1) > 1)
+        if ok is False and due:
+            out.append(_row(cf, "lod-uv-follow", "web", "warn", "web",
+                            f"LOD{lod}'s lightmap UVs do not follow LOD0's: the web export draws LOD{lod} without "
+                            f"its lightmap (LOD0 has {cf['mf'].num_tris or 0:,} triangles, the trim's limit "
+                            f"{max_tris:,})", "lod_uv_copy",
+                            {"lod": lod, "max_tris": max_tris}))
+    return out
 
 
 RULES = [rule_mirrored, rule_coplanar_duplicate, rule_emissive_not_baking, rule_two_sided_plane, rule_lamp_sanity,

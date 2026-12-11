@@ -344,13 +344,23 @@ def _lightmap_density(world, zones, cfg, report):
     2 x the largest bounds half-extent under volumetric_below_m; detail: under detail_below_m, >= detail_min_tris
     LOD0 triangles, over detail_tris_m2 per m2 of _surface_m2), with the thresholds from bake_rules.settings(): the
     profile's "bake" under intake "lighting", whose four values equal lighting.DEFAULTS' unless a profile or the
-    owner changes them. Only the sizing by surface stays here."""
-    from webship import bake_rules
+    owner changes them. The size of each lightmap is bake_budget's decision too (target_res: the profile's density
+    band for the component's class, the bake audit's density rule; then plan_texel_budget's levers when the "web"
+    texel budget is exceeded). Without a scene profile the bands are dropped and target_res is the old formula
+    (lightmap_density x sqrt(area), a power of 2 in [lightmap_min, lightmap_max]): such a project sizes as before.
+    This function only applies the result."""
+    from webship import bake_budget, bake_rules
     bcfg = bake_rules.settings()
+    profile = _intake.load_intake().get("profile")
+    scfg = {**bcfg, "lightmap_density": cfg["lightmap_density"], "lightmap_min": cfg["lightmap_min"],
+            "lightmap_max": cfg["lightmap_max"]}
+    if not profile:                                  # bake_settings() falls back to bands even without a profile
+        scfg.pop("density_texels_per_m", None)
     cache: dict = {}
     facts: dict = {}                                 # mesh -> bake_rules.MeshFacts (sharing cache for the surface)
     before = after = 0
     vol = sized = detailed = 0
+    todo = []                                        # (component, CompFacts, res0) left in the bake, sized below
     for actor in _actors(world, unreal.Actor):
         if actor.get_class().get_name().startswith("BP_WebShipInstances"):
             continue
@@ -360,27 +370,44 @@ def _lightmap_density(world, zones, cfg, report):
                 continue
             res0 = c.get_editor_property("overridden_light_map_res") if c.get_editor_property("override_light_map_res")                 else m.get_editor_property("light_map_resolution")
             before += res0 * res0
-            cf = bake_rules.comp_facts(actor, c, facts, area_cache=cache)
+            cf = bake_rules.comp_facts(actor, c, facts, scfg, area_cache=cache)    # scfg: "class" for the band
             detailed += bake_rules.is_detailed(cf, bcfg)     # counted on every component, as before (report line)
             if bake_rules.volumetric_category(cf, bcfg):
                 bake_rules.ACTIONS["volumetric"](bake_rules.row(cf, None, "setup", "setup", "info", "both", "",
                                                                 "volumetric"))
                 vol += 1
                 continue
-            scale = c.get_world_scale()
-            s2 = abs(scale.x * scale.y + scale.y * scale.z + scale.x * scale.z) / 3     # ~ area scale
-            area = _surface_m2(m, cache) * s2
-            res = min(cfg["lightmap_max"], max(cfg["lightmap_min"], _pow2(math.sqrt(area) * cfg["lightmap_density"])))
-            after += res * res
-            if res != res0 or not c.get_editor_property("override_light_map_res"):
-                c.modify()
-                c.set_editor_property("override_light_map_res", True)
-                c.set_editor_property("overridden_light_map_res", res)
-                sized += 1
-    report.append(f"lightmaps by surface ({cfg['lightmap_density']} texels/m, {cfg['lightmap_min']}-"
+            todo.append((c, cf, res0))
+    # cf["scale_area"] is the old s2 and cf["mf"].surface_m2 is _surface_m2(m, cache): the same area as before
+    res_by = {i: bake_budget.target_res(cf, scfg) for i, (_c, cf, _r) in enumerate(todo)}
+    plan = None
+    if profile:                                      # the budget levers act on the bands: none without a profile
+        comps = []
+        for i, (_c, cf, _r) in enumerate(todo):     # banded ones are sized by the plan; the rest count at their size
+            banded = bake_budget.class_band(cf, scfg) and bake_budget.density(cf) is not None
+            comps.append(cf if banded else {**cf, "res": res_by[i]})
+        plan = bake_budget.plan_texel_budget(bake_rules.Ctx(scfg, components=comps, deep=False), "web")
+        res_by.update(plan["final_res"])
+    for i, (c, _cf, res0) in enumerate(todo):
+        res = int(res_by[i])
+        after += res * res
+        if res != res0 or not c.get_editor_property("override_light_map_res"):
+            c.modify()
+            c.set_editor_property("override_light_map_res", True)
+            c.set_editor_property("overridden_light_map_res", res)
+            sized += 1
+    how = (f"{cfg['lightmap_density']} texels/m" if not profile else "density bands " + ", ".join(
+        f"{k} {v[0]:g}-{v[1]:g}" for k, v in (plan or {}).get("bands", {}).items()) + " texels/m")
+    report.append(f"lightmaps by surface ({how}, {cfg['lightmap_min']}-"
                   f"{cfg['lightmap_max']}): {sized} resized ({detailed} detailed objects, e.g. people, volumetric), "
                   f"{vol} plants/small objects on the volumetric lightmap; "
                   f"{before / 1e6:.1f} -> {after / 1e6:.1f} M texels")
+    for s in (plan or {}).get("steps", []):
+        report.append(f"lightmap texel budget: {s['lever']} {s['from'][0]:g}-{s['from'][1]:g} -> "
+                      f"{s['to'][0]:g}-{s['to'][1]:g}: {s['why']} (because {s['because']})")
+    if plan and not plan["within"]:
+        report.append(f"lightmap texel budget: still {plan['after_m']:.1f} M > {plan['budget_m']:g} M (web) with every "
+                      "class at its minimum")
 
 
 def _sun_sky(world, cfg, report):

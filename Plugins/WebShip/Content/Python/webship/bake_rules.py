@@ -793,3 +793,4 @@ def write_report(world_name: str, result: dict, path: str) -> str:
 
 
 from webship import bake_rules_scene  # noqa: E402,F401 - registers its rules / actions (scene-level, step 5a)
+from webship import bake_budget  # noqa: E402,F401 - registers its rules (lightmap density, texel budget: step 5b)

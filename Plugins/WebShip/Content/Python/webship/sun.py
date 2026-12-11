@@ -263,11 +263,15 @@ def _explicit_rotation(lighting: dict) -> tuple[float, float] | None:
 
 def resolve(lighting: dict | None, inventory: dict | None) -> dict:
     """Which sun the lighting step uses, and its numbers. lighting = intake "lighting" (what the user set), inventory =
-    intake twinmotion.inventory. Pure. Always returns "sun_source":
+    intake twinmotion.inventory. Pure. Always returns "sun_source". An intake "sun" key ("twinmotion" | "hdri" | "default",
+    the panel's Sun combo) is the explicit choice and comes right after a hand-set sun_rotation, before the rules below
+    (absent: the rules below, as before); "twinmotion" needs the scene's date and site, "hdri" an HDRI, else it is ignored:
 
       "user"        intake lighting "sun_rotation" ([pitch, yaw] or {"pitch", "yaw"}) wins over everything; with
                     "sun_pitch" / "sun_yaw" alone (the old hand-edited keys) it only records the source: those already
                     drove the first sun WebShip adds.
+      "hdri"        "sun": "hdri" with a custom "hdri" (no preset, not the Twinmotion sky): WS_Sun stays aimed at that image's
+                    sun, which hdri.apply does (it needs the <hdr>.json sidecar: hdri.ensure_sidecar writes it).
       "twinmotion_hdri"  the sky is the Twinmotion scene's own HDRI (webship/tm_hdri.py: "hdri_source": "twinmotion")
                     with Twinmotion's sun matching on ("hdri_sun_matching", default on): the sun stays aimed at that
                     image's sun, as Twinmotion shows it (hdri.apply turns it with the sky), not at the date's.
@@ -285,12 +289,26 @@ def resolve(lighting: dict | None, inventory: dict | None) -> dict:
     rot = _explicit_rotation(lighting)
     if rot:
         return {"sun_source": "user", "aim_sun": True, "sun_pitch": rot[0], "sun_yaw": rot[1]}
-    if lighting.get("sun_pitch") is not None or lighting.get("sun_yaw") is not None:
-        return {"sun_source": "user", "aim_sun": False}
-    if lighting.get("hdri_source") == "twinmotion" and lighting.get("hdri_sun_matching", True) is not False:
-        return {"sun_source": "twinmotion_hdri", "aim_sun": False}
-    if lighting.get("preset"):
-        return {"sun_source": "preset", "aim_sun": False}
+    # the explicit choice (the panel's Sun combo): outranks everything below, the hand-set pitch / yaw too. A choice
+    # that cannot be honoured (no HDRI to align to) falls through to the rules below, as if it were absent.
+    want = lighting.get("sun")
+    if want == "default":
+        return {"sun_source": "default", "aim_sun": False}
+    if want == "hdri":
+        if lighting.get("hdri_source") == "twinmotion" and lighting.get("hdri"):
+            return {"sun_source": "twinmotion_hdri", "aim_sun": False}
+        if lighting.get("preset"):
+            return {"sun_source": "preset", "aim_sun": False}
+        if lighting.get("hdri"):
+            return {"sun_source": "hdri", "aim_sun": False}
+    forced = want == "twinmotion" and _site(inventory) is not None      # the site's sun, whatever the sky
+    if not forced:
+        if lighting.get("sun_pitch") is not None or lighting.get("sun_yaw") is not None:
+            return {"sun_source": "user", "aim_sun": False}
+        if lighting.get("hdri_source") == "twinmotion" and lighting.get("hdri_sun_matching", True) is not False:
+            return {"sun_source": "twinmotion_hdri", "aim_sun": False}
+        if lighting.get("preset"):
+            return {"sun_source": "preset", "aim_sun": False}
     site = _site(inventory)
     if not site:
         return {"sun_source": "default", "aim_sun": False}

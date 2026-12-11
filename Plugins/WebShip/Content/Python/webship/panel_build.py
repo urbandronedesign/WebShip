@@ -198,6 +198,14 @@ class _Builder:
                     w.set_editor_property("widget_style", cs)
             except Exception as e:  # noqa: BLE001 - cosmetic
                 unreal.log_warning(f"WebShip panel: combo style not set ({e})")
+        elif cls == "EditableTextBox":
+            w.set_editor_property("hint_text", unreal.Text(p.get("hint", "")))
+            try:                                 # the editor's text input style (the style pass sets it by class too)
+                es = _lib_get("get_editable_text_box_style", "NormalEditableTextBox")
+                if es is not None:
+                    w.set_editor_property("widget_style", es)
+            except Exception as e:  # noqa: BLE001 - cosmetic
+                unreal.log_warning(f"WebShip panel: text box style not set ({e})")
         elif cls == "WidgetSwitcher":
             w.set_editor_property("active_widget_index", p.get("active_index", 0))
         elif cls == "ScrollBox":
@@ -301,6 +309,48 @@ def _write_layout(records: list[dict]) -> list[str]:
     return problems
 
 
+def _unload(asset_path: str) -> bool:
+    """Unload the asset's package and collect garbage, so nothing holds the asset when it is deleted. Returns whether it is
+    gone from memory. Deleting a LOADED Editor Utility Widget Blueprint asserts in the engine (Blutility's asset-removed
+    handler, SharedPointer IsValid; seen in the headless editor, 2026-12-11), which no Python try / except can catch."""
+    asset = unreal.find_object(None, f"{asset_path}.{asset_path.rsplit('/', 1)[-1]}")
+    if asset is None:
+        return True
+    try:
+        unreal.EditorLoadingAndSavingUtils.unload_packages([asset.get_outermost()])
+    except Exception as e:  # noqa: BLE001 - older / different signature: the collection below may still release it
+        unreal.log_warning(f"WebShip panel: could not unload {asset_path} ({e})")
+    del asset
+    unreal.SystemLibrary.collect_garbage()
+    return unreal.find_object(None, f"{asset_path}.{asset_path.rsplit('/', 1)[-1]}") is None
+
+
+def delete_panel() -> bool:
+    """Remove the panel asset so build() can create it again. The tab must be closed first (panel.rebuild_panel does).
+    Order: unload + garbage collection; then delete_asset on the (now unloaded) asset; if the file is still there, remove
+    it on disk and rescan its folder. Returns whether the file is gone."""
+    eal = unreal.EditorAssetLibrary
+    gone = _unload(ASSET_PATH)
+    if not gone:
+        unreal.log_warning(f"WebShip panel: {ASSET_PATH} is still loaded after a collection: it is removed on disk")
+    if gone and asset_file_exists() and eal.does_asset_exist(ASSET_PATH):    # an unknown asset only logs an Error
+        try:
+            eal.delete_asset(ASSET_PATH)
+        except Exception as e:  # noqa: BLE001
+            unreal.log_warning(f"WebShip panel: delete_asset failed ({e})")
+    if asset_file_exists():
+        try:
+            os.remove(_asset_file())
+        except OSError as e:
+            unreal.log_warning(f"WebShip panel: could not remove {_asset_file()} ({e}); another editor may have it open")
+            return False
+        try:
+            unreal.AssetRegistryHelpers.get_asset_registry().scan_paths_synchronous([ASSET_DIR], True)
+        except Exception as e:  # noqa: BLE001 - the registry catches up by itself
+            unreal.log_warning(f"WebShip panel: registry rescan failed ({e})")
+    return not asset_file_exists()
+
+
 def build(force: bool = False) -> unreal.EditorUtilityWidgetBlueprint:
     """Create the panel asset when it doesn't exist, or with force recreate it (designer changes are lost). Returns it.
 
@@ -310,7 +360,7 @@ def build(force: bool = False) -> unreal.EditorUtilityWidgetBlueprint:
     eal = unreal.EditorAssetLibrary
     # The file, not the asset registry: right after start (and in commandlets) the registry may not have scanned
     # the plugin's content yet.
-    existing = unreal.load_asset(ASSET_PATH) if asset_file_exists() else None
+    existing = unreal.load_asset(ASSET_PATH) if asset_file_exists() and not force else None   # force: never load it to delete it
     if existing is not None and not force:
         missing = missing_names(existing)
         if missing:
@@ -319,14 +369,15 @@ def build(force: bool = False) -> unreal.EditorUtilityWidgetBlueprint:
                 f"{', '.join(missing)}. Those parts of the panel stay empty or inert. To regenerate it, run "
                 f"WebShip > Rebuild panel (reset design); that resets any restyling done in the UMG designer.")
         return existing
-    if existing is not None:
+    if force and asset_file_exists():
         # Another editor sharing the plugin (junction) may have the panel open: its file is then locked and can't
-        # be replaced (this process's own handle is released by the delete). Keep the old panel rather than failing.
-        eal.delete_loaded_asset(existing)
+        # be replaced. Keep the old panel rather than failing. (delete_panel: unload, collect, delete; never deletes a
+        # loaded asset, which crashes the editor.)
+        delete_panel()
         if asset_file_exists():
             unreal.log_warning("WebShip: the panel's file is in use by another editor; close the WebShip panel in "
                                "every open editor (or the editors), then run Rebuild panel again")
-            return unreal.load_asset(ASSET_PATH) or existing
+            return unreal.load_asset(ASSET_PATH)
     records = build_library(force=False)
     built = {r["asset"] for r in records}
     # library assets that already existed: their spec (what they were generated from), marked as such

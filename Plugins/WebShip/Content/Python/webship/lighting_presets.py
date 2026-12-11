@@ -143,13 +143,25 @@ def apply_settings(world, settings: dict, dome_material: str = "M_WS_HDRISky") -
     return report
 
 
-def apply_preset(name: str, world=None) -> dict:
-    """Write the preset into intake.json "lighting" and re-run the lighting step (one undo step, saves the map)."""
+def apply_lighting(new: dict, world=None, warn: list | None = None, label: str = "") -> dict:
+    """Make `new` the intake.json "lighting" and re-run the lighting step (one undo step, saves the map): the one save-
+    and-run path of the menu's presets (apply_preset) and the panel's Lighting card (panel_lighting.plan builds `new`)."""
     from webship import lighting
-    p = PRESETS[name]
     world = world or _world()
     data = _intake.load_intake()
-    cfg = data.setdefault("lighting", {})
+    data["lighting"] = new
+    _intake.save_intake(data)
+    r = lighting.setup(world)
+    r["warnings"] = warn or []
+    r["preset"] = label
+    return r
+
+
+def apply_preset(name: str, world=None) -> dict:
+    """Write the preset into intake.json "lighting" and re-run the lighting step (one undo step, saves the map)."""
+    p = PRESETS[name]
+    world = world or _world()
+    cfg = dict(_intake.load_intake().get("lighting") or {})
     # a preset replaces a Twinmotion sky (tm_hdri): its angle and marker go with it, or the preset's sky would be turned
     # by the Twinmotion angle and a later intake would think the sky is still its own to replace
     for k in ("hdri_source", "twinmotion_sky_angle_deg", "hdri_sun_matching", "twinmotion_auto"):
@@ -159,11 +171,7 @@ def apply_preset(name: str, world=None) -> dict:
     if p["twinmotion_lights"] == "on" and not twinmotion_lighting(world)["lamps"]:
         warn.append("this preset expects the Twinmotion lamps, but the map has none (removed?): only the night sky "
                     "lights it")
-    _intake.save_intake(data)
-    r = lighting.setup(world)
-    r["warnings"] = warn
-    r["preset"] = p["label"]
-    return r
+    return apply_lighting(cfg, world, warn, p["label"])
 
 
 def remove_twinmotion_lighting(world=None) -> list[str]:

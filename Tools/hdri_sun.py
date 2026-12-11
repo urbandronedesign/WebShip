@@ -50,8 +50,8 @@ def read_hdr(path: Path):
     return w, h, rows
 
 
-def main():
-    path = Path(sys.argv[1])
+def analyze(path: Path, yaw_offset: float = 0.0) -> dict:
+    """The sun of an equirectangular .hdr as the sidecar dict (also used in the editor by webship.hdri.ensure_sidecar)."""
     w, h, rows = read_hdr(path)
     best, bu, bv = -1.0, 0, 0
     for y in range(h // 2):                       # the sun is above the horizon
@@ -68,12 +68,18 @@ def main():
     # u = (1 + atan2(X, -Y) / pi) / 2, v = acos(Z) / pi, in UE world axes (Z up). So theta = (2u - 1) pi gives the
     # horizontal direction X = sin(theta), Y = -cos(theta); u = 0.5 looks along -Y.
     theta = (2.0 * u - 1.0) * math.pi
-    yaw_offset = float(sys.argv[sys.argv.index("--yaw-offset") + 1]) if "--yaw-offset" in sys.argv else 0.0
     azimuth = math.degrees(math.atan2(-math.cos(theta), math.sin(theta))) + yaw_offset   # UE yaw towards the sun
     # a DirectionalLight points FROM the sun: yaw + 180, pitch = -elevation
     out = {"u": round(u, 4), "v": round(v, 4), "elevation": round(elevation, 1), "azimuth": round(azimuth, 1),
            "sun_yaw": round((azimuth + 180.0) % 360.0, 1), "sun_pitch": round(-elevation, 1), "peak": best,
            "size": [w, h]}
+    return out
+
+
+def main():
+    path = Path(sys.argv[1])
+    yaw_offset = float(sys.argv[sys.argv.index("--yaw-offset") + 1]) if "--yaw-offset" in sys.argv else 0.0
+    out = analyze(path, yaw_offset)
     path.with_suffix(".json").write_text(json.dumps(out, indent=1), encoding="utf-8")
     print(json.dumps(out))
 

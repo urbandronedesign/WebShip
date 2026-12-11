@@ -103,7 +103,7 @@ The panel is the Editor Utility Widget `/WebShip/EUW_WebShip` (`Plugins/WebShip/
 | **Quest APK** | The **Meta Quest 3** card: last APK, Build combo, **Build APK**, **Install and launch**, **Check connection**. |
 | **Web** | The **Web** card: last build, checks, Build combo, **Build web**, **Play last build**. |
 | **VR interaction** | The **Grab and variants** card: the VR status text, **Make grabbable**, **Not grabbable**, **Add variant group**, **Edit variants.json**, **Set up VR**. |
-| **Audits & Baking** | Three cards: **Bake audit** (last audit, the three buttons) · **Last bake** (summary, then key/value rows `BakeLightmassValue`, `BakeMapsValue`, `BakeBuiltValue`, `BakeUvValue`, `BakeOracleValue`) · **Test bake and lightmap quality** (test bake, `BakeGateValue`, quality). The facts come from `panel.collect_bake`. |
+| **Audits & Baking** | Four cards. **Lighting** comes first (`panel_lighting.py` holds its logic, pure Python): the **Sky** combo `LightSky` (Engine sky, the lighting presets by their menu names, Twinmotion HDRI, Custom .hdr...), the **Sun** combo `LightSun` (Twinmotion date and site, Aligned to the HDRI sun, Default, Hand-set (keep)), the boxes `LightExposure` (EV) and `LightRotation` (degrees, blank = automatic), the **Current** row `LightCurrentValue` (what the last setup used: sky, sun source, exposure, the turn applied) and **Apply lighting** (`BtnLightApply`, primary; `panel.light_apply`). The combos are filled from `intake.json` when the tab binds and after Apply (`panel._light_init`), never on the per-tick refresh. Then **Bake audit** (last audit, the three buttons) · **Last bake** (summary, then key/value rows `BakeLightmassValue`, `BakeMapsValue`, `BakeBuiltValue`, `BakeUvValue`, `BakeOracleValue`) · **Test bake and lightmap quality** (test bake, `BakeGateValue`, quality). The facts come from `panel.collect_bake`. |
 | **Guide** | The user guide (a `WebBrowser`, last child of the `Pages` switcher). |
 | Under every tab | The status line (`StatusText`), outside the switcher. |
 
@@ -134,7 +134,7 @@ Use the library when you edit by hand in the designer: drag a `WBP_WS_Card` in a
 ### Naming: the widgets the code uses, and style suffixes
 
 The code uses the widgets listed in `panel_build.NAMES`: buttons such as `BtnThreeExport`, texts such as
-`ThreeText` and `Detail0`, and the layout mark `LayoutV4`.
+`ThreeText` and `Detail0`, and the layout mark `LayoutV5`.
 
 - **Keep these names** when you restyle, or that part of the panel stops updating.
 - Their look (role) is set again every time the panel opens. To change it, change the widget's role in
@@ -211,9 +211,48 @@ Those parts of the panel stay empty until you rebuild it.
 
 In Python: `panel_build.build(force=True)`. This is the only way the panel gets rebuilt.
 
-**LayoutV3 to LayoutV4 (the tab split) needs this rebuild.** The layout mark is only checked by name: an asset without
-`LayoutV4` (and without the `Tab*` buttons) is kept and logs the missing widgets, it is not rebuilt. The committed
-`EUW_WebShip.uasset` is already LayoutV4; an editor with an older copy runs **Rebuild panel**.
+**LayoutV3 to LayoutV4 (the tab split) and LayoutV4 to LayoutV5 (the Lighting card) need this rebuild.** The layout mark
+is only checked by name: an asset without `LayoutV5` (and without the `Light*` widgets) is kept and logs the missing
+widgets, it is not rebuilt. The committed `EUW_WebShip.uasset` is already LayoutV5; an editor with an older copy runs
+**Rebuild panel**.
+
+### The Lighting card
+
+A front for the intake `"lighting"` keys the lighting step already reads; it adds no precedence of its own.
+`panel_lighting.plan()` turns the two combos and two boxes into the new `"lighting"` dict (writing or removing keys),
+asks `sun.resolve` what the rules make of it and refuses only an impossible combination, with the reason (the Twinmotion
+HDRI with none extracted; the date's sun with no date and site, which the combo does not offer; the HDRI's sun on the
+engine sky). The sun combo is the explicit intake key `"lighting"."sun"` (`"twinmotion"` | `"hdri"` | `"default"`),
+which `sun.resolve` honours right after a hand-set `sun_rotation` and before the hand-edited pitch / yaw, the Twinmotion
+sky's matching and the preset rule; absent, the old precedence holds. A custom file's sun is found by
+`hdri.ensure_sidecar` (Tools/hdri_sun.py's analysis) when it has no `<file>.json` yet. **Engine sky** takes an earlier
+HDRI off the map: `lighting.setup` calls `hdri.remove` (deletes `WS_HDRISky`, the sky light captures the scene again, the
+engine sky sphere comes back) whenever no HDRI applies.
+`lighting_presets.apply_lighting()` then saves it and runs `lighting.setup` (the path `apply_preset` uses too: one undo
+step, map saved). Tests: `Tests/test_panel_lighting.py` (choices to keys and back).
+
+| Sky | Keys written |
+| --- | --- |
+| Engine sky | no `hdri`; its own sky keys removed; exposure in `exposure_bias` |
+| a preset | the preset's keys + `preset` (same as the menu entry) |
+| Twinmotion HDRI | `tm_hdri.lighting_for`: `hdri`, `hdri_source` `twinmotion`, its angle and exposure (a hand-tuned value stays); `hdri_sun_matching` true for Aligned, false otherwise |
+| Custom .hdr | `hdri` = the file |
+
+| Sun | Key written | `sun_source` it gives |
+| --- | --- | --- |
+| Twinmotion date and site | `sun: twinmotion` | `twinmotion` (the sky turns to it through the sun-alignment turn) |
+| Aligned to the HDRI sun | `sun: hdri` | `preset`, `twinmotion_hdri`, or `hdri` for a custom file |
+| Default | `sun: default` | `default`, even with a site |
+| Hand-set (keep) | none (a hand-set `sun_rotation` stays) | `user` |
+
+`Tools/editor/ws_panel_lighting_check.py` proves the real Apply on a throwaway map (Day + Aligned, then Engine sky +
+Default; `WS_PANEL_LIGHTING PASS`).
+
+A key the combos cannot express (a hand-set `sun_rotation`, `sun_pitch` or `sun_yaw`) shows as **Hand-set (keep)** and
+is left alone until another sun is chosen. Leaving a preset takes its own keys with it, but only those still at the
+preset's value. An exposure box left as it was filled lets the new sky bring its own exposure; an edited one wins. The
+custom file comes from the Windows Open dialog (`panel_lighting.pick_file`, ctypes: the engine's Python has no file
+dialog).
 
 ## Headset menu
 
@@ -272,10 +311,10 @@ set `WEBSHIP_TEST_REBUILD=1`.
 
 ## Button test
 
-`Tools\test-ui.ps1 -Project <uproject>` clicks every button of the panel (every `panel.ACTIONS` entry: 21 action
+`Tools\test-ui.ps1 -Project <uproject>` clicks every button of the panel (every `panel.ACTIONS` entry: 22 action
 buttons and the 7 tabs) in a real editor and checks that each click has its effect. Close the project's editor first;
 an editor window opens and quits by itself (about 15 s here, editor start included). The script prints one line,
-`WS_UI_CLICK PASS 28 buttons (7 of them tabs; 4 rounds, 112 clicks, rebinds 0)` or `WS_UI_CLICK FAIL <round>:
+`WS_UI_CLICK PASS 29 buttons (7 of them tabs; 4 rounds, 116 clicks, rebinds 0)` or `WS_UI_CLICK FAIL <round>:
 <buttons>`, and exits 1 unless that line says PASS **and** `Saved\WebShip\reports\ui_click_test.json` exists with
 `"result": "PASS"`. For each click the report holds the page, the geometry, whether the delegate said it was bound,
 and what the hit test found at the button's centre.

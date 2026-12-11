@@ -1,10 +1,10 @@
 {
- "layout_mark": "LayoutV4",
+ "layout_mark": "LayoutV5",
  "trees": [
   {
    "asset": "EUW_WebShip",
    "style_library": true,
-   "styled_by_library": 126,
+   "styled_by_library": 141,
    "nodes": [
     {
      "class": "Border",
@@ -43,7 +43,7 @@
     },
     {
      "class": "Spacer",
-     "name": "LayoutV4",
+     "name": "LayoutV5",
      "parent": "Main",
      "role": null,
      "color": null,
@@ -53,7 +53,7 @@
      "valign": null,
      "props": {},
      "built_class": "Spacer",
-     "built_name": "LayoutV4"
+     "built_name": "LayoutV5"
     },
     {
      "class": "HorizontalBox",
@@ -2544,6 +2544,583 @@
     },
     {
      "class": "Border",
+     "name": "Light_Card",
+     "parent": "BakePage",
+     "role": "Card",
+     "color": "Panel",
+     "padding": [
+      0,
+      0,
+      0,
+      8
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "pad": [
+       12,
+       12,
+       12,
+       12
+      ]
+     },
+     "built_class": "Border",
+     "built_name": "Light_Card"
+    },
+    {
+     "class": "VerticalBox",
+     "name": "LightBox",
+     "parent": "Light_Card",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "VerticalBox",
+     "built_name": "LightBox"
+    },
+    {
+     "class": "TextBlock",
+     "name": "LightTitle_Bold",
+     "parent": "LightBox",
+     "role": "NormalBold",
+     "color": "Foreground",
+     "padding": [
+      0,
+      0,
+      0,
+      8
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Lighting",
+      "wrap": false
+     },
+     "typeface": "Bold",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "LightTitle_Bold"
+    },
+    {
+     "class": "TextBlock",
+     "name": "LightHintText",
+     "parent": "LightBox",
+     "role": "SmallText",
+     "color": "Foreground@60",
+     "padding": [
+      0,
+      0,
+      0,
+      8
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Sky, sun and exposure for the next lighting setup. Blank rotation = automatic.",
+      "wrap": true
+     },
+     "typeface": "Regular",
+     "font_size": 8,
+     "built_class": "TextBlock",
+     "built_name": "LightHintText"
+    },
+    {
+     "class": "HorizontalBox",
+     "name": "LightSkyRow",
+     "parent": "LightBox",
+     "role": null,
+     "color": null,
+     "padding": [
+      0,
+      0,
+      0,
+      4
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "HorizontalBox",
+     "built_name": "LightSkyRow"
+    },
+    {
+     "class": "SizeBox",
+     "name": "LightSkyBox",
+     "parent": "LightSkyRow",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "min_width": 144
+     },
+     "built_class": "SizeBox",
+     "built_name": "LightSkyBox"
+    },
+    {
+     "class": "TextBlock",
+     "name": "LightSkyLabel_Muted",
+     "parent": "LightSkyBox",
+     "role": "NormalText",
+     "color": "Foreground@60",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Sky",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "LightSkyLabel_Muted"
+    },
+    {
+     "class": "ComboBoxString",
+     "name": "LightSky",
+     "parent": "LightSkyRow",
+     "role": "NormalText",
+     "color": null,
+     "padding": null,
+     "fill": true,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "options": [
+       "Engine sky"
+      ],
+      "selected": "Engine sky"
+     },
+     "typeface": "Regular",
+     "font_size": 10,
+     "built_class": "ComboBoxString",
+     "built_name": "LightSky"
+    },
+    {
+     "class": "HorizontalBox",
+     "name": "LightSunRow",
+     "parent": "LightBox",
+     "role": null,
+     "color": null,
+     "padding": [
+      0,
+      0,
+      0,
+      4
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "HorizontalBox",
+     "built_name": "LightSunRow"
+    },
+    {
+     "class": "SizeBox",
+     "name": "LightSunBox",
+     "parent": "LightSunRow",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "min_width": 144
+     },
+     "built_class": "SizeBox",
+     "built_name": "LightSunBox"
+    },
+    {
+     "class": "TextBlock",
+     "name": "LightSunLabel_Muted",
+     "parent": "LightSunBox",
+     "role": "NormalText",
+     "color": "Foreground@60",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Sun",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "LightSunLabel_Muted"
+    },
+    {
+     "class": "ComboBoxString",
+     "name": "LightSun",
+     "parent": "LightSunRow",
+     "role": "NormalText",
+     "color": null,
+     "padding": null,
+     "fill": true,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "options": [
+       "Twinmotion date and site",
+       "Aligned to the HDRI sun",
+       "Default"
+      ],
+      "selected": "Twinmotion date and site"
+     },
+     "typeface": "Regular",
+     "font_size": 10,
+     "built_class": "ComboBoxString",
+     "built_name": "LightSun"
+    },
+    {
+     "class": "HorizontalBox",
+     "name": "LightExposureRow",
+     "parent": "LightBox",
+     "role": null,
+     "color": null,
+     "padding": [
+      0,
+      0,
+      0,
+      4
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "HorizontalBox",
+     "built_name": "LightExposureRow"
+    },
+    {
+     "class": "SizeBox",
+     "name": "LightExposureBox",
+     "parent": "LightExposureRow",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "min_width": 144
+     },
+     "built_class": "SizeBox",
+     "built_name": "LightExposureBox"
+    },
+    {
+     "class": "TextBlock",
+     "name": "LightExposureLabel_Muted",
+     "parent": "LightExposureBox",
+     "role": "NormalText",
+     "color": "Foreground@60",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Exposure (EV)",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "LightExposureLabel_Muted"
+    },
+    {
+     "class": "SizeBox",
+     "name": "LightExposureField",
+     "parent": "LightExposureRow",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "min_width": 96
+     },
+     "built_class": "SizeBox",
+     "built_name": "LightExposureField"
+    },
+    {
+     "class": "EditableTextBox",
+     "name": "LightExposure",
+     "parent": "LightExposureField",
+     "role": "NormalText",
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "hint": "EV"
+     },
+     "typeface": "Regular",
+     "font_size": 10,
+     "built_class": "EditableTextBox",
+     "built_name": "LightExposure"
+    },
+    {
+     "class": "HorizontalBox",
+     "name": "LightRotationRow",
+     "parent": "LightBox",
+     "role": null,
+     "color": null,
+     "padding": [
+      0,
+      0,
+      0,
+      4
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "HorizontalBox",
+     "built_name": "LightRotationRow"
+    },
+    {
+     "class": "SizeBox",
+     "name": "LightRotationBox",
+     "parent": "LightRotationRow",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "min_width": 144
+     },
+     "built_class": "SizeBox",
+     "built_name": "LightRotationBox"
+    },
+    {
+     "class": "TextBlock",
+     "name": "LightRotationLabel_Muted",
+     "parent": "LightRotationBox",
+     "role": "NormalText",
+     "color": "Foreground@60",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Sky rotation (deg)",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "LightRotationLabel_Muted"
+    },
+    {
+     "class": "SizeBox",
+     "name": "LightRotationField",
+     "parent": "LightRotationRow",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "min_width": 96
+     },
+     "built_class": "SizeBox",
+     "built_name": "LightRotationField"
+    },
+    {
+     "class": "EditableTextBox",
+     "name": "LightRotation",
+     "parent": "LightRotationField",
+     "role": "NormalText",
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "hint": "automatic"
+     },
+     "typeface": "Regular",
+     "font_size": 10,
+     "built_class": "EditableTextBox",
+     "built_name": "LightRotation"
+    },
+    {
+     "class": "HorizontalBox",
+     "name": "LightCurrentRow",
+     "parent": "LightBox",
+     "role": null,
+     "color": null,
+     "padding": [
+      0,
+      0,
+      0,
+      8
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "HorizontalBox",
+     "built_name": "LightCurrentRow"
+    },
+    {
+     "class": "SizeBox",
+     "name": "LightCurrentBox",
+     "parent": "LightCurrentRow",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "min_width": 144
+     },
+     "built_class": "SizeBox",
+     "built_name": "LightCurrentBox"
+    },
+    {
+     "class": "TextBlock",
+     "name": "LightCurrentLabel_Muted",
+     "parent": "LightCurrentBox",
+     "role": "NormalText",
+     "color": "Foreground@60",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Current",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "LightCurrentLabel_Muted"
+    },
+    {
+     "class": "TextBlock",
+     "name": "LightCurrentValue",
+     "parent": "LightCurrentRow",
+     "role": "NormalText",
+     "color": "Foreground",
+     "padding": null,
+     "fill": true,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "text": "-",
+      "wrap": true
+     },
+     "typeface": "Regular",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "LightCurrentValue"
+    },
+    {
+     "class": "WrapBox",
+     "name": "LightButtons",
+     "parent": "LightBox",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "inner_padding": [
+       8,
+       8
+      ]
+     },
+     "built_class": "WrapBox",
+     "built_name": "LightButtons"
+    },
+    {
+     "class": "Button",
+     "name": "BtnLightApply",
+     "parent": "LightButtons",
+     "role": "PrimaryButton",
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "Button",
+     "built_name": "BtnLightApply"
+    },
+    {
+     "class": "HorizontalBox",
+     "name": "BtnLightApplyRow",
+     "parent": "BtnLightApply",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "HorizontalBox",
+     "built_name": "BtnLightApplyRow"
+    },
+    {
+     "class": "Image",
+     "name": "BtnLightApplyIcon",
+     "parent": "BtnLightApplyRow",
+     "role": null,
+     "color": null,
+     "padding": [
+      0,
+      0,
+      8,
+      0
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "brush": "PlacementBrowser.Icons.Lights"
+     },
+     "built_class": "Image",
+     "built_name": "BtnLightApplyIcon",
+     "icon_found": true
+    },
+    {
+     "class": "TextBlock",
+     "name": "BtnLightApplyLabel",
+     "parent": "BtnLightApplyRow",
+     "role": "ButtonText",
+     "color": "Foreground",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "text": "Apply lighting",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "BtnLightApplyLabel"
+    },
+    {
+     "class": "Border",
      "name": "Audit_Card",
      "parent": "BakePage",
      "role": "Card",
@@ -3456,7 +4033,7 @@
   },
   {
    "asset": "WBP_WS_Card",
-   "layout_mark": "LayoutV4",
+   "layout_mark": "LayoutV5",
    "nodes": [
     {
      "class": "Border",
@@ -3528,7 +4105,7 @@
   },
   {
    "asset": "WBP_WS_SectionHeader",
-   "layout_mark": "LayoutV4",
+   "layout_mark": "LayoutV5",
    "nodes": [
     {
      "class": "HorizontalBox",
@@ -3586,7 +4163,7 @@
   },
   {
    "asset": "WBP_WS_StatusRow",
-   "layout_mark": "LayoutV4",
+   "layout_mark": "LayoutV5",
    "nodes": [
     {
      "class": "HorizontalBox",
@@ -3675,7 +4252,7 @@
   },
   {
    "asset": "WBP_WS_KeyValue",
-   "layout_mark": "LayoutV4",
+   "layout_mark": "LayoutV5",
    "nodes": [
     {
      "class": "HorizontalBox",
@@ -3742,7 +4319,7 @@
   },
   {
    "asset": "WBP_WS_ButtonRow",
-   "layout_mark": "LayoutV4",
+   "layout_mark": "LayoutV5",
    "nodes": [
     {
      "class": "WrapBox",

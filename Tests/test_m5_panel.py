@@ -1,4 +1,4 @@
-"""M5 headless check of the WebShip panel: the asset (LayoutV4) has every widget the code uses, build() never
+"""M5 headless check of the WebShip panel: the asset (LayoutV5) has every widget the code uses, build() never
 rebuilds on its own, the UI library exists, the recorded layout passes the style lint, every button action has a
 widget, and the panel's state functions work on a real project (read-only: files only).
 
@@ -33,6 +33,7 @@ try:
         bp0 = panel_build.build()
         report("no auto rebuild", bp0 is not None and os.path.getmtime(asset) == before,
                f"missing in the asset on disk: {panel_build.missing_names(bp0) if bp0 else '?'}")
+        bp0 = None                           # the rebuild below unloads the asset: no wrapper may hold it (as rebuild_panel)
     if os.environ.get("WEBSHIP_TEST_REBUILD") == "1" or not os.path.isfile(asset):
         bp = panel_build.build(force=True)
         report("rebuilt", bp is not None and os.path.isfile(asset), panel_build.ASSET_PATH)
@@ -41,7 +42,16 @@ try:
     report("asset", bp is not None, panel_build.ASSET_PATH)
     missing = panel_build.missing_names(bp)
     report("named widgets", not missing, f"{len(panel_build.NAMES)} names, missing {missing}")
-    report("layout mark", lib.find_source_widget_by_name(bp, "LayoutV4") is not None, panel_build.LAYOUT_MARK)
+    report("layout mark", lib.find_source_widget_by_name(bp, "LayoutV5") is not None
+           and panel_build.LAYOUT_MARK == "LayoutV5", panel_build.LAYOUT_MARK)
+    light = ["LightSky", "LightSun", "LightExposure", "LightRotation", "LightCurrentValue", "BtnLightApply"]
+    lw = {n: lib.find_source_widget_by_name(bp, n) for n in light}
+    report("lighting card widgets", all(lw.values()) and isinstance(lw["LightSky"], unreal.ComboBoxString)
+           and isinstance(lw["LightExposure"], unreal.EditableTextBox) and isinstance(lw["BtnLightApply"], unreal.Button),
+           str({n: type(w).__name__ for n, w in lw.items()}))
+    bake_page = lib.find_source_widget_by_name(bp, "BakePage")
+    report("lighting card first on the Bake tab", bake_page is not None
+           and [w.get_name() for w in bake_page.get_all_children()][:2] == ["Light_Card", "Audit_Card"])
     report("one Edit variants button", lib.find_source_widget_by_name(bp, "BtnThreeEditVr") is None
            and "BtnThreeEditVr" not in panel.ACTIONS)
     report("actions have widgets", set(panel.ACTIONS) <= set(panel_build.NAMES),
@@ -74,7 +84,7 @@ try:
         unreal.log(f"WEBSHIP_TEST style library {doc['trees'][0].get('style_library')}, styled "
                    f"{doc['trees'][0].get('styled_by_library')} widgets, icons found {icons}")
     else:
-        report("layout lint", False, f"no {layout} (the asset was built before LayoutV4: WEBSHIP_TEST_REBUILD=1)")
+        report("layout lint", False, f"no {layout} (the asset was built before LayoutV5: WEBSHIP_TEST_REBUILD=1)")
 
     project_dir = os.environ.get("WEBSHIP_TEST_PROJECT") or unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir())
     files = panel.collect_files(project_dir)

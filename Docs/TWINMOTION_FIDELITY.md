@@ -464,7 +464,7 @@ When the Twinmotion scene uses an HDRI or a backdrop image as its sky, WebShip u
     equal to what WebShip wrote last time (remembered in `"twinmotion_auto"`), so a hand-tuned exposure survives.
 - **Dynamic exteriors** get the Twinmotion sky too (`lighting.hdri_applies`): the dome, the sky light cubemap, the sun
   aim and the exposure need no bake; only the Lightmass Portals are bake-only (off on that path). It runs before
-  `_make_dynamic`, so a sky light it adds is made Movable. A preset's HDRI stays baked-only there, as before.
+  `_make_dynamic`, so a sky light it adds is made Movable. Since the panel's Lighting card any configured HDRI (a preset's, a custom file) is applied there too; no `hdri` key is still the engine sky.
 - **The sun**: with Twinmotion's sun matching on (`mHDRISunMatchingEnabled`, on in Serre), `sun.resolve` returns
   `"sun_source": "twinmotion_hdri"` and does not aim the sun at the `.tm` date: `hdri.apply` aims it at the image's
   stored sun, turned with the sky, as Twinmotion shows it. With matching off, the date's sun (items 1) aims it.

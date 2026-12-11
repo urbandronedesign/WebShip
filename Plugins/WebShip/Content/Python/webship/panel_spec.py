@@ -34,11 +34,17 @@ LAYOUT_JSON = "EUW_WebShip.layout.json"     # Plugins/WebShip/Content/UI/<this>,
 
 # A widget that only marks the layout version (an invisible Spacer). panel_build.build() does NOT rebuild on its
 # own any more (designer edits belong to the designer): a missing mark only produces a warning.
-LAYOUT_MARK = "LayoutV4"
+LAYOUT_MARK = "LayoutV5"
 SETUP_ROWS = ("Android toolchain", "Web toolchain", "Project", "Quest headset")
 # The Audits & Baking tab's "last bake" facts: (name infix, label). Each row is a KeyValue: Bake<key>Value is the text.
 BAKE_ROWS = (("Lightmass", "Lightmass time"), ("Maps", "Lightmaps"), ("Built", "BuiltData asset"),
              ("Uv", "UV overlap"), ("Oracle", "Oracle (engine warnings left)"))
+
+# The Audits & Baking tab's Lighting card: (name infix, label) of its rows. The combos' options are set by panel.py
+# when the tab binds (the presets come from lighting_presets, the Twinmotion sky from the intake): these are the
+# options an asset has before that, so the combo is never empty in the designer.
+LIGHT_ROWS = (("Sky", "Sky"), ("Sun", "Sun"), ("Exposure", "Exposure (EV)"), ("Rotation", "Sky rotation (deg)"))
+LIGHT_DEFAULTS = {"Sky": ("Engine sky",), "Sun": ("Twinmotion date and site", "Aligned to the HDRI sun", "Default")}
 
 # EStyleColor names (Engine/Source/Runtime/SlateCore/Public/Styling/StyleColors.h, 5.9): the only colours allowed.
 COLOR_TOKENS = (
@@ -98,7 +104,8 @@ GAP = 8             # between cards, between buttons
 ROW_GAP = 4         # between text rows
 
 # Editor icons on the primary buttons (names in FAppStyle; skipped when the style library can't find them)
-ICONS = {"export": "Icons.Export", "build": "Icons.Package", "audit": "Icons.Audit"}
+ICONS = {"export": "Icons.Export", "build": "Icons.Package", "audit": "Icons.Audit",
+         "light": "PlacementBrowser.Icons.Lights"}            # the same icon the menu gives the lighting presets
 
 
 def margin(p) -> tuple | None:
@@ -177,6 +184,10 @@ class Spec:
     def combo(self, name, parent, options, selected, **slot):
         return self.add("ComboBoxString", name, parent, role="NormalText", options=list(options), selected=selected,
                         **slot)
+
+    def text_box(self, name, parent, hint, **slot):
+        """A one-line EditableTextBox (the editor's text input style is applied by name class at build and open time)."""
+        return self.add("EditableTextBox", name, parent, role="NormalText", hint=hint, **slot)
 
     # ---- output
     def names(self) -> list[str]:
@@ -379,6 +390,25 @@ def panel() -> Spec:
 
     # ---- Audits & Baking: the audit, the last bake, the test bake and its gate. Facts as key / value rows.
     pg = page("Bake")
+    # Lighting first: the choice of sky and sun comes before the audit and the bake that follow it. The card is a
+    # front for the intake "lighting" keys (panel_lighting.py); its Current row shows what the last setup used.
+    card(s, "Light_Card", "LightBox", "LightTitle_Bold", "Lighting", pg, padding=below)
+    s.text("LightHintText", "LightBox", "Sky, sun and exposure for the next lighting setup. Blank rotation = automatic.",
+           role="SmallText", color=MUTED, wrap=True, padding=(0, 0, 0, GRID))
+    for key, label in LIGHT_ROWS:
+        s.hbox(f"Light{key}Row", "LightBox", padding=(0, 0, 0, ROW_GAP))
+        s.sizebox(f"Light{key}Box", f"Light{key}Row", 18 * GRID, valign="center")
+        s.text(f"Light{key}Label_Muted", f"Light{key}Box", label, color=MUTED)
+        if key in ("Sky", "Sun"):
+            s.combo(f"Light{key}", f"Light{key}Row", LIGHT_DEFAULTS[key], LIGHT_DEFAULTS[key][0], fill=True)
+        else:
+            s.sizebox(f"Light{key}Field", f"Light{key}Row", 12 * GRID, valign="center")
+            s.text_box(f"Light{key}", f"Light{key}Field", "automatic" if key == "Rotation" else "EV")
+    key_value(s, "LightCurrentRow", "LightCurrentBox", "LightCurrentLabel_Muted", "Current", "LightCurrentValue", "-",
+              "LightBox", padding=(0, 0, 0, GRID))
+    button_row(s, "LightButtons", "LightBox")
+    s.button("BtnLightApply", "LightButtons", "Apply lighting", primary=True, icon=ICONS["light"])
+
     card(s, "Audit_Card", "AuditBox", "AuditTitle_Bold", "Bake audit", pg, padding=below)
     s.text("BakeAuditText", "AuditBox", "Last audit: -", wrap=True, padding=(0, 0, 0, GRID))
     button_row(s, "BakeButtons", "AuditBox")
@@ -416,7 +446,8 @@ NAMES = (
        "ThreeText", "ThreeDetailText", "BtnThreeExport", "BtnThreePreview", "BtnThreeQuest", "BtnThreeSite",
        "BtnGrabAdd", "BtnGrabRemove", "BtnVariantAdd",
        "BakeAuditText", "BakeLastText", "BakeTestText", "BakeQualityText", "BtnBakeAudit", "BtnBakeApply",
-       "BtnBakeReports", "BakeGateValue", LAYOUT_MARK]
+       "BtnBakeReports", "BakeGateValue", "LightSky", "LightSun", "LightExposure", "LightRotation",
+       "LightCurrentValue", "BtnLightApply", LAYOUT_MARK]
     + [f"Bake{k}Value" for k, _l in BAKE_ROWS]
     + [f"{p}{i}" for i in range(len(SETUP_ROWS)) for p in ("Dot", "Name", "Detail")]
 )

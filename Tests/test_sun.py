@@ -251,6 +251,35 @@ def test_hdri_rotation_puts_the_hdri_sun_under_the_light():
     assert -180 < r <= 180 and abs(((100.0 + r) - (30.0 + 180.0)) % 360) < 1e-9
 
 
+def test_the_sun_key_is_the_explicit_choice_right_after_a_hand_set_rotation():
+    site = {"scene_environment": {"mDate": "2020-07-15T14:00:00",
+                                  "mCoordinates": {"longitude": 4.84, "latitude": 45.76, "altitude": 0.0}}, "sun": {}}
+    r = lambda lighting, inv=site: sun.resolve(lighting, inv)["sun_source"]
+    # absent: today's precedence (a preset outranks the site, the Twinmotion sky's matching outranks it too)
+    assert r({"preset": "day"}) == "preset" and r({}) == "twinmotion"
+    assert r({"hdri_source": "twinmotion", "hdri": "x.hdr"}) == "twinmotion_hdri"
+    # the date's sun, whatever the sky: the preset, the Twinmotion sky with matching on, a hand-edited pitch / yaw
+    assert r({"preset": "day", "sun": "twinmotion"}) == "twinmotion"
+    out = sun.resolve({"preset": "day", "sun": "twinmotion"}, site)
+    assert out["aim_sun"] is True and "sun_pitch" in out          # so the sky turns to it (lighting.sky_aim)
+    assert r({"hdri_source": "twinmotion", "hdri": "x.hdr", "sun": "twinmotion"}) == "twinmotion"
+    assert r({"sun_yaw": 10.0, "sun": "twinmotion"}) == "twinmotion"
+    # default, even with a site
+    assert r({"sun": "default"}) == "default" and r({"preset": "day", "sun": "default"}) == "default"
+    assert sun.resolve({"sun": "default"}, site)["aim_sun"] is False
+    # the HDRI's sun: preset / twinmotion_hdri as before, "hdri" for a custom file, even with a site
+    assert r({"preset": "day", "sun": "hdri"}) == "preset"
+    assert r({"hdri_source": "twinmotion", "hdri": "x.hdr", "hdri_sun_matching": False, "sun": "hdri"}) == "twinmotion_hdri"
+    assert r({"hdri": "C:/sky.hdr", "sun": "hdri"}) == "hdri" and r({"hdri": "C:/sky.hdr"}) == "twinmotion"
+    # a hand-set sun_rotation still outranks every choice
+    for choice in ("twinmotion", "hdri", "default"):
+        assert r({"sun_rotation": [-30, 90], "sun": choice, "hdri": "x.hdr"}) == "user"
+    # a choice that cannot be honoured is ignored: no site, no HDRI
+    assert r({"sun": "twinmotion"}, None) == "default" and r({"sun": "twinmotion", "preset": "day"}, None) == "preset"
+    assert r({"sun": "hdri"}, site) == "twinmotion" and r({"sun": "hdri"}, None) == "default"
+    assert r({"sun": "bogus", "preset": "day"}) == "preset"
+
+
 if __name__ == "__main__":
     n = 0
     for name, fn in sorted(globals().items()):

@@ -23,6 +23,7 @@ from webship import doctor as _doctor
 from webship import guide_html as _guide
 from webship import menu as _menu
 from webship import panel_build as _pb
+from webship import panel_lighting as _pl
 from webship import panel_spec as _spec
 from webship import style as _style
 from webship import three as _three
@@ -40,6 +41,7 @@ _S: dict = {
     "widget": None, "bp": None, "tick": None, "last_look": 0.0, "last_files": 0.0, "last_quest": 0.0,
     "doctor": None, "doctor_busy": False, "quest": None, "quest_busy": False, "dirty": True,
     "files": None, "build": None, "guide_loaded": False, "error_logged": False,
+    "light": {},         # the Lighting card: "custom" (a .hdr picked), "exposure_shown" (the box as filled), "init"
     "tab": 0,            # the tab shown (an index into panel_spec.TABS); kept for the session, so a re-bind restores it
     "bound": {},   # widget name -> (button wrapper, callable): kept so a GC can't unbind the clicks (see _bind)
     "rebinds": 0,  # times _tick found a lost binding and bound again (Tools/test-ui.ps1 requires 0)
@@ -134,6 +136,14 @@ def collect_bake(project_dir: str) -> dict:
     return out
 
 
+def collect_lighting(project_dir: str) -> dict:
+    """The Lighting card's facts: intake.json "lighting" (what the user and the last setup set) and the Twinmotion
+    inventory (its sky, its date and site). Files only."""
+    intake = _json_file(os.path.join(project_dir, "WebShip", "intake.json"))
+    inv = (intake.get("twinmotion") or {}).get("inventory")
+    return {"keys": intake.get("lighting") or {}, "inventory": inv if isinstance(inv, dict) else None}
+
+
 def collect_files(project_dir: str) -> dict:
     """Everything the panel shows that comes from files. No editor calls: safe in tests and threads."""
     uprojects = [f for f in os.listdir(project_dir) if f.endswith(".uproject")]
@@ -152,6 +162,7 @@ def collect_files(project_dir: str) -> dict:
         "variants": None, "vr_applied": None, "apk": None, "web": None,
         "three": _three.status(project_dir),
         "bake": collect_bake(project_dir),
+        "lighting": collect_lighting(project_dir),
     }
 
     vpath = os.path.join(project_dir, "WebShip", "variants.json")
@@ -309,6 +320,38 @@ def _combo(name: str, default: str = "Shipping") -> str:
     return (c.get_selected_option() if c is not None else "") or default
 
 
+def _text(name: str) -> str:
+    t = _w(name)
+    return str(t.get_text()).strip() if t is not None else ""
+
+
+def _lp():
+    from webship import lighting_presets      # imports unreal's lighting classes: only when the card is used
+    return lighting_presets
+
+
+def _light_init(files: dict | None = None) -> None:
+    """Fill the Lighting card from the intake: the combos' options and selections, the two boxes. On bind and after
+    Apply only: refresh_ui runs every tick and must not overwrite what the user is choosing."""
+    lt = (files or {}).get("lighting") or {}
+    lp = _lp()
+    init = _pl.initial(lt.get("keys"), lt.get("inventory"), lp.PRESETS, _menu._project_dir())
+    _S["light"] = {"custom": init["custom"], "exposure_shown": init["exposure"], "init": init}
+    for name, options, selected in (("LightSky", init["sky_options"], init["sky"]),
+                                    ("LightSun", init["sun_options"], init["sun"])):
+        c = _w(name)
+        if c is None:
+            continue
+        c.clear_options()
+        for o in options:
+            c.add_option(o)
+        c.set_selected_option(selected)
+    for name, value in (("LightExposure", init["exposure"]), ("LightRotation", init["rotation"])):
+        t = _w(name)
+        if t is not None:
+            t.set_text(unreal.Text(value))
+
+
 def _bake_rows(bl: dict | None, oracle: dict | None) -> None:
     """The last bake's key / value rows (Audits & Baking tab): what bake_log recorded, one fact per row."""
     if not bl:
@@ -329,6 +372,53 @@ def _bake_rows(bl: dict | None, oracle: dict | None) -> None:
         names = oracle.get("names") or []
         _set_text("BakeOracleValue", "none left" if not left else
                   f"{left} left: " + ", ".join(names[:5]) + (" ..." if len(names) > 5 else ""), "ok" if not left else "warn")
+
+
+def light_apply() -> None:
+    """Apply lighting: the Lighting card's choices -> the intake "lighting" keys (panel_lighting.plan: the existing
+    rules decide, a combination they cannot give is refused with the reason) -> the same save-and-run path as the
+    menu's presets (lighting_presets.apply_lighting: one undo step, the map saved) -> a toast -> the card re-read."""
+    lp = _lp()
+    project = _menu._project_dir()
+    files = collect_files(project)
+    lt = files.get("lighting") or {}
+    sky, sun = _combo("LightSky", ""), _combo("LightSun", "")
+    custom = (_S["light"] or {}).get("custom")
+    if sky == _pl.CUSTOM_NEW:
+        start = os.path.dirname(custom) if custom else os.path.join(project, "WebShip")
+        custom = _pl.pick_file("WebShip: choose an HDRI (.hdr)", start)
+        if not custom:
+            _menu._say("info", "Lighting", "No file chosen: the lighting is unchanged.")
+            return
+        _S["light"]["custom"] = custom
+    new, why = _pl.plan(lt.get("keys"), lt.get("inventory"), lp.PRESETS, sky, sun, _text("LightExposure"),
+                        (_S["light"] or {}).get("exposure_shown", ""), _text("LightRotation"), custom, project)
+    if new is None:
+        _menu._say("warning", "Lighting", why)
+        return
+    kind, path = _pl.sky_kind(new, lp.PRESETS)
+    if kind == "custom":                 # a picked file has no sun file yet: made here, or said why it cannot be
+        from webship import hdri
+        try:
+            hdri.ensure_sidecar(hdri.resolve_hdr(path, project))
+        except RuntimeError as e:
+            _menu._say("warning", "Lighting", f"The lighting is unchanged. {e}")
+            return
+    warn = []
+    p = lp.PRESETS.get(new.get("preset"))
+    if p and p["twinmotion_lights"] == "on" and not lp.twinmotion_lighting(_menu._editor_world())["lamps"]:
+        warn.append("this preset expects the Twinmotion lamps, but the map has none (removed?): only the night sky lights it")
+    with _menu._progress(f"lighting: {sky}", 2) as task:
+        task.enter_progress_frame(1, "Setting up the sky, sun and lamps")
+        r = lp.apply_lighting(new, _menu._editor_world(), warn, sky)
+        task.enter_progress_frame(1, "Saving the map")
+    after = collect_files(project)
+    _light_init(after)
+    lt = after.get("lighting") or {}
+    now = _pl.describe(lt.get("keys"), lt.get("inventory"), lp.PRESETS)
+    extra = ("\n\nWarning: " + "\n".join(warn)) if warn else ""
+    _menu._say("warning" if warn else "success", "Lighting", f"{now}\nReport: {r['report']}{extra}\n\n"
+               "Bake to see it: WebShip > Bake lighting now.")
 
 
 def _build_running() -> bool:
@@ -386,6 +476,15 @@ def refresh_ui() -> None:
         if t.get("site"):
             bits.append("site folder ready")
         _set_text("ThreeDetailText", " · ".join(bits))
+
+    # ---- Lighting card: what the last setup used (the combos are filled by _light_init, not here)
+    lt = f.get("lighting") or {}
+    keys = lt.get("keys") or {}
+    if keys.get("sun_source") or keys.get("hdri") or keys.get("preset"):
+        _set_text("LightCurrentValue", _pl.describe(keys, lt.get("inventory"), _lp().PRESETS),
+                  "ok" if keys.get("sun_source") else "unknown")
+    else:
+        _set_text("LightCurrentValue", "Engine sky, no lighting setup run yet", "unknown")
 
     # ---- Bake card
     bk = f.get("bake") or {}
@@ -487,6 +586,8 @@ def refresh_ui() -> None:
                 if exported and quest_ok else ("Export first." if not exported else "The Quest isn't connected (adb)."))
     _set_button("BtnThreeSite", exported, "Copy viewer + scene into Saved/WebShip/Three-Site for GitHub Pages."
                 if exported else "Export first.")
+    _set_button("BtnLightApply", True, "Set the sky, sun and exposure chosen above and re-run the lighting setup on the "
+                "open map (one undo step, map saved). Bake afterwards.")
     _set_button("BtnBakeAudit", True, "Check the open map against the bake rules and write WebShip/reports/bake_audit.md.")
     _set_button("BtnBakeApply", True, "Apply the audit's safe fixes to the open map (one undo step), then rebuild the lighting.")
     _set_button("BtnBakeReports", True, "Open WebShip/reports: bake audit, bake report, lightmap quality, test bakes.")
@@ -588,6 +689,7 @@ ACTIONS = {
     "BtnThreePreview": _menu.three_preview,
     "BtnThreeQuest": _menu.three_preview_quest,
     "BtnThreeSite": _menu.three_site,
+    "BtnLightApply": light_apply,
     "BtnBakeAudit": _menu.bake_audit,
     "BtnBakeApply": _menu.bake_audit_apply,
     "BtnBakeReports": _open_reports,
@@ -636,6 +738,7 @@ def _bind(widget) -> None:
         if c is not None and files.get(key):
             c.set_selected_option(files[key]["config"])
     _S["files"] = files
+    _light_init(files)
     _show_page(_S["tab"])                    # the tab the operator was on (the style pass has just reset the buttons)
     refresh_ui()
     unreal.log("WebShip: panel ready")
@@ -744,6 +847,7 @@ def rebuild_panel() -> None:
                 sub.close_tab_by_id(tab)
         except Exception as e:  # noqa: BLE001 - the delete still works when the tab is closed by hand
             unreal.log_warning(f"WebShip panel: could not close the tab before the rebuild ({e})")
+    bp = None                                # no Python wrapper may keep the old asset alive: build() unloads it
     _S["widget"], _S["bp"], _S["bound"] = None, None, {}
     bp = _pb.build(force=True)
     _S["bp"] = bp

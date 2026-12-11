@@ -504,8 +504,10 @@ def test_one_rotation_precedence():
           and abs(hdri.rotation_for(hdr, **user)[0] - 40.0) < 0.01, user)
     check("hdri_applies: baked, any sky", lighting.hdri_applies({"hdri": "x.hdr"}, dynamic=False))
     check("hdri_applies: dynamic exterior, the Twinmotion sky", lighting.hdri_applies(keys, dynamic=True))
-    check("hdri_applies: dynamic exterior, a preset sky stays off (unchanged)",
-          not lighting.hdri_applies({"hdri": "x.hdr", "preset": "day"}, dynamic=True))
+    check("hdri_applies: dynamic exterior, a preset sky too (the panel's Lighting card)",
+          lighting.hdri_applies({"hdri": "x.hdr", "preset": "day"}, dynamic=True))
+    check("hdri_applies: no hdri = the engine sky, baked or dynamic",
+          not lighting.hdri_applies({}, dynamic=True) and not lighting.hdri_applies({"hdri": None}, dynamic=False))
     proj = Path(tempfile.mkdtemp())
     (proj / "WebShip" / "hdri").mkdir(parents=True)
     (proj / "WebShip" / "hdri" / "a.hdr").write_bytes(b"#?RADIANCE")

@@ -94,6 +94,29 @@ def sidecar(hdr_path: str | Path | None = None) -> dict:
     return json.loads(hdr.with_suffix(".json").read_text(encoding="utf-8"))
 
 
+def ensure_sidecar(hdr_path: str | Path) -> dict:
+    """The sidecar of a .hdr, written first when it is missing (Tools/hdri_sun.py's analysis, loaded from the repo:
+    the presets and the Twinmotion sky bring theirs; a custom file the user picked does not). Raises RuntimeError saying
+    why the sun cannot be found (not a Radiance RGBE file, a folder that cannot be written)."""
+    import importlib.util
+    hdr = Path(hdr_path)
+    side = hdr.with_suffix(".json")
+    if not side.is_file():
+        tool = Path(__file__).resolve().parents[5] / "Tools" / "hdri_sun.py"
+        if not tool.is_file():
+            raise RuntimeError(f"{hdr.name} has no sun file ({side.name}) and Tools/hdri_sun.py is not here to make one")
+        spec = importlib.util.spec_from_file_location("ws_hdri_sun", tool)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        try:
+            info = mod.analyze(hdr)
+            side.write_text(json.dumps(info, indent=1), encoding="utf-8")
+        except (ValueError, IndexError, OSError) as e:
+            raise RuntimeError(f"cannot find the sun in {hdr.name} ({e}): it must be an equirectangular Radiance .hdr, "
+                               f"and {side.parent} writable") from e
+    return sidecar(hdr)
+
+
 def rotation_for(hdr_path: str | Path | None, rotation_deg: float | None = None, aim: tuple | None = None,
                  twinmotion_angle: float | None = None):
     """(degrees to turn the sky, note) for apply(), the ONE place that decides it: the explicit rotation_deg when given
@@ -211,6 +234,39 @@ def build_dome_material(cube, report: list, name: str = "M_WS_HDRISky", rotation
         raise RuntimeError(f"{path}: Rotation reads {got}, expected {rotation_deg} (the rotation graph did not build)")
     _log(report, f"sky dome material {path} (unlit, view-direction cubemap, Rotation {float(rotation_deg):+.1f} deg)")
     return mat
+
+
+def remove(world, report: list, sun: tuple | None = None) -> bool:
+    """The engine sky again: undo apply() when the lighting no longer wants an HDRI (panel Lighting card, "Engine sky").
+    Deletes the sky dome WS_HDRISky (the dome's material and the cube asset stay on disk, unused), points the sky lights
+    back at the scene capture with no cubemap turn, restores the engine sky sphere (WS_SkySphere, linked to WS_Sun) that
+    apply() removed, and aims the WS_ suns at `sun` = (pitch, yaw) when given (apply() had aimed them at the HDRI's).
+    Exposure is not touched: lighting._post_process sets the intake's before this runs. One undo step. Returns whether
+    there was a dome to remove (a map that never had an HDRI is left alone)."""
+    domes = [a for a in _actors(world, unreal.Actor) if a.get_actor_label() == DOME_LABEL]
+    if not domes:
+        return False
+    eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
+    with unreal.ScopedEditorTransaction("WebShip: engine sky (remove HDRI)"):
+        for a in domes:
+            eas.destroy_actor(a)
+        _log(report, f"removed the sky dome {DOME_LABEL}")
+        for sky in _actors(world, unreal.SkyLight):
+            sc = sky.get_component_by_class(unreal.SkyLightComponent)
+            sky.modify()
+            sc.set_editor_property("source_type", unreal.SkyLightSourceType.SLS_CAPTURED_SCENE)
+            sc.set_editor_property("cubemap", None)
+            sc.set_editor_property("source_cubemap_angle", 0.0)
+            sc.recapture_sky()
+            _log(report, f"{sky.get_actor_label()}: captured scene again (no cubemap)")
+        suns = [a for a in _actors(world, unreal.DirectionalLight) if a.get_actor_label().startswith("WS_")]
+        if sun is not None:
+            for s in suns:
+                s.modify()
+                s.set_actor_rotation(unreal.Rotator(roll=0.0, pitch=sun[0], yaw=sun[1]), False)
+        from webship import lighting
+        lighting.restore_sky_sphere(world, suns[0] if suns else None, report)
+    return True
 
 
 def _house_box(world):
@@ -421,7 +477,7 @@ def apply(world=None, hdr_path: str | Path | None = None, exposure_bias: float =
     world = world or unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
     hdr = Path(hdr_path) if hdr_path else default_hdr()
     report: list = []
-    sun_info = sidecar(hdr)
+    sun_info = ensure_sidecar(hdr)
     turn, note = rotation_for(hdr, rotation_deg, aim, twinmotion_angle)
     cube = import_cube(hdr, report, reuse=reuse_cube)
     mat = build_dome_material(cube, report, dome_material, turn)

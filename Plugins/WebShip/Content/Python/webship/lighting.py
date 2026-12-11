@@ -147,6 +147,28 @@ def _post_process(world, cfg, report):
                       + (f", white balance {float(white):.0f} K" if white else ""))
 
 
+def restore_sky_sphere(world, sun, report, spawn_only: bool = False) -> bool:
+    """The engine sky sphere WS_SkySphere, linked to `sun`: spawned unless one is already there (hdri.apply deletes it, so
+    hdri.remove calls this to bring the engine sky back). Returns whether one was added."""
+    if not spawn_only and any(a.get_actor_label() == "WS_SkySphere" for a in _actors(world, unreal.Actor)):
+        return False
+    cls = unreal.load_class(None, SKY_SPHERE)
+    if not cls:
+        return False
+    eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
+    sphere = eas.spawn_actor_from_class(cls, unreal.Vector(0, 0, 0))
+    sphere.set_actor_label("WS_SkySphere")
+    try:
+        if sun is not None:
+            sphere.set_editor_property("directional_light_actor", sun)
+        sphere.call_method("RefreshMaterial")
+    except Exception as e:  # noqa: BLE001 - the sky still shows its default sun direction
+        report.append(f"sky sphere: couldn't link the sun ({e})")
+    else:
+        report.append("engine sky sphere WS_SkySphere")
+    return True
+
+
 def _add_sun_sky(world, cfg, report) -> None:
     """WS_Sun (Static directional light), the engine sky sphere linked to it, WS_SkyLight (Static, captured)."""
     eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
@@ -157,15 +179,7 @@ def _add_sun_sky(world, cfg, report) -> None:
     lc.set_editor_property("mobility", unreal.ComponentMobility.STATIC)
     sun.root_component.set_editor_property("mobility", unreal.ComponentMobility.STATIC)
     lc.set_editor_property("intensity", cfg["sun_intensity"])
-    cls = unreal.load_class(None, SKY_SPHERE)
-    if cls:
-        sphere = eas.spawn_actor_from_class(cls, unreal.Vector(0, 0, 0))
-        sphere.set_actor_label("WS_SkySphere")
-        try:
-            sphere.set_editor_property("directional_light_actor", sun)
-            sphere.call_method("RefreshMaterial")
-        except Exception as e:  # noqa: BLE001 - the sky still shows its default sun direction
-            report.append(f"sky sphere: couldn't link the sun ({e})")
+    restore_sky_sphere(world, sun, report, spawn_only=True)
     sky = eas.spawn_actor_from_class(unreal.SkyLight, unreal.Vector(0, 0, 500))
     sky.set_actor_label("WS_SkyLight")
     sc = sky.get_component_by_class(unreal.SkyLightComponent)
@@ -507,14 +521,14 @@ def sky_turn_args(cfg) -> dict:
 
 
 def hdri_applies(cfg, dynamic: bool) -> bool:
-    """Whether the lighting step puts an HDRI sky on the map. Baked: any "hdri" (a preset's or the user's). Dynamic
-    (exteriors): only the Twinmotion scene's own extracted sky ("hdri_source": "twinmotion") - the dome, the sky light
-    cubemap, the sun aim and the exposure need no bake, and an exterior is where the authored sky matters most; a
-    preset's HDRI stays baked-only there, as before (no change for existing dynamic exteriors). sun.resolve's
-    "twinmotion_hdri" (no date aim) relies on this being true whenever "hdri_source" is "twinmotion"."""
-    if not cfg.get("hdri"):
-        return False
-    return (not dynamic) or cfg.get("hdri_source") == "twinmotion"
+    """Whether the lighting step puts an HDRI sky on the map: any configured "hdri" (a preset's, the user's, the
+    Twinmotion scene's), baked or dynamic. On the dynamic path (exteriors) the dome, the sky light cubemap, the sun aim and
+    the exposure need no bake; only the Lightmass Portals are bake-only (_apply_hdri gets portals=False there), and the
+    sky light is made Movable afterwards by _make_dynamic. No "hdri" key = the engine sky (hdri.remove takes an earlier
+    HDRI off). The dynamic parameter stays for callers; since the panel's Lighting card (2026-12-11) it no longer
+    narrows the answer. sun.resolve's "twinmotion_hdri" (no date aim) relies on this being true whenever "hdri_source"
+    is "twinmotion"."""
+    return bool(cfg.get("hdri"))
 
 
 def _apply_hdri(world, cfg, report, portals: bool):
@@ -526,6 +540,13 @@ def _apply_hdri(world, cfg, report, portals: bool):
                              portals=portals, **sky_turn_args(cfg)))
     _sun_sky(world, cfg, report)
     return hdri.rotation_for(hdr, **sky_turn_args(cfg))[0]
+
+
+def _engine_sky(world, cfg, report) -> bool:
+    """The setup's sky is the engine's (no HDRI wanted): when an earlier run put an HDRI on the map (WS_HDRISky), take it
+    off (hdri.remove), the suns back at the settings' pitch / yaw (_aim_sun re-aims them last when the sun is aimed)."""
+    from webship import hdri
+    return hdri.remove(world, report, sun=(float(cfg["sun_pitch"]), float(cfg["sun_yaw"])))
 
 
 def _aim_sun(world, cfg, report):
@@ -689,6 +710,8 @@ def setup(world=None) -> dict:
         if (mode == "dynamic") or (mode is None and kind == "exterior" and cfg["exterior_mode"] == "dynamic"):
             if hdri_applies(cfg, dynamic=True):        # before _make_dynamic: a sky light it adds is made Movable too
                 sky_turn = _apply_hdri(world, cfg, report, portals=False)
+            else:
+                _engine_sky(world, cfg, report)
             _make_dynamic(world, cfg, report)
             kind = "exterior-dynamic"
         else:
@@ -721,6 +744,8 @@ def setup(world=None) -> dict:
                 _lamps_back_on(world, report)
             if hdri_applies(cfg, dynamic=False):
                 sky_turn = _apply_hdri(world, cfg, report, portals=bool(cfg.get("portals", False)))
+            else:
+                _engine_sky(world, cfg, report)
             if bake == "final":                          # after hdri.apply: it may have added the sky light
                 _sky_lower_hemisphere(world, cfg, report)
         _aim_sun(world, cfg, report)                     # last: hdri.apply aimed every sun at its HDRI's

@@ -317,6 +317,119 @@ def test_the_sky_turns_with_the_sun_dome_and_sky_light_by_the_same_yaw_delta():
     assert lighting.sky_aim(_settings({}, {**TM_FACTS, "scene_environment": {**TM_FACTS["scene_environment"], "mDate": "2020-06-21T02:00:00"}})) is None
 
 
+class _FakeActor:
+    def __init__(self, label, comp=None):
+        self.label, self.comp, self.modified, self.rot = label, comp, 0, None
+
+    def get_actor_label(self):
+        return self.label
+
+    def get_component_by_class(self, _cls):
+        return self.comp
+
+    def modify(self):
+        self.modified += 1
+
+    def set_actor_rotation(self, r, _teleport):
+        self.rot = r
+
+
+class _FakeComp:
+    def __init__(self):
+        self.props, self.recaptured = {}, 0
+
+    def set_editor_property(self, k, v):
+        self.props[k] = v
+
+    def recapture_sky(self):
+        self.recaptured += 1
+
+
+def test_engine_sky_takes_the_hdri_off_the_map():
+    """hdri.remove (called by lighting.setup when no HDRI is wanted): the dome goes, the sky light captures the scene again
+    with no cubemap and no turn, the WS_ suns go back to the settings' aim, the engine sky sphere comes back; a map that never
+    had a dome is left alone."""
+    sys.modules.setdefault("unreal", mock.MagicMock())
+    sys.path.insert(0, str(PY))
+    from webship import hdri, lighting
+    unreal = hdri.unreal                  # whatever stub hdri was imported against
+    dome, sky_comp, sun_comp = _FakeActor(hdri.DOME_LABEL), _FakeComp(), _FakeComp()
+    sky, sun_actor, lamp = _FakeActor("WS_SkyLight", sky_comp), _FakeActor("WS_Sun", sun_comp), _FakeActor("Lamp_1", _FakeComp())
+    world = {"actors": [dome, sky, sun_actor, lamp]}
+    destroyed, spawned = [], []
+    eas = mock.MagicMock()
+    eas.destroy_actor.side_effect = lambda a: (destroyed.append(a), world["actors"].remove(a))
+
+    def actors(_world, cls):
+        return {unreal.Actor: world["actors"], unreal.SkyLight: [sky], unreal.DirectionalLight: [sun_actor, lamp]}[cls]
+
+    unreal.get_editor_subsystem.return_value = eas
+    with mock.patch.object(unreal, "Rotator", lambda **k: k, create=True), mock.patch.object(hdri, "_actors", actors), \
+            mock.patch.object(lighting, "restore_sky_sphere", lambda w, s, r, spawn_only=False: spawned.append(s) or True):
+        report = []
+        assert hdri.remove(world, report, sun=(-40.0, 135.0)) is True
+        assert destroyed == [dome] and not any(a.get_actor_label() == hdri.DOME_LABEL for a in world["actors"])
+        assert sky_comp.props["source_type"] == unreal.SkyLightSourceType.SLS_CAPTURED_SCENE
+        assert sky_comp.props["cubemap"] is None and sky_comp.props["source_cubemap_angle"] == 0.0 and sky_comp.recaptured == 1
+        assert sun_actor.rot == {"roll": 0.0, "pitch": -40.0, "yaw": 135.0} and lamp.rot is None   # only WS_ suns
+        assert spawned == [sun_actor], "the sky sphere is brought back, linked to WS_Sun"
+        assert any("removed the sky dome" in r for r in report)
+        # no dome left: nothing to do, nothing touched
+        destroyed.clear(), spawned.clear()
+        sky_comp.recaptured = 0
+        assert hdri.remove(world, [], sun=(-40.0, 135.0)) is False
+        assert not destroyed and not spawned and sky_comp.recaptured == 0
+
+
+def test_setup_asks_for_the_engine_sky_only_when_no_hdri_applies():
+    """lighting.setup's two branches call _engine_sky exactly where hdri_applies is False (static source check, as the
+    verify scripts read source)."""
+    src = (PY / "webship" / "lighting.py").read_text(encoding="utf-8")
+    assert src.count("if hdri_applies(cfg, dynamic=") == 2 and src.count("else:\n                _engine_sky(world, cfg, report)") == 2
+
+
+def test_a_preset_sky_reaches_a_dynamic_exterior():
+    """lighting.setup on a dynamic exterior (stub world): a preset's HDRI is applied (the dome, WS_HDRISky), with no
+    portals, BEFORE _make_dynamic (which makes the sky light Movable); no hdri key = the engine sky, hdri.remove."""
+    sys.modules.setdefault("unreal", mock.MagicMock())
+    sys.path.insert(0, str(PY))
+    from webship import hdri, intake, lighting
+    calls = []
+    world = {"actors": []}
+
+    def fake_apply(w, hdr_path=None, exposure_bias=2.0, portals=None, **kw):
+        calls.append(("apply", Path(hdr_path).name, portals))
+        world["actors"].append("WS_HDRISky")
+        return ["sky dome WS_HDRISky"]
+
+    def run(light):
+        calls.clear(), world["actors"].clear()
+        cfg = {**lighting.DEFAULTS, **light, "sun_source": "preset", "aim_sun": False}
+        data = {"profile": "exterior", "lighting": light}
+        with mock.patch.object(lighting, "settings", lambda: cfg), mock.patch.object(lighting._zones, "get", lambda w: {}), \
+                mock.patch.object(lighting, "_post_process", lambda *a: None), \
+                mock.patch.object(lighting, "_lights", lambda *a: "exterior"), \
+                mock.patch.object(lighting, "_sun_sky", lambda *a: None), mock.patch.object(lighting, "_aim_sun", lambda *a: None), \
+                mock.patch.object(lighting, "_make_dynamic", lambda *a: calls.append(("dynamic", "WS_HDRISky" in world["actors"]))), \
+                mock.patch.object(hdri, "apply", fake_apply), mock.patch.object(hdri, "rotation_for", lambda *a, **k: (0.0, "")), \
+                mock.patch.object(hdri, "remove", lambda *a, **k: calls.append(("remove",)) or False), \
+                mock.patch.object(intake, "load_intake", lambda: data), mock.patch.object(intake, "save_intake", lambda d: None), \
+                mock.patch.object(intake, "write_report", lambda *a: "r.md"), mock.patch("webship.profiles.load", lambda n: {"lighting": "dynamic"}):
+            lighting.setup(mock.MagicMock())
+        return list(calls)
+
+    day = lp_mod().PRESETS["day"]
+    got = run({"preset": "day", "hdri": day["hdri"]})
+    assert got == [("apply", day["hdri"], False), ("dynamic", True)], got       # dome first, no portals, then Movable lights
+    got = run({})
+    assert got == [("remove",), ("dynamic", False)], got                       # no hdri key: the engine sky
+
+
+def lp_mod():
+    from webship import lighting_presets
+    return lighting_presets
+
+
 if __name__ == "__main__":
     n = 0
     for name, fn in sorted(globals().items()):

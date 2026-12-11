@@ -26,3 +26,6 @@ Docs/ux/shots/after/e0*.png
 .idea/
 Thumbs.db
 .DS_Store
+
+# Claude Code agent worktrees (orchestrated runs)
+.claude/

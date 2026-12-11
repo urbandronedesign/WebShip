@@ -7,8 +7,12 @@
 //   every published file <= intake.json "web" file_limit_mb (default 100, GitHub refuses larger files)
 //   the published site (scene_c/ + collision + json + sky + viewer) <= "web" site_limit_mb (default 1024) Textures -> KTX2 (KHR_texture_basisu; transcoded on the device to BC7/BC3 on desktop, ASTC on Quest):
 //   lightmaps (EPIC_lightmap_textures)  UASTC, full size, no RDO (log-luminance in alpha must stay precise)
-//   normal maps                         UASTC + RDO, capped
-//   other maps                          ETC1S (default) or UASTC, capped
+//   normal maps                         UASTC (+ RDO flag, ignored by ktx for normals), capped: normal_cap (normal_cap_near opts in)
+//   colour maps, near the play zone     UASTC + RDO (intake "web" uastc_near, uastc_materials), capped texture_cap
+//   colour maps, far                    ETC1S (default quality 255) or UASTC (--color), capped texture_cap
+// near = used by a mesh whose bounds meet intake "zones".play; a texture shared with a far material is near.
+// The policy is texture_policy.mjs (keys documented there and in Docs/THREE_VIEWER.md). Every KTX2 carries its mip chain
+// (toktx --generate-mipmap, filter "web" mip_filter).
 // Meshes -> EXT_meshopt_compression, positions / texcoords quantized to 16 bits (lightmap UVs address 4096 atlases).
 // Needs KTX-Software 4.3+ (ktx.exe): %LOCALAPPDATA%\WebShip\KTX-Software-4.4.2\bin, else on PATH.
 import fs from 'node:fs';
@@ -21,6 +25,7 @@ import { toktx, Mode } from '@gltf-transform/cli';
 import { MeshoptEncoder, MeshoptDecoder } from 'meshoptimizer';
 import sharp from 'sharp';
 import { EpicLightmapTextures } from './epic_lightmaps.mjs';
+import { classifyTextures, mipFilter, ktx2Info, CLASSES, POLICY_DEFAULTS } from './texture_policy.mjs';
 
 const args = process.argv.slice(2);
 const project = args[0];
@@ -29,7 +34,10 @@ const opt = (name, def) => { const i = args.indexOf('--' + name); return i > 0 ?
 const intakeWeb = (() => { try { return JSON.parse(fs.readFileSync(path.join(args[0], 'WebShip', 'intake.json'), 'utf8')).web || {}; } catch { return {}; } })();
 const cap = Number(opt('cap', intakeWeb.texture_cap || 2048));
 const instanceMin = Number(opt('instance-min', intakeWeb.instance_min || 4));
-const normalCap = Number(opt('normal-cap', intakeWeb.normal_cap || 1024));
+const normalCap = Number(opt('normal-cap', intakeWeb.normal_cap || POLICY_DEFAULTS.normal_cap));
+const intakeZones = (() => { try { return JSON.parse(fs.readFileSync(path.join(args[0], 'WebShip', 'intake.json'), 'utf8')).zones || null; } catch { return null; } })();
+const webCfg = { ...intakeWeb, normal_cap: normalCap };
+const numOr = (v, d) => (v === undefined || v === null || v === '' ? d : Number(v));
 const colorMode = opt('color', 'etc1s');
 if (!project) { console.error('usage: node compress.mjs <Project> [--cap 2048] [--color etc1s|uastc]'); process.exit(2); }
 
@@ -131,16 +139,52 @@ const sizeCap = [cap, cap];
 const doKtx = !args.includes('--no-ktx'), doMeshopt = !args.includes('--no-meshopt');
 // keepAttributes: no material reads the lightmap UVs (TEXCOORD_1), so a default prune deletes them (first version:
 // every mesh lost them and the lightmaps were sampled at UV 0)
-const steps = [dedup(), prune({ keepAttributes: true })];
-if (doKtx) steps.push(
-  toktx({ encoder: sharp, mode: Mode.UASTC, slots: /^lightmapTexture$/, level: 2, rdo: false, zstd: 18 }),
-  toktx({ encoder: sharp, mode: Mode.UASTC, slots: /^normalTexture$/, level: 2, rdo: true, rdoLambda: 1, zstd: 18,
-          resize: [normalCap, normalCap] }),
-  colorMode === 'uastc'
-    ? toktx({ encoder: sharp, mode: Mode.UASTC, level: 2, rdo: true, rdoLambda: 2, zstd: 18, resize: sizeCap })
-    : toktx({ encoder: sharp, mode: Mode.ETC1S, quality: 255, compression: 2, resize: sizeCap }));
+await doc.transform(dedup(), prune({ keepAttributes: true }));
+// per-texture policy (texture_policy.mjs); a texture is tagged by a throw-away URI so that toktx's pattern selects its class
+const policy = classifyTextures(doc, intakeZones, webCfg, { colorFar: colorMode, cap });
+console.log(`near colour UASTC: ~${policy.nearUastcMB.toFixed(0)} MB estimated (near_colour_mb ${numOr(webCfg.near_colour_mb, POLICY_DEFAULTS.near_colour_mb)}); ` +
+  `${policy.demoted.length} textures demoted to ETC1S: over the near_colour_mb budget (fewest near meshes / smallest first)`);
+const filter = mipFilter(webCfg.mip_filter);
+const rdoLambda = numOr(webCfg.uastc_rdo, POLICY_DEFAULTS.uastc_rdo), etc1sQ = numOr(webCfg.etc1s_quality, POLICY_DEFAULTS.etc1s_quality);
+const TAG = '__ws_';
+const tagged = new Map();   // texture -> class key
+if (doKtx) [...policy].forEach(([t, p], i) => {
+  const ext = t.getMimeType() === 'image/png' ? 'png' : 'jpg';
+  const key = `${p.cls}.${p.mode}`;
+  t.setURI(`${TAG}${key.replace('.', '_')}_${i}.${ext}`);
+  tagged.set(t, key);
+});
+const steps = [];
+if (doKtx) {
+  const common = { encoder: sharp, mipmaps: true, filter };
+  const uastc = (cls, extra) => toktx({ ...common, mode: Mode.UASTC, level: 2, zstd: 18, pattern: new RegExp(`^${TAG}${cls}_uastc_`), ...extra });
+  const sizeOf = cls => { const c = [...policy.values()].find(p => p.cls === cls); return c && c.cap ? [c.cap, c.cap] : sizeCap; };
+  steps.push(
+    uastc('lightmap', { rdo: false }),
+    uastc('normal_near', { rdo: true, rdoLambda: 1, resize: sizeOf('normal_near') }),
+    uastc('normal_far', { rdo: true, rdoLambda: 1, resize: sizeOf('normal_far') }),
+    uastc('colour_pinned', { rdo: true, rdoLambda, resize: sizeCap }),
+    uastc('colour_near', { rdo: true, rdoLambda, resize: sizeCap }),
+    uastc('colour_far', { rdo: true, rdoLambda, resize: sizeCap }),
+    toktx({ ...common, mode: Mode.ETC1S, quality: etc1sQ, compression: 2, resize: sizeCap, pattern: new RegExp(`^${TAG}colour_(near|far)_etc1s_`) }));
+}
 if (doMeshopt) steps.push(meshopt({ encoder: MeshoptEncoder, level: 'medium', quantizePosition: 16, quantizeTexcoord: 16 }));
 await doc.transform(...steps);
+
+// per-class report: count and MB after compression, plus mips and codec read back from the KTX2 headers
+const classes = {};
+for (const [t, p] of policy) {
+  const key = tagged.get(t) || p.cls, c = classes[key] = classes[key] || { count: 0, MB: 0, codec: new Set(), mips: [] };
+  c.count++; c.MB += t.getImage().byteLength / 1e6;
+  if (t.getMimeType() === 'image/ktx2') { const k = ktx2Info(t.getImage()); c.codec.add(`${k.codec}/${k.scheme}`); c.mips.push(k.levels); }
+}
+const textureClasses = Object.fromEntries(Object.entries(classes).sort().map(([k, c]) => [k, { label: CLASSES[k.split('.')[0]], count: c.count,
+  MB: +c.MB.toFixed(2), codec: [...c.codec].join(' '), minMipLevels: c.mips.length ? Math.min(...c.mips) : null }]));
+const flat = [...policy].filter(([t]) => t.getMimeType() === 'image/ktx2' && ktx2Info(t.getImage()).levels < 2);
+const noMips = flat.filter(([t]) => Math.min(...t.getSize()) > 4).map(([t]) => t.getName() || t.getURI());
+for (const [k, c] of Object.entries(textureClasses)) console.log(`  ${c.label.padEnd(22)} ${k.split('.')[1] || ''}`.padEnd(32) +
+  `${String(c.count).padStart(4)}  ${c.MB.toFixed(1).padStart(7)} MB  ${c.codec}  mips >= ${c.minMipLevels}`);
+if (noMips.length) console.warn(`WARNING: ${noMips.length} KTX2 textures without mip levels: ${noMips.slice(0, 5).join(', ')}`);
 
 const lmAfter = doc.getRoot().listNodes().filter(n => n.getExtension('EPIC_lightmap_textures')).length;
 const notKtx = !doKtx ? [] : doc.getRoot().listTextures().filter(t => t.getMimeType() !== 'image/ktx2').map(t => t.getName() || t.getURI());
@@ -200,7 +244,7 @@ const out = {
   src: fs.statSync(src).size, dst: sceneBytes, limits, seconds: Math.round((Date.now() - t0) / 1000),
   texturesBefore: before.textures, textureMBBefore: +(before.textureBytes / 1e6).toFixed(1),
   texturesAfter: doc.getRoot().listTextures().length, textureMBAfter: +(sizes() / 1e6).toFixed(1),
-  lightmappedNodes: lmAfter, notKtx2: notKtx, cap, colorMode, instancedMeshes: instanced, instancedNodes: instanceNodes, lightmappedInstanced: globalThis.__lmInstanced,
+  lightmappedNodes: lmAfter, notKtx2: notKtx, cap, colorMode, textureClasses, nearColourDemoted: policy.demoted.length, nearColourUastcMB: +policy.nearUastcMB.toFixed(1), texturesWithoutMips: noMips.length, instancedMeshes: instanced, instancedNodes: instanceNodes, lightmappedInstanced: globalThis.__lmInstanced,
 };
 fs.writeFileSync(path.join(dir, 'scene_c.json'), JSON.stringify(out, null, 2) + '\n');
 console.log(`${(out.src / 1e6).toFixed(1)} MB -> ${(out.dst / 1e6).toFixed(1)} MB in ${out.seconds} s; textures ` +

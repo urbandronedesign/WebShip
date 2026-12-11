@@ -77,7 +77,14 @@ glTF exporter sees. The collision export and `compress.mjs` read the same block:
 | `grass_keep` | 0.15 | Share of the grass instances kept, play zone only, at their lightest real LOD |
 | `play_plant_lod` | 2 | LOD of impostor plants in the play zone; outside it they export as their impostor cards |
 | `texture_cap` | 2048 | Largest texture side after compression (`--cap` wins) |
-| `normal_cap` | 1024 | Same for normal maps (`--normal-cap` wins) |
+| `normal_cap` | 1024 | Same for normal maps of far materials (`--normal-cap` wins) |
+| `uastc_near` | true | Colour maps of materials drawn inside the play zone (`zones.play` shrunk by `zones.play_margin_m`, prep's culling margin) are UASTC (RDO, zstd) instead of ETC1S: sharper, about 4x larger. A texture shared with a far material counts as near |
+| `uastc_materials` | `[]` | Material name globs (`*`, `?`, case-insensitive) forced to UASTC and to the near normal cap, wherever they are: floors, counters |
+| `etc1s_quality` | 255 | ETC1S quality (1-255) of the far colour maps |
+| `uastc_rdo` | 2 | UASTC RDO lambda of the colour maps (higher: smaller, blurrier) |
+| `normal_cap_near` | = `normal_cap` | Largest side of the normal maps of near materials. Not set: same as `normal_cap` (no automatic upsizing); set it higher to opt in |
+| `near_colour_mb` | 120 | Budget of the near UASTC colour set (pixels x 1 byte). Beyond it the textures drawn by the fewest near meshes (then the smallest) fall back to ETC1S; `uastc_materials` are kept and count first |
+| `mip_filter` | `lanczos4` | Filter that builds the mip chain of every KTX2 (`lanczos` = `lanczos4`; also `mitchell`, `kaiser`, `box`...) |
 | `collision_tolerance_cm` | 1 | Collision simplification tolerance (env `WEBSHIP_COLLISION_TOLERANCE_CM` wins) |
 
 Also:
@@ -91,6 +98,13 @@ Also:
 - **Sky:** `lights.json` `"sky"` names `sky.hdr` (the dome's HDRI, copied by the lights export) and its sun pixel; the
   viewer turns it so that pixel faces the baked sun.
 - **Collision** leaves foliage out.
+- **Texture encoding** (`compress.mjs`, policy in `texture_policy.mjs`): lightmaps UASTC full size without RDO; normal maps
+  UASTC capped at `normal_cap_near` / `normal_cap`; colour maps UASTC when near (or pinned by `uastc_materials`), ETC1S
+  when far or over the `near_colour_mb` budget. "Near" = a mesh using the material has bounds that meet the play zone shrunk by its margin (instanced meshes: any instance).
+  Every KTX2 carries its full mip chain (`ktx --generate-mipmap`, filter `mip_filter`), and the viewer sets maximum
+  anisotropy on colour and normal maps. `compress.mjs` prints the count and MB per class and stores them in
+  `scene_c.json` (`textureClasses`); `inspect_textures.mjs` shows the codec (ETC1S / UASTC), supercompression and mip
+  count of each texture. UASTC normals ignore RDO (ktx does not apply it to normal maps).
 - **`compress.mjs`** turns 4 or more copies of a mesh under one parent into one `EXT_mesh_gpu_instancing` node.
   Lightmapped, skinned and parent nodes are left alone.
 

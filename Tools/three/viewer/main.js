@@ -423,6 +423,17 @@ async function main() {
     const sg = await sl.loadAsync('scene/' + sceneFile, ev => {
       if (ev.total) hud.textContent = `Loading the lit scene… ${Math.round(100 * ev.loaded / ev.total)}%`;
     });
+    // sharp textures at grazing angles: anisotropic filtering on the colour and normal maps (the lightmaps are smooth; skip);
+    // the KTX2 files carry their mip chain (compress.mjs), so the minification filter is the mipmapped one
+    const maxAniso = renderer.capabilities.getMaxAnisotropy();
+    const lmTex = new Set(((sg.parser.json.extensions || {}).EPIC_lightmap_textures || { lightmaps: [] }).lightmaps.map(l => l.texture.index));
+    try {
+      (await sg.parser.getDependencies('texture')).forEach((t, i) => {
+        if (lmTex.has(i) || !t || !t.isCompressedTexture) return;
+        t.anisotropy = maxAniso;
+        if (t.mipmaps && t.mipmaps.length > 1) { t.minFilter = THREE.LinearMipmapLinearFilter; t.needsUpdate = true; }
+      });
+    } catch (err) { console.warn('texture filtering not set', err); }
     makeMat = WGPU ? (await import('./lightmap_node.js')).makeNodeMaterial : makeMaterial;
     // the baked sun for the meshes without a lightmap (lightmap.js FILL): set before their materials are made
     const lr = await fetch('scene/lights.json');

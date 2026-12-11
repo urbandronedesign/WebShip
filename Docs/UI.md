@@ -269,3 +269,44 @@ python -m webship.ui_lint <layout.json>         # from Plugins/WebShip/Content/P
 
 To check the asset itself in Unreal, run the headless test `Tests/test_m5_panel.py`. To regenerate the panel first,
 set `WEBSHIP_TEST_REBUILD=1`.
+
+## Button test
+
+`Tools\test-ui.ps1 -Project <uproject>` clicks every button of the panel (every `panel.ACTIONS` entry: 21 action
+buttons and the 7 tabs) in a real editor and checks that each click has its effect. Close the project's editor first;
+an editor window opens and quits by itself (about 15 s here, editor start included). The script prints one line,
+`WS_UI_CLICK PASS 28 buttons (7 of them tabs; 4 rounds, 112 clicks, rebinds 0)` or `WS_UI_CLICK FAIL <round>:
+<buttons>`, and exits 1 unless that line says PASS **and** `Saved\WebShip\reports\ui_click_test.json` exists with
+`"result": "PASS"`. For each click the report holds the page, the geometry, whether the delegate said it was bound,
+and what the hit test found at the button's centre.
+
+**What it proves.** The clicks go through Slate's real input path: `unreal.WebShipUiTestLibrary.click_widget` (C++,
+`WebShipUiTestLibrary.h`) sends a mouse move, down and up through `FSlateApplication` at the button's centre, so
+the window lookup, the hit-test grid, every widget above the button and the button's hover and capture rules all
+apply. The OS cursor does not move. Every action is replaced by a recording stub first, so nothing real runs (no
+dialogs, consoles or builds), and every button is forced on. The tabs are not stubbed: they run the real
+`panel._show_page`, and a tab click passes when the page switcher shows its page. A button on a hidden page has no
+geometry, so each action button is clicked on its own page (found from `panel_spec.panel()`), after the real
+`_show_page` switched to it. The test passes on the effect, never on the click function's return value. It clicks
+everything four times: right after binding, after a garbage collection, after the tab is closed and reopened (the
+panel's own tick binds the new instance), and after a second garbage collection. Each collection is synchronous
+(`obj gc`) and checked twice: a canary object must be gone, and `panel._bindings_lost()` must be empty right
+after it, before any tick could let the panel bind again. The panel's repair counter `_S["rebinds"]` must still be 0
+at the end, so a pass never comes from the repair path. When the run ends every patch is undone and the panel is
+bound to the real actions again (`WS_UI_CLICK_KEEP_OPEN=1` leaves the editor open with a working panel).
+
+**The bug it found.** A button's click stopped working at the editor's first garbage collection, about a minute after
+the panel opened. No log line, no error. The owner saw it with **Preview in browser**. `on_clicked.add_callable` binds
+the delegate to a proxy object, and only a live Python wrapper of the button keeps that proxy alive (the delegate holds
+it weakly). `panel._bind` dropped the wrappers, so the next collection destroyed every proxy, while
+`on_clicked.is_bound()` still returned True. Measured with the wrappers dropped: 28 of 28 clicks worked, then 0 of 28
+after a collection, the tabs included. `_bind` now keeps every button wrapper and its callable in `_S["bound"]`, and
+the panel's tick checks them with `contains_callable` every second and binds again if one is lost (counted in
+`_S["rebinds"]`).
+
+**What it can't prove.** It doesn't run the real actions (the menu functions have their own tests and logs). It
+can't drag the tab to dock it: that needs mouse drags across windows. Closing and reopening the tab is the nearest
+step it can take. It can't test an editor that is already open. It needs a GUI editor: with `-NullRHI` nothing is laid
+out, and the test fails on "never laid out", geometry (0, 0, 0, 0). A tab hidden behind another tab has no geometry
+either. The enable rules (Preview needs `WebShip/three/collision.glb`) are checked without Unreal:
+`python Tests/test_panel_enable.py`.

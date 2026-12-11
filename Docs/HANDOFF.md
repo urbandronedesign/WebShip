@@ -5,6 +5,14 @@ manual work is in `E:\UE5Projects\webproject\RUNBOOK.md` (§1–13) and `E:\UE5P
 
 ## State on 2026-12-11
 
+**Panel buttons died at the first garbage collection; fixed, and the button test proves it.** The owner's "Preview in
+browser did nothing" was every panel button: `add_callable` proxies are kept alive only by a live Python wrapper of the
+button, and `panel._bind` dropped them, so the editor's GC (about once a minute) unbound every click silently. `_bind`
+keeps the wrappers (`_S["bound"]`); the tick re-checks with `contains_callable` and counts repairs in `_S["rebinds"]`.
+Proof: `Tools\test-ui.ps1` clicks all 28 (21 actions + 7 tabs, each on its own page) through Slate
+(`WebShipUiTestLibrary`, C++) in 4 rounds around two GCs and a tab reopen: 112/112, rebinds 0, no binding lost right
+after either GC. With the wrappers dropped: 28/28, then 0/28 after the GC. Docs/UI.md "Button test".
+
 **UI-2 (menu, dialogs, guide on the editor's design system).** `webship/menu.py`: every entry has an editor icon
 (`ICONS`, verified names), a toolbar button (`LevelEditor.LevelEditorToolBar.User`) opens the panel, `_say(kind, title,
 text, modal=False)` makes information a toast and keeps errors modal, `_title()` is the one place that prefixes

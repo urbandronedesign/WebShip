@@ -41,6 +41,8 @@ _S: dict = {
     "doctor": None, "doctor_busy": False, "quest": None, "quest_busy": False, "dirty": True,
     "files": None, "build": None, "guide_loaded": False, "error_logged": False,
     "tab": 0,            # the tab shown (an index into panel_spec.TABS); kept for the session, so a re-bind restores it
+    "bound": {},   # widget name -> (button wrapper, callable): kept so a GC can't unbind the clicks (see _bind)
+    "rebinds": 0,  # times _tick found a lost binding and bound again (Tools/test-ui.ps1 requires 0)
 }
 
 
@@ -608,14 +610,23 @@ ACTIONS = {
 
 
 def _bind(widget) -> None:
-    _S["widget"], _S["guide_loaded"], _S["files"] = widget, False, None
+    """Wire the buttons. add_callable binds the delegate to a proxy UObject (UPythonCallableForDelegate) that only a
+    live Python wrapper of the BUTTON keeps alive (the delegate itself holds it weakly). Dropping the wrapper, as a
+    local here once did, let the editor's next garbage collection (about once a minute) destroy every proxy: each
+    click then went nowhere, silently, while on_clicked.is_bound() still said True. Measured by
+    Tools/test-ui.ps1 with the wrappers dropped: 28/28 clicks (tabs included) before a GC, 0/28 after. So the wrappers
+    are kept in _S["bound"] for as long as the widget is the bound one, and _bindings_lost() checks them every
+    LOOK_EVERY_S (a repair counts in _S["rebinds"]; the test requires 0)."""
+    _S["widget"], _S["guide_loaded"], _S["files"], _S["bound"] = widget, False, None, {}
     for name, fn in ACTIONS.items():
         b = widget.find_child_widget_by_name(name)
         if b is None:
             unreal.log_warning(f"WebShip panel: no widget named {name} (renamed in the designer?)")
             continue
+        cb = _after(fn)
         b.on_clicked.clear()
-        b.on_clicked.add_callable(_after(fn))
+        b.on_clicked.add_callable(cb)
+        _S["bound"][name] = (b, cb)
     if _S["doctor"] is None and not _S["doctor_busy"]:
         run_doctor_async()
     # the Build combos start on the configuration built last (F09), not always Shipping
@@ -628,6 +639,11 @@ def _bind(widget) -> None:
     _show_page(_S["tab"])                    # the tab the operator was on (the style pass has just reset the buttons)
     refresh_ui()
     unreal.log("WebShip: panel ready")
+
+
+def _bindings_lost() -> list[str]:
+    """The buttons whose click no longer reaches its callback (proxy collected, or cleared by someone else)."""
+    return [name for name, (b, cb) in _S["bound"].items() if not b.on_clicked.contains_callable(cb)]
 
 
 # ============================================================================================ tick / open
@@ -649,11 +665,18 @@ def _tick(_delta: float) -> None:
             _S["last_look"] = now
             w = _find_open_widget()
             if w is None:
-                _S["widget"] = None
+                _S["widget"], _S["bound"] = None, {}
                 return
             if _S["widget"] is None or w != _S["widget"]:
                 _style_widget(w)              # restored by the editor layout: same theme pass as open_panel
                 _bind(w)
+            else:
+                lost = _bindings_lost()
+                if lost:                      # should not happen with the wrappers kept; never leave dead buttons
+                    _S["rebinds"] += 1
+                    unreal.log_warning(f"WebShip panel: {len(lost)} button(s) lost their click binding "
+                                       f"({', '.join(lost[:4])}...): binding again")
+                    _bind(w)
         if _S["widget"] is None:
             return
         if now - _S["last_files"] >= FILES_EVERY_S:
@@ -721,7 +744,7 @@ def rebuild_panel() -> None:
                 sub.close_tab_by_id(tab)
         except Exception as e:  # noqa: BLE001 - the delete still works when the tab is closed by hand
             unreal.log_warning(f"WebShip panel: could not close the tab before the rebuild ({e})")
-    _S["widget"], _S["bp"] = None, None
+    _S["widget"], _S["bp"], _S["bound"] = None, None, {}
     bp = _pb.build(force=True)
     _S["bp"] = bp
     missing = _pb.missing_names(bp)

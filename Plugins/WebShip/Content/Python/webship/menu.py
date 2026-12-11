@@ -395,6 +395,59 @@ def bake_audit_report():
     open_text_file(path)
 
 
+def _open_report(name: str, how: str) -> None:
+    """Open <project>/WebShip/reports/<name>, or say how to make it."""
+    path = os.path.join(_project_dir(), "WebShip", "reports", name)
+    if not os.path.isfile(path):
+        _say("WebShip: report", f"No {name} yet: {how}")
+        return
+    open_text_file(path)
+
+
+@_guard
+def bake_quality_report():
+    """Open the lightmap quality report (reports/bake_quality.md): how well the baked lightmaps are used (wasted
+    texels, black areas, noise, blockiness) per mesh and overall."""
+    _open_report("bake_quality.md", "export the lit scene (three.js export, or export-all.ps1 / step audit) after a "
+                 "bake, which scores the lightmaps.")
+
+
+@_guard
+def bake_report_open():
+    """Open the bake report (reports/bake_report.md): result, Lightmass time, lightmap atlases and the meshes whose
+    lightmap UVs overlap."""
+    _open_report("bake_report.md", "bake the lighting first (step bake, then bakereport).")
+
+
+def test_bake_command() -> str:
+    """The exact PowerShell command of the headless test bake for this project (tm-step.ps1 ... -Step testbake)."""
+    return f'& "{os.path.join(webship_root(), "Tools", "tm-step.ps1")}" -Project "{_project_dir()}" -Step testbake'
+
+
+def _copy_to_clipboard(text: str) -> bool:
+    """Windows clipboard through clip.exe (unreal has no clipboard API in Python). False when it isn't there."""
+    try:
+        subprocess.run(["clip"], input=text.encode("mbcs", "replace"), check=True, timeout=10,
+                       creationflags=subprocess.CREATE_NO_WINDOW)
+        return True
+    except Exception:  # noqa: BLE001 - the dialog then shows the command only
+        return False
+
+
+@_guard
+def test_bake_headless():
+    """Test bake (headless): shows the PowerShell command that bakes a COPY of the map at Preview quality, scores the
+    lightmaps and keeps the run for comparison, and copies it to the clipboard. The real map is never touched."""
+    cmd = test_bake_command()
+    copied = _copy_to_clipboard(cmd)
+    nl = "\n"
+    _say("WebShip: test bake", f"Close this editor first (the test bake runs without a window and writes the "
+         f"project), then run this in PowerShell:{nl}{nl}{cmd}{nl}{nl}"
+         + ("The command is copied: paste it into PowerShell." if copied else "(It could not be copied: select it above.)")
+         + f"{nl}{nl}It bakes a copy of your map; your real map and its lighting are not changed. "
+         "Results: WebShip/reports/testbake.")
+
+
 def _preset_entry(name: str):
     from webship import lighting_presets as _lp
     p = _lp.PRESETS[name]
@@ -628,6 +681,9 @@ ENTRIES = [
     ("Lighting", "Bake audit: what to keep out of the light bake", bake_audit),
     ("Lighting", "Apply bake audit advice", bake_audit_apply),
     ("Lighting", "Open last bake audit report", bake_audit_report),
+    ("Lighting", "Open lightmap quality report", bake_quality_report),
+    ("Lighting", "Open bake report", bake_report_open),
+    ("Lighting", "Test bake (headless): copy the command", test_bake_headless),
     *[("Lighting", "Lighting preset: " + __import__("webship.lighting_presets", fromlist=["PRESETS"]).PRESETS[n]["label"],
        _preset_entry(n)) for n in ("day", "clear", "overcast", "golden_hour", "night")],
     ("Lighting", "Remove Twinmotion lighting...", remove_twinmotion_lighting),

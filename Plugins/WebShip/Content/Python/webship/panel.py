@@ -23,6 +23,7 @@ from webship import guide_html as _guide
 from webship import menu as _menu
 from webship import panel_build as _pb
 from webship import three as _three
+from webship import testbake as _testbake
 
 FILES_EVERY_S = 2.0      # re-read build outputs / config files
 QUEST_EVERY_S = 10.0     # adb devices
@@ -71,6 +72,52 @@ def when(t: float | None) -> str:
     return time.strftime("today %H:%M" if time.strftime("%Y%m%d", lt) == time.strftime("%Y%m%d") else "%d/%m %H:%M", lt)
 
 
+def _json_file(path: str) -> dict:
+    try:
+        return json.loads(_read(path)) or {}
+    except ValueError:
+        return {}
+
+
+def collect_bake(project_dir: str) -> dict:
+    """The Bake card's facts, from files only: intake.json "steps"."audit" (else the report's Findings line),
+    "bake_last", the highest reports/testbake/<n>.json, and the first paragraph of reports/bake_quality.md."""
+    web = os.path.join(project_dir, "WebShip")
+    reports = os.path.join(web, "reports")
+    intake = _json_file(os.path.join(web, "intake.json"))
+    out: dict = {"audit": None, "bake": None, "test": None, "quality": None}
+    a = (intake.get("steps") or {}).get("audit")
+    audit_md = _read(os.path.join(reports, "bake_audit.md"))
+    m = re.search(r"^Findings: (.*)$", audit_md, re.M)
+    if a:
+        out["audit"] = {"done": a.get("done"), "applied": a.get("applied"), "sev": a.get("remaining_by_severity") or {},
+                        "fails": len(a.get("fails") or [])}
+    elif m:                       # the menu's Bake audit writes the report but not the step record
+        sev = {k: int(n) for n, k in re.findall(r"(\d+) (\w+)", m.group(1))}
+        out["audit"] = {"done": when(os.path.getmtime(os.path.join(reports, "bake_audit.md"))), "applied": None,
+                        "sev": sev, "fails": sev.get("fail", 0)}
+    out["bake"] = intake.get("bake_last") or None
+    runs = _testbake.run_numbers(project_dir)
+    if runs:
+        run = _json_file(os.path.join(_testbake.runs_dir(project_dir), f"{runs[-1]}.json"))
+        try:
+            line = _testbake.summary_line(run)
+        except (KeyError, TypeError):
+            line = f"{run.get('quality', '?')}"
+        out["test"] = {"n": runs[-1], "time": run.get("time"), "line": line}
+    q = _read(os.path.join(reports, "bake_quality.md"))
+    if q:
+        para = []
+        for ln in q.splitlines():
+            if ln.startswith("#") or not ln.strip():
+                if para:
+                    break
+                continue
+            para.append(ln.strip())
+        out["quality"] = " ".join(para)[:300] or "report written"
+    return out
+
+
 def collect_files(project_dir: str) -> dict:
     """Everything the panel shows that comes from files. No editor calls: safe in tests and threads."""
     uprojects = [f for f in os.listdir(project_dir) if f.endswith(".uproject")]
@@ -88,6 +135,7 @@ def collect_files(project_dir: str) -> dict:
             os.path.join(project_dir, "Config", "Android", "AndroidEngine.ini")),
         "variants": None, "vr_applied": None, "apk": None, "web": None,
         "three": _three.status(project_dir),
+        "bake": collect_bake(project_dir),
     }
 
     vpath = os.path.join(project_dir, "WebShip", "variants.json")
@@ -302,6 +350,32 @@ def refresh_ui() -> None:
             bits.append("site folder ready")
         _set_text("ThreeDetailText", "   ".join(bits))
 
+    # ---- Bake card
+    bk = f.get("bake") or {}
+    au, bl, tb = bk.get("audit"), bk.get("bake"), bk.get("test")
+    if not au:
+        _set_text("BakeAuditText", "Last audit: none yet (Run bake audit, or step audit)", COLORS["unknown"])
+    else:
+        sev = au["sev"]
+        fixes = "" if au["applied"] is None else f"{au['applied']} fixes applied · "
+        _set_text("BakeAuditText", f"Last audit {au['done']}: {fixes}{sev.get('warn', 0)} warn · {sev.get('info', 0)} info · "
+                  f"{au['fails']} to fix in the source",
+                  COLORS["fail"] if au["fails"] else COLORS["warn"] if sev.get("warn") else COLORS["ok"])
+    if not bl:
+        _set_text("BakeLastText", "Last bake: none yet", COLORS["unknown"])
+    else:
+        secs = bl.get("lightmass_seconds")
+        lm = "Lightmass time unknown" if secs is None else f"Lightmass {secs / 60:.0f} min"
+        uv = bl.get("uv_meshes") or 0
+        _set_text("BakeLastText", f"Last bake {bl.get('done', '-')}: {bl.get('result') or 'no result'} · {lm} · "
+                  f"{bl.get('meshes', '?')} meshes · {bl.get('lightmap_mb') or '?'} MB lightmaps · {uv} mesh(es) with UV warnings",
+                  COLORS["ok"] if bl.get("result") == "success" and not uv else COLORS["warn"] if bl.get("result") == "success"
+                  else COLORS["fail"])
+    _set_text("BakeTestText", "Last test bake: none yet (Test bake, headless: copy the command)" if not tb else
+              f"Test bake {tb['n']} ({tb.get('time') or '-'}): {tb['line']}", COLORS["unknown"] if not tb else COLORS["ok"])
+    _set_text("BakeQualityText", "Lightmap quality: " + (bk.get("quality") or
+              "no report yet (export the bake, then score it: step audit / export-all)"))
+
     # ---- Quest card
     if not f["quest_profile"]:
         _set_text("QuestProfileText", "Project not set up for Quest yet", COLORS["warn"])
@@ -367,6 +441,9 @@ def refresh_ui() -> None:
                 if exported and quest_ok else ("Export first." if not exported else "The Quest isn't connected (adb)."))
     _set_button("BtnThreeSite", exported, "Copy viewer + scene into Saved/WebShip/Three-Site for GitHub Pages."
                 if exported else "Export first.")
+    _set_button("BtnBakeAudit", True, "Check the open map against the bake rules and write WebShip/reports/bake_audit.md.")
+    _set_button("BtnBakeApply", True, "Apply the audit's safe fixes to the open map (one undo step), then rebuild the lighting.")
+    _set_button("BtnBakeReports", True, "Open WebShip/reports: bake audit, bake report, lightmap quality, test bakes.")
     _set_button("BtnGrabAdd", True, "Select objects in the viewport, then click: they can be picked up (three.js + APK).")
     _set_button("BtnGrabRemove", True, "Select objects in the viewport, then click: they can't be picked up any more.")
     _set_button("BtnVariantAdd", True, "Select the object (viewport) and the new materials (Content Browser), "
@@ -418,6 +495,12 @@ def _three_export() -> None:
                        "label": "three.js export"}
 
 
+def _open_reports() -> None:
+    folder = os.path.join(_menu._project_dir(), "WebShip", "reports")
+    os.makedirs(folder, exist_ok=True)
+    os.startfile(folder)  # noqa: S606
+
+
 def _install() -> None:
     cfg = _combo("QuestConfig")
     _menu._open_console(["-Target", "Quest", "-Project", _menu._uproject(), "-Config", cfg, "-InstallOnly", "-Launch"],
@@ -452,6 +535,9 @@ ACTIONS = {
     "BtnThreePreview": _menu.three_preview,
     "BtnThreeQuest": _menu.three_preview_quest,
     "BtnThreeSite": _menu.three_site,
+    "BtnBakeAudit": _menu.bake_audit,
+    "BtnBakeApply": _menu.bake_audit_apply,
+    "BtnBakeReports": _open_reports,
     "BtnGrabAdd": _menu.grab_add_selected,
     "BtnGrabRemove": _menu.grab_remove_selected,
     "BtnVariantAdd": _menu.variant_add_from_selection,

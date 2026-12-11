@@ -14,6 +14,9 @@ try:
     counts = {}
     for row in r["rows"]:
         counts[row["category"]] = counts.get(row["category"], 0) + 1
-    unreal.log_warning(f"WEBSHIP_BAKE_AUDIT PASS {r['summary']} {counts} report: {r['report']}")
+    sev = r.get("by_severity") or {}
+    fails = [str(x["label"] or x["mesh_name"]) for x in r.get("fails") or []]
+    unreal.log_warning(f"WEBSHIP_BAKE_AUDIT PASS {r['summary']} {counts} by severity {sev} "
+                       f"fails ({len(fails)}): {', '.join(fails[:10])} report: {r['report']}")
 except Exception:
     unreal.log_error("WEBSHIP_BAKE_AUDIT FAIL " + traceback.format_exc().replace("\n", " | "))

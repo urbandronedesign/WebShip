@@ -39,6 +39,8 @@ try:
     unreal.log("WEBSHIP_TEST files " + json.dumps({k: v for k, v in files.items() if k not in ("apks", "webs")}, default=str))
     t = files.get("three") or {}
     report("three.js status", "exported" in t, json.dumps({k: t.get(k) for k in ("exported", "compressed", "map", "ok")}))
+    bk = files.get("bake") or {}
+    report("bake card facts", set(bk) == {"audit", "bake", "test", "quality"}, json.dumps(bk, default=str)[:300])
     report("files", bool(files["name"]), f"{files['name']} map={files['map']} quest_profile={files['quest_profile']}")
 
     d = doctor.doctor(project_dir, None, check_device=True)

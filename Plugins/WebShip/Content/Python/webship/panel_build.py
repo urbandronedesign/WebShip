@@ -26,6 +26,7 @@ NAMES = (
      "BtnQuestProfile", "BtnOutput", "StatusText",
      "ThreeText", "ThreeDetailText", "BtnThreeExport", "BtnThreePreview", "BtnThreeQuest", "BtnThreeSite",
      "BtnGrabAdd", "BtnGrabRemove", "BtnVariantAdd", "BtnThreeEditVr",
+     "BakeAuditText", "BakeLastText", "BakeTestText", "BakeQualityText", "BtnBakeAudit", "BtnBakeApply", "BtnBakeReports",
      LAYOUT_MARK]
     + [f"{p}{i}" for i in range(len(SETUP_ROWS)) for p in ("Dot", "Name", "Detail")]
 )
@@ -158,6 +159,19 @@ def _layout(b: _Builder) -> None:
     b.button("BtnGrabRemove", "InteractButtons", "Not grabbable", padding=(0, 0, 4, 0))
     b.button("BtnVariantAdd", "InteractButtons", "Add variant group", padding=(0, 0, 4, 0))
     b.button("BtnThreeEditVr", "InteractButtons", "Edit variants.json")
+
+    # Light baking: what the last audit / bake / test bake said (files only; the actions are the Light baking menu's)
+    b.border("BakeCard", "Ship", CARD, padding=(0, 0, 0, 8))
+    b.vbox("BakeBox", "BakeCard")
+    b.text("BakeTitle", "BakeBox", "BAKE  (light baking)", size=10, bold=True, color=HEADER, padding=(0, 0, 0, 4))
+    b.text("BakeAuditText", "BakeBox", "Last audit: -", size=10, wrap=True)
+    b.text("BakeLastText", "BakeBox", "Last bake: -", size=10, wrap=True)
+    b.text("BakeTestText", "BakeBox", "Last test bake: -", size=10, wrap=True)
+    b.text("BakeQualityText", "BakeBox", "Lightmap quality: -", size=9, color=MUTED, wrap=True, padding=(0, 0, 0, 6))
+    b.row("BakeButtons", "BakeBox")
+    b.button("BtnBakeAudit", "BakeButtons", "Run bake audit", padding=(0, 0, 4, 0))
+    b.button("BtnBakeApply", "BakeButtons", "Apply fixes", padding=(0, 0, 4, 0))
+    b.button("BtnBakeReports", "BakeButtons", "Open reports")
 
     b.border("SetupCard", "Ship", CARD, padding=(0, 0, 0, 8))
     b.vbox("SetupBox", "SetupCard")

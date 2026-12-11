@@ -17,6 +17,13 @@ Call the `doctor` tool of the WebShip toolset before anything else. It returns J
 - `warn` doesn't block a build. A missing Quest under `Quest (adb)` only matters for installing.
 - `JDK` set to `warn` means the JDK is newer than 21. That's unverified with UE 5.9; if Gradle fails, use JDK 21.
 
+## Light baking tools
+
+- `bake_audit` (read-only): checks the open map against the bake rules and writes `WebShip/reports/bake_audit.md`.
+  `by_severity.fail` / `fails` are problems only the source (Twinmotion, SketchUp, the DCC) can fix.
+- `bake_report`: reads the newest bake in the editor logs and writes `WebShip/reports/bake_report.md`.
+- Applying the audit's fixes is the `audit` step of `Tools\tm-step.ps1` (headless) or WebShip > Light baking in the editor.
+
 ## Rules
 
 - Never add a WebShip or ToolsetRegistry entry without `"TargetAllowList": ["Editor"]`: it crashes a Wasm cook.

@@ -3,6 +3,52 @@
 Read this first when resuming. The approved plan is in [PLAN.md](PLAN.md). Background knowledge from the earlier
 manual work is in `E:\UE5Projects\webproject\RUNBOOK.md` (§1–13) and `E:\UE5Projects\webproject\CLAUDE.md`.
 
+## 2026-12-11: bake audit v2
+
+Plan: [PLAN_BAKE_AUDIT.md](PLAN_BAKE_AUDIT.md) (context, decisions, findings). Usage: USER_GUIDE section 6.2 and 6.3.
+Owner decisions: **gate + auto-fix**, **measured loop**, **WebXR first** (APK rules are reported, not tuned).
+
+**Merged (Phase 1, steps 0 to 6):**
+- `tm-step.ps1`: new steps `audit` (after `lighting` in `all`: applies every safe fix, fails only on "Fix in the source"),
+  `bakereport` (after `bake`: reads the bake's editor log, scores the lightmaps when the three.js export is newer than
+  the bake) and `testbake` (not in `all`: a copy of the map baked at Preview, exported, scored; numbered runs;
+  `-Compare a,b`). `export-all.ps1` has an `audit` step after `gltf` (`lightmap_audit.mjs`).
+- Rule engine: `bake_rules.py` (engine, UV rules, actions), `bake_rules_scene.py` (geometry, lights, materials,
+  settings, web), `bake_budget.py` (density bands per class, texel budget). Thresholds in the profiles' `"bake"` key.
+- Reports: `reports\bake_audit.md`, `bake_report.md`, `bake_quality.md`, `testbake\<n>.md`, `compare_a_b.md`; intake keys
+  `steps.audit` and `bake_last`. Menu: Light baking section (six bake entries); panel: a Bake card.
+- Headless runs pass `-DisablePlugins=Fab` (the launcher rewrote the Fab DLLs with a wrong BuildId; the editor exited
+  before any script).
+
+**What the Serre_GRP01 runs showed:**
+- The `audit` step applied **123 fixes** in one run.
+- The density rule raised **233 structure components** (the quest sizing had left them near 10 texels per metre, under
+  the interior band of 16 to 40).
+- **compress_lightmaps** was on: the web lightmaps scored blockiness 1.59 and 1.41; the audit turns it off.
+- `lod-uv-follow` fired on **212** components when it checked LOD1 of every multi-LOD mesh; restricted to the meshes the
+  web trim really swaps (and the LOD it picks) it fires on **2**.
+- The four meshes Lightmass logged as 12 to 33 % overlapping are collapsed layouts; `uv-islands-tiny` flags all four
+  before the bake and `regen_uvs` repairs them. The Lightmass percentage itself cannot be reproduced (PLAN, "Key findings").
+- A Blueprint-built component (`DatasmithAreaLight_C`) reverted a two-sided-lighting write on save: rows on such
+  components now carry no action.
+- The test bake on **SUITE_1**: the Preview bake is 2 min 40 s, but the glTF export of its **2,238 SketchUp materials takes
+  over 40 minutes**. Lever: `dedupe_materials` (Plan / Optimize). `duplicate_asset` made an in-memory copy only: the map
+  copy is saved and its `.umap` checked.
+
+**Open:**
+- **The owner's visual check** of a re-baked Serre_GRP01 in the viewer and on the headset (after the audit's fixes and
+  regenerated lightmap UVs, the map needs a new bake). Nothing visual has been judged yet.
+- **The editor must be restarted** to get the new menu entries; the panel asset `EUW_WebShip` was regenerated with the
+  Bake card (`panel_build.build` on the host project).
+- Not built: the `fix_mirrored` and `lod_uv_copy` actions (their rows are reported, nothing runs); the texel-budget
+  rule only reports its plan; the profile's `test_bake` thresholds (`black_share_max`, `noise_max`) are recorded and not
+  checked; the test bake quality comes from `intake.json` `"lighting": {"test_quality"}`, not from the profile.
+- **Phase 2** (professional quality on Quest and the web): viewer (directional lightmaps, probe irradiance, adaptive
+  quality, texture encoding by distance to the visitor), lighting scenarios, Twinmotion effects; some are merged
+  (adaptive quality, texture encoding, effects spike). The ranked track list and the order are in the plan file
+  `i-need-an-automated-stateless-moonbeam-of-c3be708a-1437-4d46-b2b7-9e312ca1564c.md` (session plans folder),
+  section "Phase 2"; do not copy them here.
+
 ## Goal (one line)
 
 An internal, **Python-first, editor-only** UE 5.9 plugin, **WebShip**, that turns one project into both a **web

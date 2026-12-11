@@ -19,6 +19,7 @@ Other docs:
 Unreal project (baked map)
   ├─ ws_collision.py ─► collision.glb + collision.json   walk / teleport / grab drop; start point
   ├─ ws_gltf.py ──────► scene.glb + scene.json           lit scene with UE lightmaps (EPIC_lightmap_textures)
+  ├─ lightmap_audit.mjs ► lightmap_audit.json            measures the lightmaps of scene.glb (reports\bake_quality.md)
   ├─ ws_probes.py ────► probes.json                      reflection captures + planar mirrors
   └─ ws_lights.py ────► lights.json                      lights NOT in the lightmaps (Stationary / Movable)
 compress.mjs: scene.glb ─► scene_c/scene.gltf            KTX2 textures + meshopt geometry, in files < 100 MB
@@ -34,7 +35,7 @@ All exports are **read-only** on the project and land in `<Project>\WebShip\thre
 **`Tools\three\export-all.ps1`**, which you can also run by hand:
 
 ```powershell
-Tools\three\export-all.ps1 -Project <dir> [-Map /Game/...] [-Only collision,gltf,probes,lights,compress] [-Serve] [-Quest]
+Tools\three\export-all.ps1 -Project <dir> [-Map /Game/...] [-Only collision,gltf,audit,probes,lights,compress] [-Serve] [-Quest]
 Tools\three\export-all.ps1 -Project <dir> -ServeOnly [-Quest | -Lan] [-Port 8960]
 ```
 
@@ -62,6 +63,7 @@ The step-by-step commands (without the script) are in [PUBLISH_THREE_WEBXR.md](P
 | Lit scene | `Tools\editor\ws_gltf.py` | `-AllowCommandletRendering`, **no** `-nullrhi` | The exporter reads lightmaps back from the GPU. Vol3: 141.6 MB, 192 s. |
 | Probes | `Tools\editor\ws_probes.py` | `-nullrhi` | Box/sphere captures, planar reflections. |
 | Lights | `Tools\editor\ws_lights.py` | `-nullrhi` | All lights with mobility; the viewer adds only the unbaked ones. |
+| Lightmap audit | `node Tools\three\lightmap_audit.mjs <Project>` | `--glb f` `--out f` `--report f` `--worst 20` | Step `audit` of `export-all.ps1`, after `gltf`: reads the **uncompressed** `scene.glb` (not `scene_c`: compression re-encodes the lightmaps). Writes `lightmap_audit.json` and `WebShip\reports\bake_quality.md`; prints `WEBSHIP_LMAUDIT PASS/FAIL`. A FAIL marks the step but the next ones still run. How to read it: USER_GUIDE section 6.3 |
 | Compression | `node Tools\three\compress.mjs <Project>` | `--cap 2048 --normal-cap 1024 --color etc1s\|uastc --no-ktx --no-meshopt --out f` | Needs KTX-Software 4.4.2 at `%LOCALAPPDATA%\WebShip\KTX-Software-4.4.2`. Vol3: 141.6 → 65.3 MB, 34 s. |
 
 `WEBSHIP_MAP` (environment) picks the map; the default is the project's `GameDefaultMap`.
@@ -292,6 +294,7 @@ and the Lightmass bake already has the bounce and AO.
 | `serve_https.py` | The same server over HTTPS on all interfaces, for the Quest Browser without adb (`--project`, `--port`, `--cert`/`--key`); makes a per-PC self-signed certificate (section 2) |
 | `compress.mjs` + `epic_lightmaps.mjs` | glTF-Transform compression that keeps the UE lightmap extension and the lightmap UVs |
 | `inspect_textures.mjs <glb>` | Texture bytes by slot (base colour, normal, lightmap, ...) |
+| `lightmap_audit.mjs <Project>` | Scores the baked lightmaps per lightmapped node and per atlas: waste (allocated texels no triangle uses), black share, noise, clipping, UV islands, seam texels and DXT blockiness. It rasterises each node's lightmap UVs into its atlas region (`coordinateScaleBias`) and decodes the texels like `viewer\lightmap.js` (UE `GetLightMapColorHQ`, directionality 0.6, no normal needed). The thresholds and definitions are in `THRESHOLDS` at the top of the file. Also run by `tm-step.ps1` (steps `bakereport`, `testbake`) |
 | `test_walk.mjs <Project> [collision\|collision_raw] [x,y,z]` | Headless walker test: settle, 16 directions x 8 s, wall-crossing check, teleport |
 | `compare_collision.mjs` | Gap between `collision.glb` and the unsimplified `collision_raw.glb` |
 | `package.json` | Same three / three-mesh-bvh versions as the CDN, plus glTF-Transform, meshoptimizer, sharp (tests and compression only) |
@@ -301,6 +304,8 @@ and the Lightmass bake already has the bounce and AO.
 - `webship\collision_export.py`, `gltf_scene.py`, `probes_export.py`, `lights_export.py`: the export logic.
 - `Tools\editor\ws_collision.py`, `ws_gltf.py`, `ws_probes.py`, `ws_lights.py`: headless runners. Each writes a report
   in `<Project>\WebShip\reports\`.
+- The bake audit (before the bake) and the test bake: `webship\bake_rules.py`, `bake_rules_scene.py`, `bake_budget.py`,
+  `bake_log.py`, `testbake.py`; runners `Tools\editor\tm_audit.py`, `tm_testbake.py`. Plan: [PLAN_BAKE_AUDIT.md](PLAN_BAKE_AUDIT.md).
 
 ## 7. Data contract
 
@@ -419,6 +424,10 @@ textures and geometries.
 ## 9. Testing
 
 - **Walker / collision:** `node Tools\three\test_walk.mjs <Project>`. PASS on Vol3 and SUITE_1.
+- **Lightmap scorer:** `npm test` in `Tools\three` (`node --test tests/`) includes `tests\lightmap_audit.test.mjs`, which runs the
+  scorer on a small fixture glb with known waste, black, noisy and blocky nodes. The bake audit rules have plain-Python tests on
+  recorded facts (`Tests\test_bake_rules.py`, `test_bake_rules_scene.py`, `test_bake_budget.py`, `test_bake_uv.py`,
+  `test_bake_log.py`, `test_testbake.py`): no Unreal needed.
 - **Screenshots and interaction (headless Chrome):** puppeteer-core drives Chrome with a real GPU (ANGLE D3D11, or
   `--enable-unsafe-webgpu` for `?post=`). The page exposes `window.__app = { THREE, scene, rig, camera, renderer,
   walker, grab, variants, xr, collider }`. Scripts used so far live in session scratchpads, not in the repo.

@@ -35,13 +35,15 @@ WebShip/
 ├─ CLAUDE.md, .mcp.json
 ├─ Docs/          HANDOFF.md (current state), PLAN.md, ANDROID_QUEST_SETUP.md, USER_GUIDE.md,
 │                 UE_TO_WEBXR.md (end-to-end path), THREE_VIEWER.md + PLAN_THREE_APP.md (three.js / WebXR
-│                 viewer), PUBLISH_THREE_WEBXR.md
+│                 viewer), PUBLISH_THREE_WEBXR.md, PLAN_BAKE_AUDIT.md (bake audit v2: rules, measured loop)
 ├─ Plugins/WebShip/
 │  ├─ Content/Python/init_unreal.py, webship/*.py   editor Python: menu.py (WebShip menu), panel.py (panel logic),
 │  │              panel_build.py (generates Content/EUW_WebShip), guide_html.py, MCP toolsets;
 │  │              three.py (three.js / WebXR export status, doctor rows, GitHub Pages site folder);
 │  │              Twinmotion intake (M6): tmfile, newproject, intake, survey, zones, prep, materials, lighting,
 │  │              horizon, start; AutoPrep (M7): check, classify, estimate, planner, profiles
+│  │              bake audit v2: bake_rules, bake_rules_scene, bake_budget (rules), bake_audit (facade),
+│  │              bake_log, testbake (measured loop)
 │  ├─ Templates/  ini templates (Wasm, Android), Project/ (new-project template), Profiles/ (scene types, M7)
 │  ├─ Skills/     SKILL.md files exposed over MCP
 │  └─ Docs/

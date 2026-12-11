@@ -1,0 +1,113 @@
+# Plan: bake audit v2 (an automated, measured scene audit for light-baking quality)
+
+Status: **Phase 1 merged 2026-12-11** (steps 0 to 6). Phase 2 (viewer, compression, effects) has its own entries in
+the plan file named at the end. What the operator does with it: [USER_GUIDE.md](USER_GUIDE.md) section 6.2 and 6.3.
+What state it is in: [HANDOFF.md](HANDOFF.md), "2026-12-11: bake audit v2".
+
+## Context
+
+Serre_GRP01 (December 2026) showed the pattern: every bake problem was found **after** a 20 min to 2 h Production
+bake, by eye, in the viewer or the headset. 8192 x 8192 per-instance grass atlases (400 of 555 MB of `_BuiltData`),
+1024 x 1024 lightmaps on soda cans, blotchy people, props exported unlit, four meshes Lightmass logged as 12 to 33 %
+overlapping that nobody read. Each one then became a hard-coded rule. The plan inverts that: an automated procedure that
+audits an imported scene (Twinmotion, or any DCC through Datasmith / FBX / glTF), fixes what it can, measures the
+result, and says what must change at the source. Targets: the three.js WebXR export first, the Quest APK second
+(paused since 2026-11-13: its rules are reported, not tuned).
+
+Nothing off the shelf audits a UE scene headless. Unreal's own checks (Lightmap Density view, Map Check, Lighting
+Build Info) are visual and interactive; Unity's (per-object overlap list, texel validity) are the model to copy.
+WebShip has the two pieces nobody else has: a glTF export of the **actual** lightmaps (a measurable oracle) and a
+planner that applies levers within budgets.
+
+## Decisions (owner, 2026-12-11)
+
+| Question | Decision |
+| --- | --- |
+| What happens to a finding | **Gate + auto-fix.** A new `audit` step before the bake applies every safe fix by itself. Only problems the source must fix fail the run ("Fix in the source") |
+| How is quality known | **Measured loop.** A Preview test bake of a copy of the map, exported and scored from the atlases, so settings are compared in minutes, not judged in the headset after 30 |
+| Which target first | **three.js WebXR first.** APK rules are reported (`apk` scope), not tuned |
+| Where do thresholds live | In data: the scene profiles' `"bake"` key; the owner's `intake.json "lighting"` values pin |
+
+## The three tiers
+
+| Tier | Where | What | Code |
+| --- | --- | --- | --- |
+| A, before the import | No Unreal, from the Datasmith XML (seconds) | Mirrored actors (negative scale), duplicates stacked on a twin, lamp intensity spread | `webship/check.py` (commit `bfcafb6`) |
+| B, static audit | Headless editor, `-nullrhi`, on the edit map | The rule engine below: facts read once per mesh and per level, rules over the facts, actions that fix and re-read | `bake_rules.py`, `bake_rules_scene.py`, `bake_budget.py`, `bake_audit.py`; step `audit` |
+| C, measured | Bake log + the exported atlas | What the bake did (`bakereport`), what came out (`lightmap_audit.mjs`), the Preview test bake with numbered runs (`testbake`) | `bake_log.py`, `testbake.py`, `Tools/three/lightmap_audit.mjs` |
+
+### Tier B: the rule engine
+
+- **Facts** (`bake_rules.collect(world)`) are the only code that reads the level. They are plain data, so a recorded
+  level (`Tests/fixtures/bake_facts_*.json`) replays without Unreal. Mesh facts are read lazily and once from a
+  `DynamicMesh` copy of LOD0's render data.
+- **Rules** are functions `ctx -> [row]`. A row has the actor and component, a rule id, a category, a severity
+  (`info`, `warn`, `fail`), a scope (`web`, `apk`, `both`), a reason, an action and its metrics. Thresholds come
+  from the profile, never from code.
+- **Actions** (`ACTIONS`) change one thing and **re-read it**, raising if it did not change (check the effect, not
+  the call). `apply_safe` runs them in one undo step. `gate(rows)` lists the `fail` rows: only the source can fix
+  them. Actions not implemented yet (`fix_mirrored`, `lod_uv_copy`) never run.
+- The rule list per category, with what each does about it: [USER_GUIDE.md](USER_GUIDE.md) section 6.3, "What the bake
+  audit checks".
+
+### Tier C: the measured loop
+
+`bakereport` reads the editor log of the last bake (result, Lightmass time, atlases, meshes Lightmass warned about).
+`lightmap_audit.mjs` rasterises each lightmapped node's UVs into its atlas region and measures waste, black share,
+noise, clipping, islands, seam texels and the DXT block signature, per node and per atlas. `testbake` chains copy,
+Preview bake, export and score into numbered runs that `-Compare a,b` puts side by side. The Production bake is for
+when the numbers are right.
+
+## Key findings (do not re-research)
+
+- **Lightmass' "Lightmap UV are overlapping by N %" cannot be reproduced.** The text lives in `UnrealLightmass.exe`
+  (closed source); the editor only displays the Swarm message. Calibration on Serre_GRP01 (spike note, section
+  "Calibration"): Rock_5 and Rock_5_2 have identical UVs, triangles and resolution, and Lightmass reported one at
+  14.2 % and said nothing about the other; every texel-footprint candidate puts an unflagged table at 23 to 31 %. So
+  `uv-overlap` measures real overlap (no false alarm) and does **not** try to match the percentage.
+- **What the four flagged meshes (Rock_5, Rock_3, Kids_Game_P7Z, Bridge_01) share is a collapsed layout:** 800 to
+  1,750 charts shrunk to sub-texel dots, using 0.6 to 2.7 % of the map. `uv-islands-tiny` and the utilisation test
+  catch all four, and `regen_uvs` (xatlas) repairs them. A bigger lightmap does not help: at twice the resolution
+  47 to 100 % of their surface is still in tiny islands.
+- **The glTF exporter reads lightmaps back DXT-compressed.** `GLTFDelayedTextureLightMapTask` draws the in-game
+  texture into a render target and reads that back. So `compress_lightmaps` on in the world bakes 4 x 4 blocks into
+  the web lightmaps (Serre's 1024 atlases scored blockiness 1.59 and 1.41; 1.0 is clean). The audit turns it off.
+- **Datasmith defaults:** minimum lightmap resolution 64 on every mesh (chart padding is computed for 64, so a
+  component lit at 32 has half-texel gutters; rule `padding`), maximum 512, lightmap UVs generated, one lightmap
+  channel per mesh (index 2 by default), resolution from a per-scene area weight.
+- **Blueprint-built components revert writes.** Unreal regenerates construction-script components on load, so a
+  write to `Area_light_2` (a `DatasmithAreaLight_C`) passed its re-read and came back on the next audit. The
+  `creation_method` is not exposed to Python; the test is a Blueprint-generated owner class plus a `NODE_` name.
+  Rows on such components carry no action (information: change the Blueprint or convert the actor).
+- **`duplicate_asset` makes an in-memory copy only.** The test bake's map copy has to be saved and its `.umap` checked
+  on disk; otherwise ResavePackages reports `Success` on nothing and the export opens an empty Untitled world.
+- **The Fab plugin blocks every headless run** when the launcher rewrites its DLLs with a mismatched BuildId
+  (2026-12-11): `UnrealEditor-Cmd` exits before any script. All headless steps pass `-DisablePlugins=Fab`.
+- **Python reaches almost all of the lightmap APIs** in 5.9 (`auto_generate_x_atlas_mesh_u_vs`, `get/set_lod_build_settings`,
+  `use_two_sided_lighting`, `use_emissive_for_static_lighting`, `compress_lightmaps`); `LightingBuildInfo` and the
+  `MapBuildDataRegistry` are not reachable. Details: [notes/bake-audit-spike-2026-12-11.md](notes/bake-audit-spike-2026-12-11.md).
+- **The old audit skipped instanced meshes before its UV check**, which is how Serre's four meshes were missed.
+  The new rules check instancers too.
+
+## Files
+
+| New | Role |
+| --- | --- |
+| `Plugins/WebShip/Content/Python/webship/bake_rules.py` | The engine, mesh and UV rules, actions, report |
+| `.../bake_rules_scene.py` | Scene-level rules: geometry, lights, materials, settings, web |
+| `.../bake_budget.py` | Lightmap density bands per class, texel budget levers |
+| `.../bake_log.py` | Reads the bake's editor log |
+| `.../testbake.py` | Numbered test bake runs and `-Compare` |
+| `Tools/editor/tm_audit.py`, `tm_testbake.py`, `ws_bake_audit.py` | Step runners (audit with fixes, map copy, read-only audit) |
+| `Tools/three/lightmap_audit.mjs` | Lightmap scorer (Node) |
+| `Tests/test_bake_*.py`, `test_testbake.py`, `Tools/three/tests/lightmap_audit.test.mjs` | Tests on recorded facts and fixtures |
+
+Changed: `bake_audit.py` (now a facade over the engine), `check.py`, `lighting.py` (takes its volumetric and density
+decisions from the rules), `profiles.py` and `Templates/Profiles/*.json` (`"bake"`), `menu.py`, `panel.py`,
+`panel_build.py`, `toolsets.py`, `Tools/tm-step.ps1`, `Tools/three/export-all.ps1`.
+
+## Phase 2 (not documented here)
+
+Viewer adaptive quality, texture encoding by distance, Twinmotion effects (particles) and the rest are planned in
+the plan file `i-need-an-automated-stateless-moonbeam-of-c3be708a-1437-4d46-b2b7-9e312ca1564c.md` (the session plans
+folder), section "Phase 2". Each step lands with its own documentation when it ships.

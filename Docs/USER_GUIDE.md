@@ -271,11 +271,14 @@ Close the project's editor, then in PowerShell (`$P = "E:\UE5Projects\<Name>"`):
 | Impostors | `tm-step.ps1 -Project $P -Step impostors` | Every plant of 5,000+ triangles gets an impostor: 3 crossed cards textured with renders of the plant, used as its farthest LOD (it replaces a LOD that reduction squashed to a few dozen triangles, else it is added last). Unreal targets only: the three.js export uses the full mesh | 1–3 min |
 | Lighting | `tm-step.ps1 -Project $P -Step lighting` | Sun, sky, exposure; mode from the scene type: exteriors dynamic (no bake), interiors baked. To bake a site that was typed exterior, set `"profile": "interior"` in `WebShip\intake.json`. For an HDRI sky instead of the engine sky, add `"lighting": {"hdri": true, "hdri_exposure": 0}` (baked only; `"hdri"` can also be the path of another `.hdr`). Bake modes, `"lighting": {"bake": ...}`: `"full"` (default), `"fast"` (a quick test: the Twinmotion lamps switched off, sun + sky only, lightmaps in the play zone only, Medium quality) or `"quest"` (the fast bake's scene at Production quality, lightmaps sized by surface, ~10 texels per metre, plants and small objects lit by the volumetric lightmap). `"bake_quality"` overrides the quality | 1 min |
 | Bake | `tm-step.ps1 -Project $P -Step bake` | **Interiors only**: baked lighting (the ship map when there is one) | 20–30 min |
+| **Bake report** | `tm-step.ps1 -Project $P -Step bakereport` | After the bake, **no editor needed**: reads the bake's log (result, Lightmass time, lightmap sizes, meshes Lightmass warned about) into `reports\bake_report.md` and `intake.json` `"bake_last"`. When the three.js export is newer than the bake, it also scores the lightmaps (`reports\bake_quality.md`, 6.3). Runs in `all` | < 1 min |
+| **Test bake** | `tm-step.ps1 -Project $P -Step testbake` | **Not in `all`.** Bakes a **copy** of the map at Preview quality, exports and scores it, and keeps it as numbered run *n* in `reports\testbake\`. Your map and its lighting are not touched. `-Step testbake -Compare 1,2` compares two runs without baking (6.3, "The measured loop") | minutes (SUITE_1: 2 min 40 s of bake), plus the export |
+| **Audit** | `tm-step.ps1 -Project $P -Step audit` | **Bake audit, gate + auto-fix** (after Lighting): checks the edit map against the bake rules (6.3, "What the bake audit checks"), **applies every fix WebShip can make safely** (instanced grass Movable, small and plant objects on the volumetric lightmap, lightmap UVs regenerated, lightmap sizes from the density bands, duplicates hidden, Compress Lightmaps off, ...), saves, checks again and writes `reports\bake_audit.md`. **Fails only on what the source must fix** ("Fix in the source" in the report). Runs in `all` | a few minutes |
 | Start | `tm-step.ps1 -Project $P -Step start` | Player start: below a Twinmotion camera, or (no cameras) the most open floor spot | 1 min |
 | VR | `tm-step.ps1 -Project $P -Step vr` | Quest game mode, teleport area | 1 min |
 | **Ship** | `tm-step.ps1 -Project $P -Step ship` | Makes **`<Map>_Ship`**, the optimized copy (merged areas, instancing) that builds cook and the bake lights | 3–5 min |
 
-**All at once:** `tm-step.ps1 -Project $P -Step all` runs Plan, Optimize, Materials, Impostors, Lighting, Start, VR, Ship and Bake in that order (Ship before Bake, so the bake lights the ship map). It skips Ship when there is no `"prep_stage": "edit"` and skips Bake when Lighting chose dynamic lighting (exteriors). It stops at the first step that fails; fix it, then resume with `-Step all -From <step>`. An interior takes about 30–45 min, most of it the bake.
+**All at once:** `tm-step.ps1 -Project $P -Step all` runs Plan, Optimize, Materials, Impostors, Lighting, **Audit**, Start, VR, Ship, Bake and **Bake report** in that order (Ship before Bake, so the bake lights the ship map). It skips Ship when there is no `"prep_stage": "edit"` and skips Bake and Bake report when Lighting chose dynamic lighting (exteriors). The audit fixes what it can and fails only on problems in the source model, so a failure there costs minutes, not a bake. It stops at the first step that fails; fix it, then resume with `-Step all -From <step>`. An interior takes about 30–45 min, most of it the bake.
 
 (`tm-step.ps1` is in `E:\UE5Projects\WebShip\Tools`.) Each step writes a report in `<Project>\WebShip\reports\`.
 Only one step at a time per project (the script refuses if another one is still running).
@@ -318,12 +321,129 @@ Open the project. Check the look (Twinmotion camera: right-click it in the Outli
 
 | Entry | What it does |
 | --- | --- |
-| **Bake audit** | Lists what should stay out of the bake and why: instanced grass and plants, plant materials, small objects (under 0.6 m), dense person-size objects (Twinmotion's people), broken lightmap UVs (overlap over 10 %, NaN, a missing lightmap channel). Selects them in the level and writes `WebShip
-eportsake_audit.md`. Changes nothing. |
-| **Apply bake audit advice** | Instanced vegetation Movable, the rest on the volumetric lightmap. One undo step. Then bake. |
-| **Lighting preset: ...** | Day partly cloudy, Day clear, Overcast, Golden hour, Night. Each sets the sky (a Poly Haven CC0 HDRI in `Templates\HDRI`), the sun (intensity, colour temperature, none at night), the exposure and whether Twinmotion's lamps light the bake (on for Night). Saved in `intake.json` `"lighting"` (`"preset"`, `"hdri"`, `"hdri_exposure"`, `"sun_intensity"`, `"sun_temperature"`, `"sky_intensity"`, `"twinmotion_lights"`), then the lighting setup runs again (one undo step, map saved). Bake afterwards. |
+| **Bake audit: what to keep out of the light bake** | Checks the open map against the bake rules (the table below), selects the actors that have an advised change and writes `WebShip\reports\bake_audit.md`. **Changes nothing.** Reads every mesh's lightmap UVs, so a big map takes a while. |
+| **Apply bake audit advice** | Makes the advised changes of the last audit (asks first; runs the audit if there is none). One undo step. It never touches the "Fix in the source" rows. Then rebuild the lighting. |
+| **Open last bake audit report** | Opens `reports\bake_audit.md`: every finding with its rule, reason, lightmap texels and advised change, then **Fix in the source**, then the bake settings it saw. |
+| **Open lightmap quality report** | Opens `reports\bake_quality.md`: how well the baked lightmaps are used, per mesh and overall (6.3, "The measured loop"). Needs a three.js export of the baked map first. |
+| **Open bake report** | Opens `reports\bake_report.md`: result, Lightmass time, lightmap sizes, the meshes whose lightmap UVs Lightmass flagged. Written by the `bakereport` step. |
+| **Test bake (headless): copy the command** | Puts the PowerShell command of the **test bake** on the clipboard and shows it. Close the editor, paste it into PowerShell. It bakes a copy of your map at Preview quality; your map and its lighting are not changed. Results in `WebShip\reports\testbake`. |
+| **Lighting preset: ...** | Day, partly cloudy · Day, clear sky · Overcast (soft, no hard shadows) · Golden hour (low warm sun) · Night (Twinmotion lamps on). Each sets the sky (a Poly Haven CC0 HDRI in `Templates\HDRI`), the sun (intensity, colour temperature, none at night), the exposure and whether Twinmotion's lamps light the bake (on for Night). Saved in `intake.json` `"lighting"` (`"preset"`, `"hdri"`, `"hdri_exposure"`, `"sun_intensity"`, `"sun_temperature"`, `"sky_intensity"`, `"twinmotion_lights"`), then the lighting setup runs again (one undo step, map saved). Bake afterwards. |
 | **Remove Twinmotion lighting...** | Deletes the imported lamps, sun, sky light, fog, atmosphere, clouds and post-process volumes (everything not `WS_*`). One undo step; a Datasmith reimport brings them back. |
-| **Bake lighting now** | Build Lighting (Production) in the open editor. With the editor closed: `tm-step.ps1 -Step bake`. |
+| **Bake lighting now (in the editor)** | Build Lighting (Production) in the open editor. With the editor closed: `tm-step.ps1 -Step bake`. |
+
+The panel's **Bake** card (Ship page) shows the same facts without opening a report: the last audit (when, how many fixes
+it applied, warnings and infos left, failures), the last bake (result, lightmap sizes, Lightmass time), the last
+test bake (its run number and headline numbers) and the lightmap quality summary. Its buttons: **Run bake audit** and
+**Apply fixes** (the two first menu entries) and **Open reports** (the `WebShip\reports` folder).
+
+### What the bake audit checks
+
+Run by the **Audit** step (fixes applied) or the **Bake audit** menu entry (nothing changed). Every row of the report
+has a rule name, a severity and an advised change. Severity:
+
+| Severity | Meaning |
+| --- | --- |
+| `info` | Worth knowing; the scene still bakes fine. Often a fix that saves bake time or texels. |
+| `warn` | Something will look wrong or cost a lot (blotchy, black, huge atlases). WebShip fixes it when it can; what stays is listed. |
+| `fail` | Only the **source model** can fix it. The Audit step fails and `all` stops. Listed under **Fix in the source** in the report. |
+
+| Group (report heading) | Rule | What it finds, and why it matters | What the audit does |
+| --- | --- | --- | --- |
+| Instanced vegetation | `instanced-vegetation` (warn) | Grass / plants placed as instances: Lightmass gives **each instance its own lightmap** (Serre: three 8192² atlases, 400 of 555 MB of baked data) | Makes the component **Movable** (never lightmapped; no runtime cost on Quest with a static sun) |
+| Foliage | `foliage` (warn) | Objects on the plant material: their lightmap UVs overlap (trees up to 83 %) | Lights them from the **volumetric lightmap** instead |
+| Small objects | `small` (info) | Objects under 0.6 m (`volumetric_below_m`): a soda can does not need its own map (Datasmith gave them 1024²) | Volumetric lightmap |
+| Detailed objects (people...) | `detailed` (warn) | Dense objects under 3 m (≥ 5,000 triangles, over 1,500 per m²): Twinmotion's people got 32² for 40–160 k triangles and came out blotchy; bigger maps only sharpened the blotches | Volumetric lightmap |
+| Lightmapped instancers (web export) | `instancer-web` (info) | WebShip's own merged-prop instancers: their per-instance lightmap cannot be read or exported to the web, so the props came out unlit | Nothing: the `"quest"` bake mode expands them (6.2, Lighting) |
+| Outside the Lightmass Importance Volume | `outside-importance-volume` (info) | A lightmapped object outside the bake volume is baked at low quality | Nothing (the volumetric lightmap exists only inside the volume): move it, or extend the play zone |
+| Broken lightmap UVs | `uv-channel`, `uv-nan` (warn) | No lightmap UV channel, or NaN values: the object bakes black | Volumetric lightmap (instancers: nothing) |
+| Broken lightmap UVs | `uv-overlap` (warn) | Lightmap charts really overlapping over 5 % (`overlap_max`): the faces share texels, dark or smeared patches | **Regenerates the lightmap UVs** with xatlas (see the note below) |
+| Broken lightmap UVs | `uv-range` (warn) | UVs outside 0 to 1 ("wrapping"): the texels wrap onto the other side of the map | Regenerates the lightmap UVs |
+| Broken lightmap UVs | `uv-islands-tiny` (warn) | Most of the surface in charts smaller than 2 × 2 texels: they bleed or bake black. **The case Lightmass logs as "12 to 33 % overlapping"** on Serre's rocks, bridge and play structure: a collapsed layout using 1–3 % of the map | Collapsed layout: regenerates the UVs. Otherwise one step more lightmap resolution, else volumetric |
+| Lightmap UV layout | `uv-utilisation` (info) | UVs using under 35 % of the map: the rest is paid for and never lit | One step less resolution when the density stays in its band |
+| Lightmap UV layout | `uv-stretch` (info) | Very uneven texel density across the mesh (P90 over 4 × P10) | Nothing: often deliberate |
+| Lightmap UV layout | `degenerate-tris` (warn / **fail**) | Zero-area triangles take texels and bake nothing. Over 0.1 % warns; **over 25 % fails** | Warn: nothing. Fail: **clean the model in the source** |
+| Lightmap UV layout | `padding` (info) | UVs packed for a finer grid (Datasmith: 64) than they are lit with (32): neighbouring charts share texels | Sets each mesh's "Min Lightmap Resolution" to the size it is lit at (one row for the whole level) |
+| Lightmap density | `density` (warn / info) | Texels per metre against the band of the object's class (structure, prop, mid, far; 6.3 profiles). Under the band shows as smeared shadow lines; over it is texels nobody sees | Raises (warn) or lowers (info) the lightmap resolution to the band, in powers of two |
+| Lightmap density | `texel-budget` (info / warn) | The level's total lightmap texels against the web and APK budgets | Reports the plan (which class band to lower, predicted total). Does not change anything itself |
+| Lightmap texel total | `texel-total` (info) | One line: how many texels stay baked, how many were kept out | Nothing |
+| Geometry | `mirrored` (**fail**) | A negative scale (mirrored copy): the faces are inside out, Lightmass lights the back, the mesh bakes **black** | **Fix in the source**: mirror the object there, not by scaling −1 |
+| Geometry | `coplanar-duplicate` (warn) | Two objects of the same mesh at the same pose: z-fighting and lightmap bleed | Hides the second one |
+| Geometry | `two-sided-plane` (info) | A thin open sheet (≤ 12 triangles, under 2 cm): lit on one side only | Two-sided lighting on it |
+| Lights and emissive surfaces | `emissive-not-baking` (info) | A material that emits light but does not light the bake (a lamp shade) | Turns "Use Emissive for Static Lighting" on |
+| Lights and emissive surfaces | `lamp-radius`, `lamp-intensity`, `lamp-no-shadows` (info) | Lamp radius larger than the play area (slow bake); intensity over 10 × the dimmest lamp of its type (a unit slip); a lamp that casts no shadows (lights through walls) | Radius: clamped to the play area. The others are listed for you |
+| Lights and emissive surfaces | `stationary-overlap` (info, APK only) | More than 4 Stationary lights reaching one area: the fifth has no shadows | Nothing (APK is not tuned) |
+| Materials | `albedo-range` (info) | A plain colour over 0.9 or under 0.03 on more than 5 m²: blows out or eats the bounce light | Nothing: change the colour in the source |
+| Bake settings | `compress-lightmaps` (warn, web) | The world compresses lightmaps: the web export reads them back compressed and bakes 4 × 4 blocks into the picture | Turns Compress Lightmaps **off** |
+| Web export | `lod-uv-follow` (warn, web) | A mesh the web export draws at a lower detail level whose lightmap UVs do not follow the full one: it goes out **unlit** | Listed. The automatic fix (copy the UVs to the LODs) is not built yet |
+
+Notes:
+- **Regenerating lightmap UVs** is saved only when the measured result is better, and the mesh keeps its material slots
+  and triangles; otherwise the original is put back. A mesh still over its limit afterwards becomes **Fix in the
+  source**. Regeneration changes the mesh asset (every placement of it), so **the map must be baked again** afterwards:
+  a scene that was baked before and goes black or patchy after a regeneration needs a new bake.
+- **Objects built by a Blueprint** (Datasmith's area lights, `DatasmithAreaLight_C`) get **no change**: Unreal rebuilds
+  them when the map loads, so a change would be gone after the save. The row says so: change it in the Blueprint, or
+  convert the actor to a Static Mesh Actor.
+- Rows with a change that WebShip cannot make safely stay in the report as information; the **Fix in the source**
+  section lists only `fail` rows: mirrored objects, meshes with over 25 % degenerate triangles, and UV problems that
+  regeneration could not bring under their limit.
+
+**Profiles: the thresholds.** The scene types (`Plugins\WebShip\Templates\Profiles\interior.json`, `exterior`,
+`large_site`, `product`) each have a `"bake"` key. Interior values shown; the other types differ in the density bands and
+the budgets. A value in `intake.json` `"lighting"` with the same name (for example `"overlap_max": 0.1`) **pins** it
+for that project.
+
+| Key | Interior | What it sets |
+| --- | --- | --- |
+| `density_texels_per_m` | structure 16–40, prop 8–20, mid 2–6, far 1–2, foliage none | Wanted lightmap texels per metre, per class. **structure** = 2 m and over (walls, floors, counters), **prop** = under 2 m, **mid** / **far** = backdrops by zone. A lightmap under the low end is raised, over the high end lowered (powers of two, within 32–1024) |
+| `texel_budget_m` | web 24, apk 16 | Millions of lightmap texels the level may hold, per target (checked by `texel-budget`) |
+| `overlap_max` | 0.05 | Share of really overlapping lightmap UV samples that counts as a problem (`uv-overlap`) |
+| `tiny_island_texels` | 2 | A UV chart under this many texels on a side is "tiny" |
+| `utilisation_min` | 0.35 | Share of the map the UVs should use (`uv-utilisation`) |
+| `stretch_p90_p10_max` | 4.0 | Texel-density spread that `uv-stretch` reports |
+| `min_lightmap_resolution` | 32 | Smallest lightmap size; also the floor of the padding setting |
+| `compress_lightmaps_web` | false | Whether Compress Lightmaps may stay on for the web export (`false` = the audit turns it off) |
+| `volumetric_below_m` | 0.6 | Objects smaller than this go to the volumetric lightmap (`small`) |
+| `detail_tris_m2`, `detail_below_m`, `detail_min_tris` | 1500, 3.0, 5000 | What counts as a **detailed** object (people): triangles per m², largest size in metres, smallest triangle count |
+| `test_bake` | Preview, black 0.03, noise 0.08 | The test bake's quality and the black / noise levels it is meant to stay under. **Recorded in the profile; nothing checks them yet**, read the numbers yourself. The quality is set per project with `intake.json` `"lighting": {"test_quality": "Medium"}` (default Preview) |
+
+### The measured loop: test bake, score, compare
+
+A Production bake takes 20 min to 2 h and the result used to be judged by eye in the headset. The loop puts numbers on it:
+
+1. **Preview test bake:** `tm-step.ps1 -Project $P -Step testbake`, editor closed. It copies the edit map to
+   `<Map>_TestBake`, bakes the copy at Preview quality, exports its lit scene to `WebShip\three\testbake` and scores
+   the lightmaps. The real map, its lighting and its `scene.glb` are never written. The copy stays on disk; the next
+   test bake overwrites it. The glTF export is the long part: a few minutes on a small scene, **over 40 minutes**
+   on one with thousands of materials (section 7).
+2. **Read the run:** `reports\testbake\<n>.md` (what the bake log says next to what the scorer measured, and the
+   lighting settings in force) and `reports\testbake\<n>_quality.md` (the scorer's own report, the same as `bake_quality.md`).
+3. **Change one thing** (a Lightmass quality, a density band in `intake.json` `"lighting"`, Compress Lightmaps), then
+   test bake again: run *n+1*.
+4. **Compare:** `tm-step.ps1 -Project $P -Step testbake -Compare 1,2` (no bake, the editor may stay open) prints a table of the two runs
+   and writes `reports\testbake\compare_1_2.md`: Lightmass time, baked data size, texels allocated and covered,
+   median waste, black share, noise and blockiness, number of atlases, meshes with UV warnings, and the lighting settings that
+   differ.
+5. **When the numbers are right,** run the Production bake (`-Step bake`, or `all`).
+
+`-Step bakereport` does the scoring part for the Production bake. The three.js export (`export-all.ps1`) has the same
+scorer as its **audit** step (after **gltf**), so every export leaves a fresh `reports\bake_quality.md`; the
+step is skipped when there is no `scene.glb`.
+
+**Reading `bake_quality.md`.** One line of medians for the whole scene, a table per lightmap atlas, then the **20 worst
+nodes** for each measure. All figures are shares from 0 to 1 unless noted.
+
+| Measure | What it is | Bad when | What to do |
+| --- | --- | --- | --- |
+| **Waste** | Allocated lightmap texels no triangle uses | High on a big tile: resolution paid for and never seen | Pack the UVs tighter, or lower that mesh's lightmap resolution |
+| **Black share** | Texels that decoded to (almost) no light | High: inverted or back-facing faces, geometry buried in another, a part no light reaches | Check the mesh in Unreal (mirrored? two-sided?) before raising quality |
+| **Noise** | How much each texel differs from the median of its 3 × 3 neighbours | High: Lightmass had too few samples for that resolution | Raise the Lightmass quality, not the resolution |
+| **Clipped** | Texels whose colour hit 255 (saturated) | Not zero: hue lost | Lower the light or the exposure at the source |
+| **Islands** (per 1000 triangles) and **seam texels** | UV charts, and texels on a chart edge | Many: many seams where light can jump between faces | Regenerate that mesh's UVs |
+| **Blockiness** | Light steps on 4-texel block edges against steps inside blocks | **Clearly over 1** (Serre scored 1.4–1.6): compressed lightmaps were read back, blocks are in the export | Turn Compress Lightmaps off (the audit does) and bake again |
+
+The scorer reads the **uncompressed** `scene.glb`: after `compress` the lightmaps are re-encoded and would measure
+the encoder, not the bake.
 
 The `"quest"` bake also puts dense person-size objects on the volumetric lightmap (by surface they got 32 x 32 lightmaps:
 blotchy) and turns prep's lightmapped instancers back into one actor per copy, so each copy's lightmap reaches the
@@ -388,6 +508,10 @@ How the viewer works (local run, desktop and Quest controls, URL parameters, `va
 | A tm-step says "editor is open" | Headless steps write the map: close the project's editor first. |
 | A tm-step says "another headless step is still running" | A stopped step can keep running in the background: wait, or end `UnrealEditor-Cmd.exe` in the Task Manager. |
 | Can't select or move furniture (one big object per area) | The map was optimized in place. Set `"prep_stage": "edit"` and restore the map from `Saved\WebShipBackup\before_optimize` (see 6.2, edit map and ship map). |
+| **Audit** fails with "Fix in the source" | The model itself is wrong and WebShip does not change it. Open `reports\bake_audit.md`, section **Fix in the source**: each line names the object and why. **Mirrored** (negative scale): mirror it in Twinmotion / SketchUp so it is a true mirrored copy, or rebuild it, then export and import again. **Over 25 % degenerate triangles**: clean or rebuild that model (explode, merge vertices, remove zero-area faces). **UVs regeneration could not fix**: remodel the object more simply (fewer tiny parts) or replace it. Re-import, then `-Step all -From plan` (or `-From audit` if only the map changed). |
+| The bake report says low-quality (LQ) lightmaps | The bake also wrote the set the **Quest APK** uses; it is normal. Only the APK shows the simpler lighting. The web / three.js export reads the high-quality set, so ignore it for the web. |
+| The scene is black or patchy after the audit regenerated lightmap UVs | A regeneration changes a mesh's lightmap layout, so the old bake no longer fits it. Bake again (`-Step bake`), then export again. |
+| The test bake's export takes very long (40 min or more) | The glTF export time grows with the number of **materials** (a SketchUp scene with 2,238 materials took over 40 min). Merge identical ones first: `"dedupe_materials": 1` in `intake.json` `"prep"` (or the Plan step's lever), then Optimize again. |
 | Ceiling / rooms black after a bake | The lights are **Movable** (no bake) or there's no light inside: make them Stationary/Static, bake again. |
 | Lit view all dark after the Lighting step (interior without lamps) | Twinmotion exports no sun and SketchUp interiors often no lamps: add lights, or raise the exposure (`ws_exposure.py 5`). |
 | You start outside the house / can't move in the web build | The start was inside furniture. Run the Start step again (it picks the most open floor spot), or move `WS_PlayerStart` and put its location in `intake.json` `"start_point"`. |

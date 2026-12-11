@@ -60,8 +60,18 @@ All four lines should say `OK`.
    E:\UE5Projects\WebShip\Tools\install-into-project.ps1 -Project E:\UE5Projects\<Project>
    ```
 2. **Enable the GeometryScripting plugin** (Edit ▸ Plugins), editor-only; the collision export needs it.
-3. **Bake the lighting** of the map: **Build ▸ Build Lighting Only** (Production quality for the final one). The
-   web scene's light *is* the lightmaps: an unbaked map exports flat and dark. Save afterwards.
+3. **Audit, then bake the lighting** of the map. The web scene's light *is* the lightmaps: an unbaked map exports
+   flat and dark. Bake problems (lightmaps on soda cans, overlapping lightmap UVs, 8192-pixel grass atlases) used to
+   show only after a bake of 20 minutes to 2 hours, so check first:
+   - **WebShip ▸ Light baking ▸ Bake audit: what to keep out of the light bake** lists them, **Apply bake audit
+     advice** fixes the ones WebShip can fix (one undo step). A Twinmotion project does this by itself: the `audit`
+     step of `tm-step.ps1 -Step all` runs before the bake and fails only on what the source model must fix
+     (the report's "Fix in the source").
+   - **Optional, to try settings fast:** a **test bake** (`tm-step.ps1 -Step testbake`, editor closed) bakes a copy of
+     the map at Preview quality and scores it; `-Compare 1,2` compares two runs. See USER_GUIDE section 6.3.
+   - Then **Build ▸ Build Lighting Only** (Production quality for the final one), or `tm-step.ps1 -Step bake`.
+     Save afterwards. Compress Lightmaps must stay **off** for the web (the audit turns it off): the exporter reads the
+     lightmaps back from the GPU, so compression blocks would end up in the web scene.
 4. **Place a PlayerStart** where the visitor should appear, facing the way they should look. VR starts there.
 5. *(Optional)* **Grabbable objects and the variant menu**: **WebShip ▸ Grab and variants** with a selection
    (USER_GUIDE, "three.js / WebXR"). They go to `<Project>\WebShip\variants.json`, read live by the viewer: no
@@ -79,11 +89,17 @@ E:\UE5Projects\WebShip\Tools\three\export-all.ps1 -Project E:\UE5Projects\<Proje
 ```
 
 - Map: `-Map`, else the project's Game Default Map.
-- One step only: `-Only collision,gltf,probes,lights,compress` (e.g. `-Only gltf,compress` after a re-bake).
+- One step only: `-Only collision,gltf,audit,probes,lights,compress` (e.g. `-Only gltf,audit,compress` after a re-bake).
 - Time: a few minutes. Vol3: collision 156 s, lit scene 117 s, probes 11 s, lights 12 s, compress 36 s.
 
 **Check the result:** `<Project>\WebShip\three\ExportReport.txt` has one line per step, and every one must say `PASS`.
 Logs: `<Project>\Saved\WebShip\Logs\three-*.log`.
+
+**Score the lightmaps:** the `audit` step (after `gltf`) measures the baked lightmaps in the exported scene and writes
+`<Project>\WebShip\reports\bake_quality.md` (menu: **WebShip ▸ Light baking ▸ Open lightmap quality report**): wasted
+texels, black areas, noise, clipping, seams, and compression blockiness, per mesh and overall, with the 20 worst of each.
+A FAIL there does not stop the export; it means the scorer could not run. How to read the numbers: USER_GUIDE
+section 6.3, "The measured loop". A scene that looks black or blotchy: open this report before re-baking.
 
 ## 4. Look at it on this PC
 

@@ -7,11 +7,15 @@
 // map stay as they are.
 import * as THREE from 'three';
 
-// SH of every captured probe (p.cubeRT): one read-back of the 6 faces each (about 50 ms of CPU per 256 px probe)
+// SH of every captured probe: one read-back of the 6 faces each. From the small irradiance cube (p.irrRT, 32 px,
+// reflections.js captureProbes: ~1 ms, then released) when there is one, else from the reflection cube p.cubeRT
+// (about 50 ms of CPU per 256 px probe). An SH9 has nothing above ~band 2, so the 32 px cube loses almost nothing.
 export async function probeSH(renderer, probes) {
   const { LightProbeGenerator } = await import('three/addons/lights/LightProbeGenerator.js');
   for (const p of probes) {
-    if (p.cubeRT) p.sh = (await LightProbeGenerator.fromCubeRenderTarget(renderer, p.cubeRT)).sh;
+    const rt = p.irrRT || p.cubeRT;
+    if (rt) p.sh = (await LightProbeGenerator.fromCubeRenderTarget(renderer, rt)).sh;
+    if (p.irrRT) { p.irrRT.dispose(); p.irrRT = null; }
   }
 }
 

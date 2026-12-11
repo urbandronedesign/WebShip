@@ -10,8 +10,8 @@
 // (parallax-corrected) in the probe's box; the environment's diffuse part is dropped (the lightmap has it).
 import * as THREE from 'three';
 import { kelvinToRGB } from './lights.js';
-import { DECODE_GLSL as DECODE, hasDirectional, coef1, LM_OPTS } from './lightmap_decode.js';
-export { LM_OPTS };
+import { DECODE_GLSL as DECODE, SPEC_OCC_GLSL, SPEC_OCC, specOccUniforms, setSpecOcclusion, hasDirectional, coef1, LM_OPTS } from './lightmap_decode.js';
+export { LM_OPTS, setSpecOcclusion };
 
 // box projection: intersect the reflection ray from the shaded point with the probe box, look up the direction
 // from the capture point to that hit (world space)
@@ -33,12 +33,16 @@ function patchedChunks() {
   if (!sample.test(maps)) throw new Error('three.js lights_fragment_maps changed: update lightmap.js');
   maps = maps.replace(sample, DECODE);
   maps = maps.replace('iblIrradiance += getIBLIrradiance( geometryNormal );', '');   // lightmap = the indirect light
+  // specular occlusion (lightmap_decode.js): the probe radiance is added AFTER the diffuse indirect is known
+  const RAD = 'radiance += iblRadiance;';
+  if (maps.split(RAD).length !== 2) throw new Error('three.js lights_fragment_maps changed: update lightmap.js');
+  maps = maps.replace(RAD, '') + SPEC_OCC_GLSL;
   let env = THREE.ShaderChunk.envmap_physical_pars_fragment;
   const line = 'reflectVec = transformDirectionByInverseViewMatrix( reflectVec, viewMatrix );';
   if (env.split(line).length !== 2) throw new Error('three.js envmap_physical_pars_fragment changed: update lightmap.js');
   env = env.replace(line, BOX_PROJECT);             // getIBLRadiance (the anisotropic variant isn't used here)
-  const noIbl = THREE.ShaderChunk.lights_fragment_maps.replace('iblIrradiance += getIBLIrradiance( geometryNormal );', '');
-  const fill = noIbl + FILL_GLSL, irr = noIbl + IRR_GLSL;
+  const noIbl = THREE.ShaderChunk.lights_fragment_maps.replace('iblIrradiance += getIBLIrradiance( geometryNormal );', '').replace(RAD, '');
+  const fill = noIbl + FILL_GLSL + SPEC_OCC_GLSL, irr = noIbl + IRR_GLSL + SPEC_OCC_GLSL;
   // lightmapped materials with WS_NO_DIRECT: no directional light (the baked sun is in the lightmap)
   const dirLine = '#if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )';
   let begin = THREE.ShaderChunk.lights_fragment_begin;
@@ -47,6 +51,10 @@ function patchedChunks() {
   return { maps, env, fill, irr, begin };
 }
 let CHUNKS = null;
+
+// specular occlusion's shared uniforms (main.js setSpecOcclusion: the reference follows the exposure, k = ?specocc)
+const SO_UNIFORMS = { uWsSoRef: { value: specOccUniforms().ref }, uWsSoK: { value: specOccUniforms().k } };
+SPEC_OCC.listeners.add(({ k, ref }) => { SO_UNIFORMS.uWsSoRef.value = ref; SO_UNIFORMS.uWsSoK.value = k; });
 
 const materialCache = new Map();
 
@@ -141,7 +149,7 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null) {
   if (materialCache.has(key)) return materialCache.get(key);
   CHUNKS = CHUNKS || patchedChunks();
   const c = src.clone();
-  const u = {};
+  const u = { ...SO_UNIFORMS };
   if (isClearGlass(src)) makeClearGlass(c);
   const inst = !!(tex && lm.instanced);
   // instanced copies carry coefficient 0's scale / add per instance only: they keep the constant
@@ -191,7 +199,7 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null) {
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWsPos = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;' +
         (inst ? LM_INST_VERT_MAIN : ''));
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWsPos;\nuniform vec3 uWsSunDir;\nuniform vec3 uWsSun;\nuniform vec3 uWsSky;\nuniform vec3 uWsGround;' + (inst ? LM_INST_FRAG_DECL : LM_DECL) + '\nuniform vec3 uProbeMin;\nuniform vec3 uProbeMax;\nuniform vec3 uProbePos;' + (irr ? '\nuniform vec3 wsSh[ 9 ];' : ''))
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWsPos;\nuniform vec3 uWsSunDir;\nuniform vec3 uWsSun;\nuniform vec3 uWsSky;\nuniform vec3 uWsGround;' + (inst ? LM_INST_FRAG_DECL : LM_DECL) + '\nuniform vec3 uProbeMin;\nuniform vec3 uProbeMax;\nuniform vec3 uProbePos;\nuniform float uWsSoRef;\nuniform float uWsSoK;' + (irr ? '\nuniform vec3 wsSh[ 9 ];' : ''))
       .replace('#include <envmap_physical_pars_fragment>', CHUNKS.env)
       // without a lightmap: the fill above (the probe's diffuse is then dropped: the fill holds the ambient), or,
       // when the bake had no Static sun, the environment's diffuse part as the only ambient light

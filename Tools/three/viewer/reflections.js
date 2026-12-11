@@ -16,8 +16,17 @@ export function loadProbes(data) {
   });
 }
 
-// renders every probe; `hidden` = objects to hide while capturing (collision view, helpers)
-export function captureProbes(renderer, scene, probes, { WGPU = null, size = 256, hidden = [] } = {}) {
+// cube size of a probe: ?probesize= wins; else 256 px on a desktop, 128 px in a headset (Quest Browser: the capture's
+// six scene renders per probe and the fill of the PMREM both cost more there, and its reflections are seen small)
+export function probeSizeFor({ param = null, vr = false } = {}) {
+  const n = Number(param);
+  return Number.isFinite(n) && n >= 16 ? Math.round(n) : vr ? 128 : 256;
+}
+
+// renders every probe; `hidden` = objects to hide while capturing (collision view, helpers). irrSize (0 = off): a
+// second, tiny cube (32 px) per probe for probes.js' SH9 irradiance, which only needs the low frequencies: reading
+// back and projecting 6 x 256^2 texels cost ~50 ms of CPU per probe at load; at 32 px it is ~1 ms
+export function captureProbes(renderer, scene, probes, { WGPU = null, size = 256, irrSize = 32, hidden = [] } = {}) {
   const wasVisible = hidden.map(o => o.visible);
   hidden.forEach(o => { o.visible = false; });
   const env = scene.environment;
@@ -31,7 +40,16 @@ export function captureProbes(renderer, scene, probes, { WGPU = null, size = 256
     cam.position.copy(p.position);
     cam.update(renderer, scene);
     p.cubeTexture = rt.texture;                      // WebGPU: pmremTexture() filters it in the material
-    p.cubeRT = rt;                                   // probes.js probeSH reads it back
+    p.cubeRT = rt;                                   // probes.js probeSH reads it back (unless irrRT below)
+    if (irrSize > 0 && irrSize < size) {
+      const ir = WGPU
+        ? new WGPU.CubeRenderTarget(irrSize, { type: THREE.HalfFloatType })
+        : new THREE.WebGLCubeRenderTarget(irrSize, { type: THREE.HalfFloatType });
+      const ic = new THREE.CubeCamera(0.02, 100, ir);
+      ic.position.copy(p.position);
+      ic.update(renderer, scene);
+      p.irrRT = ir;
+    }
     if (pmrem) p.envMap = pmrem.fromCubemap(rt.texture).texture;
   }
   if (pmrem) pmrem.dispose();
@@ -67,11 +85,46 @@ export function useProbes(entries, probes, make, on) {
   refreshIrradiance();                               // the lightmap-less meshes back to their own SH copies
 }
 
-// Automatic box probes over the walkable floor (collision.glb "walkable"), at eye height, one per grid cell that has
-// floor, each box from just under that floor up to the ceiling above it (a ray up in "solid", capped at maxHeight).
+// Cell size of the automatic probes from the room: the walkable floor's longest side / 6, between 2 m (a small flat
+// still gets 2-3 probes) and 6 m (a hall is not sparser than a grid of 6 m, where one cube stops describing its
+// surroundings). `box` = the floor's world Box3 (x / z used).
+export const AUTO_CELL = { min: 2, max: 6, divisions: 6 };
+export function autoCell(box) {
+  const longest = Math.max(box.max.x - box.min.x, box.max.z - box.min.z);
+  return Math.min(Math.max(longest / AUTO_CELL.divisions, AUTO_CELL.min), AUTO_CELL.max);
+}
+
+// Is the point inside a collision solid (collider = the collision "solid" mesh, closed or not)? Casts the six axis
+// directions; a ray whose first hit is the BACK of a face started inside. Inside when at least 4 of 6 say so (a
+// probe in a doorway next to a wall sees a few back faces too; inside a wall every ray does). The material is
+// switched to double-sided for the casts (a collider's material is usually front-sided: the back faces would not hit).
+const SIX = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].map(a => new THREE.Vector3(...a));
+export function insideSolid(collider, point, { far = 200, votes = 4 } = {}) {
+  if (!collider) return false;
+  const mats = [].concat(collider.material), sides = mats.map(m => m.side);
+  mats.forEach(m => { m.side = THREE.DoubleSide; });
+  const ray = new THREE.Raycaster(), n = new THREE.Vector3();
+  ray.far = far; ray.firstHitOnly = true;
+  let back = 0;
+  try {
+    for (const d of SIX) {
+      ray.set(point, d);
+      const h = ray.intersectObject(collider, false)[0];
+      if (h && h.face && n.copy(h.face.normal).transformDirection(collider.matrixWorld).dot(d) > 0) back++;
+    }
+  } finally { mats.forEach((m, i) => { m.side = sides[i]; }); }
+  return back >= votes;
+}
+
+// Automatic box probes over the walkable floor (collision.glb "walkable"): one per grid cell that has floor, at
+// `eye` (1.2 m) above the floor at the cell centre. The cell: `cell` if given (?probecell=), else autoCell() of the
+// floor's bounds; it grows until at most maxProbes cells have floor. A centre inside a collision solid (a wall, a
+// pillar) slides to the nearest neighbouring cell centre that has floor and is free, or the probe is dropped. Each
+// box = its cell in x / z, in y from the floor to the ceiling, both found by rays from the centre against the
+// collider (down: the floor's top, so a reflection of the floor lines up; up: the ceiling, capped at maxHeight).
 // UE maps often carry one big sphere capture (Serre_GRP01: 68 m radius, 11 m up in the canopy): everything reflected
-// that one view. The cell grows until at most maxProbes cells have floor. Returns probes like loadProbes'.
-export function autoProbes(walkable, collider, { cell = 10, maxProbes = 12, eye = 1.7, maxHeight = 20, first = 0 } = {}) {
+// that one view. Returns probes like loadProbes'.
+export function autoProbes(walkable, collider, { cell = null, maxProbes = 24, eye = 1.2, maxHeight = 20, first = 0 } = {}) {
   const g = walkable.geometry, pos = g.attributes.position, idx = g.index;
   const m = walkable.matrixWorld;
   const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
@@ -84,8 +137,9 @@ export function autoProbes(walkable, collider, { cell = 10, maxProbes = 12, eye 
     if (area > 1e-4) pts.push({ x: (a.x + b.x + c.x) / 3, y: (a.y + b.y + c.y) / 3, z: (a.z + b.z + c.z) / 3, area });
   }
   if (!pts.length) return [];
-  let cells;
-  for (let size = cell; ; size *= 1.25) {
+  const bounds = new THREE.Box3().setFromObject(walkable);
+  let cells, start = cell > 0 ? cell : autoCell(bounds);
+  for (let size = start; ; size *= 1.25) {
     cells = new Map();
     for (const p of pts) {
       const k = `${Math.floor(p.x / size)},${Math.floor(p.z / size)}`;
@@ -96,19 +150,46 @@ export function autoProbes(walkable, collider, { cell = 10, maxProbes = 12, eye 
     for (const [k, e] of cells) if (e.area < 0.05 * size * size) cells.delete(k);
     if (cells.size <= maxProbes) break;
   }
-  const ray = new THREE.Raycaster(), up = new THREE.Vector3(0, 1, 0), out = [];
-  for (const e of cells.values()) {
+  const ray = new THREE.Raycaster(), up = new THREE.Vector3(0, 1, 0), down = new THREE.Vector3(0, -1, 0), out = [];
+  ray.firstHitOnly = true;
+  // the centre of a cell on its own floor: the floor point nearest the centre (a cell centre over a hole would see
+  // nothing useful, and its y is the floor's there)
+  const centreOf = e => {
     const s = e.size, cx = (e.ix + 0.5) * s, cz = (e.iz + 0.5) * s;
-    // the floor point nearest the cell centre (a probe over a hole or a wall would see nothing useful)
     let best = e.pts[0], bd = Infinity;
     for (const p of e.pts) { const d = (p.x - cx) ** 2 + (p.z - cz) ** 2; if (d < bd) { bd = d; best = p; } }
-    const ys = e.pts.map(p => p.y).sort((u, v) => u - v), floor = ys[Math.floor(ys.length / 2)];
-    const position = new THREE.Vector3(best.x, best.y + eye, best.z);
-    ray.set(position, up); ray.far = maxHeight; ray.firstHitOnly = true;
-    const hit = collider ? ray.intersectObject(collider, false)[0] : null;
-    const top = hit ? hit.point.y : position.y + maxHeight - eye;
-    const box = new THREE.Box3(new THREE.Vector3(e.ix * s, floor - 0.5, e.iz * s), new THREE.Vector3((e.ix + 1) * s, top, (e.iz + 1) * s));
-    out.push({ index: first + out.length, name: `auto_${e.ix}_${e.iz}`, type: 'box', position, box, auto: true });
+    return new THREE.Vector3(cx, best.y + eye, cz);
+  };
+  const centres = new Map([...cells].map(([k, e]) => [k, centreOf(e)]));
+  const taken = new Set();
+  for (const [k, e] of cells) {
+    const s = e.size;
+    let key = k, position = centres.get(k);
+    if (insideSolid(collider, position)) {
+      // the nearest free neighbouring cell centre that no probe took
+      let best = null, bd = Infinity;
+      for (const [k2, p2] of centres) {
+        if (k2 === k || taken.has(k2) || k2 === key) continue;
+        const d = p2.distanceToSquared(position);
+        if (d < bd && d <= (2 * s) ** 2 && !insideSolid(collider, p2)) { bd = d; best = k2; }
+      }
+      if (!best) continue;                           // dropped
+      key = best; position = centres.get(best);
+    }
+    if (taken.has(key)) continue;
+    taken.add(key);
+    const ce = cells.get(key), ys = ce.pts.map(p => p.y).sort((u, v) => u - v);
+    let floor = ys[Math.floor(ys.length / 2)], top = position.y + maxHeight - eye;
+    if (collider) {
+      ray.set(position, down); ray.far = eye + 3;
+      const dh = ray.intersectObject(collider, false)[0];
+      if (dh) floor = dh.point.y;
+      ray.set(position, up); ray.far = maxHeight;
+      const uh = ray.intersectObject(collider, false)[0];
+      if (uh) top = uh.point.y;
+    }
+    const box = new THREE.Box3(new THREE.Vector3(ce.ix * s, floor, ce.iz * s), new THREE.Vector3((ce.ix + 1) * s, Math.max(top, floor + 0.5), (ce.iz + 1) * s));
+    out.push({ index: first + out.length, name: `auto_${ce.ix}_${ce.iz}`, type: 'box', position, box, auto: true });
   }
   return out;
 }

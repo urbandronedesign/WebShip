@@ -9,8 +9,8 @@
 // Use: applyEpicLightmaps(gltf, makeNodeMaterial) (lightmap.js), then assignMaterials(..., makeNodeMaterial).
 import { MeshStandardNodeMaterial, EnvironmentNode, IrradianceNode, Vector4 } from 'three/webgpu';
 import { texture, uv, uniform, vec2, vec3, vec4, exp2, max, min, dot, normalize, pmremTexture, reflectVector, positionWorld,
-  Fn, attribute, normalWorld, uniformArray, getShIrradianceAt } from 'three/tsl';
-import { LOG_BLACK_POINT, DIRECTIONALITY_OFF, hasDirectional, coef1, LM_OPTS } from './lightmap_decode.js';
+  Fn, attribute, normalWorld, uniformArray, getShIrradianceAt, normalView, positionViewDirection, roughness, saturate, pow, float } from 'three/tsl';
+import { LOG_BLACK_POINT, DIRECTIONALITY_OFF, hasDirectional, coef1, LM_OPTS, SPEC_OCC, specOccUniforms } from './lightmap_decode.js';
 
 class SpecularOnlyEnvironmentNode extends EnvironmentNode {
   setup(builder) {
@@ -22,6 +22,17 @@ class SpecularOnlyEnvironmentNode extends EnvironmentNode {
     return r;
   }
 }
+
+// specular occlusion (lightmap_decode.js SPEC_OCC_GLSL, the same expression): shared uniforms, kept current by
+// setSpecOcclusion; `irradiance` = the diffuse indirect node of the material
+const soRef = uniform(specOccUniforms().ref), soK = uniform(specOccUniforms().k);
+SPEC_OCC.listeners.add(({ k, ref }) => { soRef.value = ref; soK.value = k; });
+const specOcc = irradiance => {
+  const ao = saturate(dot(irradiance, vec3(0.2126, 0.7152, 0.0722)).div(soRef));
+  const ndv = saturate(dot(normalView, positionViewDirection));
+  const so = saturate(pow(ao.add(ndv), exp2(roughness.mul(-16).sub(1))).sub(1).add(ao));
+  return saturate(float(1).sub(soK.mul(float(1).sub(so))));
+};
 
 // direction from the capture point to where the reflection ray leaves the probe box (world space)
 const boxProject = Fn(([dir, boxMin, boxMax, capturePos]) => {
@@ -63,8 +74,20 @@ export class LightmappedMaterial extends MeshStandardNodeMaterial {
     }
   }
 
+  // the diffuse indirect irradiance node (once per material: setupLightMap and the specular occlusion share it)
+  indirectIrradiance() {
+    if (this._irr !== undefined) return this._irr;
+    this._irr = this.lmTexture ? this.decodeLightMap()
+      : this.irrSh ? max(getShIrradianceAt(normalWorld, this.irrSh), vec3(0)) : null;
+    return this._irr;
+  }
+
   setupLightMap() {
-    if (!this.lmTexture) return this.irrSh ? new IrradianceNode(max(getShIrradianceAt(normalWorld, this.irrSh), vec3(0))) : null;
+    const irr = this.indirectIrradiance();
+    return irr ? new IrradianceNode(irr) : null;
+  }
+
+  decodeLightMap() {
     const sb = this.lmScaleBias, sc = this.lmScale, ad = this.lmAdd;
     const uv0 = uv(this.lmChannel).mul(sb.xy).add(sb.zw).mul(vec2(1, 0.5));
     const lm0 = texture(this.lmTexture, uv0);
@@ -75,13 +98,15 @@ export class LightmappedMaterial extends MeshStandardNodeMaterial {
     // UE: max(0, dot(SH, float4(WorldNormal.yzx, 1))); UE (X, Y, Z) = glTF (x, z, y)
     const dir = this.lmScale1 ? max(dot(lm1.mul(this.lmScale1).add(this.lmAdd1), vec4(normalWorld.zyx, 1)), 0)
       : DIRECTIONALITY_OFF;
-    return new IrradianceNode(uvw.mul(L).mul(dir).mul(Math.PI));
+    return uvw.mul(L).mul(dir).mul(Math.PI);
   }
 
   setupEnvironment(builder) {
     const env = super.setupEnvironment(builder);
     if (!env || !(this.lmTexture || this.irrSh)) return env;  // no lightmap, no SH: the environment is the ambient too
-    return new SpecularOnlyEnvironmentNode(env.envNode);
+    // the probe radiance x specular occlusion (a texture node stays one when there is no probe: left as is)
+    const irr = this.indirectIrradiance();
+    return new SpecularOnlyEnvironmentNode(this.envNode && irr ? env.envNode.mul(specOcc(irr)) : env.envNode);
   }
 }
 

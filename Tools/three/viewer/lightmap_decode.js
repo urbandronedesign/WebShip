@@ -61,3 +61,47 @@ export function decodeTexel(lm0, lm1, lm, n = null) {
   }
   return [0, 1, 2].map(i => L * dir * (lm0[i] * lm0[i] * sc[i] + ad[i]) * Math.PI);
 }
+
+// ---- specular occlusion (A4) -------------------------------------------------------------------------------------
+// A probe's cube was captured in the middle of its room: on a surface in a dark corner its reflection would still show
+// the bright room (a glow where the diffuse light is nearly nil). The indirect specular (the box-projected probe
+// radiance) is multiplied by Lagarde's / Frostbite's approximation, from the occlusion `ao` of the diffuse indirect:
+//   so = saturate( pow( ao + NdotV, exp2( -16 roughness - 1 ) ) - 1 + ao )
+// ao = clamp( L / Lref, 0, 1): L = the luminance of the surface's diffuse indirect irradiance (the decoded lightmap
+// above, or the probes' SH / sky fill for meshes without a lightmap); Lref = the irradiance that gives middle grey (0.18)
+// on a 0.5 albedo at the scene's exposure, 0.18 * PI / 0.5 / exposure (main.js: the auto exposure already measured
+// the scene's key). A surface at or above that level is not occluded, one at a tenth of it reflects a tenth.
+// The strength k (?specocc=): the factor is 1 - k (1 - so), clamped; 0 = off.
+export const SPEC_OCC = { strength: 1, ref: 0, listeners: new Set() };
+// effective { k, ref } for the shaders: off (k 0) until the reference is known
+export function specOccUniforms() { return { k: SPEC_OCC.ref > 0 ? SPEC_OCC.strength : 0, ref: SPEC_OCC.ref > 0 ? SPEC_OCC.ref : 1 }; }
+export function specOccReference(exposure) { return 0.36 * Math.PI / Math.max(exposure, 1e-3); }
+export function setSpecOcclusion({ strength, exposure } = {}) {
+  if (strength !== undefined) SPEC_OCC.strength = Math.max(0, Number.isFinite(strength) ? strength : 1);
+  if (exposure !== undefined) SPEC_OCC.ref = specOccReference(exposure);
+  const u = specOccUniforms();
+  SPEC_OCC.listeners.forEach(f => f(u));
+}
+
+// JS twin of SPEC_OCC_GLSL / lightmap_node.js: ao = occlusion of the diffuse indirect (0..1), ndv = N.V, rough
+export function specOcclusion(ao, ndv, rough, k = 1) {
+  const sat = x => Math.min(Math.max(x, 0), 1);
+  ao = sat(ao); ndv = sat(ndv);
+  const so = sat(Math.pow(ao + ndv, 2 ** (-16 * rough - 1)) - 1 + ao);
+  return sat(1 - k * (1 - so));
+}
+export const aoFromIrradiance = (lum, ref) => Math.min(Math.max(lum / ref, 0), 1);
+
+// GLSL, appended to three's lights_fragment_maps (lightmap.js) in place of its `radiance += iblRadiance;`: `irradiance`
+// = the diffuse indirect gathered so far (lightmap / fill / SH), geometryNormal / geometryViewDir / material.roughness
+// as three's lights_fragment_begin has them. uWsSoRef / uWsSoK: shared uniforms (SPEC_OCC).
+export const SPEC_OCC_GLSL = /* glsl */`
+#if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )
+	{
+		float soAo = saturate( dot( irradiance, vec3( 0.2126, 0.7152, 0.0722 ) ) / uWsSoRef );
+		float soNdv = saturate( dot( geometryNormal, geometryViewDir ) );
+		float soVal = saturate( pow( soAo + soNdv, exp2( -16.0 * material.roughness - 1.0 ) ) - 1.0 + soAo );
+		radiance += iblRadiance * saturate( 1.0 - uWsSoK * ( 1.0 - soVal ) );
+	}
+#endif
+`;

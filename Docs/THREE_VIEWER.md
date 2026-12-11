@@ -241,7 +241,10 @@ Combine with `&`, e.g. `?xrscale=0.8&mirrors=0`.
 | `sky=0` | on | No HDRI background (`sky.hdr` from lights.json `"sky"`) |
 | `skykey=0` | on | The sky at the interior's exposure (default: the background alone dimmed until the HDRI's median sits at 0.6 after exposure; never brightened) |
 | `probes=0` | on | No reflection probes (generic environment) |
-| `probesize=<px>` | 256 | Probe cube size |
+| `probesize=<px>` | 256 desktop, 128 in a headset | Probe cube size (the SH irradiance of the probes comes from a separate 32 px cube) |
+| `autoprobes=<n>` | 24 | Most automatic probes over the walkable floor (0 = none); the cell grows until at most n cells have floor |
+| `probecell=<m>` | floor's longest side / 6, 2-6 m | Cell size of the automatic probes |
+| `specocc=<k>` | 1 | Specular occlusion of the probe reflections in dim corners: 0 = off, k scales the effect |
 | `mirrors=0` | on | No planar mirrors (saves one scene render per frame, per eye in VR) |
 | `lights=0` | on | No unbaked lights |
 | `shadow=<px>` | 4096 | Sun shadow map size |
@@ -435,6 +438,8 @@ scale is fixed when the session starts (three: "Cannot change framebuffer scale 
 from the headset before ENTER VR (Quest 3 1.0, Quest 2 0.85, other 0.9). Meta's advice is the same order: measure,
 change one thing, resolution last. `?debug` shows ms median / p95, fps, scale, foveation, draw calls, triangles,
 textures and geometries.
+
+**Specular occlusion and probe placement.** A probe cube is captured in the middle of its room, so on a surface in a dark corner its reflection would still show the bright room. The probe radiance (the only indirect specular) is multiplied by Lagarde's `saturate( pow( ao + N.V, exp2( -16 roughness - 1 ) ) - 1 + ao )`, in both renderer paths (GLSL in `lightmap_decode.js` `SPEC_OCC_GLSL`, appended to three's `lights_fragment_maps` after the diffuse indirect is known; TSL in `lightmap_node.js`, on the probe node). `ao` = the luminance of the surface's diffuse indirect (the decoded lightmap, or the probes' SH for meshes without one) over the level that exposes to middle grey on a 0.5 albedo, `0.36 PI / exposure`, set once at load from the exposure. The automatic probes take their cell from the room (floor's longest side / 6, 2-6 m), sit 1.2 m above the floor at the cell centres, slide to a free neighbouring cell (or are dropped) when the centre lies inside a collision solid, and their boxes run from the floor to the ceiling found by rays against the collider.
 
 ## 9. Testing
 

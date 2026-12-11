@@ -11,8 +11,8 @@ import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { createWalker, teleportTarget, HEIGHT, WALK, RUN } from './physics.js';
-import { applyEpicLightmaps, makeMaterial, setUnlitSun, setUnlitFill, LM_OPTS } from './lightmap.js';
-import { loadProbes, captureProbes, useProbes, probePicker, autoProbes } from './reflections.js';
+import { applyEpicLightmaps, makeMaterial, setUnlitSun, setUnlitFill, setSpecOcclusion, LM_OPTS } from './lightmap.js';
+import { loadProbes, captureProbes, useProbes, probePicker, autoProbes, probeSizeFor } from './reflections.js';
 import { probeSH, createIrradianceField, attachIrradiance } from './probes.js';
 import { addMirrors } from './mirrors.js';
 import { addUnbakedLights } from './lights.js';
@@ -488,17 +488,17 @@ async function main() {
       const probeData = await pr.json();
       probes = loadProbes(probeData);
       // plus automatic box probes over the walkable floor (reflections.js autoProbes): ?autoprobes=<max> (default
-      // 12, 0 = off), ?probecell=<m> (default 10)
-      const autoMax = Number(params.get('autoprobes') ?? 12);
+      // 24, 0 = off), ?probecell=<m> (default: the floor's longest side / 6, 2-6 m: reflections.js autoCell)
+      const autoMax = Number(params.get('autoprobes') ?? 24);
       if (autoMax > 0) {
-        const auto = autoProbes(walkable, collider, { maxProbes: autoMax, cell: Number(params.get('probecell') || 10),
+        const auto = autoProbes(walkable, collider, { maxProbes: autoMax, cell: Number(params.get('probecell')) || null,
                                                       first: probes.length });
         probes.push(...auto);
         console.log(`[webship] probes: ${probes.length - auto.length} from UE + ${auto.length} automatic`);
       }
       if (probes.length) {
         hud.textContent = `Capturing ${probes.length} reflection probes…`;
-        captureProbes(renderer, scene, probes, { WGPU, size: Number(params.get('probesize') || 256),
+        captureProbes(renderer, scene, probes, { WGPU, size: probeSizeFor({ param: params.get('probesize'), vr: NATIVE || /OculusBrowser|Quest/i.test(navigator.userAgent) }),
                                                   hidden: [collider, walkable, viewLights] });
         useProbes(litEntries, probes, makeMat, true);
         probesOn = true;
@@ -601,6 +601,10 @@ async function main() {
     const e = measureExposure();
     if (e) { renderer.toneMappingExposure = e; console.log(`[webship] auto exposure ${e.toFixed(2)}`); }
   }
+  // specular occlusion (lightmap_decode.js): the probe reflection fades where the diffuse indirect is dim, relative to
+  // the level that exposes to middle grey; ?specocc=0 off, =<k> scales (default 1)
+  setSpecOcclusion({ strength: params.get('specocc') === null ? 1 : Number(params.get('specocc')),
+                     exposure: renderer.toneMappingExposure });
   if (skyTex && params.get('skykey') !== '0') skyKey();
   if (NATIVE && xr) {
     // the app is VR only: offer the session at launch (the host grants it, xr.autoEnter), and quit when it ends

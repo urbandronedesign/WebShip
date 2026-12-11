@@ -1,0 +1,27 @@
+// Smoke test of the WebShip viewer in headless Chrome: load the served scene, collect console errors, wait for the
+// lit scene + probes, take a screenshot. node viewer_smoke.mjs <url> <out.png>
+import puppeteer from 'puppeteer-core';
+const [url, out] = process.argv.slice(2);
+const browser = await puppeteer.launch({ executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: 'new',
+  args: ['--use-angle=d3d11', '--ignore-gpu-blocklist', '--enable-gpu-rasterization', '--window-size=1600,900', '--no-sandbox'] });
+const page = await browser.newPage();
+await page.setViewport({ width: 1600, height: 900 });
+const errors = [], logs = [];
+page.on('console', m => { const t = m.text(); (m.type() === 'error' ? errors : logs).push(t); });
+page.on('pageerror', e => errors.push('PAGEERROR ' + e.message));
+page.on('requestfailed', r => errors.push('REQFAIL ' + r.url()));
+const t0 = Date.now();
+await page.goto(url, { waitUntil: 'load', timeout: 120000 });
+try {
+  await page.waitForFunction(() => window.__app && window.__app.scene && window.__app.scene.children.length > 2, { timeout: 240000 });
+  await new Promise(r => setTimeout(r, 8000));            // probes, exposure, particles
+} catch (e) { errors.push('TIMEOUT waiting for the scene: ' + e.message); }
+const info = await page.evaluate(() => {
+  const a = window.__app || {}; const r = a.renderer;
+  return { meshes: a.scene ? a.scene.children.length : 0, calls: r && r.info ? r.info.render.calls : null,
+           tris: r && r.info ? r.info.render.triangles : null, exposure: r ? r.toneMappingExposure : null,
+           hud: (document.getElementById('hud') || {}).innerText, perf: (document.getElementById('perf') || {}).innerText };
+});
+await page.screenshot({ path: out });
+console.log(JSON.stringify({ seconds: Math.round((Date.now() - t0) / 1000), ...info, errors: errors.slice(0, 20), webship_logs: logs.filter(l => l.includes('[webship]')).slice(0, 30) }, null, 1));
+await browser.close();

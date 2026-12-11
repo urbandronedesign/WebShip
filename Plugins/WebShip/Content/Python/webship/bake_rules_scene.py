@@ -45,9 +45,12 @@ ACTION_LABEL = {"emissive_static": "emissive lights the bake", "clamp_radius": "
 def _enum_light_comps(world):
     """(actor, light component) in the order bake_rules._light_facts lists them: same indices as world_facts lights."""
     import unreal
+    from webship import effects
     out = []
     for a in list(unreal.GameplayStatics.get_all_actors_of_class(world, unreal.Light)) + \
             list(unreal.GameplayStatics.get_all_actors_of_class(world, unreal.SkyLight)):
+        if effects.is_fx(a):
+            continue            # an effect's light (effects.place): movable, never baked. Same skip in both enumerations
         comp = a.get_component_by_class(unreal.SkyLightComponent) if isinstance(a, unreal.SkyLight) \
             else a.get_component_by_class(unreal.LightComponent)
         if comp:

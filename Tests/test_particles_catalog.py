@@ -40,7 +40,7 @@ def main():
         assert d["size_m"] > 0 and d["rate"] > 0, e["id"]
         if d["light"] is not None:
             assert {"colour", "intensity_cd", "flicker"} <= set(d["light"]), e["id"]
-        assert e["unreal"]["niagara"].startswith("/Game/"), e["id"]
+        assert e["unreal"]["niagara"].startswith("/WebShip/FX/NS_"), e["id"]      # plugin library (fx_library.FX_DIR)
         assert e["quest"]["max_particles"] > 0 and isinstance(e["quest"]["half_res"], bool), e["id"]
     # the two verified anchors
     f = entries_for("Fountain_A", entries)

@@ -728,6 +728,40 @@ def rebuild_panel():
     panel.rebuild_panel()
 
 
+@_guard
+def rebuild_fx_library():
+    """Rebuild the WebShip Niagara library (fire, smoke, water, weather...) in the plugin from the engine's templates."""
+    from webship import fx_library
+    # The rebuild deletes every library asset first, and EditorAssetLibrary.delete_asset is a force delete: anything
+    # still pointing at them would be nulled without a prompt. So refuse up front: an unsaved map (the user's work), or
+    # any package outside the library that references it (placed effects normally reference the project copies).
+    dirty = [str(p.get_name()) for p in unreal.EditorLoadingAndSavingUtils.get_dirty_map_packages()]
+    if dirty:
+        _say("error", "Niagara library", "Save or discard the open map first (unsaved: " + ", ".join(dirty) + ").")
+        return
+    refs = fx_library.library_referencers()
+    if refs:
+        lines = [f"{a}:\n    " + "\n    ".join(r) for a, r in refs.items()]
+        _say("error", "Niagara library", "Not rebuilt: these packages use the plugin's library directly, and a rebuild "
+             "would empty them. Run the Effects step on those maps first (it places project copies), or remove the "
+             "effects:\n\n" + "\n".join(lines))
+        return
+    rows = fx_library.plan()
+    with _progress("Rebuilding the Niagara library", 2) as task:
+        task.enter_progress_frame(1, f"Building {len(rows)} systems from the engine's Niagara templates")
+        res = fx_library.build(force=True)
+        task.enter_progress_frame(1, "Reading them back")
+        checked = fx_library.check()
+    bad = [r for r in checked if not r["ok"]]
+    if res["failed"] or bad:
+        lines = [f"{f['type']}: {f['error']}" for f in res["failed"]] + [f"{r['type']}: {'; '.join(r['why'])}" for r in bad]
+        _say("error", "Niagara library", "Some systems did not build:\n\n" + "\n".join(lines))
+        return
+    _say("success", "Niagara library", f"{len(checked)} systems rebuilt in {fx_library.FX_DIR} (plugin content). The "
+         "Effects step copies them into each project (/Game/WebShip/FX) when the library version changes; a project's "
+         "own system there is never replaced.")
+
+
 ENTRIES = [
     ("Three", "Export for three.js / WebXR (and preview)", three_export),
     ("Three", "Preview three.js in the browser", three_preview),
@@ -742,6 +776,7 @@ ENTRIES = [
     ("Setup", "New project from Twinmotion / SketchUp...", new_from_twinmotion),
     ("Setup", "Check setup (doctor)", run_doctor),
     ("Setup", "Rebuild panel (reset design)", rebuild_panel),
+    ("Setup", "Rebuild Niagara library", rebuild_fx_library),
     ("Lighting", "Bake audit: what to keep out of the light bake", bake_audit),
     ("Lighting", "Apply bake audit advice", bake_audit_apply),
     ("Lighting", "Open last bake audit report", bake_audit_report),
@@ -778,7 +813,7 @@ ICONS = {
     "grab_add_selected": "Icons.Plus", "grab_remove_selected": "Icons.Delete", "variant_add_from_selection": "Icons.Link",
     "variants_undo": "Icons.Refresh", "edit_variants": "Icons.Edit",
     "open_panel": "Icons.Details", "new_from_twinmotion": "Icons.Import", "run_doctor": "Icons.Tools",
-    "rebuild_panel": "Icons.Refresh",
+    "rebuild_panel": "Icons.Refresh", "rebuild_fx_library": "Icons.Refresh",
     "bake_audit": "Icons.Audit", "bake_audit_apply": "Icons.Check", "bake_audit_report": "Icons.Documentation",
     "bake_quality_report": "Icons.Documentation", "bake_report_open": "Icons.Documentation",
     "test_bake_headless": "Icons.Clipboard", "remove_twinmotion_lighting": "Icons.Delete", "bake_lighting_now": "Icons.Play",

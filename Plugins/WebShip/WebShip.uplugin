@@ -42,6 +42,12 @@
 			"Name": "WebBrowserWidget",
 			"Enabled": true,
 			"TargetAllowList": [ "Editor" ]
+		},
+		{
+			"Name": "NiagaraToolsets",
+			"Enabled": true,
+			"Optional": true,
+			"TargetAllowList": [ "Editor" ]
 		}
 	]
 }

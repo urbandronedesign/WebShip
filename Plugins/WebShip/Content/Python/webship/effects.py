@@ -11,9 +11,12 @@ is comes from the .tm (tmfile.anchors: GUID -> UE asset path; verified), else fr
     effects.write_json(project_dir, anchors)            # <Project>/WebShip/effects.json, glTF frame
 
 `unreal` is imported inside the functions that need it, so classification, the label fallback and the JSON writer run
-outside the editor (Tests/test_effects.py). The Niagara systems at the catalog's "unreal"."niagara" paths are NOT
-shipped: an operator authors or imports that library once; a missing system places nothing and is listed in the
-report, while effects.json still gets the entry (the viewer draws it without Unreal).
+outside the editor (Tests/test_effects.py). The Niagara systems ship in the plugin content (/WebShip/FX/NS_<Type>,
+scripted from the engine's Niagara templates by webship/fx_library.py, menu "Rebuild Niagara library"); a project
+overrides one by saving its own at /Game/WebShip/FX/NS_<Type> (system_candidates: project first). Each placed system
+gets the catalog defaults of its entry through its user parameters (User.Colour / SpawnRate / Size / Speed), and an
+entry with a "light" gets a small point light attached. A system found at neither path places nothing and is listed
+in the report, while effects.json still gets the entry (the viewer draws it without Unreal).
 """
 
 from __future__ import annotations
@@ -29,7 +32,16 @@ from webship import tmfile
 TAG_PREFIX = "Twinmotion.ResourceID."
 FX_TAG = "webship-fx"
 FX_PREFIX = "FX_"
+PLUGIN_FX = "/WebShip/FX/"      # the library shipped with the plugin (fx_library.FX_DIR)
+PROJECT_FX = "/Game/WebShip/FX/"  # a project's own system of the same name wins over the plugin's
 CARD_MAX_THICKNESS_CM = 5.0     # SUITE_1's flame card is 0.3 cm thick; a 5 cm slab is no longer a card
+
+
+def is_fx(actor) -> bool:
+    """An actor effects.place made (the NiagaraActor or its light). Every light enumeration of WebShip skips these:
+    the lighting setup would make the light Static and bake it, the bake audit and light layers would count it as a
+    Twinmotion lamp, "Remove Twinmotion lighting" would delete it, lights.json would double the viewer's own."""
+    return FX_TAG in [str(t) for t in actor.tags]
 
 
 def catalog_path() -> Path:
@@ -171,11 +183,96 @@ def _params(catalog: dict, a: dict) -> dict:
     return copy.deepcopy(e["defaults"]) if e else {}
 
 
+def system_candidates(path: str) -> list:
+    """Where to look for a catalog system, in order: the project's override (/Game/WebShip/FX/<name>), then the
+    catalog's own path (the plugin library). A path outside /WebShip/FX/ (a hand-edited catalog) is used as is."""
+    if path.startswith(PLUGIN_FX):
+        return [PROJECT_FX + path[len(PLUGIN_FX):], path]
+    return [path]
+
+
+def user_values(params: dict) -> dict:
+    """The catalog defaults of an entry as the library's user parameters: {name: ("color", (r, g, b, 1)) |
+    ("float", x)}. size_m stays in metres and speed in m/s: the systems convert to cm themselves."""
+    out = {}
+    c = params.get("colour")
+    if isinstance(c, (list, tuple)) and len(c) == 3:
+        out["User.Colour"] = ("color", (float(c[0]), float(c[1]), float(c[2]), 1.0))
+    for key, name in (("rate", "User.SpawnRate"), ("size_m", "User.Size"), ("speed", "User.Speed")):
+        if isinstance(params.get(key), (int, float)):
+            out[name] = ("float", float(params[key]))
+    return out
+
+
+def _set_user_params(comp, system, values: dict, label: str) -> list:
+    """Set the values the system exposes as user parameters; log (never fail) the ones it does not have. Set in the
+    editor, SetVariable* also records a per-instance override (UNiagaraComponent::SetParameterOverride), so the values
+    are saved with the actor. Returns the names set."""
+    import unreal
+    try:
+        have = {str(p.get_editor_property("parameter_name")) for p in
+                unreal.NiagaraFunctionLibrary.get_all_user_parameters(system)}
+    except Exception:  # noqa: BLE001 - no way to list them: try every one, the setters ignore unknown names
+        have = set(values)
+    done, absent = [], []
+    for name, (kind, v) in values.items():
+        if name not in have and name.split(".", 1)[-1] not in have:
+            absent.append(name)
+            continue
+        if kind == "color":
+            comp.set_variable_linear_color(name, unreal.LinearColor(*v))
+        else:
+            comp.set_variable_float(name, v)
+        done.append(name)
+    if absent:
+        _log(f"{label}: the system has no user parameter {absent} (a project override without them?): left at its own values")
+    return done
+
+
+def _add_light(eas, fx, a: dict, light: dict, n: int):
+    """A small movable point light on the effect (catalog "light": colour, intensity_cd), as a separate PointLight
+    actor attached to the NiagaraActor and tagged like it, so the next place() removes it too. No shadows and no
+    flicker (the web viewer flickers its own; lights_export leaves webship-fx actors out)."""
+    import unreal
+    pl = eas.spawn_actor_from_class(unreal.PointLight, unreal.Vector(*a["loc"]) + unreal.Vector(0, 0, 20.0 * a["scale"]))
+    if pl is None:
+        _log(f"could not spawn the light of {a['label']}", True)
+        return None
+    comp = pl.get_editor_property("point_light_component")
+    comp.set_editor_property("mobility", unreal.ComponentMobility.MOVABLE)
+    comp.set_editor_property("intensity_units", unreal.LightUnits.CANDELAS)
+    comp.set_editor_property("intensity", float(light.get("intensity_cd", 10)))
+    # light_color is an sRGB FColor: the catalog's linear colour ^(1/2.2) (lights_export reads it back with ^2.2)
+    r, g, b = [int(round(max(0.0, min(1.0, float(x))) ** (1 / 2.2) * 255)) for x in (light.get("colour") or [1.0, 0.6, 0.3])]
+    comp.set_editor_property("light_color", unreal.Color(r=r, g=g, b=b, a=255))
+    comp.set_editor_property("cast_shadows", False)
+    # reach grows with the flame: ~4 m for a 40 cm fire, ~1 m for a candle
+    comp.set_editor_property("attenuation_radius", max(100.0, 1000.0 * float(a.get("size_m") or 0.4)))
+    pl.set_actor_label(f"{FX_PREFIX}{a['type']}_{n}_Light")
+    pl.set_editor_property("tags", [unreal.Name(FX_TAG)])
+    pl.attach_to_actor(fx, "", unreal.AttachmentRule.KEEP_WORLD, unreal.AttachmentRule.KEEP_WORLD,
+                       unreal.AttachmentRule.KEEP_WORLD, False)
+    try:
+        pl.set_folder_path("WebShip/FX")
+    except Exception:  # noqa: BLE001 - cosmetic
+        pass
+    return pl
+
+
 def place(world, anchors: list, catalog: dict | None = None) -> dict:
     """Spawn one NiagaraActor per particle anchor whose system exists at the catalog's "unreal"."niagara" path.
-    Idempotent: the previous FX_ actors (tag webship-fx) are removed first. Sets a["niagara_present"]. Returns
-    {"placed": n, "missing": [system paths], "removed": n}. Never raises for a missing system or an absent Niagara
-    plugin: that is a library the operator still has to author (or import), not a failure."""
+    The system is looked up at system_candidates (project first, then the plugin library). A map never references the
+    plugin's system: WebShip is an editor-only plugin, so /WebShip/ is not in a packaged APK or web build. The plugin
+    system is copied into the project first (fx_library.ensure_project_copy: /Game/WebShip/FX/NS_<Type> and its
+    material instance, tagged as WebShip's copy of the library version, refreshed when the library version moves on)
+    and the copy is placed; a project system without that tag is the project's own and is used untouched. Its user
+    parameters get the entry's catalog defaults (a card fire: the card's smaller ones) and an entry with a "light" gets
+    a point light. Idempotent: the previous FX_ actors (tag webship-fx) are removed first. Sets a["niagara_present"]
+    and a["niagara_system"]. Returns {"placed": n, "missing": [system paths], "removed": n, "lights": n,
+    "systems": {path: count}, "copies": {project path: {system, material, material_path}}, "copy_failed": {...}}.
+    Never raises for a missing system or an absent Niagara plugin: the library is rebuilt from the menu ("Rebuild
+    Niagara library"), not a failure here. A copy that fails places the plugin system with a warning (it plays in the
+    editor, not in a packaged build) and is listed in "copy_failed"."""
     import unreal
     catalog = catalog or load_catalog()
     eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
@@ -185,8 +282,11 @@ def place(world, anchors: list, catalog: dict | None = None) -> dict:
             eas.destroy_actor(actor)
             removed += 1
     missing: list = []
-    placed = 0
+    placed = lights = 0
     counts: dict = {}
+    used: dict = {}
+    copies: dict = {}
+    copy_failed: dict = {}
     niagara_actor = getattr(unreal, "NiagaraActor", None)       # absent when the Niagara plugin is not enabled
     for a in anchors:
         a["niagara_present"] = False
@@ -196,11 +296,18 @@ def place(world, anchors: list, catalog: dict | None = None) -> dict:
         path = (e or {}).get("unreal", {}).get("niagara")
         if not path:
             continue
-        if niagara_actor is None or not unreal.EditorAssetLibrary.does_asset_exist(path):
+        found = None
+        if niagara_actor is not None:
+            found = next((p for p in system_candidates(path) if unreal.EditorAssetLibrary.does_asset_exist(p)), None)
+        if found is None:
             if path not in missing:
                 missing.append(path)
             continue
-        system = unreal.EditorAssetLibrary.load_asset(path)
+        if path.startswith(PLUGIN_FX):
+            # plugin found: copy it in; project found: ours of an older library version is refreshed, theirs kept.
+            # On a failure keep what was found (the plugin's plays in the editor only; an old copy still plays)
+            found = _project_copy(path, copies, copy_failed, fallback=found)
+        system = unreal.EditorAssetLibrary.load_asset(found)
         loc, rot = unreal.Vector(*a["loc"]), unreal.Rotator(roll=a["rot"][2], pitch=a["rot"][0], yaw=a["rot"][1])
         fx = eas.spawn_actor_from_class(niagara_actor, loc, rot)
         if fx is None:
@@ -219,13 +326,42 @@ def place(world, anchors: list, catalog: dict | None = None) -> dict:
             fx.set_folder_path("WebShip/FX")
         except Exception:  # noqa: BLE001 - cosmetic
             pass
+        params = e.get("defaults") or {}
+        _set_user_params(comp, system, user_values(params), fx.get_actor_label())
+        if params.get("light"):
+            if _add_light(eas, fx, {**a, "size_m": params.get("size_m")}, params["light"], n) is not None:
+                lights += 1
         a["niagara_present"] = True
+        a["niagara_system"] = found
+        used[found] = used.get(found, 0) + 1
         placed += 1
     for p in missing:
-        _log(f"the Niagara system {p} does not exist: nothing placed for it. Author or import the WebShip Niagara "
-             "library once (catalog.json \"unreal\".\"niagara\" lists the paths); effects.json still carries the effect "
-             "for the viewer.", True)
-    return {"placed": placed, "missing": missing, "removed": removed}
+        _log(f"the Niagara system {p} does not exist (nor its project override {system_candidates(p)[0]}): nothing "
+             "placed for it. WebShip > Rebuild Niagara library builds the plugin's; effects.json still carries the "
+             "effect for the viewer.", True)
+    for p, err in copy_failed.items():
+        _log(f"could not copy {p} into the project ({err}): placed what was found instead; the plugin's own system "
+             "plays in the editor but is NOT in a packaged Quest or web build", True)
+    return {"placed": placed, "missing": missing, "removed": removed, "lights": lights, "systems": used,
+            "copies": copies, "copy_failed": copy_failed}
+
+
+def _project_copy(plugin_path: str, copies: dict, failed: dict, fallback: str) -> str:
+    """The project path to place for a plugin system (once per place() call per system); `fallback` (what the lookup
+    found) when the copy fails, recorded in `failed`."""
+    from webship import fx_library
+    if plugin_path in failed:
+        return fallback
+    dst = fx_library.project_path(plugin_path)
+    if dst in copies:
+        return dst
+    try:
+        copies[dst] = fx_library.ensure_project_copy(plugin_path)
+        _log(f"{dst}: {copies[dst]['system']} (material {copies[dst]['material']}: {copies[dst]['material_path']})")
+        return dst
+    except Exception as e:  # noqa: BLE001 - placing the plugin system still shows the effect in the editor
+        failed[plugin_path] = str(e)
+        return fallback
 
 
 def write_json(project_dir: str, anchors: list, catalog: dict | None = None) -> str:

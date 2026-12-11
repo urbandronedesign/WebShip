@@ -908,9 +908,12 @@ def _compress_lightmaps(ws):
 
 
 def _light_facts(world) -> list:
+    from webship import effects
     out = []
     for a in list(unreal.GameplayStatics.get_all_actors_of_class(world, unreal.Light)) + \
             list(unreal.GameplayStatics.get_all_actors_of_class(world, unreal.SkyLight)):
+        if effects.is_fx(a):
+            continue            # an effect's light (effects.place): movable, never baked. Same skip in both enumerations
         comp = a.get_component_by_class(unreal.SkyLightComponent) if isinstance(a, unreal.SkyLight) \
             else a.get_component_by_class(unreal.LightComponent)
         if not comp:

@@ -94,7 +94,9 @@ def settings() -> dict:
 
 
 def _actors(world, cls):
-    return list(unreal.GameplayStatics.get_all_actors_of_class(world, cls))
+    # never an effect's own light or NiagaraActor (effects.is_fx): not a lamp of the scene, never baked or grouped
+    from webship import effects
+    return [a for a in unreal.GameplayStatics.get_all_actors_of_class(world, cls) if not effects.is_fx(a)]
 
 
 def _post_process(world, cfg, report):

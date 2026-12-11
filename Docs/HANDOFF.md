@@ -64,8 +64,30 @@ UE_TO_WEBXR; the viewer: THREE_VIEWER.
 - **In a browser:** light layers and scenarios, merged meshes, distance culling, photo mode, glass tints, foliage wind,
   quality tiers. Unit tests and headless smokes only.
 - **On the headset:** everything of Phase 2 (adaptive quality, tour, loading screen, light switches, photo in VR, tiers).
-- **Niagara effects:** the FX library has to be authored (`/Game/WebShip/FX/NS_<type>`); the web viewer draws its own
-  particles and does not need it.
+- **Niagara effects (library built 2026-12-11, look unverified):** 13 systems in the plugin content
+  (`Plugins/WebShip/Content/FX`, `/WebShip/FX/NS_<Type>`, ~4.5 MB) plus two translucent material instances
+  (`FX/Materials`), scripted by `webship/fx_library.py` from the engine's template emitters (Fountain: fire, candle,
+  smoke, steam, water jet, fountain, waterfall, rain; HangingParticulates: fog, dust, snow; ConfettiBurst switched to
+  CPU and to a spawn rate: confetti, leaves). Python reaches Niagara stacks only through the engine's experimental
+  **NiagaraToolsets** plugin (`unreal.ToolsetRegistry.execute_tool("NiagaraToolsets.NiagaraToolset_System", ...)`);
+  the plain API cannot (`NiagaraSystem`/`NiagaraEmitter` have no stack UFUNCTIONs, `NiagaraEmitterHandle` hides the
+  emitter). `WebShip.uplugin` lists it Editor-only and `"Optional": true`: an optional dependency is enabled only when
+  the project's editor target was BUILT with it (UBT receipt, `AllowedOptionalDependencies`), so each project needs one
+  editor-target build after this change, else `fx_library.toolset_ready()` says it is missing.
+  **The plugin library is the source, never the runtime home:** WebShip is `TargetAllowList ["Editor"]` in every
+  project, so `/WebShip/` is not in a packaged APK or web build. `effects.place` copies each system it uses and its
+  material instance to `/Game/WebShip/FX` (+ `/Materials`), re-points the copy's renderer at the project material
+  (re-read after the save), tags the copies `WebShipFXCopy=<LIBRARY_VERSION>`, and places the copy; an untagged asset
+  there is the project's own override and is never touched; an older-version copy is replaced. The rebuild menu refuses
+  when the open map is dirty or anything outside `/WebShip/FX` references the library (`delete_asset` is a force
+  delete that would null them). User parameters `User.Colour/SpawnRate/Size/Speed` set from the catalog (saved as
+  per-instance overrides), a point light for fire/candle (`FX_<type>_<n>_Light`, tag `webship-fx`, skipped by
+  lights_export, lighting, hdri, light_layers, lighting_presets and the bake audit), spawn rate capped at
+  `quest.max_particles / longest lifetime` (a rate limit, not a hard count cap). Proven headless on the host:
+  `Tools/editor/ws_fx_library.py` and `Tools/editor/ws_fx_check.py` as a ticking editor (CPU, user params, ceilings,
+  material and a Size/Speed input read back, 14 anchors placed as project copies, place twice idempotent, map saved +
+  reloaded with user values intact, library and copies compiled UpToDate). **Not verified:** the look in a viewport,
+  a real Twinmotion map (Serre) through the Effects step, a Quest or web cook/package with the copies, a headset run.
 - The `fix_mirrored` action is a stub: its rows are reported, nothing runs. `lod_uv_copy` is built (step 3f): gated on
   copies only (Rock_5, Cabinet_028, DishCabinet01Washer: their LODs follow LOD0 after it, re-read after a reload;
   Kids_Game_P7Z refused, its LOD0 is collapsed; a forced failure undone by a reload from disk); **not verified**: a

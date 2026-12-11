@@ -24,6 +24,7 @@ import os
 
 import unreal
 
+from webship import effects as _effects
 from webship import intake as _intake
 
 PRESETS = {
@@ -92,8 +93,8 @@ def twinmotion_lighting(world=None) -> dict:
     world = world or _world()
     lamps, env = [], []
     for a in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.Actor):
-        if a.get_actor_label().startswith("WS_"):
-            continue
+        if a.get_actor_label().startswith("WS_") or _effects.is_fx(a):
+            continue                # WebShip's own, and an effect's light (effects.place; rebuilt by the Effects step)
         if isinstance(a, LAMP_TYPES):
             lamps.append(a)
         elif isinstance(a, TWINMOTION_ENV):

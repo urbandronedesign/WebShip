@@ -24,6 +24,7 @@ import shutil
 
 import unreal
 
+from webship import effects as _effects
 from webship import intake as _intake
 from webship.collision_export import to_gltf
 
@@ -51,6 +52,8 @@ def export(world, out_dir: str | None = None) -> dict:
     os.makedirs(out_dir, exist_ok=True)
     lights = []
     for actor in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.Actor):
+        if _effects.is_fx(actor):
+            continue        # an effect's own light (effects.place): the viewer lights its fires itself (particles.js)
         for comp in actor.get_components_by_class(unreal.LightComponentBase):
             if not comp.is_visible():
                 continue

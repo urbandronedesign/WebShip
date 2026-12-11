@@ -110,7 +110,7 @@ WebXR** (or the panel's **WebXR (three.js)** tab):
 | **Loading screen and QR** | A progress bar with the project title while it loads; **Open on the Quest** (bottom right) shows a QR code of the page | Optional `WebShip\thumb.jpg` for the title picture |
 | **Adaptive quality** | Automatic: the headset lowers or raises foveation to hold its frame rate. `?foveation=<0..1>` pins it, `?adapt=0` turns it off | Nothing |
 | **Quality tiers** | A desktop gets the sharper textures, a headset or phone the lighter set. `?tier=quest` or `?tier=hd` forces one | `"web": {"tiers": true}` in `intake.json`, then export |
-| **Effects** | Fire, smoke, water and weather from the Twinmotion effect anchors. `?fx=0` turns them off | The **Effects** step (6.2); no Niagara system is needed for the web |
+| **Effects** | Fire, smoke, water and weather from the Twinmotion effect anchors. `?fx=0` turns them off | The **Effects** step (6.2); the web viewer draws its own particles. In Unreal the same anchors play copies of WebShip's Niagara library ([Effects in Unreal](#effects-in-unreal-the-niagara-library)) |
 | **Developer view** | `?debug=1` or the backtick key: frame rate, triangles, probes | Nothing |
 
 
@@ -319,7 +319,7 @@ Close the project's editor, then in PowerShell (`$P = "E:\UE5Projects\<Name>"`):
 | Start | `tm-step.ps1 -Project $P -Step start` | Player start: below a Twinmotion camera, or (no cameras) the most open floor spot | 1 min |
 | VR | `tm-step.ps1 -Project $P -Step vr` | Quest game mode, teleport area | 1 min |
 | **Ship** | `tm-step.ps1 -Project $P -Step ship` | Makes **`<Map>_Ship`**, the optimized copy (merged areas, instancing) that builds cook and the bake lights | 3–5 min |
-| **Effects** | `tm-step.ps1 -Project $P -Step effects` | Twinmotion particle and sound anchors (fire, smoke, water, rain...): places a Niagara actor `FX_<type>_<n>` where the system exists and writes `WebShip\effects.json`, which the three.js viewer draws without Unreal. A missing Niagara system (author it at `/Game/WebShip/FX/NS_<type>`) is reported, never a failure. Runs in `all` (after Audit) | < 1 min |
+| **Effects** | `tm-step.ps1 -Project $P -Step effects` | Twinmotion particle and sound anchors (fire, smoke, water, rain...): places a Niagara actor `FX_<type>_<n>` (plus a small light `FX_<type>_<n>_Light` for fire and candles) from WebShip's Niagara library (copied into the project's `/Game/WebShip/FX` first) and writes `WebShip\effects.json`, which the three.js viewer draws without Unreal. A system that is missing is reported, never a failure ([Effects in Unreal](#effects-in-unreal-the-niagara-library)). Runs in `all` (after Audit) | < 1 min |
 | **Light layers** | `tm-step.ps1 -Project $P -Step bakelayers [-Quality Preview]` | **Not in `all`; after the three.js export.** Light switches for the web viewer: bakes a **copy** of the exported map once for the base light (sun and sky) and once per lamp group, and extracts each bake's lightmaps next to the export (`three\scene_c\layers`). With `"lighting": {"scenarios": ["golden_hour", "night"]}` in `intake.json` it also bakes the base once per lighting preset, which the viewer offers as scenarios. Lamp groups: `intake.json` `"lights": {"groups": {...}}`, else one per lamp (up to 8), else by label prefix. Your map and its lighting are not touched. See [THREE_VIEWER.md](THREE_VIEWER.md) | one bake per layer and scenario (Production: plan 20 min or more each; Serre_GRP01 at Preview: 21 min in all) |
 
 **All at once:** `tm-step.ps1 -Project $P -Step all` runs Plan, Optimize, Materials, Impostors, Lighting, **Audit**, Effects, Start, VR, Ship, Bake and **Bake report** in that order (Ship before Bake, so the bake lights the ship map). It skips Ship when there is no `"prep_stage": "edit"` and skips Bake and Bake report when Lighting chose dynamic lighting (exteriors). **Test bake**, **Measured gate** (unless opted in, below) and **Light layers** are never part of `all`. The audit comes before the bake on purpose: it fixes what it can and fails only on problems in the source model, so a failure there costs minutes, not a bake.
@@ -388,6 +388,44 @@ it applied, warnings and infos left, failures), the last bake (result, Lightmass
 UV overlap, oracle warnings left), the last test bake (its run number and headline numbers), the measured gate's verdict
 and the lightmap quality summary. Its buttons: **Run bake audit** and
 **Apply fixes** (the two first menu entries) and **Open reports** (the `WebShip\reports` folder).
+
+### Effects in Unreal: the Niagara library
+
+The **Effects** step places one Niagara actor per effect anchor. WebShip carries a library of 13 systems, one per type
+(fire, candle, smoke, steam, water jet, fountain, waterfall, fog, dust, falling leaves, confetti, rain, snow), in the
+plugin's content folder **WebShip Content ▸ FX** (`/WebShip/FX/NS_<Type>`). A flame card (a thin "flame" plane from
+SketchUp) gets the fire system with the card's smaller size.
+
+- **Copies in your project, not the plugin's assets.** WebShip is an editor-only plugin: its content is not in a
+  packaged Quest APK or web build, so a map must never point at `/WebShip/FX`. The **Effects** step therefore copies
+  each system it uses, and its material, into your project, **Content ▸ WebShip ▸ FX** (`/Game/WebShip/FX/NS_<Type>`,
+  `/Game/WebShip/FX/Materials/MI_WS_FX_*`), and places the copy. Commit these copies with the project. They are
+  marked as WebShip's copies (asset metadata `WebShipFXCopy` = the library version) and are refreshed only when a
+  newer WebShip brings a new library version.
+- **What each placed effect gets:** the colour, the spawn rate, the size and the speed of its type, from
+  `Plugins\WebShip\Templates\Particles\catalog.json` (`"defaults"`), set on the actor (Details ▸ **User Parameters**:
+  `Colour`, `SpawnRate`, `Size` in metres, `Speed` in m/s). Change them there for one effect. Fire and candles also
+  get a small point light (no shadows, no flicker); the lighting steps, the bake audit, light layers and the three.js
+  export leave these lights alone.
+- **Meant for the Quest, not yet run on one.** The systems simulate on the CPU, and each one limits its **spawn rate**
+  so that, at a steady rate, it holds no more particles than the catalog's `"quest"."max_particles"` for its type,
+  whatever `SpawnRate` says. That is a spawn-rate limit, not a hard particle cap. No headset run, and no Quest or web
+  build with these effects, has been made yet.
+- **Your own system for a type:** save it in your project as `/Game/WebShip/FX/<the same name>` (for example
+  `/Game/WebShip/FX/NS_Fire`), then run the **Effects** step again. A system there that WebShip did not copy is yours:
+  it is used as is and never replaced. Give it the same user parameters (`Colour`, `SpawnRate`, `Size`, `Speed`) if
+  you want the catalog values; any it doesn't have are skipped (the Output Log says which).
+- **Rebuild the library:** **WebShip ▸ Rebuild Niagara library** (Setup section) builds the 13 plugin systems again from
+  the engine's Niagara templates and checks them. It refuses while the open map has unsaved changes, and while anything
+  outside the library uses the plugin's systems directly (it names them): a rebuild deletes the old assets first and
+  would empty those references. Your project's copies are not changed by a rebuild. With the editor closed:
+  `UnrealEditor-Cmd.exe E:\UE5Projects\WebShip\WebShipHost.uproject -run=pythonscript -script="E:/UE5Projects/WebShip/Tools/editor/ws_fx_library.py --force" -nullrhi -unattended`
+  (`WS_FX_LIBRARY PASS 13 systems` at the end of the log). Without `--force` it only builds the missing ones. It
+  needs the engine's **Niagara Toolsets** plugin, which WebShip enables for the editor (restart once after updating
+  WebShip); without it the library can't be rebuilt and effects can't be copied, but WebShip still loads.
+- **The look is a starting point, and not yet reviewed in a viewport.** The systems are the engine's template emitters
+  re-aimed and sized for each type, with the engine's plain round sprite (no flame or smoke texture). Make your own
+  when a type matters for a project.
 
 ### What the bake audit checks
 

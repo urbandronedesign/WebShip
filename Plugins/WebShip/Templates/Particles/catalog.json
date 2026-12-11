@@ -4,7 +4,8 @@
     "spike": "F1-0, 2026-12-11",
     "matching": "case-insensitive fnmatch on the Datasmith actor label (static mesh label for card entries). Twinmotion turns the library item name into the label by replacing spaces with underscores ('Fountain A' -> 'Fountain_A').",
     "units": "size_m: overall effect height or width in metres; rate: particles per second at the unit size; speed: m/s; colour: linear r,g,b 0..1; intensity_cd: point light candela",
-    "confidence": "verified = the label was seen in a real export AND the library item was read from the .tm; guess = pattern derived from Twinmotion's library folder names (installed pak) or common sense, never seen in an export"
+    "confidence": "verified = the label was seen in a real export AND the library item was read from the .tm; guess = pattern derived from Twinmotion's library folder names (installed pak) or common sense, never seen in an export",
+    "unreal": "unreal.niagara = the system in the plugin's own library (Plugins/WebShip/Content/FX, /WebShip/FX/NS_<Type>), built from the engine's Niagara template emitters by webship/fx_library.py (menu WebShip > Rebuild Niagara library; headless Tools/editor/ws_fx_library.py). The plugin system is the source only (WebShip is editor-only, so /WebShip/ is not in a packaged build): effects.place copies it and its material into the project at /Game/WebShip/FX (metadata WebShipFXCopy = library version) and places the copy. A system at /Game/WebShip/FX/<same name> without that tag is the project's own override: used as is, never replaced. The systems expose User.Colour, User.SpawnRate, User.Size (m) and User.Speed (m/s); effects.place sets them from the entry's defaults. CPU sims only; the spawn rate is limited inside each system to quest.max_particles / its longest lifetime (a rate limit: the steady count stays at or under max_particles)."
   },
   "audio_anchors": {
     "note": "Twinmotion sound emitters export exactly like particle anchors (empty Actor + ResourceID tag). They must NOT become particle effects; the audio plugin owns them.",
@@ -20,7 +21,7 @@
       "match": { "labels": ["waterfall", "waterfall_*"], "card": false },
       "tm_library": "/Game/Library/Particles/Waterfall01/NS_WaterFall01",
       "defaults": { "size_m": 2.5, "rate": 900, "speed": 4.0, "colour": [0.85, 0.92, 1.0], "light": null, "sprite": "water_stream_a" },
-      "unreal": { "niagara": "/Game/WebShip/FX/NS_Waterfall" },
+      "unreal": { "niagara": "/WebShip/FX/NS_Waterfall" },
       "quest": { "max_particles": 400, "half_res": true }
     },
     {
@@ -31,7 +32,7 @@
       "match": { "labels": ["fountain", "fountain_*"], "card": false },
       "note": "Fountain_A is a SOUND anchor in Twinmotion (SW_FountainA_Cue): the .tm holds a sound cue, no particle system. The visible water is a separate item (Water jet / Animated water jet) or a modelled fountain. The viewer should play the sound and draw a jet only if the anchor has a sibling water-jet anchor; as a fallback it gets this default jet.",
       "defaults": { "size_m": 1.5, "rate": 600, "speed": 5.0, "colour": [0.9, 0.95, 1.0], "light": null, "sprite": "water_drop_a" },
-      "unreal": { "niagara": "/Game/WebShip/FX/NS_Fountain" },
+      "unreal": { "niagara": "/WebShip/FX/NS_Fountain" },
       "quest": { "max_particles": 300, "half_res": true }
     },
     {
@@ -42,7 +43,7 @@
       "match": { "labels": ["water_jet*", "waterjet*", "animated_water_jet*", "shower*", "dripping_water*"], "card": false },
       "tm_library": "/Game/Library/Particles/WaterJet, AnimatedWaterJet, ShowerWater01, DrippingWater01",
       "defaults": { "size_m": 1.2, "rate": 500, "speed": 6.0, "colour": [0.9, 0.95, 1.0], "light": null, "sprite": "water_drop_a" },
-      "unreal": { "niagara": "/Game/WebShip/FX/NS_WaterJet" },
+      "unreal": { "niagara": "/WebShip/FX/NS_WaterJet" },
       "quest": { "max_particles": 250, "half_res": true }
     },
     {
@@ -53,7 +54,7 @@
       "match": { "labels": ["fire", "fire_*", "*_fire", "ethanol*", "indoor_wood*", "campfire*", "fireplace*"], "card": false },
       "tm_library": "/Game/Library/Particles/Fire01, Fire02, Fire_Ethanol, Fire_IndoorWood",
       "defaults": { "size_m": 0.4, "rate": 60, "speed": 1.2, "colour": [1.0, 0.45, 0.1], "light": { "colour": [1.0, 0.55, 0.2], "intensity_cd": 40, "flicker": 0.35 }, "sprite": "fire_a" },
-      "unreal": { "niagara": "/Game/WebShip/FX/NS_Fire" },
+      "unreal": { "niagara": "/WebShip/FX/NS_Fire" },
       "quest": { "max_particles": 120, "half_res": true }
     },
     {
@@ -64,7 +65,7 @@
       "match": { "labels": ["flame", "flame_*"], "card": true, "card_size_cm": [35, 22] },
       "note": "Seen in SUITE_1 (a SketchUp-origin scene, no .tm): a thin card (0.3 cm) with a plain translucent material, NOT a Twinmotion effect and with no texture to read. Replace the card by the fire effect at the card's base centre; the card height (22 cm) is the flame height.",
       "defaults": { "size_m": 0.22, "rate": 40, "speed": 0.9, "colour": [1.0, 0.5, 0.12], "light": { "colour": [1.0, 0.55, 0.2], "intensity_cd": 20, "flicker": 0.4 }, "sprite": "fire_a" },
-      "unreal": { "niagara": "/Game/WebShip/FX/NS_Fire" },
+      "unreal": { "niagara": "/WebShip/FX/NS_Fire" },
       "quest": { "max_particles": 60, "half_res": true }
     },
     {
@@ -75,7 +76,7 @@
       "match": { "labels": ["candle*"], "card": false },
       "tm_library": "/Game/Library/Particles/Fire_CandleFlame",
       "defaults": { "size_m": 0.05, "rate": 8, "speed": 0.3, "colour": [1.0, 0.7, 0.3], "light": { "colour": [1.0, 0.65, 0.3], "intensity_cd": 6, "flicker": 0.2 }, "sprite": "candle_a" },
-      "unreal": { "niagara": "/Game/WebShip/FX/NS_Candle" },
+      "unreal": { "niagara": "/WebShip/FX/NS_Candle" },
       "quest": { "max_particles": 20, "half_res": false }
     },
     {
@@ -86,7 +87,7 @@
       "match": { "labels": ["smoke", "smoke_*", "chimney_smoke*"], "card": false },
       "tm_library": "/Game/Library/Particles/Smoke01 (Red, Green, Blue, Yellow variants), SmokeStatic, Steam/NS_ChimneySmoke",
       "defaults": { "size_m": 2.0, "rate": 25, "speed": 0.8, "colour": [0.45, 0.45, 0.47], "light": null, "sprite": "smoke_a" },
-      "unreal": { "niagara": "/Game/WebShip/FX/NS_Smoke" },
+      "unreal": { "niagara": "/WebShip/FX/NS_Smoke" },
       "quest": { "max_particles": 80, "half_res": true }
     },
     {
@@ -97,7 +98,7 @@
       "match": { "labels": ["steam", "steam_*"], "card": false },
       "tm_library": "/Game/Library/Particles/Steam",
       "defaults": { "size_m": 1.0, "rate": 30, "speed": 0.6, "colour": [0.92, 0.94, 0.96], "light": null, "sprite": "steam_a" },
-      "unreal": { "niagara": "/Game/WebShip/FX/NS_Steam" },
+      "unreal": { "niagara": "/WebShip/FX/NS_Steam" },
       "quest": { "max_particles": 60, "half_res": true }
     },
     {
@@ -108,7 +109,7 @@
       "match": { "labels": ["fog", "fog_*", "ground_fog*", "mist*"], "card": false },
       "tm_library": "/Game/Library/Particles/Fog01, Fog02, FogCards, GroundFog",
       "defaults": { "size_m": 6.0, "rate": 4, "speed": 0.15, "colour": [0.85, 0.88, 0.92], "light": null, "sprite": "fog_a" },
-      "unreal": { "niagara": "/Game/WebShip/FX/NS_FogVolume" },
+      "unreal": { "niagara": "/WebShip/FX/NS_FogVolume" },
       "quest": { "max_particles": 24, "half_res": true }
     },
     {
@@ -119,7 +120,7 @@
       "match": { "labels": ["confetti", "confetti_*"], "card": false },
       "tm_library": "/Game/Library/Particles/Confetti (16 themed Blueprints, Streamer, Smoke plume)",
       "defaults": { "size_m": 3.0, "rate": 80, "speed": 3.0, "colour": [1.0, 0.8, 0.3], "light": null, "sprite": "confetti_a" },
-      "unreal": { "niagara": "/Game/WebShip/FX/NS_Confetti" },
+      "unreal": { "niagara": "/WebShip/FX/NS_Confetti" },
       "quest": { "max_particles": 100, "half_res": true }
     },
     {
@@ -130,7 +131,7 @@
       "match": { "labels": ["dust", "dust_*"], "card": false },
       "note": "No dust item in the Twinmotion 2025.2 library; kept for hand-placed anchors.",
       "defaults": { "size_m": 4.0, "rate": 15, "speed": 0.05, "colour": [0.9, 0.85, 0.75], "light": null, "sprite": "dust_a" },
-      "unreal": { "niagara": "/Game/WebShip/FX/NS_Dust" },
+      "unreal": { "niagara": "/WebShip/FX/NS_Dust" },
       "quest": { "max_particles": 60, "half_res": true }
     },
     {
@@ -141,7 +142,7 @@
       "match": { "labels": ["falling_leaves*", "leaves_fall*"], "card": false },
       "note": "No falling-leaves item in the 2025.2 library. Pattern deliberately narrow: plain 'Leaves' labels are trees.",
       "defaults": { "size_m": 6.0, "rate": 6, "speed": 0.8, "colour": [0.55, 0.4, 0.15], "light": null, "sprite": "leaf_a" },
-      "unreal": { "niagara": "/Game/WebShip/FX/NS_FallingLeaves" },
+      "unreal": { "niagara": "/WebShip/FX/NS_FallingLeaves" },
       "quest": { "max_particles": 40, "half_res": true }
     },
     {
@@ -152,7 +153,7 @@
       "match": { "labels": [], "card": false, "scene_wide": true },
       "note": "Twinmotion rain and snow are Weather settings of the scene, not objects: no actor in any export. Enabled by the intake spec (intake.json), around the player, not at an anchor. Where the .tm stores the weather setting is not established (see the note).",
       "defaults": { "size_m": 20.0, "rate": 1500, "speed": 9.0, "colour": [0.8, 0.85, 0.95], "light": null, "sprite": "rain_streak" },
-      "unreal": { "niagara": "/Game/WebShip/FX/NS_Rain" },
+      "unreal": { "niagara": "/WebShip/FX/NS_Rain" },
       "quest": { "max_particles": 500, "half_res": true }
     },
     {
@@ -163,7 +164,7 @@
       "match": { "labels": [], "card": false, "scene_wide": true },
       "note": "Same as rain: scene-wide weather, follows the player.",
       "defaults": { "size_m": 20.0, "rate": 400, "speed": 1.0, "colour": [1.0, 1.0, 1.0], "light": null, "sprite": "snow_flake" },
-      "unreal": { "niagara": "/Game/WebShip/FX/NS_Snow" },
+      "unreal": { "niagara": "/WebShip/FX/NS_Snow" },
       "quest": { "max_particles": 300, "half_res": true }
     }
   ]

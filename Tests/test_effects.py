@@ -163,5 +163,23 @@ with tempfile.TemporaryDirectory() as tmp:
     check("summary", s == {"anchors": 3, "by_type": {"waterfall": 1, "fire": 1}, "audio": 1}, s)
 
 check("catalog: every entry has twinmotion_paths", all("twinmotion_paths" in e for e in CAT["entries"]))
+
+# the Niagara library: plugin path in the catalog, a project override looked up first
+check("catalog: every Niagara path is in the plugin library",
+      all(e["unreal"]["niagara"].startswith(effects.PLUGIN_FX + "NS_") for e in CAT["entries"]))
+check("systems: project override first, then the plugin",
+      effects.system_candidates("/WebShip/FX/NS_Fire") == ["/Game/WebShip/FX/NS_Fire", "/WebShip/FX/NS_Fire"])
+check("systems: a path outside the plugin library is used as is",
+      effects.system_candidates("/Game/MyFX/NS_Torch") == ["/Game/MyFX/NS_Torch"])
+fire = next(e for e in CAT["entries"] if e["id"] == "fire")["defaults"]
+uv = effects.user_values(fire)
+check("user values: colour + rate + size (m) + speed (m/s), as the catalog says",
+      uv == {"User.Colour": ("color", (1.0, 0.45, 0.1, 1.0)), "User.SpawnRate": ("float", 60.0),
+             "User.Size": ("float", 0.4), "User.Speed": ("float", 1.2)}, uv)
+card = next(e for e in CAT["entries"] if e["id"] == "fire_card")["defaults"]
+check("user values: the card fire carries its own smaller size", effects.user_values(card)["User.Size"] == ("float", 0.22))
+check("user values: a malformed colour is left out, not guessed",
+      "User.Colour" not in effects.user_values({"colour": [1, 0], "rate": 5}) and
+      effects.user_values({"colour": [1, 0], "rate": 5}) == {"User.SpawnRate": ("float", 5.0)})
 print("\nFAILED: " + ", ".join(failures) if failures else "\nAll passed.")
 sys.exit(1 if failures else 0)

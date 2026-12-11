@@ -5,7 +5,8 @@ imports it last), and adds its facts through scene_facts(), called at the end of
 
 Facts live in ctx.world_facts["scene"] (JSON-safe, so a recorded level replays without Unreal):
   comps          one entry (or None) per ctx.components, same order: world pose, thin extent, lightmass flags, hidden,
-                 material paths. Kept here and not in CompFacts so bake_rules' COMP_KEYS stays untouched.
+                 material paths, "bp" (built by a Blueprint construction script). Kept here and not in CompFacts so
+                 bake_rules' COMP_KEYS stays untouched.
   materials      material path -> {"root", "tint", "textured", "emissive"} (WebShip master instances only)
   lod_uv_follow  mesh key -> {"lod": n, "follow": bool}: does LOD n's lightmap UVs follow LOD0's, n = the LOD the web
                  trim draws (only meshes it swaps, only on a deep audit). A bare bool (recorded before 2026-12-11) was
@@ -98,6 +99,21 @@ def _material_facts(mi):
     return out
 
 
+def _bp_built(c) -> bool:
+    """True when the component is created by a Blueprint construction script (SIMPLE / USER_CONSTRUCTION_SCRIPT).
+    Unreal regenerates those components from the Blueprint when the map loads, so a property written on one does not
+    survive the save: Serre_GRP01's Area_light_2 (a DatasmithAreaLight_C plane) passed its two-sided write, the re-read
+    said True, and the row came back on the next audit. Plain StaticMeshActor components keep their writes (118 of
+    them, 2026-12-11). A missing property reads as not built by a Blueprint."""
+    import unreal
+    try:
+        cm = c.get_editor_property("creation_method")
+        return cm in (unreal.ComponentCreationMethod.SIMPLE_CONSTRUCTION_SCRIPT,
+                      unreal.ComponentCreationMethod.USER_CONSTRUCTION_SCRIPT)
+    except Exception:  # noqa: BLE001 - facts, not a failure: the component reads as a plain one
+        return False
+
+
 def _comp_scene(cf: dict, mats: dict) -> dict | None:
     """Per-component scene facts of one StaticMeshComponent (Unreal). Pose / lightmass flags only for plain
     components (instance transforms are not recorded); material paths for all, and the WebShip materials read once."""
@@ -115,7 +131,7 @@ def _comp_scene(cf: dict, mats: dict) -> dict | None:
                 mats[p] = _material_facts(x)
             except Exception:  # noqa: BLE001 - facts, not a failure: the material stays unknown
                 mats[p] = None
-    out = {"mat_paths": paths}
+    out = {"mat_paths": paths, "bp": _bp_built(c)}
     if cf["instanced"]:
         return out
     t = c.get_world_transform()
@@ -224,6 +240,15 @@ def _trim_swaps(cf: dict, max_tris: int) -> bool:
             and mf.num_tris is not None and mf.num_tris > max_tris)
 
 
+BP_NOTE = (": built by the actor's Blueprint (DatasmithAreaLight_C...), a write here does not survive the save; change "
+           "it in the Blueprint or convert the actor to a StaticMeshActor")
+
+
+def _writes(sc: dict, action: str | None) -> str | None:
+    """The action a row may carry: None for a component the Blueprint rebuilds (the row becomes information only)."""
+    return None if sc.get("bp") else action
+
+
 def _short(path: str) -> str:
     return path.rsplit("/", 1)[-1].split(".")[0]
 
@@ -259,9 +284,11 @@ def rule_coplanar_duplicate(ctx) -> list:
     out = []
     for kept, dup in check._find_duplicates(cand):
         cf = ctx.components[dup]
-        out.append(_row(cf, "coplanar-duplicate", "geometry", "warn", "both",
+        sc = _cs(ctx, dup) or {}
+        out.append(_row(cf, "coplanar-duplicate", "geometry", "info" if sc.get("bp") else "warn", "both",
                         f"sits on its twin {ctx.components[kept]['label']} (same mesh, same pose): z-fighting and "
-                        "lightmap bleed", "hide_duplicate", {"twin": ctx.components[kept]["label"]}))
+                        "lightmap bleed" + (BP_NOTE if sc.get("bp") else ""),
+                        _writes(sc, "hide_duplicate"), {"twin": ctx.components[kept]["label"]}))
     return out
 
 
@@ -279,14 +306,16 @@ def rule_emissive_not_baking(ctx) -> list:
         if glowing:
             out.append(_row(cf, "emissive-not-baking", "lights", "info", "both",
                             f"{_short(glowing[0])} emits light but does not light the bake (Use Emissive for Static "
-                            "Lighting is off)", "emissive_static", {"material": glowing[0]}))
+                            "Lighting is off)" + (BP_NOTE if sc.get("bp") else ""),
+                            _writes(sc, "emissive_static"), {"material": glowing[0]}))
     return out
 
 
 def rule_two_sided_plane(ctx) -> list:
     """A thin open sheet (at most SHEET_MAX_TRIS triangles, under SHEET_THIN_CM thick) lit from one side only bakes
     black seen from the other: Serre_GRP01's "square" area-light plane (2 triangles). Not backdrops (mid / far
-    zone or named so). Action: two-sided lighting on the component."""
+    zone or named so). Action: two-sided lighting on the component; a Blueprint-built component gets no action
+    (BP_NOTE: the write would not survive the save)."""
     out = []
     for i, cf in enumerate(ctx.components):
         sc = _cs(ctx, i) or {}
@@ -296,8 +325,9 @@ def rule_two_sided_plane(ctx) -> list:
                 or "backdrop" in (cf["label"] or "").lower()):
             continue
         out.append(_row(cf, "two-sided-plane", "geometry", "info", "both",
-                        f"open sheet ({tris} triangles, {thin:.1f} cm thick): lit on one side only",
-                        "two_sided_lighting", {"tris": tris, "thin_cm": round(thin, 2)}))
+                        f"open sheet ({tris} triangles, {thin:.1f} cm thick): lit on one side only"
+                        + (BP_NOTE if sc.get("bp") else ""),
+                        _writes(sc, "two_sided_lighting"), {"tris": tris, "thin_cm": round(thin, 2)}))
     return out
 
 

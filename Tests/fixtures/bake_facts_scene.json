@@ -519,6 +519,32 @@
      "mat_paths": [
       "/Game/WebShip/Materials/MI_Wood.MI_Wood"
      ]
+    },
+    {
+     "pos": [
+      0,
+      900,
+      200
+     ],
+     "quat": [
+      0,
+      0,
+      0,
+      1
+     ],
+     "scale": [
+      1,
+      1,
+      1
+     ],
+     "hidden": false,
+     "two_sided": false,
+     "emissive_static": false,
+     "thin_cm": 0.0,
+     "mat_paths": [
+      "/Game/WebShip/Materials/MI_Wood.MI_Wood"
+     ],
+     "bp": true
     }
    ],
    "materials": {
@@ -924,6 +950,25 @@
    "label": "Sofa_Control",
    "mesh_name": "Sofa",
    "mesh_key": "/Game/Scene/Sofa.Sofa",
+   "instanced": false,
+   "instancer": false,
+   "instances": 1,
+   "mobility": "static",
+   "lightmap_type": "default",
+   "res": 64,
+   "override": false,
+   "size_m": 2.0,
+   "bounds": null,
+   "zone": "play",
+   "scale_area": 1.0,
+   "class": "prop",
+   "materials": [],
+   "foliage": false
+  },
+  {
+   "label": "Area_light_2",
+   "mesh_name": "Plane",
+   "mesh_key": "/Game/Scene/Plane.Plane",
    "instanced": false,
    "instancer": false,
    "instances": 1,

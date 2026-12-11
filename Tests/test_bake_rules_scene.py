@@ -5,7 +5,8 @@
 Fixture: fixtures/bake_facts_scene.json, hand-made: a mirrored chair, two tables on one spot (plus a hidden third and a
 far one), an emissive lamp shade with the flag off (and one with it on), a 2-triangle plane, five overlapping
 Stationary lights, a spot with a 500 m radius, spots of 36 / 40 / 584, a white 0.95 wall over 40 m2 and a 0.01 black
-crate, Compress Lightmaps on, a mesh whose LOD1 lightmap UVs do not follow.
+crate, Compress Lightmaps on, a mesh whose LOD1 lightmap UVs do not follow, and Area_light_2: a Blueprint-built copy of
+the 2-triangle plane ("bp": true), whose write would not survive the save.
 """
 
 import copy
@@ -86,14 +87,32 @@ def test_emissive_not_baking():
 
 
 def test_two_sided_plane():
-    rows = rows_of(ctx(), "two-sided-plane")
-    assert [r["label"] for r in rows] == ["Square_Plane"]
-    assert (rows[0]["category"], rows[0]["severity"], rows[0]["action"]) == ("geometry", "info", "two_sided_lighting")
+    c = ctx()
+    rows = rows_of(c, "two-sided-plane")
+    assert [r["label"] for r in rows] == ["Square_Plane", "Area_light_2"]   # component order
+    by = {r["label"]: r for r in rows}
+    plain = by["Square_Plane"]
+    assert (plain["category"], plain["severity"], plain["action"]) == ("geometry", "info", "two_sided_lighting")
+    assert "bp" not in c.world_facts["scene"]["comps"][7]         # an old fixture entry: no key, the write as before
+    # Blueprint-built (DatasmithAreaLight_C): no write is offered, the row says why and keeps its metrics
+    bp = by["Area_light_2"]
+    assert (bp["category"], bp["severity"], bp["action"]) == ("geometry", "info", None)
+    assert bp["reason"].endswith(": built by the actor's Blueprint (DatasmithAreaLight_C...), a write here does not "
+                                 "survive the save; change it in the Blueprint or convert the actor to a "
+                                 "StaticMeshActor")
+    assert bp["metrics"] == plain["metrics"]
+    assert bake_rules.run_actions([bp]) == (0, [])                # no action, nothing dispatched
+    c.world_facts["scene"]["comps"][13]["bp"] = False             # the flag off: the plain behaviour again
+    assert [r["action"] for r in rows_of(c, "two-sided-plane") if r["label"] == "Area_light_2"] == ["two_sided_lighting"]
+    c = ctx()
+    assert labels(bake_rules.facts_from_json(bake_rules.facts_to_json(c), CFG), "two-sided-plane") == \
+        ["Area_light_2", "Square_Plane"]                          # the flag survives the JSON round trip
     c = ctx()
     c.components[7]["zone"] = "far"                               # a backdrop is left alone
-    assert rows_of(c, "two-sided-plane") == []
+    assert labels(c, "two-sided-plane") == ["Area_light_2"]
     c = ctx()
     c.world_facts["scene"]["comps"][7]["two_sided"] = True
+    c.world_facts["scene"]["comps"][13]["two_sided"] = True
     assert rows_of(c, "two-sided-plane") == []
 
 

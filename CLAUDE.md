@@ -34,11 +34,12 @@ is the authoring and export side. See the top of HANDOFF and [Docs/THREE_VIEWER.
 WebShip/
 ├─ CLAUDE.md, .mcp.json
 ├─ Docs/          HANDOFF.md (current state), PLAN.md, ANDROID_QUEST_SETUP.md, USER_GUIDE.md,
-│                 UE_TO_WEBXR.md (end-to-end path), THREE_VIEWER.md + PLAN_THREE_APP.md (three.js / WebXR
+│                 UE_TO_WEBXR.md (end-to-end path), UI.md (editor UI), THREE_VIEWER.md + PLAN_THREE_APP.md (three.js / WebXR
 │                 viewer), PUBLISH_THREE_WEBXR.md, PLAN_BAKE_AUDIT.md (bake audit v2: rules, measured loop)
 ├─ Plugins/WebShip/
 │  ├─ Content/Python/init_unreal.py, webship/*.py   editor Python: menu.py (WebShip menu), panel.py (panel logic),
-│  │              panel_build.py (generates Content/EUW_WebShip), guide_html.py, MCP toolsets;
+│  │              panel_spec.py (panel layout as data) + panel_build.py (generates Content/EUW_WebShip and
+│  │              Content/UI/WBP_WS_*), style.py (editor style tokens), ui_lint.py, guide_html.py, MCP toolsets;
 │  │              three.py (three.js / WebXR export status, doctor rows, GitHub Pages site folder);
 │  │              Twinmotion intake (M6): tmfile, newproject, intake, survey, zones, prep, materials, lighting,
 │  │              horizon, start; AutoPrep (M7): check, classify, estimate, planner, profiles

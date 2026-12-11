@@ -23,23 +23,37 @@ Starting from **Twinmotion**? See chapter 6: WebShip makes the Unreal project fo
 
 ## The WebShip panel
 
-- **Ship** page:
-  - **three.js / WebXR** (first card): the last export (scene size, date, map, variant groups, grabbable patterns).
+The panel uses the editor's own look: the same colours, fonts and buttons, and it follows the editor theme. The main
+action of each card is the blue button.
+
+- **Ship** page, from top to bottom:
+  - **Project:** the project's name and its game default map.
+  - **three.js / WebXR:** the last export (scene size, date, map, variant groups, grabbable patterns).
     - First row: **Export + preview**, **Preview in browser**, **Preview on Quest**, **Web site folder...**.
     - Second row, working on the editor selection: **Make grabbable**, **Not grabbable**, **Add variant group**,
-      **Edit variants.json**.
+      **Edit variants.json** (the same file for three.js and the Quest APK).
 
     See the next section.
-  - **Setup:** one line each for the Android tools, the web tools, the project and the headset. Green is OK, orange
+  - **Bake:** the last bake audit, bake and test bake, and the lightmap quality. Buttons: **Run bake audit**, **Apply
+    fixes**, **Open reports**.
+  - **Setup:** one line each for the Android tools, the web tools, the project and the headset. Green is OK, yellow
     is a warning, red blocks a build. **Details** shows every check; **Check again** reruns them. The headset line
     updates by itself every 10 seconds.
-  - **Meta Quest 3** column: whether the project is set up, whether the APK has the current grab and variants (variant groups, grabbable patterns), the
-    last APK, and the buttons to build, install and check the connection. Pick Development or Shipping first.
-  - **Web** column: the last web build (download size, checks) and the buttons to build and play it.
-  - The line at the bottom says when a build is running and when it's done.
+  - **Meta Quest 3** (left) and **Web** (right). When the panel is narrow, Web moves under Meta Quest 3.
+    - **Meta Quest 3:** whether the project is set up, whether the APK has the current grab and variants, and the
+      last APK. Buttons: **Set up VR**, **Build APK**, **Install and launch**, **Check connection**. Pick Development
+      or Shipping first.
+    - **Web:** the last web build (download size, checks). Buttons: **Build web**, **Play last build**.
+  - Footer buttons: **Set up project for Quest...** and **Open output folder**.
+  - Status line, at the bottom: says when a build is running and when it's done.
 - **Guide** page: this guide.
 
 A grayed-out button tells you why when you hover it (for example "No Shipping APK yet").
+
+You can restyle the panel in the UMG designer: [UI.md](UI.md). WebShip never resets your changes by itself.
+
+When a WebShip update needs widgets your panel doesn't have, the Output Log says which ones. To get them, use
+**WebShip ▸ Rebuild panel (reset design)**. It resets your designer changes, so it asks first.
 
 ## three.js / WebXR: web + Quest Browser from one export
 

@@ -77,3 +77,145 @@ so stopping halfway would leave it half done.
 **Guide page.** `guide_html.css()` fills the page CSS with the theme colours from `webship/style.py` (Background, Panel,
 Header, Foreground, AccentBlue for links, Input for code); without the C++ module the engine's Dark defaults
 (`StyleColors.cpp`) are used. Fonts: Roboto, Normal = 10 pt, headings 21 / 15 / 12 pt (Starship heading sizes).
+
+## The panel
+
+The panel is the Editor Utility Widget `/WebShip/EUW_WebShip` (`Plugins/WebShip/Content/EUW_WebShip.uasset`).
+
+- **Layout:** described as data in `webship/panel_spec.py`.
+- **Generation:** `webship/panel_build.py` builds the asset from that description, **once**. After that, the asset
+  belongs to the UMG designer.
+- **Logic:** `webship/panel.py` fills the panel in and wires its buttons.
+
+### What's in it
+
+| Part | Contents |
+| --- | --- |
+| Tab bar | **Ship**, **Guide**, the version. |
+| Ship page, in this order | **Project** (name, map) · **three.js / WebXR** · **Bake** · **Setup** · **Meta Quest 3** and **Web** side by side (they stack when the tab is narrow) · footer buttons · status line. |
+| Guide page | The user guide. |
+
+### The widget library
+
+`/WebShip/UI/` holds five User Widgets. They are generated together with the panel when they are missing.
+
+| Asset | What it is |
+| --- | --- |
+| `WBP_WS_Card` | A `*_Card` border with 12 px padding. Inside: a vertical box, a bold title `Title_Bold` and a `Content` named slot. |
+| `WBP_WS_SectionHeader` | A bold title and an optional muted detail. |
+| `WBP_WS_StatusRow` | A dot, a name (144 px column) and a muted detail. The panel code colours the dot by state. |
+| `WBP_WS_KeyValue` | A muted label (144 px column) and a value. |
+| `WBP_WS_ButtonRow` | A wrap box with 8 px gaps, holding an example primary button and an example default button. |
+
+**The panel is not made of these widgets.** It is built from the same primitives, with the same spacing, by the
+same functions in `panel_spec.py`. Two reasons:
+
+- Python can't put content into a User Widget's named slot. `AddSourceWidget` only accepts a panel widget as the
+  parent, and `SetContentForSlot` isn't exposed to scripts.
+- The panel code finds its widgets by name in the panel's own tree. It can't see inside a User Widget.
+
+Use the library when you edit by hand in the designer: drag a `WBP_WS_Card` in and fill its **Content** slot.
+
+### Naming: the widgets the code uses, and style suffixes
+
+The code uses the widgets listed in `panel_build.NAMES`: buttons such as `BtnThreeExport`, texts such as
+`ThreeText` and `Detail0`, and the layout mark `LayoutV3`.
+
+- **Keep these names** when you restyle, or that part of the panel stops updating.
+- Their look (role) is set again every time the panel opens. To change it, change the widget's role in
+  `panel_spec.py`.
+
+Every other widget carries a **style suffix** (the table in "Name suffixes `ApplyEditorStyle` understands" above).
+The editor style pass reads the suffix every time the panel opens, so you can restyle these widgets freely. Widgets
+with no suffix get the editor's default style for their class.
+
+### The 8 px grid and the type scale
+
+**Spacing:**
+
+| Where | Size |
+| --- | --- |
+| Around the page | 16 px |
+| Inside a card | 12 px |
+| Between cards | 8 px |
+| Between buttons | 8 px |
+| Between text rows | 4 px |
+
+Every padding is a multiple of 4.
+
+**Text** (four sizes only):
+
+| Use | Style |
+| --- | --- |
+| Card titles | NormalText bold, 10 |
+| Project name | HeadingExtraSmall, 15 |
+| Body | NormalText, 10 |
+| Details, the version | SmallText, 8 |
+
+Write titles in sentence case, with single spaces.
+
+**Buttons:** one primary button per card, for the card's main action: **Export + preview**, **Run bake audit**,
+**Build APK**, **Build web**. Each one has an editor icon (Export, Audit, Package). All other buttons use the
+default style.
+
+**Colours:** only editor style colour names (EStyleColor):
+
+| Meaning | Colour |
+| --- | --- |
+| OK | AccentGreen |
+| Warning | AccentYellow |
+| Blocks a build | AccentRed |
+| Unknown, secondary text | Foreground at 60 % |
+
+The panel picks each colour up from the current theme (**Editor Preferences ▸ Appearance**) every time it opens, so
+it follows a theme change.
+
+If the style library isn't loaded (for example, its module isn't built), the panel uses the colours of the default
+dark theme. Buttons then keep UMG's editor default, and the primary buttons show no icon.
+
+### Restyling in the designer
+
+1. Open `/WebShip/EUW_WebShip` in the UMG designer: double-click it in the Content Browser (Plugins ▸ WebShip
+   Content).
+2. Change layout, padding and styles.
+3. Save. Your changes stay: WebShip never rebuilds the panel by itself.
+
+### When the panel is out of date: Rebuild panel
+
+When a WebShip update adds widgets that the code needs, the Output Log names the missing ones:
+
+`WebShip: the panel asset ... lacks N widget(s) ...`
+
+Those parts of the panel stay empty until you rebuild it.
+
+**WebShip ▸ Rebuild panel (reset design)** (`panel.rebuild_panel`):
+
+- regenerates the panel from `panel_spec.py`;
+- **throws away your designer changes**, so it asks first;
+- keeps the widget library and only creates the library widgets that are missing.
+
+In Python: `panel_build.build(force=True)`. This is the only way the panel gets rebuilt.
+
+## Style lint
+
+`webship/ui_lint.py` checks a widget tree without Unreal. It fails on any of these:
+
+- a colour that isn't an editor colour name (an opacity is allowed only as `@60`);
+- a text role other than SmallText, NormalText, NormalBold, ButtonText or HeadingExtraSmall;
+- a font size other than 8, 10 or 15;
+- an unknown button style or border role;
+- a suffix that doesn't match the widget's role or colour;
+- a padding or gap that isn't a multiple of 4;
+- a duplicate name;
+- a double space in a text.
+
+Each build writes what it built to `Plugins/WebShip/Content/UI/EUW_WebShip.layout.json` and lints it. Problems
+appear in the Output Log as `WebShip UI lint: ...`.
+
+```
+python Tests/test_ui_lint.py                    # the lint on the recorded fixture, and on a deliberately wrong tree
+python -m webship.ui_lint <layout.json>         # from Plugins/WebShip/Content/Python
+```
+
+To check the asset itself in Unreal, run the headless test `Tests/test_m5_panel.py`. To regenerate the panel first,
+set `WEBSHIP_TEST_REBUILD=1`.

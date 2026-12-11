@@ -1,7 +1,8 @@
 """WebShip panel: a dockable editor tab with the project's Quest/web status and the WebShip actions.
 
-The tab is the Editor Utility Widget /WebShip/EUW_WebShip (layout: panel_build.py; restyle it in the UMG designer,
-keeping the widget names). This module fills it in and wires its buttons; the actions are the same functions as the
+The tab is the Editor Utility Widget /WebShip/EUW_WebShip (layout: panel_spec.py, built once by panel_build.py; restyle
+it in the UMG designer, keeping the widget names in panel_build.NAMES). Colours are editor style tokens (webship.style),
+so the tab follows the editor theme; the style pass runs on every open. This module fills it in and wires its buttons; the actions are the same functions as the
 WebShip menu (menu.py). Nothing here blocks the editor: the setup checks and the headset check run in threads, the
 builds in their own windows.
 
@@ -22,6 +23,8 @@ from webship import doctor as _doctor
 from webship import guide_html as _guide
 from webship import menu as _menu
 from webship import panel_build as _pb
+from webship import panel_spec as _spec
+from webship import style as _style
 from webship import three as _three
 from webship import testbake as _testbake
 
@@ -29,7 +32,8 @@ FILES_EVERY_S = 2.0      # re-read build outputs / config files
 QUEST_EVERY_S = 10.0     # adb devices
 LOOK_EVERY_S = 1.0       # is the tab open? (it can be restored by the editor layout at start)
 
-COLORS = {"ok": (0.10, 0.75, 0.25), "warn": (1.0, 0.55, 0.05), "fail": (0.90, 0.12, 0.10), "unknown": (0.35, 0.35, 0.35)}
+# state -> editor colour token (AccentGreen / AccentYellow / AccentRed / Foreground at 60 %), resolved in the theme
+STATE_COLORS = _spec.STATE_COLORS
 CHECK, CROSS = "✓", "✗"
 
 _S: dict = {
@@ -271,15 +275,14 @@ def _w(name: str):
     return w.find_child_widget_by_name(name) if w is not None else None
 
 
-def _set_text(name: str, text: str, color: tuple | None = None) -> None:
+def _set_text(name: str, text: str, state: str | None = None) -> None:
+    """Set a text; with a state (ok / warn / fail / unknown) or a colour token, colour it from the editor style."""
     t = _w(name)
     if t is None:
         return
     t.set_text(unreal.Text(text))
-    if color is not None:
-        c = unreal.SlateColor()
-        c.set_editor_property("specified_color", unreal.LinearColor(color[0], color[1], color[2], 1.0))
-        t.set_color_and_opacity(c)
+    if state is not None:
+        t.set_color_and_opacity(_pb.slate_color(STATE_COLORS.get(state, state)))
 
 
 def _set_button(name: str, enabled: bool, tip: str) -> None:
@@ -317,11 +320,11 @@ def refresh_ui() -> None:
     xr_loaded = hasattr(unreal, "WebShipVariantSet")
 
     _set_text("VersionText", "v" + __import__("webship").__version__)
-    _set_text("ProjectText", f"PROJECT  {f['name']}")
-    _set_text("MapText", f"MAP  {f['map'] or '(no Game Default Map set)'}" + ("   (game default map)" if f["map"] else ""))
+    _set_text("ProjectText", f["name"])
+    _set_text("MapText", f"Map: {f['map']} (game default map)" if f["map"] else "Map: no Game Default Map set")
 
     for i, (status, detail) in enumerate(summarize(_S["doctor"], _S["quest"])):
-        _set_text(f"Dot{i}", "●", COLORS.get(status, COLORS["unknown"]))
+        _set_text(f"Dot{i}", "●", status if status in STATE_COLORS else "unknown")
         _set_text(f"Detail{i}", detail)
     quest_ok = (_S["quest"] or {}).get("status") == "ok" or (
         _S["quest"] is None and any(c["name"] == "Quest (adb)" and c["status"] == "ok"
@@ -330,7 +333,7 @@ def refresh_ui() -> None:
     # ---- three.js card
     t = f.get("three") or {}
     if not t.get("exported"):
-        _set_text("ThreeText", "Not exported yet: Export + preview (the map must be baked)", COLORS["warn"])
+        _set_text("ThreeText", "Not exported yet: Export + preview (the map must be baked)", "warn")
         _set_text("ThreeDetailText", "")
     else:
         sc = t["files"].get("scene_c") or t["files"].get("scene_c.glb") or t["files"].get("scene.glb")
@@ -340,7 +343,7 @@ def refresh_ui() -> None:
         head = ("Export FAILED (" + ", ".join(t["failed"]) + ")" if bad else
                 "Out of date: the map was saved after this export" if stale else "Last export")
         text = f"{head} · {size} · {when(t['mtime'])}" + (" · Export again to update" if stale else "")
-        _set_text("ThreeText", text, COLORS["fail"] if bad else COLORS["warn"] if stale or not t["compressed"] else COLORS["ok"])
+        _set_text("ThreeText", text, "fail" if bad else "warn" if stale or not t["compressed"] else "ok")
         bits = []
         if t.get("map"):
             bits.append(t["map"].rsplit("/", 1)[-1])
@@ -348,51 +351,51 @@ def refresh_ui() -> None:
             bits.append(f"{t['groups']} variant groups · {t['grabbable']} grabbable patterns")
         if t.get("site"):
             bits.append("site folder ready")
-        _set_text("ThreeDetailText", "   ".join(bits))
+        _set_text("ThreeDetailText", " · ".join(bits))
 
     # ---- Bake card
     bk = f.get("bake") or {}
     au, bl, tb = bk.get("audit"), bk.get("bake"), bk.get("test")
     if not au:
-        _set_text("BakeAuditText", "Last audit: none yet (Run bake audit, or step audit)", COLORS["unknown"])
+        _set_text("BakeAuditText", "Last audit: none yet (Run bake audit, or step audit)", "unknown")
     else:
         sev = au["sev"]
         fixes = "" if au["applied"] is None else f"{au['applied']} fixes applied · "
         _set_text("BakeAuditText", f"Last audit {au['done']}: {fixes}{sev.get('warn', 0)} warn · {sev.get('info', 0)} info · "
                   f"{au['fails']} to fix in the source",
-                  COLORS["fail"] if au["fails"] else COLORS["warn"] if sev.get("warn") else COLORS["ok"])
+                  "fail" if au["fails"] else "warn" if sev.get("warn") else "ok")
     if not bl:
-        _set_text("BakeLastText", "Last bake: none yet", COLORS["unknown"])
+        _set_text("BakeLastText", "Last bake: none yet", "unknown")
     else:
         secs = bl.get("lightmass_seconds")
         lm = "Lightmass time unknown" if secs is None else f"Lightmass {secs / 60:.0f} min"
         uv = bl.get("uv_meshes") or 0
         _set_text("BakeLastText", f"Last bake {bl.get('done', '-')}: {bl.get('result') or 'no result'} · {lm} · "
                   f"{bl.get('meshes', '?')} meshes · {bl.get('lightmap_mb') or '?'} MB lightmaps · {uv} mesh(es) with UV warnings",
-                  COLORS["ok"] if bl.get("result") == "success" and not uv else COLORS["warn"] if bl.get("result") == "success"
-                  else COLORS["fail"])
+                  "ok" if bl.get("result") == "success" and not uv else "warn" if bl.get("result") == "success"
+                  else "fail")
     _set_text("BakeTestText", "Last test bake: none yet (Test bake, headless: copy the command)" if not tb else
-              f"Test bake {tb['n']} ({tb.get('time') or '-'}): {tb['line']}", COLORS["unknown"] if not tb else COLORS["ok"])
+              f"Test bake {tb['n']} ({tb.get('time') or '-'}): {tb['line']}", "unknown" if not tb else "ok")
     _set_text("BakeQualityText", "Lightmap quality: " + (bk.get("quality") or
               "no report yet (export the bake, then score it: step audit / export-all)"))
 
     # ---- Quest card
     if not f["quest_profile"]:
-        _set_text("QuestProfileText", "Project not set up for Quest yet", COLORS["warn"])
+        _set_text("QuestProfileText", "Project not set up for Quest yet", "warn")
     elif not xr_loaded:
-        _set_text("QuestProfileText", "Set up for Quest: restart the editor (compiles WebShipXR)", COLORS["warn"])
+        _set_text("QuestProfileText", "Set up for Quest: restart the editor (compiles WebShipXR)", "warn")
     else:
-        _set_text("QuestProfileText", f"Project set up for Quest  {CHECK}", COLORS["ok"])
+        _set_text("QuestProfileText", f"Project set up for Quest {CHECK}", "ok")
     v = f["variants"]
     if v is None:
-        _set_text("QuestVrText", "Grab and variants: no variants.json yet (Edit variants.json makes a draft)", COLORS["warn"])
+        _set_text("QuestVrText", "Grab and variants: no variants.json yet (Edit variants.json makes a draft)", "warn")
     elif "error" in v:
-        _set_text("QuestVrText", "variants.json: " + v["error"], COLORS["fail"])
+        _set_text("QuestVrText", "variants.json: " + v["error"], "fail")
     elif f["vr_applied"]:
-        _set_text("QuestVrText", f"Grab and variants in the APK  {v['groups']} groups · {v['grabbable']} grabbable patterns  {CHECK}", COLORS["ok"])
+        _set_text("QuestVrText", f"Grab and variants in the APK: {v['groups']} groups · {v['grabbable']} grabbable patterns {CHECK}", "ok")
     else:
-        _set_text("QuestVrText", f"Grab and variants  {v['groups']} groups · {v['grabbable']} grabbable patterns: "
-                                 "changed, press Set up VR", COLORS["warn"])
+        _set_text("QuestVrText", f"Grab and variants: {v['groups']} groups · {v['grabbable']} grabbable patterns, "
+                                 "changed, press Set up VR", "warn")
     apk = f["apk"]
     _set_text("QuestLastText", f"{apk['config']} · {apk['mb']:.0f} MB · {when(apk['mtime'])}" if apk else "none yet")
 
@@ -406,8 +409,8 @@ def refresh_ui() -> None:
             if web[key] is not None:
                 marks.append(f"{CHECK if web[key] else CROSS} {label}")
         bad = web["stage_ok"] is False or web["no_vr"] is False
-        _set_text("WebChecksText", "   ".join(marks) or "(built before WebShip checks)",
-                  COLORS["fail"] if bad else COLORS["ok"] if marks else COLORS["unknown"])
+        _set_text("WebChecksText", " · ".join(marks) or "(built before WebShip checks)",
+                  "fail" if bad else "ok" if marks else "unknown")
     else:
         _set_text("WebLastText", "none yet")
         _set_text("WebChecksText", "")
@@ -419,7 +422,8 @@ def refresh_ui() -> None:
     _set_button("BtnSetupVr", profile_ready and v is not None and "error" not in (v or {}),
                 "Apply variants.json to the Quest APK (variant menu, grabbable objects) and add NavMesh bounds to the map."
                 if profile_ready and v else "Needs: Set up project for Quest (and an editor restart), then Edit variants.json.")
-    _set_button("BtnEditVr", True, "Open variants.json (a draft is made from the open map if missing).")
+    _set_button("BtnEditVr", True, "Open variants.json: rename groups and options, edit wildcards (a draft is made "
+                "from the open map if missing). Used by three.js and the Quest APK.")
     _set_button("BtnBuildApk", f["quest_profile"] and not running,
                 busy_tip if running else ("Build the APK in its own window (saves first)." if f["quest_profile"]
                                           else "Needs: Set up project for Quest."))
@@ -448,7 +452,6 @@ def refresh_ui() -> None:
     _set_button("BtnGrabRemove", True, "Select objects in the viewport, then click: they can't be picked up any more.")
     _set_button("BtnVariantAdd", True, "Select the object (viewport) and the new materials (Content Browser), "
                 "then click: adds a material swap to the variant menu.")
-    _set_button("BtnThreeEditVr", True, "Open variants.json (rename groups and options, edit wildcards).")
     _set_button("BtnQuestProfile", True, "Add the Quest settings to this project (asks first). Doesn't change the web build.")
     _set_button("BtnOutput", True, "Open Saved/WebShip: APKs, web builds, logs, reports.")
     _set_button("BtnCheck", not _S["doctor_busy"], "Run the setup checks again.")
@@ -541,7 +544,6 @@ ACTIONS = {
     "BtnGrabAdd": _menu.grab_add_selected,
     "BtnGrabRemove": _menu.grab_remove_selected,
     "BtnVariantAdd": _menu.variant_add_from_selection,
-    "BtnThreeEditVr": _menu.edit_variants,
     "TabShip": lambda: _show_page(0),
     "TabGuide": lambda: _show_page(1),
     "BtnCheck": run_doctor_async,
@@ -602,6 +604,7 @@ def _tick(_delta: float) -> None:
                 _S["widget"] = None
                 return
             if _S["widget"] is None or w != _S["widget"]:
+                _style_widget(w)              # restored by the editor layout: same theme pass as open_panel
                 _bind(w)
         if _S["widget"] is None:
             return
@@ -624,10 +627,58 @@ def ensure_tick() -> None:
         _S["tick"] = unreal.register_slate_post_tick_callback(_tick)
 
 
+def _style_widget(widget) -> None:
+    """The editor style pass on the open tab (every open; idempotent): the editor's styles by class and name suffix
+    (webship.style.apply), then the contract widgets' own roles (panel_build.restyle). So a panel built before the
+    style library existed, or under another theme, follows the current one. Then refresh: the pass resets colours."""
+    if widget is None:
+        return
+    root = None
+    try:
+        root = widget.get_editor_property("widget_tree").get_editor_property("root_widget")
+    except Exception:  # noqa: BLE001 - not readable from Python: the root by name (LayoutV3, then LayoutV2)
+        pass
+    for name in (_spec.panel().nodes[0]["name"], "Background"):
+        root = root or widget.find_child_widget_by_name(name)
+    if _style.apply(root):
+        _pb.restyle(widget.find_child_widget_by_name)
+    _S["dirty"] = True
+
+
 def open_panel() -> None:
-    bp = _pb.build()   # creates the asset the first time
+    bp = _pb.build()   # creates the asset the first time; never rebuilds it (rebuild_panel does)
     _S["bp"] = bp
     widget = unreal.get_editor_subsystem(unreal.EditorUtilitySubsystem).spawn_and_register_tab(bp)
     ensure_tick()
+    _style_widget(widget)
     if widget is not None and widget != _S["widget"]:
         _bind(widget)
+
+
+def rebuild_panel() -> None:
+    """Rebuild the WebShip panel from its generator (panel_spec.py). Resets restyling done in the UMG designer."""
+    if unreal.EditorDialog.show_message(
+            "WebShip: rebuild panel",
+            "Regenerate the WebShip panel (/WebShip/EUW_WebShip) from its layout?\n\n"
+            "Changes made to it in the UMG designer are lost. The widget library (/WebShip/UI) is kept; missing "
+            "library widgets are created.",
+            unreal.AppMsgType.YES_NO) != unreal.AppReturnType.YES:
+        return
+    sub = unreal.get_editor_subsystem(unreal.EditorUtilitySubsystem)
+    bp = _S["bp"] or (unreal.load_asset(_pb.ASSET_PATH) if _pb.asset_file_exists() else None)
+    if bp is not None:                       # close our tab first: an open instance keeps the old asset alive
+        try:
+            tab = sub.get_tab_id_from_blueprint(bp)
+            if tab and not tab.is_none():
+                sub.close_tab_by_id(tab)
+        except Exception as e:  # noqa: BLE001 - the delete still works when the tab is closed by hand
+            unreal.log_warning(f"WebShip panel: could not close the tab before the rebuild ({e})")
+    _S["widget"], _S["bp"] = None, None
+    bp = _pb.build(force=True)
+    _S["bp"] = bp
+    missing = _pb.missing_names(bp)
+    if missing:
+        _style.notify(f"Panel rebuilt, but {len(missing)} widget(s) are missing: {', '.join(missing)}", "warning", 8.0)
+    else:
+        _style.notify("WebShip panel rebuilt", "success")
+    open_panel()

@@ -158,8 +158,11 @@ def test_uv_rows_one_per_mesh():
 
 
 class _FakeMesh:
-    def __init__(self, name):
-        self.name = name
+    def __init__(self, name, tris=100):
+        self.name, self.tris = name, tris
+
+    def get_num_triangles(self, lod):
+        return self.tris
 
     def get_path_name(self):
         return f"/Game/{self.name}.{self.name}"
@@ -168,9 +171,10 @@ class _FakeMesh:
         return self.name
 
 
-def _regen_harness(before, after, saved=True):
+def _regen_harness(before, after, saved=True, regen=None):
     """act_regen_uvs with Unreal replaced: scores per call (before, then after), a restore that records and raises,
-    a save that returns `saved`. Returns (log, restore it)."""
+    a save that returns `saved`; `regen(res, info)` stands in for the generation (fills info, may raise). Returns
+    (log, restore it)."""
     log = []
     scores = iter([before, after])
     orig = (bake_rules._uv_scores, bake_rules.regen_lightmap_uvs, bake_rules.MeshFacts, bake_rules.unreal)
@@ -187,7 +191,12 @@ def _regen_harness(before, after, saved=True):
                 return saved
 
     bake_rules._uv_scores = lambda mf, resolutions, k: (log.append(("measure", list(resolutions))), next(scores))[1]
-    bake_rules.regen_lightmap_uvs = lambda mesh, res: (log.append(("regen", res)), restore)[1]
+    def fake_regen(mesh, res, k=2, info=None):
+        log.append(("regen", res))
+        if regen:
+            regen(res, info)
+        return restore
+    bake_rules.regen_lightmap_uvs = fake_regen
     bake_rules.MeshFacts = lambda key, mesh: None
     bake_rules.unreal = FakeUnreal
 
@@ -241,6 +250,178 @@ def test_regen_saves_only_an_improvement():
         except RuntimeError as e:
             assert "cannot save /Game/Rock.Rock" in str(e), e
         assert [x[0] for x in log] == ["measure", "regen", "measure", "save", "restore"], log
+    finally:
+        undo()
+        bake_rules._REGEN_DONE.clear()
+
+
+def test_regen_generator_by_resolution():
+    """Gate 2026-12-11, a copy of Rock_5 (13,998 triangles) at 64: xatlas gave 1,000 charts, all sub-texel on 4,096
+    texels. Over res^2 / 8 triangles -> PatchBuilder, (res / 8)^2 patches clamped to 6..256; under it xatlas. Over
+    res^2 / 2 even 6 patches cannot work: packed for the largest of mesh_res (the density rule's target)."""
+    assert bake_rules.uv_generator(13998, 64) == ("patchbuilder", 64)
+    assert bake_rules.uv_generator(512, 64) == ("xatlas", None) and bake_rules.uv_generator(513, 64)[0] == "patchbuilder"
+    assert bake_rules.uv_generator(5000, 16) == ("patchbuilder", 6) and bake_rules.uv_generator(10 ** 6, 512)[1] == 256
+    assert bake_rules.regen_pack_res(13998, [64]) == (64, False)            # nothing bigger to pack for
+    assert bake_rules.regen_pack_res(13998, [64, 256]) == (256, True)
+    assert bake_rules.regen_pack_res(2048, [64, 256]) == (64, False)        # 64^2 / 2: still fits at 64
+
+
+_QUAD = ([(0.0, 0.0, 1.0, 0.0, 1.0, 1.0), (0.0, 0.0, 1.0, 1.0, 0.0, 1.0)],
+         [(0, 0, 0, 100, 0, 0, 100, 100, 0), (0, 0, 0, 100, 100, 0, 0, 100, 0)])   # one island, the whole map
+
+
+def _dots(n=50):
+    """n separate charts, each a 0.001-UV triangle: sub-texel at 64 (2 x 2 texels = 0.001 UV^2), 100 % tiny."""
+    uvs = [(i * 0.01, 0.0, i * 0.01 + 0.001, 0.0, i * 0.01, 0.001) for i in range(n)]
+    pos = [(i * 1000, 0, 0, i * 1000 + 100, 0, 0, i * 1000, 100, 0) for i in range(n)]
+    return uvs, pos
+
+
+def _gen_harness(layouts):
+    """_generate_lightmap_uvs with Unreal replaced: each generator call logged with its options, each in-memory read
+    returns the next of `layouts`. Returns (log, undo)."""
+    log = []
+    reads = iter(layouts)
+    orig = (bake_rules.unreal, bake_rules.read_lightmap_triangles)
+
+    class Opts:
+        def __init__(self):
+            self.props = {}
+
+        def set_editor_property(self, k, v):
+            self.props[k] = v
+
+    class FakeUnreal:
+        GeometryScriptPatchBuilderOptions = GeometryScriptXAtlasOptions = GeometryScriptRepackUVsOptions = Opts
+
+        class GeometryScript_UVs:
+            @staticmethod
+            def auto_generate_x_atlas_mesh_u_vs(dm, ch, o):
+                log.append(("xatlas", ch))
+
+            @staticmethod
+            def auto_generate_patch_builder_mesh_u_vs(dm, ch, o):
+                log.append(("patchbuilder", ch, dict(o.props, packing_options=o.props["packing_options"].props)))
+
+            @staticmethod
+            def repack_mesh_u_vs(dm, ch, o):
+                log.append(("repack", o.props["target_image_width"]))
+
+    bake_rules.unreal = FakeUnreal
+    bake_rules.read_lightmap_triangles = lambda dm, ch: next(reads)
+
+    def undo():
+        bake_rules.unreal, bake_rules.read_lightmap_triangles = orig
+    return log, undo
+
+
+def test_regen_patchbuilder_for_a_dense_mesh():
+    # 13,998 triangles at 64 -> PatchBuilder, 64 patches, merging raised, packed for 64; good first time: kept
+    log, undo = _gen_harness([_QUAD])
+    try:
+        info = {}
+        bake_rules._generate_lightmap_uvs(None, 1, 64, 13998, 2, info)
+        assert [x[0] for x in log] == ["patchbuilder", "repack"], log
+        o = log[0][2]
+        assert o["initial_patch_count"] == 64 and o["min_patch_size"] == 13998 // 256, o
+        assert o["patch_merging_metric_thresh"] == 3.0 and o["patch_merging_angle_thresh"] == 90.0, o
+        assert o["auto_pack"] is True and o["respect_input_groups"] is False, o
+        assert o["packing_options"]["target_image_width"] == 64 and log[1] == ("repack", 64), log
+        assert (info["generator"], info["patches"]) == ("patchbuilder", 64), info
+        assert info["tried"] == [{"generator": "patchbuilder", "patches": 64, "islands": 1, "tiny_share": 0.0}], info
+    finally:
+        undo()
+    # still collapsed -> once more at half the count; kept
+    log, undo = _gen_harness([_dots(), _QUAD])
+    try:
+        info = {}
+        bake_rules._generate_lightmap_uvs(None, 1, 64, 13998, 2, info)
+        assert [x[2]["initial_patch_count"] for x in log if x[0] == "patchbuilder"] == [64, 32], log
+        assert (info["generator"], info["patches"]) == ("patchbuilder", 32), info
+        assert info["tried"][0] == {"generator": "patchbuilder", "patches": 64, "islands": 50, "tiny_share": 1.0}
+    finally:
+        undo()
+    # collapsed twice -> UVCollapsed naming both tries; nothing else tried (6 patches at 16: retry at 4, not 3)
+    log, undo = _gen_harness([_dots(), _dots()])
+    try:
+        info = {}
+        try:
+            bake_rules._generate_lightmap_uvs(None, 1, 16, 5000, 2, info)
+            raise AssertionError("no error")
+        except bake_rules.UVCollapsed as e:
+            assert "PatchBuilder 6 patches then PatchBuilder 4 patches" in str(e) and "fix in the source" in str(e), e
+        assert [x[0] for x in log] == ["patchbuilder", "repack"] * 2 and "generator" not in info, log
+    finally:
+        undo()
+
+
+def test_regen_xatlas_for_a_light_mesh():
+    log, undo = _gen_harness([_QUAD])
+    try:
+        info = {}
+        bake_rules._generate_lightmap_uvs(None, 1, 64, 400, 2, info)
+        assert log == [("xatlas", 1), ("repack", 64)], log
+        assert (info["generator"], info["patches"]) == ("xatlas", None), info
+    finally:
+        undo()
+    # xatlas collapsed -> PatchBuilder at the resolution's count
+    log, undo = _gen_harness([_dots(), _QUAD])
+    try:
+        info = {}
+        bake_rules._generate_lightmap_uvs(None, 1, 64, 400, 2, info)
+        assert [x[0] for x in log] == ["xatlas", "repack", "patchbuilder", "repack"], log
+        assert (info["generator"], info["patches"]) == ("patchbuilder", 64), info
+    finally:
+        undo()
+
+
+def test_regen_metrics_carry_the_generator():
+    s = lambda ov, tiny: {"uv-overlap": ov, "uv-islands-tiny": tiny, "uv-range": 0.0, "uv-stretch": 2.0}  # noqa: E731
+
+    def pb(res, info):
+        info.update(generator="patchbuilder", patches=64,
+                    tried=[{"generator": "patchbuilder", "patches": 64, "islands": 60, "tiny_share": 0.1}])
+    log, undo = _regen_harness({64: s(0.0, 0.9)}, {64: s(0.0, 0.1)}, regen=pb)
+    try:
+        bake_rules._REGEN_DONE.clear()
+        r = _uvrow("uv-islands-tiny", _FakeMesh("Rock", tris=13998), [64], 0.4)
+        bake_rules.act_regen_uvs(r)
+        m = r["metrics"]
+        assert (m["generator"], m["patches"], m["pack_res"]) == ("patchbuilder", 64, 64), m
+        assert m["uv_tries"][0]["patches"] == 64 and r["severity"] == "warn", m
+        assert "regenerated (PatchBuilder 64 patches, packed for 64)" in r["reason"], r["reason"]
+    finally:
+        undo()
+    # too many triangles for the smallest resolution: packed for the largest of mesh_res, the reason says why
+    log, undo = _regen_harness({64: s(0.0, 0.9), 256: s(0.0, 0.5)}, {64: s(0.0, 0.6), 256: s(0.0, 0.0)}, regen=pb)
+    try:
+        bake_rules._REGEN_DONE.clear()
+        r = _uvrow("uv-islands-tiny", _FakeMesh("Rock", tris=13998), [64, 256], 0.4)
+        bake_rules.act_regen_uvs(r)
+        assert ("regen", 256) in log and r["metrics"]["pack_res"] == 256, log
+        assert "packed for 256 (not 64: 13,998 triangles" in r["reason"] and r["severity"] == "fail", r["reason"]
+    finally:
+        undo()
+
+    # every try collapsed: nothing written, the hard row "fail" with the tries in reason + metrics, raises
+    def collapsed(res, info):
+        info["tried"] = [{"generator": "patchbuilder", "patches": n, "islands": 1000, "tiny_share": 1.0}
+                         for n in (64, 32)]
+        raise bake_rules.UVCollapsed("still collapsed at 64 (...): fix in the source")
+    log, undo = _regen_harness({64: s(0.0, 0.9)}, {64: s(0.0, 0.9)}, regen=collapsed)
+    try:
+        bake_rules._REGEN_DONE.clear()
+        rows = [_uvrow(rule, _FakeMesh("Rock", tris=13998), [64], 0.4) for rule in ("uv-islands-tiny", "uv-overlap")]
+        for r in rows:
+            try:
+                bake_rules.act_regen_uvs(r)
+                raise AssertionError("no error")
+            except RuntimeError as e:
+                assert "UVCollapsed" in str(e), e
+            assert r["severity"] == "fail" and "PatchBuilder 64 patches then PatchBuilder 32 patches" in r["reason"]
+            assert [t["patches"] for t in r["metrics"]["uv_tries"]] == [64, 32], r["metrics"]
+        assert [x[0] for x in log] == ["measure", "regen"], log           # no write, no re-measure, no retry
     finally:
         undo()
         bake_rules._REGEN_DONE.clear()

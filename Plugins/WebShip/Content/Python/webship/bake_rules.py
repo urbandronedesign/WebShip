@@ -1229,10 +1229,114 @@ def _slot_names(mesh) -> list:
     return [str(m.get_editor_property("material_slot_name")) for m in mesh.get_editor_property("static_materials")]
 
 
-def regen_lightmap_uvs(mesh, res: int):
-    """New lightmap UVs for a StaticMesh asset (Unreal), IN MEMORY: LOD0's source model into a DynamicMesh, xatlas
-    charts into the lightmap channel (created when missing; never UV0, the texture UVs), repacked for a res x res map,
-    the build told not to generate lightmap UVs over them (generate_lightmap_u_vs False, src = dst = that channel,
+# Which UV generator a resolution can carry (gate 2026-12-11, a copy of Serre's Rock_5 at 64: xatlas gave its 13,998
+# triangles 1,000 charts, every one sub-texel on 4,096 texels, tiny share 61 % -> 100 %; a collapsed layout stays
+# collapsed while the chart COUNT is over what the map can hold). Over res^2 / UV_XATLAS_TRI_TEXELS triangles the
+# charts must be few and large: PatchBuilder, its initial patch count one patch per PATCH_TEXELS x PATCH_TEXELS
+# texels, then merged aggressively. Under it xatlas (it cuts fewer seams on a low-poly mesh).
+UV_XATLAS_TRI_TEXELS = 8      # triangles over res^2 / 8 -> PatchBuilder (64 px: 512 triangles)
+PATCH_TEXELS = 8              # initial_patch_count = (res / 8)^2, clamped: 64 px -> 64 patches, 128 -> 256
+PATCH_MIN, PATCH_MAX = 6, 256
+PATCH_RETRY_MIN = 4           # the retry halves the count, not under this
+PATCH_TRI_TEXELS = 2          # triangles over res^2 / 2: even PATCH_MIN patches cannot work at res (pack bigger)
+PATCH_MERGE_METRIC = 3.0      # PatchMergingMetricThresh (default 1.5: joins under it, refuses over 4x it)
+PATCH_MERGE_ANGLE = 90.0      # PatchMergingAngleThresh, degrees (default 45: a rock's patches stay apart)
+
+
+def patch_count(res: int) -> int:
+    return max(PATCH_MIN, min(PATCH_MAX, (int(res) // PATCH_TEXELS) ** 2))
+
+
+def uv_generator(tris: int, res: int) -> tuple:
+    """("xatlas", None) or ("patchbuilder", initial patch count) for `tris` triangles on a res x res lightmap."""
+    if tris > res * res / UV_XATLAS_TRI_TEXELS:
+        return "patchbuilder", patch_count(res)
+    return "xatlas", None
+
+
+def regen_pack_res(tris: int, resolutions: list) -> tuple:
+    """(res to pack for, raised): the smallest of `resolutions` (where footprints collide), unless the mesh has more
+    triangles than res^2 / PATCH_TRI_TEXELS there (even PATCH_MIN patches would be sub-texel): then the largest one
+    (mesh_res holds the density rule's target, see _pack_res), raised True. The smaller one is still re-measured."""
+    lo, hi = resolutions[0], resolutions[-1]
+    if tris > lo * lo / PATCH_TRI_TEXELS and hi > lo:
+        return hi, True
+    return lo, False
+
+
+class UVCollapsed(RuntimeError):
+    """Every generator tried left the layout collapsed at the packing resolution: nothing was written."""
+
+
+def _uv_tries_text(info: dict) -> str:
+    tried = info.get("tried") or []
+    out = " then ".join("xatlas" if t["generator"] == "xatlas" else f"PatchBuilder {t['patches']} patches"
+                        for t in tried) or "nothing"
+    if info.get("pack_res"):
+        out += f", packed for {info['pack_res']}"
+        if info.get("raised_from"):
+            out += (f" (not {info['raised_from']}: {info.get('tris', 0):,} triangles cannot get their own texels on "
+                    f"{info['raised_from']} x {info['raised_from']})")
+    return out
+
+
+def _generate_lightmap_uvs(dm, ch: int, res: int, tris: int, min_texels: float, info: dict) -> None:
+    """New UVs into dm's channel ch (Unreal, in memory: the asset is not touched), packed for res x res, MEASURED
+    before anything is written: islands and their tiny share at res (tiny_islands_of, min_texels). Tries the
+    generator uv_generator() picks; still collapsed (tiny share over TINY_SHARE_MAX) -> PatchBuilder at
+    patch_count(res) (xatlas' fallback) and once more at half that (not under PATCH_RETRY_MIN). Each try is appended
+    to info["tried"] ({generator, patches, islands, tiny_share}); info["generator"] / ["patches"] are the one kept.
+    All collapsed -> UVCollapsed."""
+    uvf = unreal.GeometryScript_UVs
+    gen, n = uv_generator(tris, res)
+    n = n or patch_count(res)
+    plan = ([("xatlas", None)] if gen == "xatlas" else []) + [("patchbuilder", n),
+                                                              ("patchbuilder", max(PATCH_RETRY_MIN, n // 2))]
+    info["tried"] = []
+    repack = unreal.GeometryScriptRepackUVsOptions()
+    repack.set_editor_property("target_image_width", max(16, int(res or 64)))
+    repack.set_editor_property("optimize_island_rotation", True)
+    for g, count in plan:
+        if g == "xatlas":
+            uvf.auto_generate_x_atlas_mesh_u_vs(dm, ch, unreal.GeometryScriptXAtlasOptions())
+        else:
+            # FGeometryScriptPatchBuilderOptions (GeometryScript/MeshUVFunctions.h, UE 5.9): InitialPatchCount (100),
+            # MinPatchSize (2, triangles), PatchCurvatureAlignmentWeight (1.0), PatchMergingMetricThresh (1.5),
+            # PatchMergingAngleThresh (45), ExpMapOptions {NormalSmoothingRounds 0, NormalSmoothingAlpha 0.25},
+            # bRespectInputGroups (false), GroupLayer, bAutoPack (true), PackingOptions {TargetImageWidth 512,
+            # bOptimizeIslandRotation true}. Merging (FPatchBasedMeshUVGenerator::ComputeIslandsByRegionMerging)
+            # joins two patches whose joined distortion is under MergingThresh and whose normals deviate under
+            # the angle (tried at 1/8, 1/4, 1/2 then all of it): both raised so patches merge aggressively; a
+            # 64 px map has no texels to spare for low-distortion charts. ExpMapOptions keep their defaults.
+            o = unreal.GeometryScriptPatchBuilderOptions()
+            o.set_editor_property("initial_patch_count", int(count))
+            o.set_editor_property("min_patch_size", max(2, int(tris) // (4 * int(count))))
+            o.set_editor_property("patch_curvature_alignment_weight", 1.0)
+            o.set_editor_property("patch_merging_metric_thresh", PATCH_MERGE_METRIC)
+            o.set_editor_property("patch_merging_angle_thresh", PATCH_MERGE_ANGLE)
+            o.set_editor_property("respect_input_groups", False)
+            o.set_editor_property("auto_pack", True)
+            o.set_editor_property("packing_options", repack)
+            uvf.auto_generate_patch_builder_mesh_u_vs(dm, ch, o)
+        uvf.repack_mesh_u_vs(dm, ch, repack)
+        uvs, pos = read_lightmap_triangles(dm, ch)
+        s = uv_summary(uvs, pos)
+        cnt, share = tiny_islands_of(s["islands_uv"] or [], res, min_texels)
+        info["tried"].append({"generator": g, "patches": count, "islands": s["islands"],
+                              "tiny_share": round(share, 3)})
+        if share <= TINY_SHARE_MAX:
+            info["generator"], info["patches"] = g, count
+            return
+    raise UVCollapsed(f"still collapsed at {res} ({_uv_tries_text(info)}: "
+                      f"{info['tried'][-1]['tiny_share']:.0%} of the surface in tiny islands): fix in the source")
+
+
+def regen_lightmap_uvs(mesh, res: int, min_texels: float = 2, info: dict | None = None):
+    """New lightmap UVs for a StaticMesh asset (Unreal), IN MEMORY: LOD0's source model into a DynamicMesh, charts
+    into the lightmap channel (created when missing; never UV0, the texture UVs) by xatlas or PatchBuilder, repacked
+    for a res x res map and measured there before anything is written (_generate_lightmap_uvs: still collapsed ->
+    UVCollapsed, the asset untouched; `info` gets the tries, generator and patch count), the build told not to
+    generate lightmap UVs over them (generate_lightmap_u_vs False, src = dst = that channel,
     set ONCE, before the write: each set_lod_build_settings rebuilds the mesh), written back to LOD0. Its look does
     not change: the material slots and the triangle count are checked equal before / after. Other LODs keep their
     UVs (lod_uv_copy). Nothing is saved here. Returns restore(why): puts the original source mesh, build settings
@@ -1258,11 +1362,7 @@ def regen_lightmap_uvs(mesh, res: int):
     dm = _read_source_lod0(mesh)
     if unreal.GeometryScript_MeshQueries.get_num_uv_sets(dm) <= ch:
         uvf.set_num_uv_sets(dm, ch + 1)
-    uvf.auto_generate_x_atlas_mesh_u_vs(dm, ch, unreal.GeometryScriptXAtlasOptions())
-    repack = unreal.GeometryScriptRepackUVsOptions()
-    repack.set_editor_property("target_image_width", max(16, int(res or 64)))
-    repack.set_editor_property("optimize_island_rotation", True)
-    uvf.repack_mesh_u_vs(dm, ch, repack)
+    _generate_lightmap_uvs(dm, ch, res, tris, min_texels, info if info is not None else {})
     try:
         s = lib.get_lod_build_settings(mesh, 0)
         s.set_editor_property("generate_lightmap_u_vs", False)
@@ -1285,32 +1385,48 @@ def regen_lightmap_uvs(mesh, res: int):
 
 def act_regen_uvs(r: dict) -> None:
     """Regenerate the row's mesh's lightmap UVs ONCE per run, packed for the SMALLEST resolution any component uses
-    it at (metrics mesh_res: where footprints collide), then re-measure at every one of those resolutions on the
-    rebuilt mesh. Saved only when the metric the first row fired on got lower; otherwise, or when the save fails
-    (read-only, outside /Game), the original is put back and it raises. Each row then gets its outcome: a hard rule
-    (HARD_UV_RULES) still over its limit at some resolution turns "fail" (fix in the source). A mesh that failed
-    makes its other rows raise the same error without a retry."""
+    it at (metrics mesh_res: where footprints collide; the largest when the mesh has too many triangles for the
+    smallest, regen_pack_res), then re-measure at every one of those resolutions on the rebuilt mesh. Saved only
+    when the metric the first row fired on got lower; otherwise, or when the save fails (read-only, outside /Game),
+    the original is put back and it raises. Each row then gets its outcome: the generator and patch count in its
+    metrics ("generator", "patches", "uv_tries", "pack_res") and reason; a hard rule (HARD_UV_RULES) still over its
+    limit at some resolution turns "fail" (fix in the source), and so does every generator leaving the layout
+    collapsed (UVCollapsed: nothing written; raises). A mesh that failed makes its other rows raise the same error
+    without a retry."""
     mesh, m = r["mesh"], r["metrics"]
     key = mesh.get_path_name()
     k = m.get("tiny_texels", 2)
     done = _REGEN_DONE.get(key)
     if done is None:
         resolutions = sorted({int(x) for x in (m.get("mesh_res") or [m.get("res")]) if x})
+        info: dict = {}
         try:
+            tris = int(mesh.get_num_triangles(0))
+            pack, raised = regen_pack_res(tris, resolutions)
+            info.update(pack_res=pack, tris=tris, raised_from=resolutions[0] if raised else None)
             before = _uv_scores(MeshFacts(key, mesh), resolutions, k)
-            restore = regen_lightmap_uvs(mesh, resolutions[0])
+            restore = regen_lightmap_uvs(mesh, pack, k, info)
             after = _uv_scores(MeshFacts(key, mesh), resolutions, k)
             b, a = _worst(before, r["rule"]), _worst(after, r["rule"])
             if a is None or (b is not None and a >= b):
-                restore(f"{r['rule']} is {a} after regenerating (was {b}): original kept")
+                restore(f"{r['rule']} is {a} after regenerating (was {b}; {_uv_tries_text(info)}): original kept")
             if not unreal.EditorAssetLibrary.save_loaded_asset(mesh, False):
                 restore(f"cannot save {key} (read-only or outside /Game): original kept")
             done = {"after": after}
         except Exception as e:  # noqa: BLE001 - recorded: the mesh's other rows skip the retry
-            done = {"error": f"{type(e).__name__}: {e}"}
+            done = {"error": f"{type(e).__name__}: {e}", "collapsed": isinstance(e, UVCollapsed)}
+        done["info"] = info
         _REGEN_DONE[key] = done
+    info = done["info"]
+    m.update(generator=info.get("generator"), patches=info.get("patches"), uv_tries=info.get("tried") or [],
+             pack_res=info.get("pack_res"))
     if "error" in done:
+        if done["collapsed"] and r["rule"] in HARD_UV_RULES:
+            r["severity"] = "fail"
+            r["reason"] += (f"; regenerating the lightmap UVs left them collapsed ({_uv_tries_text(info)}): "
+                            "fix in the source")
         raise RuntimeError(f"regen_uvs on {mesh.get_name()}: {done['error']}")
+    r["reason"] += f"; lightmap UVs regenerated ({_uv_tries_text(info)})"
     lim = m.get("limit")
     if r["rule"] in HARD_UV_RULES and lim is not None:
         over = {res: v[r["rule"]] for res, v in done["after"].items() if v.get(r["rule"]) is not None

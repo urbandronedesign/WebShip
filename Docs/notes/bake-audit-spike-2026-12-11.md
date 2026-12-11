@@ -169,3 +169,21 @@ So bake_rules (step 3) does this, conservatively:
 * Cost (pure Python, engine interpreter): 0.8 s for Kids_Game_P7Z's 85 k triangles (islands + utilisation + overlap), 0.1 s for a
   14 k-triangle rock. Serre's deep audit checks 263 meshes / 732 k LOD0 triangles: ~6 s of measures plus the triangle read
   (ws_uv_dump: 10-30 k triangles/s with get_triangle_u_vs, i.e. 25-75 s), about 1-1.5 min in all (estimate, not timed in Unreal).
+
+## Regen gate (2026-12-11): xatlas keeps a dense mesh collapsed; PatchBuilder sized for the map
+
+The first `regen_uvs` gate (a COPY of Rock_5, res 64) ran end to end in 1.2 s with no API error, but xatlas cut the
+13,998-triangle rock into 1,000 charts, all sub-texel on 64 x 64 = 4,096 texels: before {util 0.012, islands 1,155,
+tiny 1,153 (61 %)}, after {util 0.022, islands 1,000, tiny 1,000 (100 %)}. A collapsed layout stays collapsed while the
+chart COUNT is over what the map can carry, so `regen_lightmap_uvs` now picks the generator by the resolution:
+* over res^2 / 8 triangles (64 px: 512) -> `auto_generate_patch_builder_mesh_u_vs`, `initial_patch_count` =
+  clamp((res / 8)^2, 6, 256) (64 px -> 64), `min_patch_size` = triangles / (4 x patches), `patch_merging_metric_thresh`
+  3.0 and `patch_merging_angle_thresh` 90 (defaults 1.5 / 45: merge aggressively), `auto_pack` at res; under it xatlas.
+  Then the usual repack for res.
+* the result is MEASURED in memory before anything is written (islands, tiny share at res): still over `TINY_SHARE_MAX`
+  -> once more at half the patch count (min 4; xatlas falls back to PatchBuilder at the full count first); still
+  collapsed -> nothing written, the hard rows "fail" (fix in the source) with the tries in reason + metrics.
+* over res^2 / 2 triangles (even 6 patches would be sub-texel) the mesh is packed for the largest of `mesh_res` (the
+  density rule's target) and the reason says so.
+* metrics: `generator`, `patches`, `uv_tries`, `pack_res`. Not yet run in Unreal: the gate has to re-run on the Rock_5
+  copy to see whether 64 (or 32) PatchBuilder patches actually clear 40 % tiny at 64 px.

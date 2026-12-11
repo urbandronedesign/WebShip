@@ -56,6 +56,23 @@ DEFAULTS = {
                         "indirect_lighting_smoothness": 0.8, "num_indirect_lighting_bounces": 3,
                         "num_sky_lighting_bounces": 2, "use_ambient_occlusion": True,
                         "volumetric_lightmap_detail_cell_size": 100.0},
+    # "bake": "final" (the delivered bake, Phase 2 A5): the "quest" mode's scene changes (lightmaps sized by the bake
+    # rules, instancers expanded for the web, lamps per twinmotion_lights) with the profile's "final_lightmass" (data:
+    # Templates/Profiles/<profile>.json "bake"; this is the fallback, = the interior values). The numbers are the
+    # Lightmass guidance of Docs/notes/bake-audit-spike-2026-12-11.md: indirect quality up with smoothness ~0.75 (the
+    # smoothing hides the noise the extra samples leave), level scale 0.5 for rooms (small details get texels),
+    # a few more bounces. tm-step bakes it at Production unless -Quality / bake_quality says otherwise.
+    "final_lightmass": {"static_lighting_level_scale": 0.5, "indirect_lighting_quality": 4.0,
+                        "indirect_lighting_smoothness": 0.75, "num_indirect_lighting_bounces": 4,
+                        "num_sky_lighting_bounces": 3, "use_ambient_occlusion": True,
+                        "volumetric_lightmap_detail_cell_size": 50.0},
+    # Lightmass Portals (hdri.py) are OFF unless "portals": true: the auto-placed ones were wrong on SUITE_1 (the owner
+    # deleted them by hand, Docs/HANDOFF.md). Turn on for a single building whose windows the sky light must pass.
+    "portals": False,
+    # "final" only: the sky light's lower hemisphere. A sky light with no floor to see lights from a black lower half
+    # (lower_hemisphere_is_black): a room's upward-facing surfaces under open sky lose their ground bounce. A dark
+    # warm colour stands in for that ground (about 5 % albedo), not a lit floor: it adds bounce, not light.
+    "sky_lower_hemisphere_color": [0.05, 0.045, 0.04],
     "lightmap_density": 10.0, "lightmap_min": 32, "lightmap_max": 1024, "volumetric_below_m": 0.6,
     # detailed objects up to person size (over lightmap_detail_tris_m2 triangles per m2 of surface and under
     # lightmap_detail_below_m: Twinmotion's people, 40-160 k triangles) go on the volumetric lightmap, like UE
@@ -201,16 +218,43 @@ def _volumes(world, zones, report):
         report.append("sphere reflection capture over the play zone")
 
 
+def _final_lightmass(cfg) -> dict:
+    """bake "final": the owner's intake "lighting" final_lightmass pins, else the scene profile's "bake" one (data:
+    interior / product rooms, exterior / large_site open air), else DEFAULTS' (the interior values). Plus
+    compress_lightmaps = the profile's compress_lightmaps_web: the web export needs raw lightmaps (DXT blocks show as
+    4 x 4 blockiness, Serre_GRP01 2026-12-11) and the audit's rule turns it off, so setup writes the same value
+    instead of fighting it."""
+    from webship import profiles
+    own = (_intake.load_intake().get("lighting") or {}).get("final_lightmass")
+    profile = _intake.load_intake().get("profile")
+    pb = (profiles.load(profile).get("bake") or {}) if profile else {}
+    preset = dict(own or pb.get("final_lightmass") or DEFAULTS["final_lightmass"])
+    preset["compress_lightmaps"] = bool(pb.get("compress_lightmaps_web", False))
+    return preset
+
+
+def _sky_lower_hemisphere(world, cfg, report):
+    """bake "final": the sky lights' lower half as a dark warm ground instead of black (see DEFAULTS)."""
+    c = unreal.LinearColor(*cfg["sky_lower_hemisphere_color"], 1.0)
+    for a in _actors(world, unreal.SkyLight):
+        sc = a.get_component_by_class(unreal.SkyLightComponent)
+        a.modify()
+        sc.set_editor_property("lower_hemisphere_is_black", False)
+        sc.set_editor_property("lower_hemisphere_color", c)
+        report.append(f"{a.get_actor_label()}: lower hemisphere not black, ground bounce colour "
+                      f"{tuple(cfg['sky_lower_hemisphere_color'])} (final bake)")
+
+
 def _lightmass(world, kind, cfg, zones, report):
     ws = world.get_world_settings()
     ws.modify()
     ls = ws.get_editor_property("lightmass_settings")
-    preset = cfg[f"{kind}_lightmass"]
+    preset = _final_lightmass(cfg) if kind == "final" else cfg[f"{kind}_lightmass"]
     for prop, value in preset.items():
         ls.set_editor_property(prop, value)
     ws.set_editor_property("lightmass_settings", ls)
     report.append(f"Lightmass ({kind}): " + ", ".join(f"{k}={v}" for k, v in preset.items()))
-    if kind == "quest":
+    if kind in ("quest", "final"):
         return                                       # lightmap sizes: _lightmap_density
     # lightmap resolution: play-zone meshes >= big_mesh_m get x2 (cap max_lightmap); huge ground meshes crossing the
     # play zone get ground_lightmap (they span kilometres: their texels are coarse anyway)
@@ -548,7 +592,7 @@ def setup(world=None) -> dict:
             _make_static(world, report)
             _volumes(world, zones, report)
             bake = cfg.get("bake")
-            fast = bake in ("fast", "quest")
+            fast = bake in ("fast", "quest", "final")
             _lightmass(world, bake if fast else kind, cfg, zones, report)
             # instanced vegetation Movable, lit by the volumetric lightmap: decided by bake_rules.rule_vegetation
             # (the bake audit's rule; evidence there: Desert 809 MB, Serre_GRP01's 8192 x 8192 grass atlases). Same
@@ -567,7 +611,7 @@ def setup(world=None) -> dict:
             lamps_on = lamps == "on" or (lamps == "auto" and not fast)
             if fast:
                 _fast_bake(world, zones, report, lamps_off=not lamps_on)
-            if bake == "quest":
+            if bake in ("quest", "final"):
                 _expand_instancers(world, report)
                 _lightmap_density(world, zones, cfg, report)
             if lamps_on:
@@ -577,8 +621,11 @@ def setup(world=None) -> dict:
                 hdr = cfg["hdri"] if isinstance(cfg["hdri"], str) else None
                 if hdr and not os.path.isabs(hdr):           # a preset's file name: the plugin's Templates/HDRI
                     hdr = os.path.join(os.path.dirname(hdri.__file__), "..", "..", "..", "Templates", "HDRI", hdr)
-                report.extend(hdri.apply(world, hdr_path=hdr, exposure_bias=float(cfg.get("hdri_exposure", 2.0))))
+                report.extend(hdri.apply(world, hdr_path=hdr, exposure_bias=float(cfg.get("hdri_exposure", 2.0)),
+                                         portals=bool(cfg.get("portals", False))))
                 _sun_sky(world, cfg, report)
+            if bake == "final":                          # after hdri.apply: it may have added the sky light
+                _sky_lower_hemisphere(world, cfg, report)
     unreal.EditorLoadingAndSavingUtils.save_map(world, world.get_path_name().split(".")[0])
     data = _intake.load_intake()
     data.setdefault("steps", {})["lighting_setup"] = {"done": time.strftime("%Y-%m-%d %H:%M"), "kind": kind}

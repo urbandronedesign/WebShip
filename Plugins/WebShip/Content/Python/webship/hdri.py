@@ -284,8 +284,10 @@ SITE_M = 150.0                    # a "house" box wider than this is a site (Ser
 
 def apply(world=None, hdr_path: str | Path | None = None, exposure_bias: float = 2.0,
           portals: bool | None = None) -> list:
-    """portals None = only for a building (box up to SITE_M wide): wall_openings rasterizes each side of the box at
-    10 cm, which a 1.8 km site box can't afford, and a site's daylight doesn't come in through windows anyway."""
+    """portals: OPT-IN (intake lighting "portals": true; None and False place none). The automatic ones were wrong on
+    SUITE_1 (Docs/HANDOFF.md: the owner deleted them by hand), and a bad portal costs a bake. When on, a site box
+    wider than SITE_M still gets none: wall_openings rasterizes each side of the box at 10 cm, which a 1.8 km site
+    can't afford, and a site's daylight doesn't come in through windows anyway."""
     world = world or unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
     hdr = Path(hdr_path) if hdr_path else \
         Path(__file__).resolve().parents[3] / "Templates" / "HDRI" / "kloofendal_48d_partly_cloudy_puresky_2k.hdr"
@@ -298,8 +300,7 @@ def apply(world=None, hdr_path: str | Path | None = None, exposure_bias: float =
     centre = unreal.Vector(*[(hlo[i] + hhi[i]) / 2 for i in range(3)])
     half_diag_m = math.sqrt(sum((hhi[i] - hlo[i]) ** 2 for i in range(3))) / 200.0
     dome_m = min(5000.0, max(DOME_RADIUS_M, 1.2 * half_diag_m))     # a site must fit inside the dome
-    if portals is None:
-        portals = max(hhi[0] - hlo[0], hhi[1] - hlo[1]) <= SITE_M * 100
+    site = max(hhi[0] - hlo[0], hhi[1] - hlo[1]) > SITE_M * 100
     with unreal.ScopedEditorTransaction("WebShip: HDRI daylight"):
         for a in _actors(world, unreal.Actor):
             if a.get_actor_label() in ("WS_SkySphere", DOME_LABEL):
@@ -340,7 +341,9 @@ def apply(world=None, hdr_path: str | Path | None = None, exposure_bias: float =
                 _log(report, f"kept {light_cls.__name__} {a.get_actor_label()}: {c.get_editor_property('mobility')}, "
                              f"intensity {c.get_editor_property('intensity')}")
 
-        if portals:
+        if not portals:
+            _log(report, "portals: off (set lighting.portals true for a single building with windows)")
+        elif not site:
             place_portals(world, wall_openings(world, report), report)
         else:
             _log(report, f"no Lightmass Portals: a site ({(hhi[0] - hlo[0]) / 100:.0f} x {(hhi[1] - hlo[1]) / 100:.0f} m), "

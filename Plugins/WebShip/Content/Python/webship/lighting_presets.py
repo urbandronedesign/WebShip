@@ -49,6 +49,14 @@ PRESETS = {
         "sun_intensity": 0.0, "sun_temperature": None, "sky_intensity": 1.0, "twinmotion_lights": "on",
     },
 }
+# intake "lighting" "bake" (lighting.setup reads it): what a bake changes in the scene and how hard Lightmass works.
+# The one-line descriptions are for the menu (a later step); tm-step picks the quality from the mode (fast Medium,
+# quest and final Production) unless -Quality / bake_quality say otherwise.
+BAKE_MODES = {
+    "fast": "Fast: sun and sky only, plain lightmaps near the visitor, Medium quality (to try a look in minutes)",
+    "quest": "Quest: lightmaps sized by surface, Production quality, lighter settings (a headset build)",
+    "final": "Final: the delivered web bake, Production quality, rooms at fine detail with ground bounce in the sky light",
+}
 LAMP_TYPES = (unreal.PointLight, unreal.SpotLight, unreal.RectLight)
 TWINMOTION_ENV = (unreal.DirectionalLight, unreal.SkyLight, unreal.ExponentialHeightFog, unreal.SkyAtmosphere,
                   unreal.VolumetricCloud, unreal.PostProcessVolume)
@@ -60,6 +68,17 @@ def _world():
 
 def current() -> str | None:
     return (_intake.load_intake().get("lighting") or {}).get("preset")
+
+
+def set_bake_mode(name: str) -> str:
+    """Write intake.json "lighting" "bake" (fast / quest / final) and return its description. It does not re-run the
+    lighting step: the menu does that next (apply_preset re-runs it for a sky change too)."""
+    if name not in BAKE_MODES:
+        raise ValueError(f"unknown bake mode {name!r}: one of {', '.join(BAKE_MODES)}")
+    data = _intake.load_intake()
+    data.setdefault("lighting", {})["bake"] = name
+    _intake.save_intake(data)
+    return BAKE_MODES[name]
 
 
 def twinmotion_lighting(world=None) -> dict:

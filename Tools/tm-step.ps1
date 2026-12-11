@@ -11,7 +11,7 @@
     impostors  vegetation: textured cards as the last LOD of every plant of 5,000+ triangles  (webship\impostors.py)
     lighting   post-process, sun/sky (exteriors: dynamic, no bake), bake volume (interiors)  (webship\lighting.py)
                intake.json "lighting": {"hdri": true} = HDRI sky dome + sky light (baked only; webship\hdri.py)
-    bake       interiors only: Lightmass bake, CPU, Production (30+ min)
+    bake       interiors only: Lightmass bake, CPU, Production (30+ min); -Quality Preview|Medium|High|Production overrides
     bakereport reads the bake's editor log (no editor): result, Lightmass time, lightmap atlases, meshes whose lightmap
                UVs overlap -> reports\bake_report.md + intake.json "bake_last"                  (webship\bake_log.py)
                also scores the lightmaps (Node, Tools\three\lightmap_audit.mjs) when the three.js export (export-all.ps1)
@@ -47,6 +47,7 @@ param(
     [Parameter(Mandatory = $true)] [string] $Project,
     [Parameter(Mandatory = $true)] [ValidateSet("survey", "plan", "optimize", "materials", "impostors", "lighting", "audit", "bake", "bakereport", "start", "vr", "ship", "testbake", "all")] [string] $Step,
     [ValidateSet("plan", "optimize", "materials", "impostors", "lighting", "audit", "start", "vr", "ship", "bake", "bakereport")] [string] $From,
+    [ValidateSet("Preview", "Medium", "High", "Production")] [string] $Quality,   # with -Step bake / testbake: overrides intake.json lighting (bake_quality / test_quality) and the mode's default
     [string[]] $Compare,                 # with -Step testbake: two run numbers, e.g. 1,2 (no bake, just the comparison)
     [string] $EngineDir = "C:\Program Files\Epic Games\UE_5.9\Engine"
 )
@@ -159,7 +160,7 @@ if ($Step -eq "testbake") {
     $intakeJson = Get-Content (Join-Path $proj "WebShip\intake.json") -Raw -Encoding UTF8 | ConvertFrom-Json
     if (-not $intakeJson.map) { throw 'intake.json has no "map": import the scene first (tm-intake.ps1).' }
     $copyMap = $intakeJson.map + "_TestBake"
-    $quality = if ($intakeJson.lighting.test_quality) { $intakeJson.lighting.test_quality } else { "Preview" }
+    $quality = if ($Quality) { $Quality } elseif ($intakeJson.lighting.test_quality) { $intakeJson.lighting.test_quality } else { "Preview" }
     $editor = Join-Path $EngineDir "Binaries\Win64\UnrealEditor-Cmd.exe"
     $scripts = Join-Path $PSScriptRoot "editor"
     $common = @("-unattended", "-nop4", "-nosplash", "-DisablePlugins=Fab")   # same flags as the steps below (Fab: see there)
@@ -236,8 +237,8 @@ switch ($Step) {
         # the ship map when there is one (builds cook it), else the map
         $intakeJson = Get-Content (Join-Path (Split-Path $uproject) "WebShip\intake.json") -Raw -Encoding UTF8 | ConvertFrom-Json
         $map = if ($intakeJson.ship_map) { $intakeJson.ship_map } else { $intakeJson.map }
-        # quality: intake.json "lighting": "bake_quality", else Medium for "bake": "fast", else Production
-        $quality = if ($intakeJson.lighting.bake_quality) { $intakeJson.lighting.bake_quality } elseif ($intakeJson.lighting.bake -eq "fast") { "Medium" } else { "Production" }   # "quest": Production
+        # quality: -Quality, else intake.json "lighting": "bake_quality", else Medium for "bake": "fast", else Production
+        $quality = if ($Quality) { $Quality } elseif ($intakeJson.lighting.bake_quality) { $intakeJson.lighting.bake_quality } elseif ($intakeJson.lighting.bake -eq "fast") { "Medium" } else { "Production" }   # "quest" and "final": Production
         Write-Host "WebShip bake: quality $quality"
         $args2 = @("-run=resavepackages", "-buildlighting", "-quality=$quality", "-map=$($map.Split('/')[-1])", "-allowcommandletrendering")
         $tag = "Lightmass on|storing lightmap data|Success - |Failure - "

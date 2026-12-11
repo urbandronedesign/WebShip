@@ -1,11 +1,11 @@
-"""M5 headless check of the WebShip panel: the asset (LayoutV3) has every widget the code uses, build() never
+"""M5 headless check of the WebShip panel: the asset (LayoutV4) has every widget the code uses, build() never
 rebuilds on its own, the UI library exists, the recorded layout passes the style lint, every button action has a
 widget, and the panel's state functions work on a real project (read-only: files only).
 
 UnrealEditor-Cmd <uproject> -run=pythonscript -script="<WebShip>/Tests/test_m5_panel.py" -unattended -nullrhi
 Env WEBSHIP_TEST_PROJECT: project folder whose build outputs to read (default: the open project).
 Env WEBSHIP_TEST_REBUILD=1: the generation gate: regenerate the panel (build(force=True), designer changes lost)
-before the checks. Without it the asset on disk is checked as it is (a LayoutV2 asset fails "named widgets").
+before the checks. Without it the asset on disk is checked as it is (a LayoutV3 asset fails "named widgets").
 """
 
 import json
@@ -41,7 +41,7 @@ try:
     report("asset", bp is not None, panel_build.ASSET_PATH)
     missing = panel_build.missing_names(bp)
     report("named widgets", not missing, f"{len(panel_build.NAMES)} names, missing {missing}")
-    report("layout mark", lib.find_source_widget_by_name(bp, "LayoutV3") is not None, panel_build.LAYOUT_MARK)
+    report("layout mark", lib.find_source_widget_by_name(bp, "LayoutV4") is not None, panel_build.LAYOUT_MARK)
     report("one Edit variants button", lib.find_source_widget_by_name(bp, "BtnThreeEditVr") is None
            and "BtnThreeEditVr" not in panel.ACTIONS)
     report("actions have widgets", set(panel.ACTIONS) <= set(panel_build.NAMES),
@@ -50,9 +50,14 @@ try:
     report("rebuild function", callable(getattr(panel, "rebuild_panel", None)))
     report("three.js first in the menu", menu.ENTRIES[0][0] == "Three" and list(menu.SECTION_LABELS)[0] == "Three",
            str(menu.ENTRIES[0][:2]))
-    ship = lib.find_source_widget_by_name(bp, "Ship")
-    order = [w.get_name() for w in ship.get_all_children()] if ship else []
-    report("card order", order[:4] == ["Project_Card", "Three_Card", "Bake_Card", "Setup_Card"], str(order))
+    pages = lib.find_source_widget_by_name(bp, "Pages")
+    order = [w.get_name() for w in pages.get_all_children()] if pages else []
+    report("tab pages", order == ["SetupScroll", "WebXRScroll", "QuestScroll", "WebScroll", "VRScroll", "BakeScroll",
+                                  "GuideBrowser"], str(order))
+    report("tab buttons", panel_spec.TAB_BUTTONS == ("TabSetup", "TabWebXR", "TabQuest", "TabWeb", "TabVR", "TabBake",
+                                                     "TabGuide") and set(panel_spec.TAB_BUTTONS) <= set(panel.ACTIONS))
+    main = lib.find_source_widget_by_name(bp, "Main")
+    report("status under the tabs", main is not None and [w.get_name() for w in main.get_all_children()][-1] == "StatusText")
     lib_missing = [n for n in panel_build.LIBRARY if not os.path.isfile(panel_build._asset_file("UI", n))]
     report("UI library assets", not lib_missing, f"missing {lib_missing}")
     card = unreal.load_asset(f"{panel_build.UI_DIR}/WBP_WS_Card")
@@ -69,7 +74,7 @@ try:
         unreal.log(f"WEBSHIP_TEST style library {doc['trees'][0].get('style_library')}, styled "
                    f"{doc['trees'][0].get('styled_by_library')} widgets, icons found {icons}")
     else:
-        report("layout lint", False, f"no {layout} (the asset was built before LayoutV3: WEBSHIP_TEST_REBUILD=1)")
+        report("layout lint", False, f"no {layout} (the asset was built before LayoutV4: WEBSHIP_TEST_REBUILD=1)")
 
     project_dir = os.environ.get("WEBSHIP_TEST_PROJECT") or unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir())
     files = panel.collect_files(project_dir)
@@ -77,7 +82,7 @@ try:
     t = files.get("three") or {}
     report("three.js status", "exported" in t, json.dumps({k: t.get(k) for k in ("exported", "compressed", "map", "ok")}))
     bk = files.get("bake") or {}
-    report("bake card facts", set(bk) == {"audit", "bake", "test", "quality"}, json.dumps(bk, default=str)[:300])
+    report("bake tab facts", set(bk) == {"audit", "bake", "test", "quality", "oracle", "gate"}, json.dumps(bk, default=str)[:300])
     report("files", bool(files["name"]), f"{files['name']} map={files['map']} quest_profile={files['quest_profile']}")
 
     d = doctor.doctor(project_dir, None, check_device=True)

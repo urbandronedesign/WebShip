@@ -97,9 +97,18 @@ The panel is the Editor Utility Widget `/WebShip/EUW_WebShip` (`Plugins/WebShip/
 
 | Part | Contents |
 | --- | --- |
-| Tab bar | **Ship**, **Guide**, the version. |
-| Ship page, in this order | **Project** (name, map) · **three.js / WebXR** · **Bake** · **Setup** · **Meta Quest 3** and **Web** side by side (they stack when the tab is narrow) · footer buttons · status line. |
-| Guide page | The user guide. |
+| Tab bar | Seven tab buttons (`TabSetup`, `TabWebXR`, `TabQuest`, `TabWeb`, `TabVR`, `TabBake`, `TabGuide`; a wrap row, so they flow onto a second line when the panel is narrow) and the version. The selected tab wears the `PrimaryButton` style, the others `Button`: `panel._show_page` sets it, so it is not in the spec. The tab is remembered for the session. |
+| **Setup** | **Project** card (name, map, whether it is set up for Quest) · **Setup** card (the four toolchain status rows, **Details**, **Check again**) · footer buttons (**Set up project for Quest...**, **Open output folder**). |
+| **WebXR (three.js)** | The **three.js / WebXR** card: last export, **Export + preview**, **Preview in browser**, **Preview on Quest**, **Web site folder...**. |
+| **Quest APK** | The **Meta Quest 3** card: last APK, Build combo, **Build APK**, **Install and launch**, **Check connection**. |
+| **Web** | The **Web** card: last build, checks, Build combo, **Build web**, **Play last build**. |
+| **VR interaction** | The **Grab and variants** card: the VR status text, **Make grabbable**, **Not grabbable**, **Add variant group**, **Edit variants.json**, **Set up VR**. |
+| **Audits & Baking** | Three cards: **Bake audit** (last audit, the three buttons) · **Last bake** (summary, then key/value rows `BakeLightmassValue`, `BakeMapsValue`, `BakeBuiltValue`, `BakeUvValue`, `BakeOracleValue`) · **Test bake and lightmap quality** (test bake, `BakeGateValue`, quality). The facts come from `panel.collect_bake`. |
+| **Guide** | The user guide (a `WebBrowser`, last child of the `Pages` switcher). |
+| Under every tab | The status line (`StatusText`), outside the switcher. |
+
+Each tab is a `ScrollBox` (`<Name>Scroll`) holding a `VerticalBox` (`<Name>Page`); `panel_spec.TABS` lists tab button
+and page in order, and page *i* of `Pages` belongs to tab *i*.
 
 ### The widget library
 
@@ -125,7 +134,7 @@ Use the library when you edit by hand in the designer: drag a `WBP_WS_Card` in a
 ### Naming: the widgets the code uses, and style suffixes
 
 The code uses the widgets listed in `panel_build.NAMES`: buttons such as `BtnThreeExport`, texts such as
-`ThreeText` and `Detail0`, and the layout mark `LayoutV3`.
+`ThreeText` and `Detail0`, and the layout mark `LayoutV4`.
 
 - **Keep these names** when you restyle, or that part of the panel stops updating.
 - Their look (role) is set again every time the panel opens. To change it, change the widget's role in
@@ -201,6 +210,10 @@ Those parts of the panel stay empty until you rebuild it.
 - keeps the widget library and only creates the library widgets that are missing.
 
 In Python: `panel_build.build(force=True)`. This is the only way the panel gets rebuilt.
+
+**LayoutV3 to LayoutV4 (the tab split) needs this rebuild.** The layout mark is only checked by name: an asset without
+`LayoutV4` (and without the `Tab*` buttons) is kept and logs the missing widgets, it is not rebuilt. The committed
+`EUW_WebShip.uasset` is already LayoutV4; an editor with an older copy runs **Rebuild panel**.
 
 ## Headset menu
 

@@ -26,34 +26,38 @@ Starting from **Twinmotion**? See chapter 6: WebShip makes the Unreal project fo
 The panel uses the editor's own look: the same colours, fonts and buttons, and it follows the editor theme. The main
 action of each card is the blue button.
 
-- **Ship** page, from top to bottom:
-  - **Project:** the project's name and its game default map.
-  - **three.js / WebXR:** the last export (scene size, date, map, variant groups, grabbable patterns).
-    - First row: **Export + preview**, **Preview in browser**, **Preview on Quest**, **Web site folder...**.
-    - Second row, working on the editor selection: **Make grabbable**, **Not grabbable**, **Add variant group**,
-      **Edit variants.json** (the same file for three.js and the Quest APK).
+The panel has one tab per job. Pick a tab at the top (the tabs wrap onto a second line when the panel is narrow; the
+selected tab is the blue one, and the panel remembers it until you close the editor). The status line at the bottom
+stays under every tab: it says when a build is running and when it's done.
 
-    See the next section.
-  - **Bake:** the last bake audit, bake and test bake, and the lightmap quality. Buttons: **Run bake audit**, **Apply
-    fixes**, **Open reports**.
-  - **Setup:** one line each for the Android tools, the web tools, the project and the headset. Green is OK, yellow
-    is a warning, red blocks a build. **Details** shows every check; **Check again** reruns them. The headset line
-    updates by itself every 10 seconds.
-  - **Meta Quest 3** (left) and **Web** (right). When the panel is narrow, Web moves under Meta Quest 3.
-    - **Meta Quest 3:** whether the project is set up, whether the APK has the current grab and variants, and the
-      last APK. Buttons: **Set up VR**, **Build APK**, **Install and launch**, **Check connection**. Pick Development
-      or Shipping first.
-    - **Web:** the last web build (download size, checks). Buttons: **Build web**, **Play last build**.
-  - Footer buttons: **Set up project for Quest...** and **Open output folder**.
-  - Status line, at the bottom: says when a build is running and when it's done.
-- **Guide** page: this guide.
+- **Setup:** the project's name and game default map, and whether it is set up for Quest. Then one line each for the
+  Android tools, the web tools, the project and the headset: green is OK, yellow is a warning, red blocks a build.
+  **Details** shows every check; **Check again** reruns them. The headset line updates by itself every 10 seconds.
+  Buttons: **Set up project for Quest...** and **Open output folder**.
+- **WebXR (three.js):** the last export (scene size, date, map, variant groups, grabbable patterns). Buttons:
+  **Export + preview**, **Preview in browser**, **Preview on Quest**, **Web site folder...**.
+- **Quest APK:** the last APK. Pick Development or Shipping, then **Build APK**, **Install and launch** or **Check
+  connection**.
+- **Web:** the last web build (download size, checks). Pick Development or Shipping, then **Build web** or **Play last
+  build**.
+- **VR interaction:** whether the APK has the current grab and variants. Working on the editor selection: **Make
+  grabbable**, **Not grabbable**, **Add variant group**, **Edit variants.json** (the same file for three.js and the
+  Quest APK), and **Set up VR** for the APK. See the next section.
+- **Audits & Baking:** the light baking, in three cards. **Bake audit:** the last audit; buttons **Run bake audit**,
+  **Apply fixes**, **Open reports**. **Last bake:** the result, then one row each for the Lightmass time, the lightmaps,
+  the size of the BuiltData asset, the UV overlap and the overlap warnings the engine gave that the audit did not
+  handle (the oracle). **Test bake and lightmap quality:** the last test bake, the measured gate's verdict
+  (PASS or FAIL; "none yet" until you turn the gate on) and the lightmap quality summary.
+- **Guide:** this guide.
 
 A grayed-out button tells you why when you hover it (for example "No Shipping APK yet").
 
 You can restyle the panel in the UMG designer: [UI.md](UI.md). WebShip never resets your changes by itself.
 
 When a WebShip update needs widgets your panel doesn't have, the Output Log says which ones. To get them, use
-**WebShip ▸ Rebuild panel (reset design)**. It resets your designer changes, so it asks first.
+**WebShip ▸ Rebuild panel (reset design)**. It resets your designer changes, so it asks first. The update that split
+the panel into tabs is one of these: a panel from before it keeps its old single page (the Output Log
+names the missing tab buttons) until you rebuild it.
 
 ## three.js / WebXR: web + Quest Browser from one export
 
@@ -61,7 +65,7 @@ When a WebShip update needs widgets your panel doesn't have, the Output Log says
 
 The quickest way to show a scene: a web page that runs in a desktop browser **and** in VR in the Quest Browser.
 Lighting comes from the project's bake (Unreal lightmaps), so it looks like the Quest APK. Use **WebShip ▸ three.js /
-WebXR** (or the first card of the panel):
+WebXR** (or the panel's **WebXR (three.js)** tab):
 
 | Menu | What it does |
 | --- | --- |
@@ -72,7 +76,7 @@ WebXR** (or the first card of the panel):
 | **Prepare web site folder (GitHub Pages)...** | Copies the viewer and the export into `<Project>\Saved\WebShip\Three-Site` and checks GitHub's size limits. Nothing is uploaded: publishing is in [PUBLISH_THREE_WEBXR.md](PUBLISH_THREE_WEBXR.md). |
 
 - Grab and the variant menu come from the same `variants.json` as the Quest APK. Set them up from the selection
-  (menu **WebShip ▸ Grab and variants**, or the second row of the panel's first card):
+  (menu **WebShip ▸ Grab and variants**, or the panel's **VR interaction** tab):
 
   | Menu / button | How |
   | --- | --- |
@@ -379,9 +383,10 @@ Open the project. Check the look (Twinmotion camera: right-click it in the Outli
 | **Remove Twinmotion lighting...** | Deletes the imported lamps, sun, sky light, fog, atmosphere, clouds and post-process volumes (everything not `WS_*`). One undo step; a Datasmith reimport brings them back. |
 | **Bake lighting now (in the editor)** | Build Lighting (Production) in the open editor. With the editor closed: `tm-step.ps1 -Step bake`. |
 
-The panel's **Bake** card (Ship page) shows the same facts without opening a report: the last audit (when, how many fixes
-it applied, warnings and infos left, failures), the last bake (result, lightmap sizes, Lightmass time), the last
-test bake (its run number and headline numbers) and the lightmap quality summary. Its buttons: **Run bake audit** and
+The panel's **Audits & Baking** tab shows the same facts without opening a report: the last audit (when, how many fixes
+it applied, warnings and infos left, failures), the last bake (result, Lightmass time, lightmap sizes, BuiltData size,
+UV overlap, oracle warnings left), the last test bake (its run number and headline numbers), the measured gate's verdict
+and the lightmap quality summary. Its buttons: **Run bake audit** and
 **Apply fixes** (the two first menu entries) and **Open reports** (the `WebShip\reports` folder).
 
 ### What the bake audit checks

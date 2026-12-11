@@ -19,6 +19,7 @@ measured gate exists since `fd9ee51`. Usage: USER_GUIDE 6.2, 6.3 and "What the v
 UE_TO_WEBXR; the viewer: THREE_VIEWER.
 
 **Shipped today (commit, one line each):**
+- Panel as tabs, `LayoutV4` (Setup, WebXR, Quest APK, Web, VR interaction, Audits & Baking, Guide; owner's request): `panel_spec.TABS`, `panel._show_page` (selected tab = PrimaryButton, remembered in `_S["tab"]`); the Bake tab also shows oracle warnings left, BuiltData MB, Lightmass minutes and the gate verdict. The committed `EUW_WebShip.uasset` is regenerated; an editor with an older copy needs **WebShip > Rebuild panel** (`build()` only warns, it never rebuilds). Fixture `ui_layout_v4.json`. Not looked at in a real editor window.
 - Bake audit v2, Phase 1: bake log + `bakereport` `d126fa6`; rule engine `6ad4714`; UV rules, xatlas regeneration `95a0e18`,
   generator by resolution `1f9809b`; scene rules `b8044a9`; density bands and texel budget `4cb60f9`; `audit` in `all`,
   menu, toolsets `43fcece`; panel Bake card `34ade8f`; test bake saved and checked `f61e033`, `dd1849f`; measured loop

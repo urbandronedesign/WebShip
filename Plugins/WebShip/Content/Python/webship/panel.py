@@ -40,6 +40,7 @@ _S: dict = {
     "widget": None, "bp": None, "tick": None, "last_look": 0.0, "last_files": 0.0, "last_quest": 0.0,
     "doctor": None, "doctor_busy": False, "quest": None, "quest_busy": False, "dirty": True,
     "files": None, "build": None, "guide_loaded": False, "error_logged": False,
+    "tab": 0,            # the tab shown (an index into panel_spec.TABS); kept for the session, so a re-bind restores it
 }
 
 
@@ -84,13 +85,15 @@ def _json_file(path: str) -> dict:
 
 
 def collect_bake(project_dir: str) -> dict:
-    """The Bake card's facts, from files only: intake.json "steps"."audit" (else the report's Findings line),
-    "bake_last", the highest reports/testbake/<n>.json, and the first paragraph of reports/bake_quality.md."""
+    """The Audits & Baking tab's facts, from files only: intake.json "steps"."audit" (else the report's Findings line),
+    "bake_last", "bakereport" (oracle) and "testbake_gate", the highest reports/testbake/<n>.json, and the first
+    paragraph of reports/bake_quality.md."""
     web = os.path.join(project_dir, "WebShip")
     reports = os.path.join(web, "reports")
     intake = _json_file(os.path.join(web, "intake.json"))
-    out: dict = {"audit": None, "bake": None, "test": None, "quality": None}
-    a = (intake.get("steps") or {}).get("audit")
+    out: dict = {"audit": None, "bake": None, "test": None, "quality": None, "oracle": None, "gate": None}
+    steps = intake.get("steps") or {}
+    a = steps.get("audit")
     audit_md = _read(os.path.join(reports, "bake_audit.md"))
     m = re.search(r"^Findings: (.*)$", audit_md, re.M)
     if a:
@@ -101,6 +104,13 @@ def collect_bake(project_dir: str) -> dict:
         out["audit"] = {"done": when(os.path.getmtime(os.path.join(reports, "bake_audit.md"))), "applied": None,
                         "sev": sev, "fails": sev.get("fail", 0)}
     out["bake"] = intake.get("bake_last") or None
+    o = steps.get("bakereport")              # bake_log: meshes the engine warned on that the audit did not handle
+    if o:
+        out["oracle"] = {"left": o.get("oracle_left"), "names": o.get("oracle_names") or [],
+                         "source": o.get("oracle_source")}
+    g = steps.get("testbake_gate")           # bake_gate: the measured gate's verdict (opt-in step)
+    if g:
+        out["gate"] = {"done": g.get("done"), "passed": bool(g.get("passed")), "reasons": g.get("reasons") or []}
     runs = _testbake.run_numbers(project_dir)
     if runs:
         run = _json_file(os.path.join(_testbake.runs_dir(project_dir), f"{runs[-1]}.json"))
@@ -297,6 +307,28 @@ def _combo(name: str, default: str = "Shipping") -> str:
     return (c.get_selected_option() if c is not None else "") or default
 
 
+def _bake_rows(bl: dict | None, oracle: dict | None) -> None:
+    """The last bake's key / value rows (Audits & Baking tab): what bake_log recorded, one fact per row."""
+    if not bl:
+        for key, _label in _spec.BAKE_ROWS:
+            _set_text(f"Bake{key}Value", "-", "unknown")
+        return
+    secs, built, uv = bl.get("lightmass_seconds"), bl.get("built_data_bytes"), bl.get("uv_meshes") or 0
+    worst = bl.get("worst_overlap_pct")
+    _set_text("BakeLightmassValue", "unknown" if secs is None else f"{secs / 60:.0f} min", "ok" if secs else "unknown")
+    _set_text("BakeMapsValue", f"{bl.get('meshes', '?')} meshes · {bl.get('lightmap_mb') or '?'} MB of lightmap textures")
+    _set_text("BakeBuiltValue", "not found" if not built else f"{built / 2**20:.0f} MB", "unknown" if not built else "ok")
+    _set_text("BakeUvValue", "no UV warnings" if not uv else f"{uv} mesh(es) with overlap warnings" +
+              ("" if worst is None else f", worst {worst:g} %"), "ok" if not uv else "warn")
+    if not oracle:
+        _set_text("BakeOracleValue", "no bake report yet", "unknown")
+    else:
+        left = oracle.get("left") or 0
+        names = oracle.get("names") or []
+        _set_text("BakeOracleValue", "none left" if not left else
+                  f"{left} left: " + ", ".join(names[:5]) + (" ..." if len(names) > 5 else ""), "ok" if not left else "warn")
+
+
 def _build_running() -> bool:
     b = _S["build"]
     return bool(b) and b["proc"].poll() is None and not _build_output_newer(b)
@@ -374,6 +406,14 @@ def refresh_ui() -> None:
                   f"{bl.get('meshes', '?')} meshes · {bl.get('lightmap_mb') or '?'} MB lightmaps · {uv} mesh(es) with UV warnings",
                   "ok" if bl.get("result") == "success" and not uv else "warn" if bl.get("result") == "success"
                   else "fail")
+    _bake_rows(bl, bk.get("oracle"))
+    gt = bk.get("gate")
+    if not gt:
+        _set_text("BakeGateValue", "none yet (opt-in: intake lighting.bake_gate = measured)", "unknown")
+    else:
+        why = "" if gt["passed"] or not gt["reasons"] else ": " + gt["reasons"][0]
+        _set_text("BakeGateValue", f"{'PASS' if gt['passed'] else 'FAIL'} ({gt.get('done') or '-'}){why}",
+                  "ok" if gt["passed"] else "fail")
     _set_text("BakeTestText", "Last test bake: none yet (Test bake, headless: copy the command)" if not tb else
               f"Test bake {tb['n']} ({tb.get('time') or '-'}): {tb['line']}", "unknown" if not tb else "ok")
     _set_text("BakeQualityText", "Lightmap quality: " + (bk.get("quality") or
@@ -522,10 +562,18 @@ def _check_quest() -> None:
 
 
 def _show_page(index: int) -> None:
+    """Show tab `index` (panel_spec.TABS): switch the page, mark the tab (the selected one wears the primary button
+    style, the others the plain one), remember it, and load the guide the first time its tab opens."""
+    index = max(0, min(int(index), len(_spec.TABS) - 1))
+    _S["tab"] = index
     pages = _w("Pages")
     if pages is not None:
         pages.set_active_widget_index(index)
-    if index == 1 and not _S["guide_loaded"]:
+    for i, button in enumerate(_spec.TAB_BUTTONS):
+        b = _w(button)
+        if b is not None:
+            _pb.style_button(b, "PrimaryButton" if i == index else "Button")
+    if index == _spec.GUIDE_INDEX and not _S["guide_loaded"]:
         browser = _w("GuideBrowser")
         md = _read(os.path.join(_menu.webship_root(), "Docs", "USER_GUIDE.md"))
         if browser is not None and md:
@@ -544,8 +592,7 @@ ACTIONS = {
     "BtnGrabAdd": _menu.grab_add_selected,
     "BtnGrabRemove": _menu.grab_remove_selected,
     "BtnVariantAdd": _menu.variant_add_from_selection,
-    "TabShip": lambda: _show_page(0),
-    "TabGuide": lambda: _show_page(1),
+    **{button: (lambda i=i: _show_page(i)) for i, button in enumerate(_spec.TAB_BUTTONS)},
     "BtnCheck": run_doctor_async,
     "BtnDetails": _details,
     "BtnEditVr": _menu.edit_variants,
@@ -578,6 +625,7 @@ def _bind(widget) -> None:
         if c is not None and files.get(key):
             c.set_selected_option(files[key]["config"])
     _S["files"] = files
+    _show_page(_S["tab"])                    # the tab the operator was on (the style pass has just reset the buttons)
     refresh_ui()
     unreal.log("WebShip: panel ready")
 
@@ -636,7 +684,7 @@ def _style_widget(widget) -> None:
     root = None
     try:
         root = widget.get_editor_property("widget_tree").get_editor_property("root_widget")
-    except Exception:  # noqa: BLE001 - not readable from Python: the root by name (LayoutV3, then LayoutV2)
+    except Exception:  # noqa: BLE001 - not readable from Python: the root by name (LayoutV4, then Background)
         pass
     for name in (_spec.panel().nodes[0]["name"], "Background"):
         root = root or widget.find_child_widget_by_name(name)

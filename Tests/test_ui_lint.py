@@ -1,9 +1,9 @@
 """Style lint of the WebShip editor UI (webship/ui_lint.py) and the panel spec (webship/panel_spec.py), no Unreal:
 
     python Tests/test_ui_lint.py                     (the checks)
-    python Tests/test_ui_lint.py --write-fixture     (rewrite fixtures/ui_layout_v3.json from the spec, then check)
+    python Tests/test_ui_lint.py --write-fixture     (rewrite fixtures/ui_layout_v4.json from the spec, then check)
 
-Fixture: fixtures/ui_layout_v3.json, the panel and the five WBP_WS_* trees recorded from panel_spec (the same shape
+Fixture: fixtures/ui_layout_v4.json, the panel and the five WBP_WS_* trees recorded from panel_spec (the same shape
 panel_build writes to Plugins/WebShip/Content/UI/EUW_WebShip.layout.json at build time, minus built_class /
 built_name, which only Unreal knows). The deliberately wrong tree breaks every rule once.
 """
@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT / "Plugins" / "WebShip" / "Content" / "Python"))
 
 from webship import panel_spec, ui_lint  # noqa: E402
 
-FIXTURE = ROOT / "Tests" / "fixtures" / "ui_layout_v3.json"
+FIXTURE = ROOT / "Tests" / "fixtures" / "ui_layout_v4.json"
 failures = []
 
 
@@ -40,7 +40,7 @@ if "--write-fixture" in sys.argv:
 doc = json.loads(FIXTURE.read_text(encoding="utf-8"))
 problems = ui_lint.lint(doc)
 report("fixture lint clean", not problems, "; ".join(problems[:5]))
-report("fixture is LayoutV3", doc.get("layout_mark") == panel_spec.LAYOUT_MARK == "LayoutV3", doc.get("layout_mark"))
+report("fixture is LayoutV4", doc.get("layout_mark") == panel_spec.LAYOUT_MARK == "LayoutV4", doc.get("layout_mark"))
 live = {t["asset"]: [n["name"] for n in t["nodes"]] for t in records()}
 recorded = {t["asset"]: [n["name"] for n in t["nodes"]] for t in doc["trees"]}
 report("fixture matches the spec", live == recorded, "rerun with --write-fixture" if live != recorded else "")
@@ -58,10 +58,34 @@ missing = [n for n in panel_spec.NAMES if n not in names]
 report("NAMES all in the panel", not missing, f"{len(panel_spec.NAMES)} names, missing {missing}")
 report("one Edit variants button", "BtnThreeEditVr" not in names and "BtnThreeEditVr" not in panel_spec.NAMES
        and names.count("BtnEditVr") == 1)
-cards = [n for n in spec.children("Ship")]
-order = [c for c in cards if c.endswith("_Card") or c in ("Columns", "Footer", "StatusText")]
-report("card order", order == ["Project_Card", "Three_Card", "Bake_Card", "Setup_Card", "Columns", "Footer",
-                               "StatusText"], str(order))
+tabs = [n for n in spec.children("Tabs")]
+report("tab buttons, in order", tabs == ["TabSetup", "TabWebXR", "TabQuest", "TabWeb", "TabVR", "TabBake", "TabGuide"]
+       and tabs == list(panel_spec.TAB_BUTTONS) and "TabShip" not in names, str(tabs))
+pages = spec.children("Pages")
+report("one page per tab", pages == ["SetupScroll", "WebXRScroll", "QuestScroll", "WebScroll", "VRScroll", "BakeScroll",
+                                     "GuideBrowser"] and len(pages) == len(tabs), str(pages))
+report("status line under every tab", spec.node("StatusText")["parent"] == "Main"
+       and spec.children("Main")[-1] == "StatusText")
+expect_pages = {"SetupPage": ["Project_Card", "Setup_Card", "Footer"], "WebXRPage": ["Three_Card"],
+                "QuestPage": ["Quest_Card"], "WebPage": ["Web_Card"], "VRPage": ["VR_Card"],
+                "BakePage": ["Audit_Card", "Bake_Card", "Test_Card"]}
+got_pages = {p: spec.children(p) for p in expect_pages}
+report("cards per page", got_pages == expect_pages, str(got_pages))
+where = {"BtnBakeAudit": "Audit_Card", "BtnThreeExport": "Three_Card", "BtnBuildApk": "Quest_Card",
+         "BtnBuildWeb": "Web_Card", "BtnGrabAdd": "VR_Card", "BtnSetupVr": "VR_Card", "BtnQuestProfile": "Footer",
+         "BtnCheck": "Setup_Card"}
+
+
+def under(name, anc):
+    while name:
+        name = spec.node(name)["parent"]
+        if name == anc:
+            return True
+    return False
+
+
+report("buttons on their tab", all(under(b, c) for b, c in where.items()), str([b for b, c in where.items()
+                                                                              if not under(b, c)]))
 primaries = sorted(n["name"] for n in spec.nodes if n["role"] == "PrimaryButton")
 report("one primary per action card", primaries == ["BtnBakeAudit", "BtnBuildApk", "BtnBuildWeb", "BtnThreeExport"],
        str(primaries))
@@ -69,14 +93,15 @@ icons = sorted(n["props"]["brush"] for n in spec.nodes if n["class"] == "Image")
 report("primary buttons carry editor icons", icons == ["Icons.Audit", "Icons.Export", "Icons.Package", "Icons.Package"],
        str(icons))
 titles = [n for n in spec.nodes if n["name"].endswith("Title_Bold")]
-report("card titles bold 10, sentence case", len(titles) == 5 and all(
+report("card titles bold 10, sentence case", len(titles) == 8 and all(
     n["font_size"] == 10 and n["role"] == "NormalBold" and not any(w.strip("()").isupper() and len(w.strip("()")) > 3
                                                                    for w in n["props"]["text"].split()) for n in titles),
     str([n["props"]["text"] for n in titles]))
 card_pads = {n["props"]["pad"] for n in spec.nodes if n["class"] == "Border" and n["role"] == "Card"}
 gaps = {n["props"]["inner_padding"] for n in spec.nodes if n["class"] == "WrapBox"}
 report("grid: card padding 12, gaps 8", card_pads == {(12, 12, 12, 12)} and gaps == {(8, 8)}, f"{card_pads} {gaps}")
-report("grid: outer 16", spec.node("Ship")["padding"] == (16, 0, 16, 16) and spec.node("TabBar")["padding"][0] == 16)
+report("grid: outer 16", spec.node("SetupPage")["padding"] == (16, 0, 16, 16) and spec.node("TabBar")["padding"][0] == 16
+       and spec.node("StatusText")["padding"][0] == 16)
 report("state colours are tokens", all(panel_spec.split_color(c)[0] in panel_spec.COLOR_TOKENS
                                        for c in panel_spec.STATE_COLORS.values()), str(panel_spec.STATE_COLORS))
 restyled = [n["name"] for n in panel_spec.restyle_nodes()]
@@ -92,7 +117,7 @@ by["MapText"]["color"] = "Foreground@45"                        # not an allowed
 by["BakeAuditText"]["font_size"] = 12                           # off the type scale
 by["BakeLastText"]["role"] = "HeadingSmall"                     # not an allowed role (21 px)
 by["BakeLastText"]["font_size"] = 21
-by["Ship"]["padding"] = (10, 4, 10, 10)                         # off the 4 px step (10)
+by["SetupPage"]["padding"] = (10, 4, 10, 10)                         # off the 4 px step (10)
 by["ThreeButtons"]["props"]["inner_padding"] = (6, 6)           # off the step
 by["Three_Card"]["props"]["pad"] = (13, 13, 13, 13)             # off the step
 by["BtnOutput"]["role"] = "FancyButton"                         # not an editor button style
@@ -102,7 +127,7 @@ by["StatusText"]["props"]["text"] = "PROJECT  name"             # double space
 bad["nodes"].append(dict(by["MapText"]))                        # duplicate name
 got = ui_lint.lint(bad)
 expect = {"colour 'Purple'": "ThreeText", "opacity": "MapText", "font size 12": "BakeAuditText",
-          "text role 'HeadingSmall'": "BakeLastText", "padding (10, 4, 10, 10)": "Ship",
+          "text role 'HeadingSmall'": "BakeLastText", "padding (10, 4, 10, 10)": "SetupPage",
           "inner_padding (6, 6)": "ThreeButtons", "pad (13, 13, 13, 13)": "Three_Card",
           "button style 'FancyButton'": "BtnOutput", "border role 'Glass'": "Setup_Card",
           "name suffix means NormalBold": "ThreeTitle_Bold", "double space": "StatusText", "duplicate name": "MapText"}

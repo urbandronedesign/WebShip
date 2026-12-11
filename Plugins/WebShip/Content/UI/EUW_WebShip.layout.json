@@ -1,10 +1,10 @@
 {
- "layout_mark": "LayoutV3",
+ "layout_mark": "LayoutV4",
  "trees": [
   {
    "asset": "EUW_WebShip",
    "style_library": true,
-   "styled_by_library": 93,
+   "styled_by_library": 126,
    "nodes": [
     {
      "class": "Border",
@@ -43,7 +43,7 @@
     },
     {
      "class": "Spacer",
-     "name": "LayoutV3",
+     "name": "LayoutV4",
      "parent": "Main",
      "role": null,
      "color": null,
@@ -53,7 +53,7 @@
      "valign": null,
      "props": {},
      "built_class": "Spacer",
-     "built_name": "LayoutV3"
+     "built_name": "LayoutV4"
     },
     {
      "class": "HorizontalBox",
@@ -75,28 +75,42 @@
      "built_name": "TabBar"
     },
     {
-     "class": "Button",
-     "name": "TabShip",
+     "class": "WrapBox",
+     "name": "Tabs",
      "parent": "TabBar",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": true,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "inner_padding": [
+       8,
+       8
+      ]
+     },
+     "built_class": "WrapBox",
+     "built_name": "Tabs"
+    },
+    {
+     "class": "Button",
+     "name": "TabSetup",
+     "parent": "Tabs",
      "role": "Button",
      "color": null,
-     "padding": [
-      0,
-      0,
-      8,
-      0
-     ],
+     "padding": null,
      "fill": false,
      "halign": null,
      "valign": null,
      "props": {},
      "built_class": "Button",
-     "built_name": "TabShip"
+     "built_name": "TabSetup"
     },
     {
      "class": "TextBlock",
-     "name": "TabShipLabel",
-     "parent": "TabShip",
+     "name": "TabSetupLabel",
+     "parent": "TabSetup",
      "role": "ButtonText",
      "color": "Foreground",
      "padding": null,
@@ -104,18 +118,183 @@
      "halign": null,
      "valign": null,
      "props": {
-      "text": "Ship",
+      "text": "Setup",
       "wrap": false
      },
      "typeface": "Regular",
      "font_size": 10,
      "built_class": "TextBlock",
-     "built_name": "TabShipLabel"
+     "built_name": "TabSetupLabel"
+    },
+    {
+     "class": "Button",
+     "name": "TabWebXR",
+     "parent": "Tabs",
+     "role": "Button",
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "Button",
+     "built_name": "TabWebXR"
+    },
+    {
+     "class": "TextBlock",
+     "name": "TabWebXRLabel",
+     "parent": "TabWebXR",
+     "role": "ButtonText",
+     "color": "Foreground",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "WebXR (three.js)",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "TabWebXRLabel"
+    },
+    {
+     "class": "Button",
+     "name": "TabQuest",
+     "parent": "Tabs",
+     "role": "Button",
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "Button",
+     "built_name": "TabQuest"
+    },
+    {
+     "class": "TextBlock",
+     "name": "TabQuestLabel",
+     "parent": "TabQuest",
+     "role": "ButtonText",
+     "color": "Foreground",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Quest APK",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "TabQuestLabel"
+    },
+    {
+     "class": "Button",
+     "name": "TabWeb",
+     "parent": "Tabs",
+     "role": "Button",
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "Button",
+     "built_name": "TabWeb"
+    },
+    {
+     "class": "TextBlock",
+     "name": "TabWebLabel",
+     "parent": "TabWeb",
+     "role": "ButtonText",
+     "color": "Foreground",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Web",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "TabWebLabel"
+    },
+    {
+     "class": "Button",
+     "name": "TabVR",
+     "parent": "Tabs",
+     "role": "Button",
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "Button",
+     "built_name": "TabVR"
+    },
+    {
+     "class": "TextBlock",
+     "name": "TabVRLabel",
+     "parent": "TabVR",
+     "role": "ButtonText",
+     "color": "Foreground",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "VR interaction",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "TabVRLabel"
+    },
+    {
+     "class": "Button",
+     "name": "TabBake",
+     "parent": "Tabs",
+     "role": "Button",
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "Button",
+     "built_name": "TabBake"
+    },
+    {
+     "class": "TextBlock",
+     "name": "TabBakeLabel",
+     "parent": "TabBake",
+     "role": "ButtonText",
+     "color": "Foreground",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Audits & Baking",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "TabBakeLabel"
     },
     {
      "class": "Button",
      "name": "TabGuide",
-     "parent": "TabBar",
+     "parent": "Tabs",
      "role": "Button",
      "color": null,
      "padding": null,
@@ -144,20 +323,6 @@
      "font_size": 10,
      "built_class": "TextBlock",
      "built_name": "TabGuideLabel"
-    },
-    {
-     "class": "Spacer",
-     "name": "TabSpacer",
-     "parent": "TabBar",
-     "role": null,
-     "color": null,
-     "padding": null,
-     "fill": true,
-     "halign": null,
-     "valign": null,
-     "props": {},
-     "built_class": "Spacer",
-     "built_name": "TabSpacer"
     },
     {
      "class": "TextBlock",
@@ -196,7 +361,7 @@
     },
     {
      "class": "ScrollBox",
-     "name": "ShipScroll",
+     "name": "SetupScroll",
      "parent": "Pages",
      "role": null,
      "color": null,
@@ -206,12 +371,12 @@
      "valign": null,
      "props": {},
      "built_class": "ScrollBox",
-     "built_name": "ShipScroll"
+     "built_name": "SetupScroll"
     },
     {
      "class": "VerticalBox",
-     "name": "Ship",
-     "parent": "ShipScroll",
+     "name": "SetupPage",
+     "parent": "SetupScroll",
      "role": null,
      "color": null,
      "padding": [
@@ -225,12 +390,12 @@
      "valign": null,
      "props": {},
      "built_class": "VerticalBox",
-     "built_name": "Ship"
+     "built_name": "SetupPage"
     },
     {
      "class": "Border",
      "name": "Project_Card",
-     "parent": "Ship",
+     "parent": "SetupPage",
      "role": "Card",
      "color": "Panel",
      "padding": [
@@ -297,7 +462,12 @@
      "parent": "ProjectBox",
      "role": "SmallText",
      "color": "Foreground@60",
-     "padding": null,
+     "padding": [
+      0,
+      0,
+      0,
+      4
+     ],
      "fill": false,
      "halign": null,
      "valign": null,
@@ -311,797 +481,28 @@
      "built_name": "MapText"
     },
     {
-     "class": "Border",
-     "name": "Three_Card",
-     "parent": "Ship",
-     "role": "Card",
-     "color": "Panel",
-     "padding": [
-      0,
-      0,
-      0,
-      8
-     ],
-     "fill": false,
-     "halign": null,
-     "valign": null,
-     "props": {
-      "pad": [
-       12,
-       12,
-       12,
-       12
-      ]
-     },
-     "built_class": "Border",
-     "built_name": "Three_Card"
-    },
-    {
-     "class": "VerticalBox",
-     "name": "ThreeBox",
-     "parent": "Three_Card",
-     "role": null,
-     "color": null,
-     "padding": null,
-     "fill": false,
-     "halign": null,
-     "valign": null,
-     "props": {},
-     "built_class": "VerticalBox",
-     "built_name": "ThreeBox"
-    },
-    {
      "class": "TextBlock",
-     "name": "ThreeTitle_Bold",
-     "parent": "ThreeBox",
-     "role": "NormalBold",
-     "color": "Foreground",
-     "padding": [
-      0,
-      0,
-      0,
-      8
-     ],
-     "fill": false,
-     "halign": null,
-     "valign": null,
-     "props": {
-      "text": "three.js / WebXR (web + Quest Browser)",
-      "wrap": false
-     },
-     "typeface": "Bold",
-     "font_size": 10,
-     "built_class": "TextBlock",
-     "built_name": "ThreeTitle_Bold"
-    },
-    {
-     "class": "TextBlock",
-     "name": "ThreeText",
-     "parent": "ThreeBox",
+     "name": "QuestProfileText",
+     "parent": "ProjectBox",
      "role": "NormalText",
      "color": "Foreground",
-     "padding": [
-      0,
-      0,
-      0,
-      4
-     ],
+     "padding": null,
      "fill": false,
      "halign": null,
      "valign": null,
      "props": {
-      "text": "Last export: -",
+      "text": "Project set up for Quest: -",
       "wrap": true
      },
      "typeface": "Regular",
      "font_size": 10,
      "built_class": "TextBlock",
-     "built_name": "ThreeText"
-    },
-    {
-     "class": "TextBlock",
-     "name": "ThreeDetailText",
-     "parent": "ThreeBox",
-     "role": "SmallText",
-     "color": "Foreground@60",
-     "padding": [
-      0,
-      0,
-      0,
-      8
-     ],
-     "fill": false,
-     "halign": null,
-     "valign": null,
-     "props": {
-      "text": "",
-      "wrap": true
-     },
-     "typeface": "Regular",
-     "font_size": 8,
-     "built_class": "TextBlock",
-     "built_name": "ThreeDetailText"
-    },
-    {
-     "class": "WrapBox",
-     "name": "ThreeButtons",
-     "parent": "ThreeBox",
-     "role": null,
-     "color": null,
-     "padding": null,
-     "fill": false,
-     "halign": null,
-     "valign": null,
-     "props": {
-      "inner_padding": [
-       8,
-       8
-      ]
-     },
-     "built_class": "WrapBox",
-     "built_name": "ThreeButtons"
-    },
-    {
-     "class": "Button",
-     "name": "BtnThreeExport",
-     "parent": "ThreeButtons",
-     "role": "PrimaryButton",
-     "color": null,
-     "padding": null,
-     "fill": false,
-     "halign": null,
-     "valign": null,
-     "props": {},
-     "built_class": "Button",
-     "built_name": "BtnThreeExport"
-    },
-    {
-     "class": "HorizontalBox",
-     "name": "BtnThreeExportRow",
-     "parent": "BtnThreeExport",
-     "role": null,
-     "color": null,
-     "padding": null,
-     "fill": false,
-     "halign": null,
-     "valign": null,
-     "props": {},
-     "built_class": "HorizontalBox",
-     "built_name": "BtnThreeExportRow"
-    },
-    {
-     "class": "Image",
-     "name": "BtnThreeExportIcon",
-     "parent": "BtnThreeExportRow",
-     "role": null,
-     "color": null,
-     "padding": [
-      0,
-      0,
-      8,
-      0
-     ],
-     "fill": false,
-     "halign": null,
-     "valign": "center",
-     "props": {
-      "brush": "Icons.Export"
-     },
-     "built_class": "Image",
-     "built_name": "BtnThreeExportIcon",
-     "icon_found": true
-    },
-    {
-     "class": "TextBlock",
-     "name": "BtnThreeExportLabel",
-     "parent": "BtnThreeExportRow",
-     "role": "ButtonText",
-     "color": "Foreground",
-     "padding": null,
-     "fill": false,
-     "halign": null,
-     "valign": "center",
-     "props": {
-      "text": "Export + preview",
-      "wrap": false
-     },
-     "typeface": "Regular",
-     "font_size": 10,
-     "built_class": "TextBlock",
-     "built_name": "BtnThreeExportLabel"
-    },
-    {
-     "class": "Button",
-     "name": "BtnThreePreview",
-     "parent": "ThreeButtons",
-     "role": "Button",
-     "color": null,
-     "padding": null,
-     "fill": false,
-     "halign": null,
-     "valign": null,
-     "props": {},
-     "built_class": "Button",
-     "built_name": "BtnThreePreview"
-    },
-    {
-     "class": "TextBlock",
-     "name": "BtnThreePreviewLabel",
-     "parent": "BtnThreePreview",
-     "role": "ButtonText",
-     "color": "Foreground",
-     "padding": null,
-     "fill": false,
-     "halign": null,
-     "valign": null,
-     "props": {
-      "text": "Preview in browser",
-      "wrap": false
-     },
-     "typeface": "Regular",
-     "font_size": 10,
-     "built_class": "TextBlock",
-     "built_name": "BtnThreePreviewLabel"
-    },
-    {
-     "class": "Button",
-     "name": "BtnThreeQuest",
-     "parent": "ThreeButtons",
-     "role": "Button",
-     "color": null,
-     "padding": null,
-     "fill": false,
-     "halign": null,
-     "valign": null,
-     "props": {},
-     "built_class": "Button",
-     "built_name": "BtnThreeQuest"
-    },
-    {
-     "class": "TextBlock",
-     "name": "BtnThreeQuestLabel",
-     "parent": "BtnThreeQuest",
-     "role": "ButtonText",
-     "color": "Foreground",
-     "padding": null,
-     "fill": false,
-     "halign": null,
-     "valign": null,
-     "props": {
-      "text": "Preview on Quest",
-      "wrap": false
-     },
-     "typeface": "Regular",
-     "font_size": 10,
-     "built_class": "TextBlock",
-     "built_name": "BtnThreeQuestLabel"
-    },
-    {
-     "class": "Button",
-     "name": "BtnThreeSite",
-     "parent": "ThreeButtons",
-     "role": "Button",
-     "color": null,
-     "padding": null,
-     "fill": false,
-     "halign": null,
-     "valign": null,
-     "props": {},
-     "built_class": "Button",
-     "built_name": "BtnThreeSite"
-    },
-    {
-     "class": "TextBlock",
-     "name": "BtnThreeSiteLabel",
-     "parent": "BtnThreeSite",
-     "role": "ButtonText",
-     "color": "Foreground",
-     "padding": null,
-     "fill": false,
-     "halign": null,
-     "valign": null,
-     "props": {
-      "text": "Web site folder...",
-      "wrap": false
-     },
-     "typeface": "Regular",
-     "font_size": 10,
-     "built_class": "TextBlock",
-     "built_name": "BtnThreeSiteLabel"
-    },
-    {
-     "class": "TextBlock",
-     "name": "InteractTitle_Muted",
-     "parent": "ThreeBox",
-     "role": "NormalText",
-     "color": "Foreground@60",
-     "padding": [
-      0,
-      12,
-      0,
-      4
-     ],
-     "fill": false,
-     "halign": null,
-     "valign": null,
-     "props": {
-      "text": "Grab and variants, from the selection (three.js + Quest APK)",
-      "wrap": false
-     },
-     "typeface": "Regular",
-     "font_size": 10,
-     "built_class": "TextBlock",
-     "built_name": "InteractTitle_Muted"
-    },
-    {
-     "class": "WrapBox",
-     "name": "InteractButtons",
-     "parent": "ThreeBox",
-     "role": null,
-     "color": null,
-     "padding": null,
-     "fill": false,
-     "halign": null,
-     "valign": null,
-     "props": {
-      "inner_padding": [
-       8,
-       8
-      ]
-     },
-     "built_class": "WrapBox",
-     "built_name": "InteractButtons"
-    },
-    {
-     "class": "Button",
-     "name": "BtnGrabAdd",
-     "parent": "InteractButtons",
-     "role": "Button",
-     "color": null,
-     "padding": null,
-     "fill": false,
-     "halign": null,
-     "valign": null,
-     "props": {},
-     "built_class": "Button",
-     "built_name": "BtnGrabAdd"
-    },
-    {
-     "class": "TextBlock",
-     "name": "BtnGrabAddLabel",
-     "parent": "BtnGrabAdd",
-     "role": "ButtonText",
-     "color": "Foreground",
-     "padding": null,
-     "fill": false,
-     "halign": null,
-     "valign": null,
-     "props": {
-      "text": "Make grabbable",
-      "wrap": false
-     },
-     "typeface": "Regular",
-     "font_size": 10,
-     "built_class": "TextBlock",
-     "built_name": "BtnGrabAddLabel"
-    },
-    {
-     "class": "Button",
-     "name": "BtnGrabRemove",
-     "parent": "InteractButtons",
-     "role": "Button",
-     "color": null,
-     "padding": null,
-     "fill": false,
-     "halign": null,
-     "valign": null,
-     "props": {},
-     "built_class": "Button",
-     "built_name": "BtnGrabRemove"
-    },
-    {
-     "class": "TextBlock",
-     "name": "BtnGrabRemoveLabel",
-     "parent": "BtnGrabRemove",
-     "role": "ButtonText",
-     "color": "Foreground",
-     "padding": null,
-     "fill": false,
-     "halign": null,
-     "valign": null,
-     "props": {
-      "text": "Not grabbable",
-      "wrap": false
-     },
-     "typeface": "Regular",
-     "font_size": 10,
-     "built_class": "TextBlock",
-     "built_name": "BtnGrabRemoveLabel"
-    },
-    {
-     "class": "Button",
-     "name": "BtnVariantAdd",
-     "parent": "InteractButtons",
-     "role": "Button",
-     "color": null,
-     "padding": null,
-     "fill": false,
-     "halign": null,
-     "valign": null,
-     "props": {},
-     "built_class": "Button",
-     "built_name": "BtnVariantAdd"
-    },
-    {
-     "class": "TextBlock",
-     "name": "BtnVariantAddLabel",
-     "parent": "BtnVariantAdd",
-     "role": "ButtonText",
-     "color": "Foreground",
-     "padding": null,
-     "fill": false,
-     "halign": null,
-     "valign": null,
-     "props": {
-      "text": "Add variant group",
-      "wrap": false
-     },
-     "typeface": "Regular",
-     "font_size": 10,
-     "built_class": "TextBlock",
-     "built_name": "BtnVariantAddLabel"
-    },
-    {
-     "class": "Button",
-     "name": "BtnEditVr",
-     "parent": "InteractButtons",
-     "role": "Button",
-     "color": null,
-     "padding": null,
-     "fill": false,
-     "halign": null,
-     "valign": null,
-     "props": {},
-     "built_class": "Button",
-     "built_name": "BtnEditVr"
-    },
-    {
-     "class": "TextBlock",
-     "name": "BtnEditVrLabel",
-     "parent": "BtnEditVr",
-     "role": "ButtonText",
-     "color": "Foreground",
-     "padding": null,
-     "fill": false,
-     "halign": null,
-     "valign": null,
-     "props": {
-      "text": "Edit variants.json",
-      "wrap": false
-     },
-     "typeface": "Regular",
-     "font_size": 10,
-     "built_class": "TextBlock",
-     "built_name": "BtnEditVrLabel"
-    },
-    {
-     "class": "Border",
-     "name": "Bake_Card",
-     "parent": "Ship",
-     "role": "Card",
-     "color": "Panel",
-     "padding": [
-      0,
-      0,
-      0,
-      8
-     ],
-     "fill": false,
-     "halign": null,
-     "valign": null,
-     "props": {
-      "pad": [
-       12,
-       12,
-       12,
-       12
-      ]
-     },
-     "built_class": "Border",
-     "built_name": "Bake_Card"
-    },
-    {
-     "class": "VerticalBox",
-     "name": "BakeBox",
-     "parent": "Bake_Card",
-     "role": null,
-     "color": null,
-     "padding": null,
-     "fill": false,
-     "halign": null,
-     "valign": null,
-     "props": {},
-     "built_class": "VerticalBox",
-     "built_name": "BakeBox"
-    },
-    {
-     "class": "TextBlock",
-     "name": "BakeTitle_Bold",
-     "parent": "BakeBox",
-     "role": "NormalBold",
-     "color": "Foreground",
-     "padding": [
-      0,
-      0,
-      0,
-      8
-     ],
-     "fill": false,
-     "halign": null,
-     "valign": null,
-     "props": {
-      "text": "Bake (light baking)",
-      "wrap": false
-     },
-     "typeface": "Bold",
-     "font_size": 10,
-     "built_class": "TextBlock",
-     "built_name": "BakeTitle_Bold"
-    },
-    {
-     "class": "TextBlock",
-     "name": "BakeAuditText",
-     "parent": "BakeBox",
-     "role": "NormalText",
-     "color": "Foreground",
-     "padding": [
-      0,
-      0,
-      0,
-      4
-     ],
-     "fill": false,
-     "halign": null,
-     "valign": null,
-     "props": {
-      "text": "Last audit: -",
-      "wrap": true
-     },
-     "typeface": "Regular",
-     "font_size": 10,
-     "built_class": "TextBlock",
-     "built_name": "BakeAuditText"
-    },
-    {
-     "class": "TextBlock",
-     "name": "BakeLastText",
-     "parent": "BakeBox",
-     "role": "NormalText",
-     "color": "Foreground",
-     "padding": [
-      0,
-      0,
-      0,
-      4
-     ],
-     "fill": false,
-     "halign": null,
-     "valign": null,
-     "props": {
-      "text": "Last bake: -",
-      "wrap": true
-     },
-     "typeface": "Regular",
-     "font_size": 10,
-     "built_class": "TextBlock",
-     "built_name": "BakeLastText"
-    },
-    {
-     "class": "TextBlock",
-     "name": "BakeTestText",
-     "parent": "BakeBox",
-     "role": "NormalText",
-     "color": "Foreground",
-     "padding": [
-      0,
-      0,
-      0,
-      4
-     ],
-     "fill": false,
-     "halign": null,
-     "valign": null,
-     "props": {
-      "text": "Last test bake: -",
-      "wrap": true
-     },
-     "typeface": "Regular",
-     "font_size": 10,
-     "built_class": "TextBlock",
-     "built_name": "BakeTestText"
-    },
-    {
-     "class": "TextBlock",
-     "name": "BakeQualityText",
-     "parent": "BakeBox",
-     "role": "SmallText",
-     "color": "Foreground@60",
-     "padding": [
-      0,
-      0,
-      0,
-      8
-     ],
-     "fill": false,
-     "halign": null,
-     "valign": null,
-     "props": {
-      "text": "Lightmap quality: -",
-      "wrap": true
-     },
-     "typeface": "Regular",
-     "font_size": 8,
-     "built_class": "TextBlock",
-     "built_name": "BakeQualityText"
-    },
-    {
-     "class": "WrapBox",
-     "name": "BakeButtons",
-     "parent": "BakeBox",
-     "role": null,
-     "color": null,
-     "padding": null,
-     "fill": false,
-     "halign": null,
-     "valign": null,
-     "props": {
-      "inner_padding": [
-       8,
-       8
-      ]
-     },
-     "built_class": "WrapBox",
-     "built_name": "BakeButtons"
-    },
-    {
-     "class": "Button",
-     "name": "BtnBakeAudit",
-     "parent": "BakeButtons",
-     "role": "PrimaryButton",
-     "color": null,
-     "padding": null,
-     "fill": false,
-     "halign": null,
-     "valign": null,
-     "props": {},
-     "built_class": "Button",
-     "built_name": "BtnBakeAudit"
-    },
-    {
-     "class": "HorizontalBox",
-     "name": "BtnBakeAuditRow",
-     "parent": "BtnBakeAudit",
-     "role": null,
-     "color": null,
-     "padding": null,
-     "fill": false,
-     "halign": null,
-     "valign": null,
-     "props": {},
-     "built_class": "HorizontalBox",
-     "built_name": "BtnBakeAuditRow"
-    },
-    {
-     "class": "Image",
-     "name": "BtnBakeAuditIcon",
-     "parent": "BtnBakeAuditRow",
-     "role": null,
-     "color": null,
-     "padding": [
-      0,
-      0,
-      8,
-      0
-     ],
-     "fill": false,
-     "halign": null,
-     "valign": "center",
-     "props": {
-      "brush": "Icons.Audit"
-     },
-     "built_class": "Image",
-     "built_name": "BtnBakeAuditIcon",
-     "icon_found": true
-    },
-    {
-     "class": "TextBlock",
-     "name": "BtnBakeAuditLabel",
-     "parent": "BtnBakeAuditRow",
-     "role": "ButtonText",
-     "color": "Foreground",
-     "padding": null,
-     "fill": false,
-     "halign": null,
-     "valign": "center",
-     "props": {
-      "text": "Run bake audit",
-      "wrap": false
-     },
-     "typeface": "Regular",
-     "font_size": 10,
-     "built_class": "TextBlock",
-     "built_name": "BtnBakeAuditLabel"
-    },
-    {
-     "class": "Button",
-     "name": "BtnBakeApply",
-     "parent": "BakeButtons",
-     "role": "Button",
-     "color": null,
-     "padding": null,
-     "fill": false,
-     "halign": null,
-     "valign": null,
-     "props": {},
-     "built_class": "Button",
-     "built_name": "BtnBakeApply"
-    },
-    {
-     "class": "TextBlock",
-     "name": "BtnBakeApplyLabel",
-     "parent": "BtnBakeApply",
-     "role": "ButtonText",
-     "color": "Foreground",
-     "padding": null,
-     "fill": false,
-     "halign": null,
-     "valign": null,
-     "props": {
-      "text": "Apply fixes",
-      "wrap": false
-     },
-     "typeface": "Regular",
-     "font_size": 10,
-     "built_class": "TextBlock",
-     "built_name": "BtnBakeApplyLabel"
-    },
-    {
-     "class": "Button",
-     "name": "BtnBakeReports",
-     "parent": "BakeButtons",
-     "role": "Button",
-     "color": null,
-     "padding": null,
-     "fill": false,
-     "halign": null,
-     "valign": null,
-     "props": {},
-     "built_class": "Button",
-     "built_name": "BtnBakeReports"
-    },
-    {
-     "class": "TextBlock",
-     "name": "BtnBakeReportsLabel",
-     "parent": "BtnBakeReports",
-     "role": "ButtonText",
-     "color": "Foreground",
-     "padding": null,
-     "fill": false,
-     "halign": null,
-     "valign": null,
-     "props": {
-      "text": "Open reports",
-      "wrap": false
-     },
-     "typeface": "Regular",
-     "font_size": 10,
-     "built_class": "TextBlock",
-     "built_name": "BtnBakeReportsLabel"
+     "built_name": "QuestProfileText"
     },
     {
      "class": "Border",
      "name": "Setup_Card",
-     "parent": "Ship",
+     "parent": "SetupPage",
      "role": "Card",
      "color": "Panel",
      "padding": [
@@ -1651,16 +1052,11 @@
     },
     {
      "class": "WrapBox",
-     "name": "Columns",
-     "parent": "Ship",
+     "name": "Footer",
+     "parent": "SetupPage",
      "role": null,
      "color": null,
-     "padding": [
-      0,
-      0,
-      0,
-      8
-     ],
+     "padding": null,
      "fill": false,
      "halign": null,
      "valign": null,
@@ -1671,12 +1067,218 @@
       ]
      },
      "built_class": "WrapBox",
-     "built_name": "Columns"
+     "built_name": "Footer"
     },
     {
-     "class": "SizeBox",
-     "name": "QuestSize",
-     "parent": "Columns",
+     "class": "Button",
+     "name": "BtnQuestProfile",
+     "parent": "Footer",
+     "role": "Button",
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "Button",
+     "built_name": "BtnQuestProfile"
+    },
+    {
+     "class": "TextBlock",
+     "name": "BtnQuestProfileLabel",
+     "parent": "BtnQuestProfile",
+     "role": "ButtonText",
+     "color": "Foreground",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Set up project for Quest...",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "BtnQuestProfileLabel"
+    },
+    {
+     "class": "Button",
+     "name": "BtnOutput",
+     "parent": "Footer",
+     "role": "Button",
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "Button",
+     "built_name": "BtnOutput"
+    },
+    {
+     "class": "TextBlock",
+     "name": "BtnOutputLabel",
+     "parent": "BtnOutput",
+     "role": "ButtonText",
+     "color": "Foreground",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Open output folder",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "BtnOutputLabel"
+    },
+    {
+     "class": "ScrollBox",
+     "name": "WebXRScroll",
+     "parent": "Pages",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "ScrollBox",
+     "built_name": "WebXRScroll"
+    },
+    {
+     "class": "VerticalBox",
+     "name": "WebXRPage",
+     "parent": "WebXRScroll",
+     "role": null,
+     "color": null,
+     "padding": [
+      16,
+      0,
+      16,
+      16
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "VerticalBox",
+     "built_name": "WebXRPage"
+    },
+    {
+     "class": "Border",
+     "name": "Three_Card",
+     "parent": "WebXRPage",
+     "role": "Card",
+     "color": "Panel",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "pad": [
+       12,
+       12,
+       12,
+       12
+      ]
+     },
+     "built_class": "Border",
+     "built_name": "Three_Card"
+    },
+    {
+     "class": "VerticalBox",
+     "name": "ThreeBox",
+     "parent": "Three_Card",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "VerticalBox",
+     "built_name": "ThreeBox"
+    },
+    {
+     "class": "TextBlock",
+     "name": "ThreeTitle_Bold",
+     "parent": "ThreeBox",
+     "role": "NormalBold",
+     "color": "Foreground",
+     "padding": [
+      0,
+      0,
+      0,
+      8
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "three.js / WebXR (web + Quest Browser)",
+      "wrap": false
+     },
+     "typeface": "Bold",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "ThreeTitle_Bold"
+    },
+    {
+     "class": "TextBlock",
+     "name": "ThreeText",
+     "parent": "ThreeBox",
+     "role": "NormalText",
+     "color": "Foreground",
+     "padding": [
+      0,
+      0,
+      0,
+      4
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Last export: -",
+      "wrap": true
+     },
+     "typeface": "Regular",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "ThreeText"
+    },
+    {
+     "class": "TextBlock",
+     "name": "ThreeDetailText",
+     "parent": "ThreeBox",
+     "role": "SmallText",
+     "color": "Foreground@60",
+     "padding": [
+      0,
+      0,
+      0,
+      8
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "",
+      "wrap": true
+     },
+     "typeface": "Regular",
+     "font_size": 8,
+     "built_class": "TextBlock",
+     "built_name": "ThreeDetailText"
+    },
+    {
+     "class": "WrapBox",
+     "name": "ThreeButtons",
+     "parent": "ThreeBox",
      "role": null,
      "color": null,
      "padding": null,
@@ -1684,15 +1286,219 @@
      "halign": null,
      "valign": null,
      "props": {
-      "min_width": 320
+      "inner_padding": [
+       8,
+       8
+      ]
      },
-     "built_class": "SizeBox",
-     "built_name": "QuestSize"
+     "built_class": "WrapBox",
+     "built_name": "ThreeButtons"
+    },
+    {
+     "class": "Button",
+     "name": "BtnThreeExport",
+     "parent": "ThreeButtons",
+     "role": "PrimaryButton",
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "Button",
+     "built_name": "BtnThreeExport"
+    },
+    {
+     "class": "HorizontalBox",
+     "name": "BtnThreeExportRow",
+     "parent": "BtnThreeExport",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "HorizontalBox",
+     "built_name": "BtnThreeExportRow"
+    },
+    {
+     "class": "Image",
+     "name": "BtnThreeExportIcon",
+     "parent": "BtnThreeExportRow",
+     "role": null,
+     "color": null,
+     "padding": [
+      0,
+      0,
+      8,
+      0
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "brush": "Icons.Export"
+     },
+     "built_class": "Image",
+     "built_name": "BtnThreeExportIcon",
+     "icon_found": true
+    },
+    {
+     "class": "TextBlock",
+     "name": "BtnThreeExportLabel",
+     "parent": "BtnThreeExportRow",
+     "role": "ButtonText",
+     "color": "Foreground",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "text": "Export + preview",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "BtnThreeExportLabel"
+    },
+    {
+     "class": "Button",
+     "name": "BtnThreePreview",
+     "parent": "ThreeButtons",
+     "role": "Button",
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "Button",
+     "built_name": "BtnThreePreview"
+    },
+    {
+     "class": "TextBlock",
+     "name": "BtnThreePreviewLabel",
+     "parent": "BtnThreePreview",
+     "role": "ButtonText",
+     "color": "Foreground",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Preview in browser",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "BtnThreePreviewLabel"
+    },
+    {
+     "class": "Button",
+     "name": "BtnThreeQuest",
+     "parent": "ThreeButtons",
+     "role": "Button",
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "Button",
+     "built_name": "BtnThreeQuest"
+    },
+    {
+     "class": "TextBlock",
+     "name": "BtnThreeQuestLabel",
+     "parent": "BtnThreeQuest",
+     "role": "ButtonText",
+     "color": "Foreground",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Preview on Quest",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "BtnThreeQuestLabel"
+    },
+    {
+     "class": "Button",
+     "name": "BtnThreeSite",
+     "parent": "ThreeButtons",
+     "role": "Button",
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "Button",
+     "built_name": "BtnThreeSite"
+    },
+    {
+     "class": "TextBlock",
+     "name": "BtnThreeSiteLabel",
+     "parent": "BtnThreeSite",
+     "role": "ButtonText",
+     "color": "Foreground",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Web site folder...",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "BtnThreeSiteLabel"
+    },
+    {
+     "class": "ScrollBox",
+     "name": "QuestScroll",
+     "parent": "Pages",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "ScrollBox",
+     "built_name": "QuestScroll"
+    },
+    {
+     "class": "VerticalBox",
+     "name": "QuestPage",
+     "parent": "QuestScroll",
+     "role": null,
+     "color": null,
+     "padding": [
+      16,
+      0,
+      16,
+      16
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "VerticalBox",
+     "built_name": "QuestPage"
     },
     {
      "class": "Border",
      "name": "Quest_Card",
-     "parent": "QuestSize",
+     "parent": "QuestPage",
      "role": "Card",
      "color": "Panel",
      "padding": null,
@@ -1747,186 +1553,6 @@
      "font_size": 10,
      "built_class": "TextBlock",
      "built_name": "QuestTitle_Bold"
-    },
-    {
-     "class": "SizeBox",
-     "name": "WebSize",
-     "parent": "Columns",
-     "role": null,
-     "color": null,
-     "padding": null,
-     "fill": false,
-     "halign": null,
-     "valign": null,
-     "props": {
-      "min_width": 320
-     },
-     "built_class": "SizeBox",
-     "built_name": "WebSize"
-    },
-    {
-     "class": "Border",
-     "name": "Web_Card",
-     "parent": "WebSize",
-     "role": "Card",
-     "color": "Panel",
-     "padding": null,
-     "fill": false,
-     "halign": null,
-     "valign": null,
-     "props": {
-      "pad": [
-       12,
-       12,
-       12,
-       12
-      ]
-     },
-     "built_class": "Border",
-     "built_name": "Web_Card"
-    },
-    {
-     "class": "VerticalBox",
-     "name": "WebBox",
-     "parent": "Web_Card",
-     "role": null,
-     "color": null,
-     "padding": null,
-     "fill": false,
-     "halign": null,
-     "valign": null,
-     "props": {},
-     "built_class": "VerticalBox",
-     "built_name": "WebBox"
-    },
-    {
-     "class": "TextBlock",
-     "name": "WebTitle_Bold",
-     "parent": "WebBox",
-     "role": "NormalBold",
-     "color": "Foreground",
-     "padding": [
-      0,
-      0,
-      0,
-      8
-     ],
-     "fill": false,
-     "halign": null,
-     "valign": null,
-     "props": {
-      "text": "Web (WebGPU)",
-      "wrap": false
-     },
-     "typeface": "Bold",
-     "font_size": 10,
-     "built_class": "TextBlock",
-     "built_name": "WebTitle_Bold"
-    },
-    {
-     "class": "TextBlock",
-     "name": "QuestProfileText",
-     "parent": "QuestBox",
-     "role": "NormalText",
-     "color": "Foreground",
-     "padding": [
-      0,
-      0,
-      0,
-      4
-     ],
-     "fill": false,
-     "halign": null,
-     "valign": null,
-     "props": {
-      "text": "Project set up for Quest: -",
-      "wrap": true
-     },
-     "typeface": "Regular",
-     "font_size": 10,
-     "built_class": "TextBlock",
-     "built_name": "QuestProfileText"
-    },
-    {
-     "class": "TextBlock",
-     "name": "QuestVrText",
-     "parent": "QuestBox",
-     "role": "NormalText",
-     "color": "Foreground",
-     "padding": [
-      0,
-      0,
-      0,
-      8
-     ],
-     "fill": false,
-     "halign": null,
-     "valign": null,
-     "props": {
-      "text": "Grab and variants: -",
-      "wrap": true
-     },
-     "typeface": "Regular",
-     "font_size": 10,
-     "built_class": "TextBlock",
-     "built_name": "QuestVrText"
-    },
-    {
-     "class": "WrapBox",
-     "name": "VrButtons",
-     "parent": "QuestBox",
-     "role": null,
-     "color": null,
-     "padding": [
-      0,
-      0,
-      0,
-      8
-     ],
-     "fill": false,
-     "halign": null,
-     "valign": null,
-     "props": {
-      "inner_padding": [
-       8,
-       8
-      ]
-     },
-     "built_class": "WrapBox",
-     "built_name": "VrButtons"
-    },
-    {
-     "class": "Button",
-     "name": "BtnSetupVr",
-     "parent": "VrButtons",
-     "role": "Button",
-     "color": null,
-     "padding": null,
-     "fill": false,
-     "halign": null,
-     "valign": null,
-     "props": {},
-     "built_class": "Button",
-     "built_name": "BtnSetupVr"
-    },
-    {
-     "class": "TextBlock",
-     "name": "BtnSetupVrLabel",
-     "parent": "BtnSetupVr",
-     "role": "ButtonText",
-     "color": "Foreground",
-     "padding": null,
-     "fill": false,
-     "halign": null,
-     "valign": null,
-     "props": {
-      "text": "Set up VR",
-      "wrap": false
-     },
-     "typeface": "Regular",
-     "font_size": 10,
-     "built_class": "TextBlock",
-     "built_name": "BtnSetupVrLabel"
     },
     {
      "class": "TextBlock",
@@ -2191,6 +1817,98 @@
      "built_name": "BtnCheckQuestLabel"
     },
     {
+     "class": "ScrollBox",
+     "name": "WebScroll",
+     "parent": "Pages",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "ScrollBox",
+     "built_name": "WebScroll"
+    },
+    {
+     "class": "VerticalBox",
+     "name": "WebPage",
+     "parent": "WebScroll",
+     "role": null,
+     "color": null,
+     "padding": [
+      16,
+      0,
+      16,
+      16
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "VerticalBox",
+     "built_name": "WebPage"
+    },
+    {
+     "class": "Border",
+     "name": "Web_Card",
+     "parent": "WebPage",
+     "role": "Card",
+     "color": "Panel",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "pad": [
+       12,
+       12,
+       12,
+       12
+      ]
+     },
+     "built_class": "Border",
+     "built_name": "Web_Card"
+    },
+    {
+     "class": "VerticalBox",
+     "name": "WebBox",
+     "parent": "Web_Card",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "VerticalBox",
+     "built_name": "WebBox"
+    },
+    {
+     "class": "TextBlock",
+     "name": "WebTitle_Bold",
+     "parent": "WebBox",
+     "role": "NormalBold",
+     "color": "Foreground",
+     "padding": [
+      0,
+      0,
+      0,
+      8
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Web (WebGPU)",
+      "wrap": false
+     },
+     "typeface": "Bold",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "WebTitle_Bold"
+    },
+    {
      "class": "TextBlock",
      "name": "WebLastTitle_Muted",
      "parent": "WebBox",
@@ -2444,9 +2162,149 @@
      "built_name": "BtnPlayWebLabel"
     },
     {
+     "class": "ScrollBox",
+     "name": "VRScroll",
+     "parent": "Pages",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "ScrollBox",
+     "built_name": "VRScroll"
+    },
+    {
+     "class": "VerticalBox",
+     "name": "VRPage",
+     "parent": "VRScroll",
+     "role": null,
+     "color": null,
+     "padding": [
+      16,
+      0,
+      16,
+      16
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "VerticalBox",
+     "built_name": "VRPage"
+    },
+    {
+     "class": "Border",
+     "name": "VR_Card",
+     "parent": "VRPage",
+     "role": "Card",
+     "color": "Panel",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "pad": [
+       12,
+       12,
+       12,
+       12
+      ]
+     },
+     "built_class": "Border",
+     "built_name": "VR_Card"
+    },
+    {
+     "class": "VerticalBox",
+     "name": "VRBox",
+     "parent": "VR_Card",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "VerticalBox",
+     "built_name": "VRBox"
+    },
+    {
+     "class": "TextBlock",
+     "name": "VRTitle_Bold",
+     "parent": "VRBox",
+     "role": "NormalBold",
+     "color": "Foreground",
+     "padding": [
+      0,
+      0,
+      0,
+      8
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Grab and variants (three.js + Quest APK)",
+      "wrap": false
+     },
+     "typeface": "Bold",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "VRTitle_Bold"
+    },
+    {
+     "class": "TextBlock",
+     "name": "QuestVrText",
+     "parent": "VRBox",
+     "role": "NormalText",
+     "color": "Foreground",
+     "padding": [
+      0,
+      0,
+      0,
+      8
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Grab and variants: -",
+      "wrap": true
+     },
+     "typeface": "Regular",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "QuestVrText"
+    },
+    {
+     "class": "TextBlock",
+     "name": "InteractTitle_Muted",
+     "parent": "VRBox",
+     "role": "NormalText",
+     "color": "Foreground@60",
+     "padding": [
+      0,
+      0,
+      0,
+      4
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "From the selection in the viewport",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "InteractTitle_Muted"
+    },
+    {
      "class": "WrapBox",
-     "name": "Footer",
-     "parent": "Ship",
+     "name": "InteractButtons",
+     "parent": "VRBox",
      "role": null,
      "color": null,
      "padding": [
@@ -2465,12 +2323,12 @@
       ]
      },
      "built_class": "WrapBox",
-     "built_name": "Footer"
+     "built_name": "InteractButtons"
     },
     {
      "class": "Button",
-     "name": "BtnQuestProfile",
-     "parent": "Footer",
+     "name": "BtnGrabAdd",
+     "parent": "InteractButtons",
      "role": "Button",
      "color": null,
      "padding": null,
@@ -2479,12 +2337,12 @@
      "valign": null,
      "props": {},
      "built_class": "Button",
-     "built_name": "BtnQuestProfile"
+     "built_name": "BtnGrabAdd"
     },
     {
      "class": "TextBlock",
-     "name": "BtnQuestProfileLabel",
-     "parent": "BtnQuestProfile",
+     "name": "BtnGrabAddLabel",
+     "parent": "BtnGrabAdd",
      "role": "ButtonText",
      "color": "Foreground",
      "padding": null,
@@ -2492,18 +2350,18 @@
      "halign": null,
      "valign": null,
      "props": {
-      "text": "Set up project for Quest...",
+      "text": "Make grabbable",
       "wrap": false
      },
      "typeface": "Regular",
      "font_size": 10,
      "built_class": "TextBlock",
-     "built_name": "BtnQuestProfileLabel"
+     "built_name": "BtnGrabAddLabel"
     },
     {
      "class": "Button",
-     "name": "BtnOutput",
-     "parent": "Footer",
+     "name": "BtnGrabRemove",
+     "parent": "InteractButtons",
      "role": "Button",
      "color": null,
      "padding": null,
@@ -2512,12 +2370,12 @@
      "valign": null,
      "props": {},
      "built_class": "Button",
-     "built_name": "BtnOutput"
+     "built_name": "BtnGrabRemove"
     },
     {
      "class": "TextBlock",
-     "name": "BtnOutputLabel",
-     "parent": "BtnOutput",
+     "name": "BtnGrabRemoveLabel",
+     "parent": "BtnGrabRemove",
      "role": "ButtonText",
      "color": "Foreground",
      "padding": null,
@@ -2525,18 +2383,1020 @@
      "halign": null,
      "valign": null,
      "props": {
-      "text": "Open output folder",
+      "text": "Not grabbable",
       "wrap": false
      },
      "typeface": "Regular",
      "font_size": 10,
      "built_class": "TextBlock",
-     "built_name": "BtnOutputLabel"
+     "built_name": "BtnGrabRemoveLabel"
+    },
+    {
+     "class": "Button",
+     "name": "BtnVariantAdd",
+     "parent": "InteractButtons",
+     "role": "Button",
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "Button",
+     "built_name": "BtnVariantAdd"
     },
     {
      "class": "TextBlock",
-     "name": "StatusText",
-     "parent": "Ship",
+     "name": "BtnVariantAddLabel",
+     "parent": "BtnVariantAdd",
+     "role": "ButtonText",
+     "color": "Foreground",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Add variant group",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "BtnVariantAddLabel"
+    },
+    {
+     "class": "Button",
+     "name": "BtnEditVr",
+     "parent": "InteractButtons",
+     "role": "Button",
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "Button",
+     "built_name": "BtnEditVr"
+    },
+    {
+     "class": "TextBlock",
+     "name": "BtnEditVrLabel",
+     "parent": "BtnEditVr",
+     "role": "ButtonText",
+     "color": "Foreground",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Edit variants.json",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "BtnEditVrLabel"
+    },
+    {
+     "class": "WrapBox",
+     "name": "VrButtons",
+     "parent": "VRBox",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "inner_padding": [
+       8,
+       8
+      ]
+     },
+     "built_class": "WrapBox",
+     "built_name": "VrButtons"
+    },
+    {
+     "class": "Button",
+     "name": "BtnSetupVr",
+     "parent": "VrButtons",
+     "role": "Button",
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "Button",
+     "built_name": "BtnSetupVr"
+    },
+    {
+     "class": "TextBlock",
+     "name": "BtnSetupVrLabel",
+     "parent": "BtnSetupVr",
+     "role": "ButtonText",
+     "color": "Foreground",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Set up VR",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "BtnSetupVrLabel"
+    },
+    {
+     "class": "ScrollBox",
+     "name": "BakeScroll",
+     "parent": "Pages",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "ScrollBox",
+     "built_name": "BakeScroll"
+    },
+    {
+     "class": "VerticalBox",
+     "name": "BakePage",
+     "parent": "BakeScroll",
+     "role": null,
+     "color": null,
+     "padding": [
+      16,
+      0,
+      16,
+      16
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "VerticalBox",
+     "built_name": "BakePage"
+    },
+    {
+     "class": "Border",
+     "name": "Audit_Card",
+     "parent": "BakePage",
+     "role": "Card",
+     "color": "Panel",
+     "padding": [
+      0,
+      0,
+      0,
+      8
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "pad": [
+       12,
+       12,
+       12,
+       12
+      ]
+     },
+     "built_class": "Border",
+     "built_name": "Audit_Card"
+    },
+    {
+     "class": "VerticalBox",
+     "name": "AuditBox",
+     "parent": "Audit_Card",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "VerticalBox",
+     "built_name": "AuditBox"
+    },
+    {
+     "class": "TextBlock",
+     "name": "AuditTitle_Bold",
+     "parent": "AuditBox",
+     "role": "NormalBold",
+     "color": "Foreground",
+     "padding": [
+      0,
+      0,
+      0,
+      8
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Bake audit",
+      "wrap": false
+     },
+     "typeface": "Bold",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "AuditTitle_Bold"
+    },
+    {
+     "class": "TextBlock",
+     "name": "BakeAuditText",
+     "parent": "AuditBox",
+     "role": "NormalText",
+     "color": "Foreground",
+     "padding": [
+      0,
+      0,
+      0,
+      8
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Last audit: -",
+      "wrap": true
+     },
+     "typeface": "Regular",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "BakeAuditText"
+    },
+    {
+     "class": "WrapBox",
+     "name": "BakeButtons",
+     "parent": "AuditBox",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "inner_padding": [
+       8,
+       8
+      ]
+     },
+     "built_class": "WrapBox",
+     "built_name": "BakeButtons"
+    },
+    {
+     "class": "Button",
+     "name": "BtnBakeAudit",
+     "parent": "BakeButtons",
+     "role": "PrimaryButton",
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "Button",
+     "built_name": "BtnBakeAudit"
+    },
+    {
+     "class": "HorizontalBox",
+     "name": "BtnBakeAuditRow",
+     "parent": "BtnBakeAudit",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "HorizontalBox",
+     "built_name": "BtnBakeAuditRow"
+    },
+    {
+     "class": "Image",
+     "name": "BtnBakeAuditIcon",
+     "parent": "BtnBakeAuditRow",
+     "role": null,
+     "color": null,
+     "padding": [
+      0,
+      0,
+      8,
+      0
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "brush": "Icons.Audit"
+     },
+     "built_class": "Image",
+     "built_name": "BtnBakeAuditIcon",
+     "icon_found": true
+    },
+    {
+     "class": "TextBlock",
+     "name": "BtnBakeAuditLabel",
+     "parent": "BtnBakeAuditRow",
+     "role": "ButtonText",
+     "color": "Foreground",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "text": "Run bake audit",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "BtnBakeAuditLabel"
+    },
+    {
+     "class": "Button",
+     "name": "BtnBakeApply",
+     "parent": "BakeButtons",
+     "role": "Button",
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "Button",
+     "built_name": "BtnBakeApply"
+    },
+    {
+     "class": "TextBlock",
+     "name": "BtnBakeApplyLabel",
+     "parent": "BtnBakeApply",
+     "role": "ButtonText",
+     "color": "Foreground",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Apply fixes",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "BtnBakeApplyLabel"
+    },
+    {
+     "class": "Button",
+     "name": "BtnBakeReports",
+     "parent": "BakeButtons",
+     "role": "Button",
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "Button",
+     "built_name": "BtnBakeReports"
+    },
+    {
+     "class": "TextBlock",
+     "name": "BtnBakeReportsLabel",
+     "parent": "BtnBakeReports",
+     "role": "ButtonText",
+     "color": "Foreground",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Open reports",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "BtnBakeReportsLabel"
+    },
+    {
+     "class": "Border",
+     "name": "Bake_Card",
+     "parent": "BakePage",
+     "role": "Card",
+     "color": "Panel",
+     "padding": [
+      0,
+      0,
+      0,
+      8
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "pad": [
+       12,
+       12,
+       12,
+       12
+      ]
+     },
+     "built_class": "Border",
+     "built_name": "Bake_Card"
+    },
+    {
+     "class": "VerticalBox",
+     "name": "BakeBox",
+     "parent": "Bake_Card",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "VerticalBox",
+     "built_name": "BakeBox"
+    },
+    {
+     "class": "TextBlock",
+     "name": "BakeTitle_Bold",
+     "parent": "BakeBox",
+     "role": "NormalBold",
+     "color": "Foreground",
+     "padding": [
+      0,
+      0,
+      0,
+      8
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Last bake",
+      "wrap": false
+     },
+     "typeface": "Bold",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "BakeTitle_Bold"
+    },
+    {
+     "class": "TextBlock",
+     "name": "BakeLastText",
+     "parent": "BakeBox",
+     "role": "NormalText",
+     "color": "Foreground",
+     "padding": [
+      0,
+      0,
+      0,
+      8
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Last bake: -",
+      "wrap": true
+     },
+     "typeface": "Regular",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "BakeLastText"
+    },
+    {
+     "class": "HorizontalBox",
+     "name": "BakeLightmassRow",
+     "parent": "BakeBox",
+     "role": null,
+     "color": null,
+     "padding": [
+      0,
+      0,
+      0,
+      4
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "HorizontalBox",
+     "built_name": "BakeLightmassRow"
+    },
+    {
+     "class": "SizeBox",
+     "name": "BakeLightmassBox",
+     "parent": "BakeLightmassRow",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "min_width": 144
+     },
+     "built_class": "SizeBox",
+     "built_name": "BakeLightmassBox"
+    },
+    {
+     "class": "TextBlock",
+     "name": "BakeLightmassLabel_Muted",
+     "parent": "BakeLightmassBox",
+     "role": "NormalText",
+     "color": "Foreground@60",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Lightmass time",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "BakeLightmassLabel_Muted"
+    },
+    {
+     "class": "TextBlock",
+     "name": "BakeLightmassValue",
+     "parent": "BakeLightmassRow",
+     "role": "NormalText",
+     "color": "Foreground",
+     "padding": null,
+     "fill": true,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "text": "-",
+      "wrap": true
+     },
+     "typeface": "Regular",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "BakeLightmassValue"
+    },
+    {
+     "class": "HorizontalBox",
+     "name": "BakeMapsRow",
+     "parent": "BakeBox",
+     "role": null,
+     "color": null,
+     "padding": [
+      0,
+      0,
+      0,
+      4
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "HorizontalBox",
+     "built_name": "BakeMapsRow"
+    },
+    {
+     "class": "SizeBox",
+     "name": "BakeMapsBox",
+     "parent": "BakeMapsRow",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "min_width": 144
+     },
+     "built_class": "SizeBox",
+     "built_name": "BakeMapsBox"
+    },
+    {
+     "class": "TextBlock",
+     "name": "BakeMapsLabel_Muted",
+     "parent": "BakeMapsBox",
+     "role": "NormalText",
+     "color": "Foreground@60",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Lightmaps",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "BakeMapsLabel_Muted"
+    },
+    {
+     "class": "TextBlock",
+     "name": "BakeMapsValue",
+     "parent": "BakeMapsRow",
+     "role": "NormalText",
+     "color": "Foreground",
+     "padding": null,
+     "fill": true,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "text": "-",
+      "wrap": true
+     },
+     "typeface": "Regular",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "BakeMapsValue"
+    },
+    {
+     "class": "HorizontalBox",
+     "name": "BakeBuiltRow",
+     "parent": "BakeBox",
+     "role": null,
+     "color": null,
+     "padding": [
+      0,
+      0,
+      0,
+      4
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "HorizontalBox",
+     "built_name": "BakeBuiltRow"
+    },
+    {
+     "class": "SizeBox",
+     "name": "BakeBuiltBox",
+     "parent": "BakeBuiltRow",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "min_width": 144
+     },
+     "built_class": "SizeBox",
+     "built_name": "BakeBuiltBox"
+    },
+    {
+     "class": "TextBlock",
+     "name": "BakeBuiltLabel_Muted",
+     "parent": "BakeBuiltBox",
+     "role": "NormalText",
+     "color": "Foreground@60",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "BuiltData asset",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "BakeBuiltLabel_Muted"
+    },
+    {
+     "class": "TextBlock",
+     "name": "BakeBuiltValue",
+     "parent": "BakeBuiltRow",
+     "role": "NormalText",
+     "color": "Foreground",
+     "padding": null,
+     "fill": true,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "text": "-",
+      "wrap": true
+     },
+     "typeface": "Regular",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "BakeBuiltValue"
+    },
+    {
+     "class": "HorizontalBox",
+     "name": "BakeUvRow",
+     "parent": "BakeBox",
+     "role": null,
+     "color": null,
+     "padding": [
+      0,
+      0,
+      0,
+      4
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "HorizontalBox",
+     "built_name": "BakeUvRow"
+    },
+    {
+     "class": "SizeBox",
+     "name": "BakeUvBox",
+     "parent": "BakeUvRow",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "min_width": 144
+     },
+     "built_class": "SizeBox",
+     "built_name": "BakeUvBox"
+    },
+    {
+     "class": "TextBlock",
+     "name": "BakeUvLabel_Muted",
+     "parent": "BakeUvBox",
+     "role": "NormalText",
+     "color": "Foreground@60",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "UV overlap",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "BakeUvLabel_Muted"
+    },
+    {
+     "class": "TextBlock",
+     "name": "BakeUvValue",
+     "parent": "BakeUvRow",
+     "role": "NormalText",
+     "color": "Foreground",
+     "padding": null,
+     "fill": true,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "text": "-",
+      "wrap": true
+     },
+     "typeface": "Regular",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "BakeUvValue"
+    },
+    {
+     "class": "HorizontalBox",
+     "name": "BakeOracleRow",
+     "parent": "BakeBox",
+     "role": null,
+     "color": null,
+     "padding": [
+      0,
+      0,
+      0,
+      4
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "HorizontalBox",
+     "built_name": "BakeOracleRow"
+    },
+    {
+     "class": "SizeBox",
+     "name": "BakeOracleBox",
+     "parent": "BakeOracleRow",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "min_width": 144
+     },
+     "built_class": "SizeBox",
+     "built_name": "BakeOracleBox"
+    },
+    {
+     "class": "TextBlock",
+     "name": "BakeOracleLabel_Muted",
+     "parent": "BakeOracleBox",
+     "role": "NormalText",
+     "color": "Foreground@60",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Oracle (engine warnings left)",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "BakeOracleLabel_Muted"
+    },
+    {
+     "class": "TextBlock",
+     "name": "BakeOracleValue",
+     "parent": "BakeOracleRow",
+     "role": "NormalText",
+     "color": "Foreground",
+     "padding": null,
+     "fill": true,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "text": "-",
+      "wrap": true
+     },
+     "typeface": "Regular",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "BakeOracleValue"
+    },
+    {
+     "class": "Border",
+     "name": "Test_Card",
+     "parent": "BakePage",
+     "role": "Card",
+     "color": "Panel",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "pad": [
+       12,
+       12,
+       12,
+       12
+      ]
+     },
+     "built_class": "Border",
+     "built_name": "Test_Card"
+    },
+    {
+     "class": "VerticalBox",
+     "name": "TestBox",
+     "parent": "Test_Card",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "VerticalBox",
+     "built_name": "TestBox"
+    },
+    {
+     "class": "TextBlock",
+     "name": "TestTitle_Bold",
+     "parent": "TestBox",
+     "role": "NormalBold",
+     "color": "Foreground",
+     "padding": [
+      0,
+      0,
+      0,
+      8
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Test bake and lightmap quality",
+      "wrap": false
+     },
+     "typeface": "Bold",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "TestTitle_Bold"
+    },
+    {
+     "class": "TextBlock",
+     "name": "BakeTestText",
+     "parent": "TestBox",
+     "role": "NormalText",
+     "color": "Foreground",
+     "padding": [
+      0,
+      0,
+      0,
+      4
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Last test bake: -",
+      "wrap": true
+     },
+     "typeface": "Regular",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "BakeTestText"
+    },
+    {
+     "class": "HorizontalBox",
+     "name": "BakeGateRow",
+     "parent": "TestBox",
+     "role": null,
+     "color": null,
+     "padding": [
+      0,
+      0,
+      0,
+      4
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "HorizontalBox",
+     "built_name": "BakeGateRow"
+    },
+    {
+     "class": "SizeBox",
+     "name": "BakeGateBox",
+     "parent": "BakeGateRow",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "min_width": 144
+     },
+     "built_class": "SizeBox",
+     "built_name": "BakeGateBox"
+    },
+    {
+     "class": "TextBlock",
+     "name": "BakeGateLabel_Muted",
+     "parent": "BakeGateBox",
+     "role": "NormalText",
+     "color": "Foreground@60",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Measured gate",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "BakeGateLabel_Muted"
+    },
+    {
+     "class": "TextBlock",
+     "name": "BakeGateValue",
+     "parent": "BakeGateRow",
+     "role": "NormalText",
+     "color": "Foreground",
+     "padding": null,
+     "fill": true,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "text": "-",
+      "wrap": true
+     },
+     "typeface": "Regular",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "BakeGateValue"
+    },
+    {
+     "class": "TextBlock",
+     "name": "BakeQualityText",
+     "parent": "TestBox",
      "role": "SmallText",
      "color": "Foreground@60",
      "padding": null,
@@ -2544,13 +3404,13 @@
      "halign": null,
      "valign": null,
      "props": {
-      "text": "",
+      "text": "Lightmap quality: -",
       "wrap": true
      },
      "typeface": "Regular",
      "font_size": 8,
      "built_class": "TextBlock",
-     "built_name": "StatusText"
+     "built_name": "BakeQualityText"
     },
     {
      "class": "WebBrowser",
@@ -2567,13 +3427,36 @@
      },
      "built_class": "WebBrowser",
      "built_name": "GuideBrowser"
+    },
+    {
+     "class": "TextBlock",
+     "name": "StatusText",
+     "parent": "Main",
+     "role": "SmallText",
+     "color": "Foreground@60",
+     "padding": [
+      16,
+      8,
+      16,
+      16
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "",
+      "wrap": true
+     },
+     "typeface": "Regular",
+     "font_size": 8,
+     "built_class": "TextBlock",
+     "built_name": "StatusText"
     }
    ]
   },
   {
    "asset": "WBP_WS_Card",
-   "style_library": true,
-   "styled_by_library": 2,
+   "layout_mark": "LayoutV4",
    "nodes": [
     {
      "class": "Border",
@@ -2592,9 +3475,7 @@
        12,
        12
       ]
-     },
-     "built_class": "Border",
-     "built_name": "Root_Card"
+     }
     },
     {
      "class": "VerticalBox",
@@ -2606,9 +3487,7 @@
      "fill": false,
      "halign": null,
      "valign": null,
-     "props": {},
-     "built_class": "VerticalBox",
-     "built_name": "Box"
+     "props": {}
     },
     {
      "class": "TextBlock",
@@ -2630,9 +3509,7 @@
       "wrap": false
      },
      "typeface": "Bold",
-     "font_size": 10,
-     "built_class": "TextBlock",
-     "built_name": "Title_Bold"
+     "font_size": 10
     },
     {
      "class": "NamedSlot",
@@ -2644,16 +3521,14 @@
      "fill": false,
      "halign": null,
      "valign": null,
-     "props": {},
-     "built_class": "NamedSlot",
-     "built_name": "Content"
+     "props": {}
     }
-   ]
+   ],
+   "from_spec": true
   },
   {
    "asset": "WBP_WS_SectionHeader",
-   "style_library": true,
-   "styled_by_library": 2,
+   "layout_mark": "LayoutV4",
    "nodes": [
     {
      "class": "HorizontalBox",
@@ -2665,9 +3540,7 @@
      "fill": false,
      "halign": null,
      "valign": null,
-     "props": {},
-     "built_class": "HorizontalBox",
-     "built_name": "Header"
+     "props": {}
     },
     {
      "class": "TextBlock",
@@ -2684,9 +3557,7 @@
       "wrap": false
      },
      "typeface": "Bold",
-     "font_size": 10,
-     "built_class": "TextBlock",
-     "built_name": "Title_Bold"
+     "font_size": 10
     },
     {
      "class": "TextBlock",
@@ -2708,16 +3579,14 @@
       "wrap": true
      },
      "typeface": "Regular",
-     "font_size": 10,
-     "built_class": "TextBlock",
-     "built_name": "Detail_Muted"
+     "font_size": 10
     }
-   ]
+   ],
+   "from_spec": true
   },
   {
    "asset": "WBP_WS_StatusRow",
-   "style_library": true,
-   "styled_by_library": 3,
+   "layout_mark": "LayoutV4",
    "nodes": [
     {
      "class": "HorizontalBox",
@@ -2729,9 +3598,7 @@
      "fill": false,
      "halign": null,
      "valign": null,
-     "props": {},
-     "built_class": "HorizontalBox",
-     "built_name": "Row"
+     "props": {}
     },
     {
      "class": "TextBlock",
@@ -2753,9 +3620,7 @@
       "wrap": false
      },
      "typeface": "Regular",
-     "font_size": 10,
-     "built_class": "TextBlock",
-     "built_name": "Dot"
+     "font_size": 10
     },
     {
      "class": "SizeBox",
@@ -2769,9 +3634,7 @@
      "valign": "center",
      "props": {
       "min_width": 144
-     },
-     "built_class": "SizeBox",
-     "built_name": "NameBox"
+     }
     },
     {
      "class": "TextBlock",
@@ -2788,9 +3651,7 @@
       "wrap": false
      },
      "typeface": "Regular",
-     "font_size": 10,
-     "built_class": "TextBlock",
-     "built_name": "Name"
+     "font_size": 10
     },
     {
      "class": "TextBlock",
@@ -2807,16 +3668,14 @@
       "wrap": true
      },
      "typeface": "Regular",
-     "font_size": 10,
-     "built_class": "TextBlock",
-     "built_name": "Detail_Muted"
+     "font_size": 10
     }
-   ]
+   ],
+   "from_spec": true
   },
   {
    "asset": "WBP_WS_KeyValue",
-   "style_library": true,
-   "styled_by_library": 2,
+   "layout_mark": "LayoutV4",
    "nodes": [
     {
      "class": "HorizontalBox",
@@ -2828,9 +3687,7 @@
      "fill": false,
      "halign": null,
      "valign": null,
-     "props": {},
-     "built_class": "HorizontalBox",
-     "built_name": "Row"
+     "props": {}
     },
     {
      "class": "SizeBox",
@@ -2844,9 +3701,7 @@
      "valign": "center",
      "props": {
       "min_width": 144
-     },
-     "built_class": "SizeBox",
-     "built_name": "LabelBox"
+     }
     },
     {
      "class": "TextBlock",
@@ -2863,9 +3718,7 @@
       "wrap": false
      },
      "typeface": "Regular",
-     "font_size": 10,
-     "built_class": "TextBlock",
-     "built_name": "Label_Muted"
+     "font_size": 10
     },
     {
      "class": "TextBlock",
@@ -2882,16 +3735,14 @@
       "wrap": true
      },
      "typeface": "Regular",
-     "font_size": 10,
-     "built_class": "TextBlock",
-     "built_name": "Value"
+     "font_size": 10
     }
-   ]
+   ],
+   "from_spec": true
   },
   {
    "asset": "WBP_WS_ButtonRow",
-   "style_library": true,
-   "styled_by_library": 4,
+   "layout_mark": "LayoutV4",
    "nodes": [
     {
      "class": "WrapBox",
@@ -2908,9 +3759,7 @@
        8,
        8
       ]
-     },
-     "built_class": "WrapBox",
-     "built_name": "Buttons"
+     }
     },
     {
      "class": "Button",
@@ -2922,9 +3771,7 @@
      "fill": false,
      "halign": null,
      "valign": null,
-     "props": {},
-     "built_class": "Button",
-     "built_name": "Action_Primary"
+     "props": {}
     },
     {
      "class": "TextBlock",
@@ -2941,9 +3788,7 @@
       "wrap": false
      },
      "typeface": "Regular",
-     "font_size": 10,
-     "built_class": "TextBlock",
-     "built_name": "Action_PrimaryLabel"
+     "font_size": 10
     },
     {
      "class": "Button",
@@ -2955,9 +3800,7 @@
      "fill": false,
      "halign": null,
      "valign": null,
-     "props": {},
-     "built_class": "Button",
-     "built_name": "Action"
+     "props": {}
     },
     {
      "class": "TextBlock",
@@ -2974,11 +3817,10 @@
       "wrap": false
      },
      "typeface": "Regular",
-     "font_size": 10,
-     "built_class": "TextBlock",
-     "built_name": "ActionLabel"
+     "font_size": 10
     }
-   ]
+   ],
+   "from_spec": true
   }
  ]
 }

@@ -34,8 +34,11 @@ LAYOUT_JSON = "EUW_WebShip.layout.json"     # Plugins/WebShip/Content/UI/<this>,
 
 # A widget that only marks the layout version (an invisible Spacer). panel_build.build() does NOT rebuild on its
 # own any more (designer edits belong to the designer): a missing mark only produces a warning.
-LAYOUT_MARK = "LayoutV3"
+LAYOUT_MARK = "LayoutV4"
 SETUP_ROWS = ("Android toolchain", "Web toolchain", "Project", "Quest headset")
+# The Audits & Baking tab's "last bake" facts: (name infix, label). Each row is a KeyValue: Bake<key>Value is the text.
+BAKE_ROWS = (("Lightmass", "Lightmass time"), ("Maps", "Lightmaps"), ("Built", "BuiltData asset"),
+             ("Uv", "UV overlap"), ("Oracle", "Oracle (engine warnings left)"))
 
 # EStyleColor names (Engine/Source/Runtime/SlateCore/Public/Styling/StyleColors.h, 5.9): the only colours allowed.
 COLOR_TOKENS = (
@@ -267,66 +270,49 @@ def library() -> dict[str, Spec]:
 
 # ============================================================================================ the panel
 
+# The tabs, in order: (button, page name, label). Page i of the "Pages" switcher is the one of TABS[i]; the last is the
+# Guide (a WebBrowser, not a scroll page). panel.py reads this to wire the buttons and to restyle the selected one.
+TABS = (("TabSetup", "Setup", "Setup"), ("TabWebXR", "WebXR", "WebXR (three.js)"), ("TabQuest", "Quest", "Quest APK"),
+        ("TabWeb", "Web", "Web"), ("TabVR", "VR", "VR interaction"), ("TabBake", "Bake", "Audits & Baking"),
+        ("TabGuide", "Guide", "Guide"))
+TAB_BUTTONS = tuple(t[0] for t in TABS)
+GUIDE_INDEX = len(TABS) - 1
+
+
 def panel() -> Spec:
-    """EUW_WebShip. Order: tab bar; Ship page = Project, three.js, Bake, Setup, Quest / Web columns, Footer, Status;
-    Guide page."""
+    """EUW_WebShip. Order: tab bar; the Pages switcher (one scrolling page per tab: Setup, WebXR, Quest APK, Web,
+    VR interaction, Audits & Baking, then the Guide); the status line under every tab."""
     s = Spec(ASSET_NAME)
     s.border("Root_Background", None, "Background", 0)
     s.vbox("Main", "Root_Background")
     s.add("Spacer", LAYOUT_MARK, "Main")                      # layout version marker (invisible)
 
-    # Tab bar: [Ship] [Guide] ............ v0.1
+    # Tab bar: [Setup] [WebXR] ... [Guide] (a wrap row: the tabs go onto a second line when the panel is narrow)  v0.1
     s.hbox("TabBar", "Main", padding=(OUTER, GRID, OUTER, GRID))
-    s.button("TabShip", "TabBar", "Ship", padding=(0, 0, GAP, 0))
-    s.button("TabGuide", "TabBar", "Guide")
-    s.spacer("TabSpacer", "TabBar")
+    button_row(s, "Tabs", "TabBar", fill=True)
+    for button, _page, label in TABS:
+        s.button(button, "Tabs", label)
     s.text("VersionText", "TabBar", "v0.1", role="SmallText", color=MUTED, valign="center")
 
     s.add("WidgetSwitcher", "Pages", "Main", fill=True, active_index=0)
-
-    # ---- Ship page
-    s.add("ScrollBox", "ShipScroll", "Pages")
-    s.vbox("Ship", "ShipScroll", padding=(OUTER, 0, OUTER, OUTER))
     below = (0, 0, 0, GAP)
 
-    # Project: the title is the project's name
-    s.border("Project_Card", "Ship", "Card", CARD_PAD, padding=below)
+    def page(name: str) -> str:
+        """A scrolling page of the switcher; returns the box the cards go into."""
+        s.add("ScrollBox", f"{name}Scroll", "Pages")
+        s.vbox(f"{name}Page", f"{name}Scroll", padding=(OUTER, 0, OUTER, OUTER))
+        return f"{name}Page"
+
+    # ---- Setup: the project, the toolchain checks, the Quest project profile
+    pg = page("Setup")
+    s.border("Project_Card", pg, "Card", CARD_PAD, padding=below)       # the title is the project's name
     s.vbox("ProjectBox", "Project_Card")
     s.text("ProjectText", "ProjectBox", "Project", role=HEADING_ROLE, padding=(0, 0, 0, ROW_GAP))
-    s.text("MapText", "ProjectBox", "Map: -", role="SmallText", color=MUTED)
+    s.text("MapText", "ProjectBox", "Map: -", role="SmallText", color=MUTED, padding=(0, 0, 0, ROW_GAP))
+    s.text("QuestProfileText", "ProjectBox", "Project set up for Quest: -", wrap=True)
 
-    # three.js / WebXR first (user, 2026-11-13): the viewer for web + Quest Browser
-    card(s, "Three_Card", "ThreeBox", "ThreeTitle_Bold", "three.js / WebXR (web + Quest Browser)", "Ship",
-         padding=below)
-    s.text("ThreeText", "ThreeBox", "Last export: -", wrap=True, padding=(0, 0, 0, ROW_GAP))
-    s.text("ThreeDetailText", "ThreeBox", "", role="SmallText", color=MUTED, wrap=True, padding=(0, 0, 0, GRID))
-    button_row(s, "ThreeButtons", "ThreeBox")
-    s.button("BtnThreeExport", "ThreeButtons", "Export + preview", primary=True, icon=ICONS["export"])
-    s.button("BtnThreePreview", "ThreeButtons", "Preview in browser")
-    s.button("BtnThreeQuest", "ThreeButtons", "Preview on Quest")
-    s.button("BtnThreeSite", "ThreeButtons", "Web site folder...")
-    s.text("InteractTitle_Muted", "ThreeBox", "Grab and variants, from the selection (three.js + Quest APK)",
-           color=MUTED, padding=(0, GRID + ROW_GAP, 0, ROW_GAP))
-    button_row(s, "InteractButtons", "ThreeBox")
-    s.button("BtnGrabAdd", "InteractButtons", "Make grabbable")
-    s.button("BtnGrabRemove", "InteractButtons", "Not grabbable")
-    s.button("BtnVariantAdd", "InteractButtons", "Add variant group")
-    s.button("BtnEditVr", "InteractButtons", "Edit variants.json")   # the one Edit button (was also in the Quest card)
-
-    # Light baking: what the last audit / bake / test bake said
-    card(s, "Bake_Card", "BakeBox", "BakeTitle_Bold", "Bake (light baking)", "Ship", padding=below)
-    for name, text in (("BakeAuditText", "Last audit: -"), ("BakeLastText", "Last bake: -"),
-                       ("BakeTestText", "Last test bake: -")):
-        s.text(name, "BakeBox", text, wrap=True, padding=(0, 0, 0, ROW_GAP))
-    s.text("BakeQualityText", "BakeBox", "Lightmap quality: -", role="SmallText", color=MUTED, wrap=True,
-           padding=(0, 0, 0, GRID))
-    button_row(s, "BakeButtons", "BakeBox")
-    s.button("BtnBakeAudit", "BakeButtons", "Run bake audit", primary=True, icon=ICONS["audit"])
-    s.button("BtnBakeApply", "BakeButtons", "Apply fixes")
-    s.button("BtnBakeReports", "BakeButtons", "Open reports")
-
-    # Setup: a card whose header row also holds its two buttons
-    s.border("Setup_Card", "Ship", "Card", CARD_PAD, padding=below)
+    # the toolchain card: a header row that also holds its two buttons
+    s.border("Setup_Card", pg, "Card", CARD_PAD, padding=below)
     s.vbox("SetupBox", "Setup_Card")
     s.hbox("SetupHead", "SetupBox", padding=(0, 0, 0, GRID))
     s.text("SetupTitle_Bold", "SetupHead", "Setup", role=TITLE_ROLE, valign="center")
@@ -337,16 +323,24 @@ def panel() -> Spec:
         status_row(s, f"Row{i}", f"Dot{i}", f"NameBox{i}", f"Name{i}", label, f"Detail{i}", "SetupBox",
                    padding=(0, 0, 0, ROW_GAP))
 
-    # Quest and Web side by side; the WrapBox stacks them when the tab is narrow.
-    s.wrap("Columns", "Ship", padding=below)
-    for side, title in (("Quest", "Meta Quest 3 (VR)"), ("Web", "Web (WebGPU)")):
-        s.sizebox(f"{side}Size", "Columns", 40 * GRID)
-        card(s, f"{side}_Card", f"{side}Box", f"{side}Title_Bold", title, f"{side}Size")
+    button_row(s, "Footer", pg)
+    s.button("BtnQuestProfile", "Footer", "Set up project for Quest...")
+    s.button("BtnOutput", "Footer", "Open output folder")
 
-    s.text("QuestProfileText", "QuestBox", "Project set up for Quest: -", wrap=True, padding=(0, 0, 0, ROW_GAP))
-    s.text("QuestVrText", "QuestBox", "Grab and variants: -", wrap=True, padding=(0, 0, 0, GRID))
-    button_row(s, "VrButtons", "QuestBox", padding=(0, 0, 0, GRID))
-    s.button("BtnSetupVr", "VrButtons", "Set up VR")
+    # ---- WebXR (three.js): the viewer for web + Quest Browser (user, 2026-11-13: the Quest route)
+    pg = page("WebXR")
+    card(s, "Three_Card", "ThreeBox", "ThreeTitle_Bold", "three.js / WebXR (web + Quest Browser)", pg)
+    s.text("ThreeText", "ThreeBox", "Last export: -", wrap=True, padding=(0, 0, 0, ROW_GAP))
+    s.text("ThreeDetailText", "ThreeBox", "", role="SmallText", color=MUTED, wrap=True, padding=(0, 0, 0, GRID))
+    button_row(s, "ThreeButtons", "ThreeBox")
+    s.button("BtnThreeExport", "ThreeButtons", "Export + preview", primary=True, icon=ICONS["export"])
+    s.button("BtnThreePreview", "ThreeButtons", "Preview in browser")
+    s.button("BtnThreeQuest", "ThreeButtons", "Preview on Quest")
+    s.button("BtnThreeSite", "ThreeButtons", "Web site folder...")
+
+    # ---- Quest APK
+    pg = page("Quest")
+    card(s, "Quest_Card", "QuestBox", "QuestTitle_Bold", "Meta Quest 3 (VR)", pg)
     s.text("QuestLastTitle_Muted", "QuestBox", "Last APK", color=MUTED)
     s.text("QuestLastText", "QuestBox", "-", wrap=True, padding=(0, 0, 0, GRID))
     s.hbox("QuestCfgRow", "QuestBox", padding=(0, 0, 0, GRID))
@@ -357,6 +351,9 @@ def panel() -> Spec:
     s.button("BtnInstall", "QuestButtons", "Install and launch")
     s.button("BtnCheckQuest", "QuestButtons", "Check connection")
 
+    # ---- Web
+    pg = page("Web")
+    card(s, "Web_Card", "WebBox", "WebTitle_Bold", "Web (WebGPU)", pg)
     s.text("WebLastTitle_Muted", "WebBox", "Last build", color=MUTED)
     s.text("WebLastText", "WebBox", "-", wrap=True, padding=(0, 0, 0, ROW_GAP))
     s.text("WebChecksText", "WebBox", "", role="SmallText", color=MUTED, wrap=True, padding=(0, 0, 0, GRID))
@@ -367,26 +364,60 @@ def panel() -> Spec:
     s.button("BtnBuildWeb", "WebButtons", "Build web", primary=True, icon=ICONS["build"])
     s.button("BtnPlayWeb", "WebButtons", "Play last build")
 
-    button_row(s, "Footer", "Ship", padding=below)
-    s.button("BtnQuestProfile", "Footer", "Set up project for Quest...")
-    s.button("BtnOutput", "Footer", "Open output folder")
-    s.text("StatusText", "Ship", "", role="SmallText", color=MUTED, wrap=True)
+    # ---- VR interaction: grab, variants, the VR game mode (three.js + Quest APK)
+    pg = page("VR")
+    card(s, "VR_Card", "VRBox", "VRTitle_Bold", "Grab and variants (three.js + Quest APK)", pg)
+    s.text("QuestVrText", "VRBox", "Grab and variants: -", wrap=True, padding=(0, 0, 0, GRID))
+    s.text("InteractTitle_Muted", "VRBox", "From the selection in the viewport", color=MUTED, padding=(0, 0, 0, ROW_GAP))
+    button_row(s, "InteractButtons", "VRBox", padding=(0, 0, 0, GRID))
+    s.button("BtnGrabAdd", "InteractButtons", "Make grabbable")
+    s.button("BtnGrabRemove", "InteractButtons", "Not grabbable")
+    s.button("BtnVariantAdd", "InteractButtons", "Add variant group")
+    s.button("BtnEditVr", "InteractButtons", "Edit variants.json")   # the one Edit button
+    button_row(s, "VrButtons", "VRBox")
+    s.button("BtnSetupVr", "VrButtons", "Set up VR")
 
-    # ---- Guide page
+    # ---- Audits & Baking: the audit, the last bake, the test bake and its gate. Facts as key / value rows.
+    pg = page("Bake")
+    card(s, "Audit_Card", "AuditBox", "AuditTitle_Bold", "Bake audit", pg, padding=below)
+    s.text("BakeAuditText", "AuditBox", "Last audit: -", wrap=True, padding=(0, 0, 0, GRID))
+    button_row(s, "BakeButtons", "AuditBox")
+    s.button("BtnBakeAudit", "BakeButtons", "Run bake audit", primary=True, icon=ICONS["audit"])
+    s.button("BtnBakeApply", "BakeButtons", "Apply fixes")
+    s.button("BtnBakeReports", "BakeButtons", "Open reports")
+
+    card(s, "Bake_Card", "BakeBox", "BakeTitle_Bold", "Last bake", pg, padding=below)
+    s.text("BakeLastText", "BakeBox", "Last bake: -", wrap=True, padding=(0, 0, 0, GRID))
+    for key, label in BAKE_ROWS:
+        key_value(s, f"Bake{key}Row", f"Bake{key}Box", f"Bake{key}Label_Muted", label, f"Bake{key}Value", "-",
+                  "BakeBox", padding=(0, 0, 0, ROW_GAP))
+
+    card(s, "Test_Card", "TestBox", "TestTitle_Bold", "Test bake and lightmap quality", pg)
+    s.text("BakeTestText", "TestBox", "Last test bake: -", wrap=True, padding=(0, 0, 0, ROW_GAP))
+    key_value(s, "BakeGateRow", "BakeGateBox", "BakeGateLabel_Muted", "Measured gate", "BakeGateValue", "-", "TestBox",
+              padding=(0, 0, 0, ROW_GAP))
+    s.text("BakeQualityText", "TestBox", "Lightmap quality: -", role="SmallText", color=MUTED, wrap=True)
+
+    # ---- Guide
     s.add("WebBrowser", "GuideBrowser", "Pages", initial_url="about:blank")
+
+    # The status line stays under every tab (it is outside the switcher).
+    s.text("StatusText", "Main", "", role="SmallText", color=MUTED, wrap=True, padding=(OUTER, GAP, OUTER, OUTER))
     return s
 
 
 # Widgets the panel code (panel.py) reads or writes. The test checks they all exist in the asset.
 NAMES = (
-    ["TabShip", "TabGuide", "VersionText", "Pages", "GuideBrowser", "ProjectText", "MapText", "BtnCheck", "BtnDetails",
-     "QuestProfileText", "QuestVrText", "BtnEditVr", "BtnSetupVr", "QuestLastText", "QuestConfig", "BtnBuildApk",
-     "BtnInstall", "BtnCheckQuest", "WebLastText", "WebChecksText", "WebConfig", "BtnBuildWeb", "BtnPlayWeb",
-     "BtnQuestProfile", "BtnOutput", "StatusText",
-     "ThreeText", "ThreeDetailText", "BtnThreeExport", "BtnThreePreview", "BtnThreeQuest", "BtnThreeSite",
-     "BtnGrabAdd", "BtnGrabRemove", "BtnVariantAdd",
-     "BakeAuditText", "BakeLastText", "BakeTestText", "BakeQualityText", "BtnBakeAudit", "BtnBakeApply", "BtnBakeReports",
-     LAYOUT_MARK]
+    list(TAB_BUTTONS)
+    + ["VersionText", "Pages", "GuideBrowser", "ProjectText", "MapText", "BtnCheck", "BtnDetails",
+       "QuestProfileText", "QuestVrText", "BtnEditVr", "BtnSetupVr", "QuestLastText", "QuestConfig", "BtnBuildApk",
+       "BtnInstall", "BtnCheckQuest", "WebLastText", "WebChecksText", "WebConfig", "BtnBuildWeb", "BtnPlayWeb",
+       "BtnQuestProfile", "BtnOutput", "StatusText",
+       "ThreeText", "ThreeDetailText", "BtnThreeExport", "BtnThreePreview", "BtnThreeQuest", "BtnThreeSite",
+       "BtnGrabAdd", "BtnGrabRemove", "BtnVariantAdd",
+       "BakeAuditText", "BakeLastText", "BakeTestText", "BakeQualityText", "BtnBakeAudit", "BtnBakeApply",
+       "BtnBakeReports", "BakeGateValue", LAYOUT_MARK]
+    + [f"Bake{k}Value" for k, _l in BAKE_ROWS]
     + [f"{p}{i}" for i in range(len(SETUP_ROWS)) for p in ("Dot", "Name", "Detail")]
 )
 

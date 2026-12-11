@@ -80,6 +80,12 @@ Header, Foreground, AccentBlue for links, Input for code); without the C++ modul
 
 ## The panel
 
+Verified in the WebShipHost editor right after generation (editor captures stay local under `Docs/ux/shots/after/`, they are
+not committed): editor panel greys, one primary button per card, bold 10 pt
+section titles, muted details, status colours from the theme. The WebShip toolbar button sits in the toolbar's User section
+(after the play controls).
+
+
 The panel is the Editor Utility Widget `/WebShip/EUW_WebShip` (`Plugins/WebShip/Content/EUW_WebShip.uasset`).
 
 - **Layout:** described as data in `webship/panel_spec.py`.

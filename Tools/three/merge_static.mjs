@@ -228,14 +228,25 @@ export function applyMerge(doc, plan) {
     const mn = g.material ? g.material.getName() : '(none)', bm = byMaterial.get(mn) || { sources: 0, meshes: 0 };
     bm.sources += g.items.length; bm.meshes++; byMaterial.set(mn, bm);
   }
-  // the sources: gone when all their primitives went, else they keep the rest (their own copy of the mesh: it may be
-  // shared with nodes that weren't merged)
+  // the sources: gone when all their primitives went, else they keep the rest in a copy of the mesh (it may be shared
+  // with nodes that weren't merged). The copy holds CLONES of the rest primitives, never the primitives themselves: a
+  // primitive in two meshes is quantized once (quantize() visits it with the first mesh, rescales that mesh's nodes,
+  // then finds it already 16-bit under the second mesh and leaves that mesh's nodes at scale 1), so every node of the
+  // other mesh drew its quantized [-1, 1] box: Serre_GRP01's socket props 15-20 times too big. Nodes that shared a
+  // mesh and lost the same primitives share one copy (they stay one mesh, as before the merge).
   let removed = 0, partial = 0;
+  const copies = new Map();                       // mesh -> Map(rest key -> copy)
   for (const [node, prims] of merged) {
-    const mesh = node.getMesh(), rest = mesh.listPrimitives().filter(p => !prims.has(p));
+    const mesh = node.getMesh(), all = mesh.listPrimitives(), rest = all.filter(p => !prims.has(p));
     if (rest.length) {
-      const copy = doc.createMesh(mesh.getName()).setExtras({ ...mesh.getExtras() });
-      for (const p of rest) copy.addPrimitive(p);
+      const restKey = rest.map(p => all.indexOf(p)).join(',');
+      if (!copies.has(mesh)) copies.set(mesh, new Map());
+      let copy = copies.get(mesh).get(restKey);
+      if (!copy) {
+        copy = doc.createMesh(mesh.getName()).setExtras({ ...mesh.getExtras() });
+        for (const p of rest) copy.addPrimitive(p.clone());
+        copies.get(mesh).set(restKey, copy);
+      }
       node.setMesh(copy); partial++;
     } else if (node.listChildren().length) { node.setMesh(null); node.setExtension(LM, null); removed++; }
     else { node.dispose(); removed++; }
@@ -248,4 +259,18 @@ export function applyMerge(doc, plan) {
     byMaterial: Object.fromEntries([...byMaterial].sort((a, b) => b[1].sources - a[1].sources).slice(0, 10)),
   };
   return { record, created };
+}
+
+// a primitive must belong to ONE mesh before quantize() (see the partial merge above: a shared primitive is quantized
+// with its first mesh only, and the other meshes' nodes keep the wrong scale). applyMerge() no longer shares one; this
+// is the guard before meshopt in compress.mjs, for any later step that might: every mesh after the first gets a clone
+// (the accessors stay shared, quantize() clones them per primitive). -> how many primitives were cloned
+export function unsharePrimitives(doc) {
+  let n = 0;
+  for (const mesh of doc.getRoot().listMeshes()) for (const prim of mesh.listPrimitives()) {
+    const owners = prim.listParents().filter(p => p.propertyType === 'Mesh');
+    if (owners.length < 2 || owners[0] === mesh) continue;
+    mesh.swap(prim, prim.clone()); n++;
+  }
+  return n;
 }

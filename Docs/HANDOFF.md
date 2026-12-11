@@ -5,6 +5,12 @@ manual work is in `E:\UE5Projects\webproject\RUNBOOK.md` (§1–13) and `E:\UE5P
 
 ## State on 2026-12-11
 
+**Scale bug in scene_c fixed (Serre: socket props 15-20x too big).** The draw-call merge's partial path put the SAME
+primitive into a copy mesh per node; quantize() rescales a shared primitive for its first mesh only. Fixed in
+`merge_static.mjs` (clones, one copy per shared mesh) + `unsharePrimitives` before meshopt; guard `scale_check.mjs`, run
+by export-all's compress step (`WEBSHIP_SCALECHECK`); test `tests/scale_check.test.mjs`. Serre's scene_c needs a
+re-export (Export + preview, or `export-all.ps1 -Only compress`).
+
 **GPU Lightmass backend (in this tree; testbake / bakelayers on GPU wired, not run).** `intake.json` `"lighting": {"backend": "gpu"}` bakes with GPU
 Lightmass (bake, testbake, bakelayers); default CPU unchanged. The recorded VoxelizeScene crash is a 5.9 engine bug
 (dangling view family), fixed by WebShip's patched project-level copy of the plugin (`gpu_bake.PATCHES`, built and

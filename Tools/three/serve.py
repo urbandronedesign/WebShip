@@ -7,6 +7,7 @@
 The viewer loads three.js and three-mesh-bvh from cdn.jsdelivr.net (pinned versions), so the browser needs internet.
 """
 import argparse
+import re
 import functools
 import http.server
 import os
@@ -43,6 +44,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     # Requests the browser makes on its own and that may 404 harmlessly (not part of the viewer).
     HARMLESS_404 = ("/favicon.ico", "/sw.js", "/wasm-cache.json", "/apple-touch-icon", "/.well-known/")
+    # optional project files the viewer tolerates the absence of (the same list as tests/visual/shots.mjs): a 404 is not a problem
+    OPTIONAL_404 = re.compile(r"(/site\.json|/(effects|tour|lights|probes|variants|glass_presets|credits)\.json)$")
     verbose = False
 
     def log_message(self, fmt, *args):
@@ -55,6 +58,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         if self.verbose:
             return super().log_request(code, size)
+        if code == 404 and self.OPTIONAL_404.search(path):
+            return
         if code >= 400 and not path.startswith(self.HARMLESS_404):
             what = "missing" if code == 404 else f"error {code}"
             print(f"  problem: {path} {what}" + ("  (the export may be incomplete: export again)" if path.startswith("/scene/") else ""),

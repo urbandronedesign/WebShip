@@ -36,7 +36,7 @@ import { EpicLightmapTextures } from './epic_lightmaps.mjs';
 import { nearFirst } from './viewer/loading.js';
 import { nodeKeys } from './extract_layer.mjs';
 import { classifyTextures, mipFilter, ktx2Info, CLASSES, POLICY_DEFAULTS } from './texture_policy.mjs';
-import { planMerge, applyMerge, variantsNamesOf, MERGE_DEFAULTS } from './merge_static.mjs';
+import { planMerge, applyMerge, unsharePrimitives, variantsNamesOf, MERGE_DEFAULTS } from './merge_static.mjs';
 import { applyCull, CULL_DEFAULTS } from './cull_small.mjs';
 import { autoCell, AUTO_CELL } from './viewer/reflections.js';
 import { TIER_DEFAULTS, BUDGET_ITEMS, encodingKey, budgetsFor, checkBudgets, shareFiles } from './web_tiers.mjs';
@@ -333,6 +333,9 @@ const steps = [];
 if (doKtx) steps.push(...ktxSteps(policy, cap));
 // quantizeGeneric 16: the merged meshes' per-vertex lightmap entries (_LM_*, merge_static.mjs) inside [-1, 1] are
 // quantized as generic attributes (12 bits by default: coordinateScaleBias off by a texel of a 4096 atlas)
+// quantize() needs every primitive in one mesh (merge_static.mjs unsharePrimitives: a shared one is rescaled for its first
+// mesh only); applyMerge() shares none any more, so a count here is a new step sharing them: said, and repaired
+if (doMeshopt) { const n = unsharePrimitives(doc); if (n) console.warn(`WARN ${n} primitives belonged to several meshes: cloned before quantize`); }
 if (doMeshopt) steps.push(meshopt({ encoder: MeshoptEncoder, level: 'medium', quantizePosition: 16, quantizeTexcoord: 16, quantizeGeneric: 16 }));
 // quantize logs "Skipping _LM_x; out of [-1,1] range" once per merged mesh (those stay float, by design): counted, one line
 const quiet = { n: 0 };

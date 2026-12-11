@@ -246,6 +246,21 @@ foreach ($s in $steps) {
         $bud = (Select-String -Path $log -Pattern '^budgets \((.*)$' | Select-Object -Last 1)
         if ($ok -and $tiers) { $text += "; tiers: " + $tiers.Matches[0].Groups[1].Value }
         if ($ok -and $bud) { $text += "; budgets (" + $bud.Matches[0].Groups[1].Value }
+        # scale check (scale_check.mjs): every named node's world box and every material's world area against scene.glb. The
+        # guard this step lacked: Serre_GRP01 shipped socket props 15-20x too big (a primitive shared by two meshes through
+        # the merge, quantized for one). A FAIL fails the step; the offenders are in the log.
+        if ($ok) {
+            Push-Location $ThreeTools
+            $glbArg = if ($c -like "*scene_c.glb") { "--glb scene_c.glb" } else { "" }
+            $sc = cmd /c "node scale_check.mjs `"$ProjectDir`" $glbArg 2>&1"
+            Pop-Location
+            Add-Content -Path $log -Value $sc
+            $scLine = $sc | Where-Object { $_ -match "WEBSHIP_SCALECHECK (PASS|FAIL)" } | Select-Object -Last 1
+            if (-not ($scLine -and $scLine -match "WEBSHIP_SCALECHECK PASS")) {
+                $ok = $false
+                $text += "; scale check: " + $(if ($scLine) { $scLine -replace "^.*?WEBSHIP_SCALECHECK (PASS|FAIL) ", '' } else { "no result (see the log)" })
+            } else { $text += "; scale check PASS" }
+        }
         Write-Host ("   {0} in {1} s: {2}" -f $(if ($ok) { "PASS" } else { "FAIL" }), $secs, $text)
         $report.steps["compress"] = [ordered]@{ ok = [bool]$ok; seconds = $secs; result = $text; log = $log }
         if (-not $ok) { $failed += "compress" }

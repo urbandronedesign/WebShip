@@ -24,7 +24,8 @@ from webship import intake as _intake
 from webship import zones as _zones
 
 DEFAULTS = {"grass_keep": 0.15, "play_plant_lod": 2, "max_tris": 20000}
-LM_UV_MATCH = 0.02          # median lightmap-UV distance LODn vs LOD0 at the same points (people: 0.44; a trunk: 0.014)
+LM_UV_MATCH = 0.02          # lightmap-UV distance LODn vs LOD0 at the same points (people: 0.44; a trunk: 0.014);
+                            # = bake_rules.LOD_FOLLOW_UV
 NO_LIGHTMAP_CHANNEL = 7     # a lightmap coordinate index past the mesh's UV channels: the exporter skips the lightmap
 TEMP = "/Game/WebShip/Temp/Web"          # in-memory LOD meshes for instanced components, never saved
 
@@ -55,54 +56,20 @@ def _lod_mesh(mesh, lod: int, cache: dict):
     return cache[key]
 
 
-def _lm_points(mesh, lod: int, ch: int):
-    q, lists = unreal.GeometryScript_MeshQueries, unreal.GeometryScript_List
-    read = unreal.GeometryScriptMeshReadLOD()
-    read.set_editor_property("lod_type", unreal.GeometryScriptLODType.RENDER_DATA)
-    read.set_editor_property("lod_index", lod)
-    dm, outcome = unreal.GeometryScript_AssetUtils.copy_mesh_from_static_mesh(
-        mesh, unreal.DynamicMesh(), unreal.GeometryScriptCopyMeshFromAssetOptions(), read)
-    if outcome != unreal.GeometryScriptOutcomePins.SUCCESS:
-        return []
-    tris = lists.convert_triangle_list_to_array(q.get_all_triangle_indices(dm, False)[1])
-    pos = lists.convert_vector_list_to_array(q.get_all_vertex_positions(dm, False)[1])
-    pts = []
-    for t, tri in enumerate(tris):
-        u1, u2, u3, ok = q.get_triangle_u_vs(dm, ch, t)
-        if ok:
-            for vi, uv in zip((tri.x, tri.y, tri.z), (u1, u2, u3)):
-                p = pos[vi]
-                pts.append(((p.x, p.y, p.z), (uv.x, uv.y)))
-    return pts
-
-
 def lightmap_uvs_match(mesh, lod: int, cache: dict) -> bool:
-    """Do LOD `lod`'s lightmap UVs follow LOD0's? Median UV distance between a LODn corner and the nearest LOD0
-    corner (5 mm grid, ~400 samples) under LM_UV_MATCH."""
+    """Do LOD `lod`'s lightmap UVs follow LOD0's? bake_rules.lod_follow_of (step 3f): at ~400 LOD triangles' centroids,
+    the LOD's UV against LOD0's UV at the nearest point of LOD0's surface; follows when at most 5 % of the surface is
+    off by over LM_UV_MATCH. The bake audit's lod-uv-follow facts and its lod_uv_copy action use the same measure, so
+    a LOD the audit copied is one the trim keeps lit. (Before 3f: the median distance to the nearest LOD0 CORNER's UV,
+    which read a decimated LOD's own vertices against LOD0's neighbours.)"""
+    from webship import bake_rules
     key = ("lmuv", mesh.get_path_name(), lod)
-    if key in cache:
-        return cache[key]
-    ch = mesh.get_editor_property("light_map_coordinate_index")
-    p0, pl = _lm_points(mesh, 0, ch), _lm_points(mesh, lod, ch)
-    cell = 0.5
-    grid: dict = {}
-    for p, uv in p0:
-        grid.setdefault(tuple(round(c / cell) for c in p), []).append((p, uv))
-    ds = []
-    for p, uv in pl[::max(1, len(pl) // 400)]:
-        k = tuple(round(c / cell) for c in p)
-        best = None
-        for dx in (-1, 0, 1):
-            for dy in (-1, 0, 1):
-                for dz in (-1, 0, 1):
-                    for q, quv in grid.get((k[0] + dx, k[1] + dy, k[2] + dz), ()):
-                        d = (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 + (p[2] - q[2]) ** 2
-                        if best is None or d < best[0]:
-                            best = (d, quv)
-        if best:
-            ds.append(((uv[0] - best[1][0]) ** 2 + (uv[1] - best[1][1]) ** 2) ** 0.5)
-    ds.sort()
-    cache[key] = bool(ds) and ds[len(ds) // 2] < LM_UV_MATCH
+    if key not in cache:
+        f = bake_rules.lod_follow_of(mesh, lod, cache)
+        cache[key] = bool(f and f["follows"])
+        # LOD0's reference (triangles, index, charts) is the big part: trim() asks one LOD per mesh, so drop it now
+        cache.pop(("lod0ref", mesh.get_path_name(), int(mesh.get_editor_property("light_map_coordinate_index"))),
+                  None)
     return cache[key]
 
 

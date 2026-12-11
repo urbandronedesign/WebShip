@@ -33,9 +33,10 @@ report lists the 10 biggest black areas.
 | Phase 2: viewer features (quality, tour, loading, photo, glass, wind) | `4a4ba20`, `47217de`, `445f3bc`, `2c4170b`, `9ea1f90` | Unit tests and headless smokes; browser and headset: unknown |
 | Phase 2: effects, materials | `743613d`, `2786133`, `fefbed8`, `2903944` | Unit tests; Niagara library not authored; headset: unknown |
 | Phase 2: visual regression gate | `1b5cf9d`, `c0d4cf1` | Two runs of one export: SSIM 1.000 |
-| 3e regen judged at the baked res, pack res stepping, bakereport oracle line; tiny rows stay informational | this commit | No overlap measure matched the engine (best worst-case error 30.8 points on seven meshes, notes "3e"); the engine's warning does not follow the tiny share (14 tables at 100 % tiny baked silent), so the density-sized tiny rows stay information; the likelier source of the remaining warnings is the LODs' lightmap UVs (`lod_uv_copy`, not built). Gate on copies: regen judged at 32, two meshes collapse to the volumetric fallback, one rewritten and re-read; the engine's number: unknown (no bake) |
+| 3e regen judged at the baked res, pack res stepping, bakereport oracle line; tiny rows stay informational | `796a848` | No overlap measure matched the engine (best worst-case error 30.8 points on seven meshes, notes "3e"); the engine's warning does not follow the tiny share (14 tables at 100 % tiny baked silent), so the density-sized tiny rows stay information; the likelier source of the remaining warnings is the LODs' lightmap UVs (`lod_uv_copy`, not built). Gate on copies: regen judged at 32, two meshes collapse to the volumetric fallback, one rewritten and re-read; the engine's number: unknown (no bake) |
+| 3f `lod_uv_copy` (LOD0's lightmap UVs projected onto the LODs) and `lod-uv-follow` on every lightmapped multi-LOD mesh, one row per mesh | this commit | Gate on copies of six Serre_GRP01 meshes, saved and re-read in a new process: Rock_5 LOD1/2 99 % / 97 % off LOD0's layout to 1.3 % / 1.2 % (seam slivers), LOD3 100 % to 26 %; Cabinet_028 and DishCabinet01Washer LODs to 0.05-0.2 %, overlap unchanged at 0.03 %; Kids_Game_P7Z refused before the write (7-11 % of the surface would collapse: its LOD0 is collapsed); Bridge_01's LODs already followed; a forced post-write failure was undone by a reload from disk, exactly. Reduction-generated LODs (settings-only path): not met, untested. The engine's number after the copy: unknown (no bake) |
 
-Not built: the `fix_mirrored` and `lod_uv_copy` actions (reported only). Open: a re-baked Serre_GRP01 judged by eye and on
+Not built: the `fix_mirrored` action (reported only). Open: a re-baked Serre_GRP01 judged by eye and on
 the headset. Details: [HANDOFF.md](HANDOFF.md), "State on 2026-12-11".
 
 ## Context
@@ -80,7 +81,7 @@ planner that applies levers within budgets.
   from the profile, never from code.
 - **Actions** (`ACTIONS`) change one thing and **re-read it**, raising if it did not change (check the effect, not
   the call). `apply_safe` runs them in one undo step. `gate(rows)` lists the `fail` rows: only the source can fix
-  them. Actions not implemented yet (`fix_mirrored`, `lod_uv_copy`) never run.
+  them. Actions not implemented yet (`fix_mirrored`) never run.
 - The rule list per category, with what each does about it: [USER_GUIDE.md](USER_GUIDE.md) section 6.3, "What the bake
   audit checks".
 

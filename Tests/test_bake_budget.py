@@ -248,6 +248,106 @@ def test_lod_uv_follow_candidates_on_serre():
     assert new < old and (old, new) == (220, 3), (old, new)
 
 
+
+# Step 3f facts as scene_facts records them (bake_rules.lod_follow_of, 400 sampled triangles), measured headless on
+# copies of Serre_GRP01's meshes on 2026-12-11 (gate 3f): Rock_5's imported LOD1-3 against its regenerated LOD0,
+# Cabinet_028's LODs (uv_serre_3e.json.gz), Bridge_01's LODs (already following).
+FACTS_3F = {
+    "/Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5": {
+        "lods": {"1": {"follows": False, "off": 0.9907}, "2": {"follows": False, "off": 0.9777},
+                 "3": {"follows": False, "off": 1.0}}, "lod": None, "follow": None},
+    "/Game/TM/Serre_GRP01/serre/Geometries/Cabinet_028.Cabinet_028": {
+        "lods": {"1": {"follows": True, "off": 0.0145}, "2": {"follows": False, "off": 0.4106},
+                 "3": {"follows": False, "off": 0.9974}, "4": {"follows": False, "off": 0.9996}},
+        "lod": None, "follow": None},
+    "/Game/TM/Serre_GRP01/serre/Geometries/Bridge_01.Bridge_01": {
+        "lods": {"1": {"follows": True, "off": 0.0018}, "2": {"follows": True, "off": 0.0046},
+                 "3": {"follows": True, "off": 0.0225}}, "lod": None, "follow": None},
+}
+
+
+def _ctx_3f():
+    c = serre()
+    c.world_facts["scene"] = {"comps": [None] * len(c.components), "materials": {}, "lod_uv_follow": FACTS_3F,
+                              "web_trim": {"max_tris": 20000, "play_plant_lod": 2}}
+    return c
+
+
+def test_lod_uv_follow_every_lightmapped_lod_3f():
+    """Step 3f: Lightmass bakes and rates every LOD (notes "3e": Rock_5's 1.6 / 1.1 % came with its untouched LOD1-3),
+    so the rule fires on every lightmapped mesh with a LOD that does not follow LOD0, not only where the web trim
+    swaps: Rock_5 and Cabinet_028, ONE row per mesh (two components each: "(x 2 components)", counted once as a fix),
+    LOD lists from the facts, warn, scope both, action lod_uv_copy, the mesh's baked resolutions for the action.
+    Bridge_01 (every LOD follows) and the mesh Rock_5_2 (not in these facts: its component Rock_5_3) stay quiet; the
+    run is never stopped (no fail row)."""
+    c = _ctx_3f()
+    rows = bake_rules_scene.rule_lod_uv_follow(c)
+    got = sorted((r["label"], tuple(r["metrics"]["lods"]), r["category"], r["severity"], r["scope"], r["action"],
+                  tuple(r["metrics"]["mesh_res"]), r["metrics"]["components"]) for r in rows)
+    assert got == [("Cabinet_028", (2, 3, 4), "uv_layout", "warn", "both", "lod_uv_copy", (32,), 2),
+                   ("Rock_5", (1, 2, 3), "uv_layout", "warn", "both", "lod_uv_copy", (64,), 2)], got
+    r = next(r for r in rows if r["label"] == "Rock_5")
+    assert r["reason"].startswith("LOD1, LOD2, LOD3's lightmap UVs do not follow LOD0's: Lightmass bakes every LOD") \
+        and r["reason"].endswith(" (x 2 components)"), r["reason"]
+    assert r["metrics"]["overlap_max"] == CFG["overlap_max"] and r["metrics"]["off_share"] == {1: 0.9907, 2: 0.9777,
+                                                                                               3: 1.0}
+    assert bake_rules.gate(rows) == [] and not r["metrics"]["regen"]
+    # one row per mesh: run_actions counts ONE fix for Rock_5's two components
+    calls = []
+    for x in rows:
+        x["component"] = object()
+    n, failures = bake_rules.run_actions(rows, {"lod_uv_copy": lambda x: calls.append(x["label"])})
+    assert (n, failures, sorted(calls)) == (2, [], ["Cabinet_028", "Rock_5"]), (n, failures, calls)
+    # the trim's case keeps the web wording: Rock_5 over max_tris, the trim drawing its LOD2
+    c = _ctx_3f()
+    c.meshes["/Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5"].set("num_tris", 45000)
+    FACTS_3F["/Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5"].update(lod=2, follow=False)
+    try:
+        web = [r for r in bake_rules_scene.rule_lod_uv_follow(c) if r["mesh_name"] == "Rock_5"]
+    finally:
+        FACTS_3F["/Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5"].update(lod=None, follow=None)
+    assert [(r["category"], r["scope"], r["metrics"]["lod"]) for r in web] == [("web", "both", 2)], web
+    assert web[0]["reason"].startswith("LOD2's lightmap UVs do not follow LOD0's: the web export draws LOD2 without") \
+        and web[0]["reason"].endswith("; Lightmass also bakes LOD1, LOD2, LOD3 on them (x 2 components)"), \
+        web[0]["reason"]
+    # out of the bake: a Force volumetric component or a plant has no LOD mapping to fix
+    c = _ctx_3f()
+    for cf in c.components:
+        if cf["mesh_name"] == "Cabinet_028":
+            cf["lightmap_type"] = "volumetric"
+    assert {r["mesh_name"] for r in bake_rules_scene.rule_lod_uv_follow(c)} == {"Rock_5"}
+    assert bake_rules_scene.rule_lod_uv_follow(bake_rules.load(str(SERRE), CFG)) == []      # no 3f facts recorded
+
+
+def test_lod_uv_follow_after_a_regen_this_run():
+    """The facts are measured BEFORE this run's regen_uvs rewrites LOD0, so a LOD that followed the old LOD0 will
+    not follow the new one: a multi-LOD mesh with a regen_uvs row this run (here: lightmap UVs outside 0..1, rule
+    uv-range) gets its lod-uv-follow row for EVERY LOD, facts or not (Cabinet_028: LOD1 followed the old LOD0;
+    Rock_5_2: not in the facts at all), with metrics regen True; run_actions runs it after the regen."""
+    c = _ctx_3f()
+    for k in ("/Game/TM/Serre_GRP01/serre/Geometries/Cabinet_028.Cabinet_028",
+              "/Game/TM/Serre_GRP01/serre/Geometries/Rock_5_2.Rock_5_2"):
+        c.meshes[k].set("uv_range_ok", False)
+    rows = {r["mesh_name"]: r for r in bake_rules_scene.rule_lod_uv_follow(c)}
+    assert sorted(rows) == ["Cabinet_028", "Rock_5", "Rock_5_2"], sorted(rows)
+    assert (rows["Cabinet_028"]["metrics"]["lods"], rows["Cabinet_028"]["metrics"]["regen"]) == ([1, 2, 3, 4], True)
+    assert (rows["Rock_5_2"]["metrics"]["lods"], rows["Rock_5_2"]["label"]) == ([1, 2, 3], "Rock_5_3")
+    assert rows["Cabinet_028"]["reason"].startswith("LOD0's lightmap UVs are regenerated this run (regen_uvs): LOD1, "
+                                                    "LOD2, LOD3, LOD4 must follow the new layout"), \
+        rows["Cabinet_028"]["reason"]
+    assert not rows["Rock_5"]["metrics"]["regen"]
+    # the order: every lod_uv_copy after the regen_uvs rows, whatever order the report gave them
+    audit_rows = [r for r in bake_rules.audit(c)["rows"] if r["action"] in ("regen_uvs", "lod_uv_copy")]
+    for x in audit_rows:
+        x["component"] = object()
+    order = []
+    bake_rules.run_actions(sorted(audit_rows, key=lambda x: x["action"] != "lod_uv_copy"),
+                           {a: (lambda x, a=a: order.append((a, x["mesh_name"]))) for a in ("regen_uvs",
+                                                                                            "lod_uv_copy")})
+    acts = [a for a, _m in order]
+    assert "regen_uvs" in acts and acts.index("lod_uv_copy") > max(i for i, a in enumerate(acts) if a == "regen_uvs"), \
+        order
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in list(globals().items()):

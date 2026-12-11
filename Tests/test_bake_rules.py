@@ -1060,8 +1060,9 @@ def test_texel_totals_and_summary():
     assert t["metrics"]["budget_web_m"] == 24 and t["metrics"]["budget_apk_m"] == 16
     assert res["summary"].startswith("5 components to keep out of the bake (2.1 M lightmap texels); 0.5 M texels "
                                      "stay baked."), res["summary"]
-    # + bake_budget's rows (density, texel-budget) and the step-3 UV rows (one "fail": Tarp_Torn)
-    assert res["by_severity"] == {"fail": 1, "warn": 11, "info": 13}, res["by_severity"]
+    # + bake_budget's rows (density, texel-budget) and the step-3 UV rows (one "fail": Tarp_Torn); + 1 warn since 3f:
+    # WS_Inst_Rock_5's LODs (its LOD0 is regenerated this run, so lod-uv-follow fires on LOD1-2)
+    assert res["by_severity"] == {"fail": 1, "warn": 12, "info": 13}, res["by_severity"]
 
 
 def test_quick_audit_skips_uvs():
@@ -1138,12 +1139,109 @@ def test_apply_dispatch():
     assert bake_rules.describe_failures(many).endswith("C9 (small): x; ... and 3 more")
     assert bake_rules.implemented("regen_uvs") and bake_rules.implemented("set_min_lightmap_res")
     assert bake_rules.implemented("movable")
+    assert bake_rules.implemented("lod_uv_copy")                  # step 3f: act_lod_uv_copy
     try:
-        bake_rules.ACTIONS["lod_uv_copy"]({})
+        bake_rules.ACTIONS["fix_mirrored"]({})
         raise AssertionError("stub ran")
     except NotImplementedError as e:
         assert "5a" in str(e)
 
+
+def test_lod_uv_copy_action_once_per_mesh():
+    """act_lod_uv_copy without Unreal (copy_lod_lightmap_uvs and the save mocked): two rows on one mesh copy it ONCE
+    and both read the outcome; a LOD made better but not following reads "nearer"; a mesh where no LOD changed is not
+    saved, its row stays "warn" and "unchanged" (no fix counted, not carried, not "fix in the source", never a gate
+    failure); a save that fails is a real action error; a mesh whose failed check could not be undone by a reload
+    is never saved (an action error); a mesh this run's regen sent to the volumetric lightmap is left alone."""
+    class Mesh:
+        def __init__(self, name):
+            self.name = name
+
+        def get_path_name(self):
+            return f"/Game/{self.name}.{self.name}"
+
+        def get_name(self):
+            return self.name
+
+    saved, calls = [], []
+
+    class EAL:
+        ok = True
+
+        @staticmethod
+        def save_loaded_asset(mesh, only_dirty):
+            saved.append(mesh.name)
+            return EAL.ok
+
+    class FakeUnreal:
+        EditorAssetLibrary = EAL
+
+    outcomes = {
+        "Rock": [{"lod": 1, "outcome": "copied", "why": None, "before": {"off_share": 0.99},
+                  "after": {"off_share": 0.0, "follows": True}, "seconds": 1.0},
+                 {"lod": 3, "outcome": "copied", "why": None, "before": {"off_share": 1.0},
+                  "after": {"off_share": 0.27, "follows": False}, "seconds": 0.1}],
+        "Cards": [{"lod": 1, "outcome": "skipped", "why": "impostor cards (lit by their baked texture, not a lightmap)",
+                   "before": None, "after": None}],
+    }
+
+    def fake_copy(mesh, lods, res, k, overlap_max, info):
+        calls.append((mesh.name, lods, res, overlap_max))
+        return [dict(e) for e in outcomes[mesh.name]]
+
+    rock, cards = Mesh("Rock"), Mesh("Cards")
+
+    def lod_row(label, mesh):
+        r = bake_rules.row({"label": label, "mesh_name": mesh.name, "_mesh": mesh, "_component": object(), "res": 128,
+                            "instances": 1}, None, "lod-uv-follow", "uv_layout", "warn", "both",
+                           "LOD1's lightmap UVs do not follow LOD0's", "lod_uv_copy",
+                           {"lods": [1, 3], "mesh_res": [128], "overlap_max": 0.05})
+        return r
+    rows = [lod_row("Rock", rock), lod_row("Rock_2", rock), lod_row("Cards", cards)]
+    real_copy, real_unreal = bake_rules.copy_lod_lightmap_uvs, bake_rules.unreal
+    bake_rules.copy_lod_lightmap_uvs, bake_rules.unreal = fake_copy, FakeUnreal
+    try:
+        n, failures = bake_rules.run_actions(rows)
+        assert failures == [] and n == 2, (n, failures)                       # Rock's two rows; Cards changed nothing
+        assert calls == [("Rock", [1, 3], [128], 0.05), ("Cards", [1, 3], [128], 0.05)], calls
+        assert saved == ["Rock"], saved
+        assert rows[0]["reason"].endswith("; LOD1 follows LOD0 (projected from LOD0: off 99% -> 0% of its surface), "
+                                          "LOD3 nearer LOD0 (projected from LOD0: off 100% -> 27% of its surface)"), \
+            rows[0]["reason"]
+        assert rows[1]["reason"] == rows[0]["reason"] and rows[0]["applied"] and rows[1]["applied"]
+        assert [e["outcome"] for e in rows[0]["metrics"]["lod_copy"]] == ["copied", "copied"]
+        assert rows[2]["unchanged"] and not rows[2].get("not_fixed") and rows[2]["severity"] == "warn" \
+            and "applied" not in rows[2], rows[2]
+        assert bake_rules.carried_rows(rows) == []          # kept LODs: nothing for the source, nothing to carry
+        assert rows[2]["reason"].endswith("; LOD1 kept (impostor cards (lit by their baked texture, not a lightmap))")
+        assert bake_rules.gate(rows) == [] and bake_rules.uv_handled(rows) == ["Rock"]
+        EAL.ok = False                                                        # a save that fails: an action error
+        n, failures = bake_rules.run_actions([lod_row("Rock", rock)])
+        assert n == 0 and len(failures) == 1 and "cannot save /Game/Rock.Rock" in failures[0][2], failures
+        EAL.ok = True
+        # a post-write check failed and the reload from disk failed: never saved, an action error
+        outcomes["Lost"] = [{"lod": 1, "outcome": "reverted", "why": "x; reloading the mesh from disk FAILED",
+                             "before": None, "after": None}]
+
+        def lost_copy(mesh, lods, res, k, overlap_max, info):
+            info["do_not_save"] = True
+            return fake_copy(mesh, lods, res, k, overlap_max, info)
+        bake_rules.copy_lod_lightmap_uvs = lost_copy
+        saved.clear()
+        n, failures = bake_rules.run_actions([lod_row("Lost", Mesh("Lost"))])
+        assert n == 0 and saved == [] and "NOT saved" in failures[0][2], (n, saved, failures)
+        # this run's regen sent the mesh to the volumetric lightmap: its LODs are left alone, no copy, no save
+        bake_rules.copy_lod_lightmap_uvs = fake_copy
+        calls.clear()
+        bake_rules._LOD_COPY_DONE.clear()
+        bake_rules._REGEN_DONE[rock.get_path_name()] = {"error": "UVCollapsed", "collapsed": True}
+        r = lod_row("Rock", rock)
+        bake_rules.act_lod_uv_copy(r)
+        assert calls == [] and r["unchanged"] and "fell back to the volumetric lightmap" in r["reason"], r
+    finally:
+        bake_rules._REGEN_DONE.clear()
+        bake_rules._LOD_COPY_DONE.clear()
+        bake_rules.copy_lod_lightmap_uvs, bake_rules.unreal = real_copy, real_unreal
 
 def test_gate_lists_the_dcc_fixes():
     res = bake_rules.audit(ctx())
@@ -1156,7 +1254,7 @@ def test_write_report():
         path = bake_rules.write_report("/Game/Maps/Mini", res, os.path.join(d, "reports", "bake_audit.md"))
         text = Path(path).read_text(encoding="utf-8")
     for label in ("Instanced vegetation: 1", "Foliage: 1", "Small objects: 1", "Detailed objects (people...): 1",
-                  "Broken lightmap UVs: 5", "Lightmap UV layout: 5", "Lightmapped instancers (web export): 2",
+                  "Broken lightmap UVs: 5", "Lightmap UV layout: 6", "Lightmapped instancers (web export): 2",
                   "Outside the Lightmass Importance Volume: 1", "Lightmap texel total: 3", "Lightmap density: 4"):
         assert f"## {label} (" in text, label
     assert text.count("| Actor | Mesh | Rule | Why | Lightmap texels | Action |") == 11

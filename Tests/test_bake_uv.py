@@ -247,6 +247,204 @@ def test_serre_3e_rules_stay_informational():
         assert not [r for r in rows if r["rule"] == "uv-overlap"]
 
 
+# ------------------------------------------------------------------------- LOD lightmap UVs (lod_uv_copy, step 3f)
+
+def _face(n, uv0, size_uv, plane, size_cm=100.0):
+    """An n x n grid of quads (2 triangles each) on one face of a box corner, one lightmap chart: uv = uv0 + (s, t) x
+    size_uv for the face coordinates s, t in [0, 1]. plane "xy" (z = 0) or "xz" (y = 0): the two faces share the edge
+    y = z = 0, a UV seam (each face its own chart)."""
+    def p3(s, t):
+        return (s * size_cm, t * size_cm, 0.0) if plane == "xy" else (s * size_cm, 0.0, t * size_cm)
+
+    def uv(s, t):
+        return (uv0[0] + s * size_uv, uv0[1] + t * size_uv)
+    uvs, pos = [], []
+    for i in range(n):
+        for j in range(n):
+            a, b, c, d = (i / n, j / n), ((i + 1) / n, j / n), ((i + 1) / n, (j + 1) / n), (i / n, (j + 1) / n)
+            for tri in ((a, b, c), (a, c, d)):
+                uvs.append(tuple(x for st in tri for x in uv(*st)))
+                pos.append(tuple(x for st in tri for x in p3(*st)))
+    return uvs, pos
+
+
+def _two_faces(n):
+    u1, p1 = _face(n, (0.05, 0.05), 0.4, "xy")
+    u2, p2 = _face(n, (0.55, 0.55), 0.4, "xz")
+    return u1 + u2, p1 + p2
+
+
+def test_lod_uv_transfer_synthetic():
+    """LOD0: two faces of a box corner, 4 x 4 quads each, one chart per face (a UV seam on the shared edge). LOD1: the
+    same two faces decimated to 1 quad each, with a layout of their own (both faces stacked on one spot, as a DCC's
+    LOD would). The transfer gives every LOD1 corner LOD0's UV there (the faces are flat, so barycentric interpolation
+    is exact), and the corners ON the seam take the UV of their own triangle's chart, not the other face's."""
+    uvs0, pos0 = _two_faces(4)
+    _u, pos1 = _two_faces(1)
+    own = [(0.1, 0.1, 0.9, 0.1, 0.9, 0.9), (0.1, 0.1, 0.9, 0.9, 0.1, 0.9)] * 2          # the LOD's own layout
+    before = br.lod_follow(uvs0, pos0, own, pos1)
+    assert before["follows"] is False and before["off_share"] > 0.9, before
+    new, st = br.lod_uv_transfer(uvs0, pos0, pos1)
+    want, _p = _two_faces(1)
+    for got, exp in zip(new, want):
+        assert max(abs(a - b) for a, b in zip(got, exp)) < 1e-9, (got, exp)
+    assert st["decimation"] and st["dist_p90"] < 1e-9 and st["clamped_share"] == 0.0, st
+    after = br.lod_follow(uvs0, pos0, new, pos1)
+    assert after["follows"] and after["off_share"] == 0.0 and after["median"] < 1e-9, after
+    # the seam: LOD1's corner (0, 0, 0) is in both faces; each face's triangles took their own chart's UV for it
+    seam = [(q[2 * i], q[2 * i + 1]) for q, p in zip(new, pos1) for i in range(3) if p[3 * i:3 * i + 3] == (0, 0, 0)]
+    assert sorted(set(seam)) == [(0.05, 0.05), (0.55, 0.55)], seam
+    # a nearest query on the seam returns both LOD0 triangles (with eps), the UV seam's two answers
+    idx = br.SurfaceIndex(pos0)
+    hits = idx.nearest((50.0, 0.0, 0.0), eps=1e-6)
+    assert {br._uv_at(uvs0[t], b) for _d, t, *b in hits} == {(0.25, 0.05), (0.75, 0.55)}, hits
+    # a LOD with MORE vertices than LOD0 (8 x 8 per face) and a zero-area triangle in LOD0: still exact
+    uvs0d, pos0d = uvs0 + [(0.0,) * 6], pos0 + [(10.0, 10.0, 0.0) * 3]
+    want8, pos8 = _two_faces(8)
+    new8, st8 = br.lod_uv_transfer(uvs0d, pos0d, pos8)
+    assert max(abs(a - b) for got, exp in zip(new8, want8) for a, b in zip(got, exp)) < 1e-9 and st8["decimation"]
+    # impostor-like cards: a quad through the middle of the corner, far from both faces: not a decimation
+    cards = [(50.0, -60.0, -60.0, 50.0, 60.0, -60.0, 50.0, 60.0, 60.0), (50.0, -60.0, -60.0, 50.0, 60.0, 60.0,
+                                                                          50.0, -60.0, 60.0)]
+    _c, stc = br.lod_uv_transfer(uvs0, pos0, cards)
+    assert not stc["decimation"] and stc["dist_p90"] > br.LOD_NOT_DECIMATION, stc
+
+
+def test_lod_uv_transfer_on_serre_rock_5():
+    """Rock_5's imported LOD1-3 (uv_serre_3e.json.gz, render data of 2026-12-11) against its regenerated LOD0, in
+    plain Python: what act_lod_uv_copy computes before it writes. LOD1 / LOD2 go from 99 % / 97 % of their surface
+    off LOD0's layout to about 1 % (all of it squeezed slivers on chart edges: collapsed_share), with their overlap at
+    128 not raised; LOD3 (140 triangles, 13,998 in LOD0) is too coarse to follow everywhere but is far better (100 % ->
+    26 %). The render data of a written copy gave the same (gate 3f, Docs/notes/bake-audit-spike-2026-12-11.md)."""
+    m, lods = _serre_3e()["Rock_5"]
+    uvs0, pos0 = lods[0]
+    idx, isl = br.SurfaceIndex(pos0), br.uv_islands(uvs0, pos0)
+    want = {1: (0.99, 0.013), 2: (0.97, 0.012), 3: (1.0, 0.26)}
+    for n in (1, 2, 3):
+        uvs, pos = lods[n]
+        t0 = time.time()
+        b = br.lod_follow(uvs0, pos0, uvs, pos, idx)
+        new, st = br.lod_uv_transfer(uvs0, pos0, pos, idx, isl)
+        a = br.lod_follow(uvs0, pos0, new, pos, idx)
+        ov_b, ov_a = (br.uv_overlap_share(u, br.overlap_grid(m["res"])) for u in (uvs, new))
+        print(f"  Rock_5 LOD{n} {len(pos):,} tris: off {b['off_share']:.1%} -> {a['off_share']:.1%}, overlap at "
+              f"{m['res']} {ov_b:.2%} -> {ov_a:.2%}, clamped {st['clamped_share']:.0%}, {time.time() - t0:.2f} s")
+        assert abs(b["off_share"] - want[n][0]) < 0.01 and abs(a["off_share"] - want[n][1]) < 0.01, (n, b, a)
+        assert st["decimation"] and ov_a <= max(ov_b, 0.01), (n, st, ov_b, ov_a)
+
+
+
+def test_lod_copy_verdict():
+    """What act_lod_uv_copy keeps: a LOD that follows LOD0 better, unless its overlap goes over overlap_max where it was
+    not (or grows past the hysteresis). Numbers of gate 3f: Kids_Game_P7Z LOD1 99.99 % off and 76 % overlap at 32 ->
+    0 % / 0.6 % (kept); DishCabinet01Washer LOD2 (uv_serre_3e.json.gz) 0.03 % -> 5.9 % overlap at 32 (refused)."""
+    v = br.lod_copy_verdict
+    assert v({"off_share": 0.9999, "overlap": {32: 0.7595}}, {"off_share": 0.0, "overlap": {32: 0.0058}}, 0.05) is None
+    assert v(None, {"off_share": 0.2, "overlap": {32: 0.0}}, 0.05) is None             # no lightmap channel before
+    assert "no better" in v({"off_share": 0.27, "overlap": {128: 0.003}}, {"off_share": 0.27, "overlap": {128: 0.003}},
+                            0.05)
+    why = v({"off_share": 0.9984, "overlap": {32: 0.0003}}, {"off_share": 0.0, "overlap": {32: 0.0587}}, 0.05)
+    assert why == "would push its overlap to 5.9% at 32 (over 5%)", why
+    assert v({"off_share": 0.9, "overlap": {32: 0.06}}, {"off_share": 0.0, "overlap": {32: 0.062}}, 0.05) is None
+    assert v({"off_share": 0.9, "overlap": {32: 0.0}}, {"off_share": 0.0, "overlap": {32: 0.9}}, None) is None
+
+
+
+def _slab_face(z, uv0, flip):
+    """A 100 x 100 cm face at height z, 4 x 4 quads, one chart at uv0 (0.4 wide); flip: wound the other way (its
+    normal -z: the back of a slab)."""
+    uvs, pos = _face(4, uv0, 0.4, "xy")
+    out_u, out_p = [], []
+    for q, p in zip(uvs, pos):
+        p = tuple(c if i % 3 != 2 else z for i, c in enumerate(p))
+        if flip:
+            q = (q[0], q[1], q[4], q[5], q[2], q[3])
+            p = p[0:3] + p[6:9] + p[3:6]
+        out_u.append(q)
+        out_p.append(p)
+    return out_u, out_p
+
+
+def test_lod_uv_transfer_thin_slab_takes_its_own_face():
+    """A slab 2 cm thick (a shelf board, a book, a leaf): front z = 0 (normal +z, chart at 0.05), back z = -2 (normal
+    -z, chart at 0.55). A decimated front triangle (normal +z) that sank 1.1 cm into the slab is NEARER the back
+    face (0.9 cm) but must take the FRONT chart: SurfaceIndex.nearest prefers a same-facing triangle within
+    facing_tol of the nearest. At 0.9 cm deep (nearest is the front anyway) the same. lod_follow judges the same
+    way: the front UVs follow, the back face's do not."""
+    fu, fp = _slab_face(0.0, (0.05, 0.05), False)
+    bu, bp = _slab_face(-2.0, (0.55, 0.55), True)
+    uvs0, pos0 = fu + bu, fp + bp
+    for depth in (0.9, 1.1):
+        lod = [(10.0, 10.0, -depth, 90.0, 10.0, -depth, 90.0, 90.0, -depth)]           # normal +z (front)
+        new, st = br.lod_uv_transfer(uvs0, pos0, lod)
+        assert all(0.05 - 1e-9 <= x <= 0.45 + 1e-9 for x in new[0]), (depth, new)   # the front chart
+        want = (0.05 + 0.4 * 0.1, 0.05 + 0.4 * 0.1, 0.05 + 0.4 * 0.9, 0.05 + 0.4 * 0.1, 0.05 + 0.4 * 0.9,
+                0.05 + 0.4 * 0.9)
+        assert max(abs(a - b) for a, b in zip(new[0], want)) < 1e-9, (depth, new)
+        assert br.lod_follow(uvs0, pos0, new, lod)["follows"], depth
+        back = [tuple(x + 0.5 for x in new[0])]                                       # the back chart's UVs
+        assert br.lod_follow(uvs0, pos0, back, lod)["off_share"] == 1.0, depth
+    # without the normal, the sunk triangle's centroid IS nearest the back face: the capture the rule prevents
+    idx = br.SurfaceIndex(pos0)
+    t = idx.nearest((50.0, 50.0, -1.1))[0][1]
+    assert t >= len(fu), "the plain nearest is on the back face"
+    t = idx.nearest((50.0, 50.0, -1.1), normal=(0.0, 0.0, 1.0))[0][1]
+    assert t < len(fu), "facing the front: the front face"
+
+
+def test_lod_uv_transfer_seam_straddler_stays_in_one_chart():
+    """A LOD triangle cutting the corner of the two-face L (two corners on the xy face, one on the xz face): the
+    centroid picks one chart and the third corner is clamped onto that chart's edge, so all three UVs are in ONE
+    chart (per-corner nearest points would put one corner in the other chart, a triangle stretched across the atlas
+    over everything between)."""
+    uvs0, pos0 = _two_faces(4)
+    lod = [(40.0, 30.0, 0.0, 60.0, 30.0, 0.0, 50.0, 0.0, 25.0)]            # A, B on xy; C on xz
+    new, st = br.lod_uv_transfer(uvs0, pos0, lod)
+    assert all(0.05 - 1e-9 <= x <= 0.45 + 1e-9 for x in new[0]), new         # the xy chart only
+    assert abs(new[0][4] - (0.05 + 0.4 * 0.5)) < 1e-9 and abs(new[0][5] - 0.05) < 1e-9, new   # C on its edge
+    assert st["clamped_share"] > 0.3, st                                        # C was nearer the other chart
+
+
+def test_lod_follow_counts_collapsed_and_flipped_as_off():
+    """A LOD triangle whose UVs follow LOD0 at its centroid but are squeezed to a sliver (UV area under 1 % of its 3D
+    area x the chart's density) or wound against its chart is "off" (collapsed_share), and lod_copy_verdict refuses
+    new UVs with over LOD_COLLAPSED_MAX of the surface like that."""
+    uvs0, pos0 = _two_faces(4)
+    lod_u, lod_p = _two_faces(1)                                     # exact copy: follows
+    f = br.lod_follow(uvs0, pos0, lod_u, lod_p)
+    assert f["follows"] and f["collapsed_share"] == 0.0, f
+    sq = list(lod_u)                                                   # face xy's first triangle squeezed to a line
+    q = sq[0]
+    cu, cv = (q[0] + q[2] + q[4]) / 3, (q[1] + q[3] + q[5]) / 3
+    sq[0] = (cu - 0.1, cv, cu, cv, cu + 0.1, cv)                       # same centroid UV, no area
+    fl = list(lod_u)
+    fl[1] = (fl[1][0], fl[1][1], fl[1][4], fl[1][5], fl[1][2], fl[1][3])   # wound the other way (same centroid)
+    for bad in (sq, fl):
+        g = br.lod_follow(uvs0, pos0, bad, lod_p)
+        assert abs(g["collapsed_share"] - 0.25) < 1e-9 and abs(g["off_share"] - 0.25) < 1e-9 and not g["follows"], g
+        why = br.lod_copy_verdict({"off_share": 1.0, "overlap": {}}, dict(g, overlap={}), 0.05)
+        assert why.startswith("25% of its surface would be squeezed to slivers or flipped in UV"), why
+
+
+def test_surface_index_far_query_is_cheap():
+    """A query far outside the grid starts at the first ring that reaches it (r0) instead of walking every empty ring
+    from its own cell (10 km away at 4 cm cells: 250,000 empty rings) and stops at the last ring that still holds a
+    cell: 50 queries 10 km away from Rock_5's 13,998-triangle LOD0 under a second (measured ~7 ms each: such a query
+    still visits most of the grid, the box test keeps it cheap; a LOD vertex is never that far), and the answer is
+    the true nearest (brute force)."""
+    m, lods = _serre_3e()["Rock_5"]
+    pos0 = lods[0][1]
+    idx = br.SurfaceIndex(pos0)
+    far = (1e6, -3e5, 2e5)
+    t0 = time.time()
+    for _ in range(50):
+        hit = idx.nearest(far)
+    dt = time.time() - t0
+    brute = min(br._closest_on_tri(*far, p)[0] for p in pos0 if br._tri_m2(p) > 1e-14)
+    print(f"  50 far queries: {dt:.3f} s")
+    assert abs(hit[0][0] - brute) <= 1e-6 * brute and dt < 1.0, (hit[0][0], brute, dt)
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in list(globals().items()):

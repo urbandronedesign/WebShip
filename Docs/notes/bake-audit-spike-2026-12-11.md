@@ -375,3 +375,94 @@ bake_log read as `{}` (the tm steps lose "map"; `bakereport` would have rewritte
 Both now read utf-8-sig, and bake_log refuses to rewrite an intake.json it cannot parse.
 Open: regen_uvs writes LOD0 only, while Lightmass bakes and warns per LOD (Rock_5's 1.6 / 1.1 % come with its untouched
 imported LOD1-3); `lod_uv_copy` is still not built.
+
+## 3f: `lod_uv_copy`, LOD0's lightmap UVs onto the LODs (2026-12-11)
+
+Built: `bake_rules.act_lod_uv_copy` (was a stub) and the rule `lod-uv-follow` widened from "the meshes the web trim
+swaps" to every lightmapped multi-LOD mesh, because Lightmass bakes and rates every (component, LOD) mapping (3e).
+Reworked the same day after review (back faces, collapsed UV triangles, LODs of a regenerated LOD0, reload instead of
+restore, one row per mesh, query cost); the numbers below are the reworked code's.
+
+**Method.** "Follows" (`lod_follow`, pure Python): at each LOD n triangle's centroid, the LOD's UV (mean of its
+corners) against LOD0's UV at the nearest point of LOD0's surface **facing the same way** (closest point on a LOD0
+triangle, its three UVs interpolated by the barycentrics; among LOD0 triangles within `facing_tol` of the nearest,
+1 cm or 10 % of a grid cell, at most 2 % of the diagonal, one whose normal agrees with the LOD triangle's wins: a
+decimated face of a 2 cm shelf can sit nearer the back face; on a UV seam the smallest of the equally near answers).
+A triangle is also off when its UVs are **collapsed or flipped** against the chart its centroid lies in (UV area under
+1 % of its 3D area x the chart's UV density, or wound against the chart). Weighted by 3D area; a LOD follows when at
+most 5 % of its surface is off (UV distance over 0.02, `LOD_FOLLOW_UV` = `web_trim.LM_UV_MATCH`, or collapsed).
+Centroids, not corners: a decimated LOD's vertices sit on LOD0's seams, where a corner has one right answer per chart.
+The copy (`lod_uv_transfer`): the corners of up to 200 triangles first decide whether the LOD is a decimation at all;
+then per LOD triangle, the centroid's nearest same-facing LOD0 triangle picks ONE chart, and each corner takes LOD0's
+interpolated UV at its nearest point on that chart (a sub-index per chart; a corner past the chart's edge is clamped
+onto it). Per-corner nearest points would give a seam-straddling triangle corners in two charts and stretch it across
+the atlas. Spatial queries: a uniform grid on LOD0's triangles (median edge x 2 per cell, triangles covering over 4,000
+cells in a list tested on every query), searched from the first ring that reaches the grid, with a box test before the
+exact closest point (`SurfaceIndex`, ~0.25 ms a query on Kids_Game_P7Z's 85,717 triangles; the first version took
+3 ms). Geometry Script's own `TransferMeshUVsByProjection` projects along one direction and transfers no seams, so it
+was not used; `GeometryScript_MeshSpatial` was not needed.
+
+Unreal side (`copy_lod_lightmap_uvs`): per LOD n, the render data measured first (follows -> nothing; our impostor
+cards, over 60,000 triangles, unreadable -> kept, nothing written). An imported LOD (it has a source model): LOD0's
+render-data UVs projected onto the source triangles; not a decimation (corners' P90 distance to LOD0's surface over
+10 % of its diagonal) -> kept; the projected UVs are **judged before the write** (`lod_copy_verdict`: lower off share,
+at most 5 % of the surface collapsed or flipped, overlap not pushed over `overlap_max`) and every triangle must have
+taken them in memory. Then build settings `generate_lightmap_u_vs` False, src = dst = the lightmap channel (asserted
+again after the write), the LOD written (keeping its recompute settings), and the render data re-read and judged
+again. A failure there is **not** undone by re-writing the original source model (the engine does not give it back
+bit for bit: a re-written Kids_Game_P7Z LOD3 read 1,520 islands instead of 1,499): the asset is **reloaded from disk**
+(`EditorLoadingAndSavingUtils.reload_packages`), every unsaved change dropped, and the pass runs again without that
+LOD; a reload that fails means the mesh is never saved (an action error). A LOD the build reduces from LOD0 (no source
+model): only its build settings (writing it would freeze the reduction: `CopyMeshToStaticMesh` resets a written LOD's
+reduction settings); no such LOD was met, so that path is **untested**. Saved once per mesh when a LOD changed. A
+mesh where no LOD changed keeps a "warn" row marked `unchanged`: no fix counted, not carried, not listed as "fix in
+the source", never a "fail".
+
+The rule: ONE row per mesh (on its first component, "(x N components)"), so a mesh placed 50 times is one fix and one
+report row. It also fires on every multi-LOD mesh whose LOD0 this run's `regen_uvs` rewrites, whatever the facts say
+(they were measured against the old LOD0), and `run_actions` runs `lod_uv_copy` rows after every other action, so the
+copy reads the new LOD0; a mesh whose regen fell back to the volumetric lightmap is left alone.
+`web_trim.lightmap_uvs_match` uses the same measure (sampled on 400 triangles) and drops LOD0's reference after use,
+so a LOD the audit copied is one the web trim keeps lit (the old nearest-corner median said "no" on Bridge_01's LOD3,
+which follows: 1.3 % off).
+
+Gate on copies (`/Game/TM/Serre_GRP01/_AuditGate/`, worktree code, saved, re-read in a NEW process after the reload,
+deleted; off = share of the LOD's surface off LOD0's layout, collapsed included; overlap and tiny share at the baked
+resolution):
+
+| Copy @res | LOD (tris) | Before: off / overlap / islands | After, reloaded: off (collapsed) / overlap / islands / tiny |
+| --- | --- | --- | --- |
+| Rock_5 @128 | 1 (6,998) | 99.1 % / 0.89 % / 579 | 1.3 % (1.3 %) / 0.45 % / 208 / 0.6 % |
+| | 2 (3,500) | 97.3 % / 1.11 % / 280 | 1.2 % (1.2 %) / 0.47 % / 253 / 2.7 % |
+| | 3 (140) | 100 % / 0.57 % / 22 | 25.9 % (1.4 %) / 0.32 % / 95 / 4.9 % (kept: better, still "not following") |
+| Bridge_01 @128 | 1-3 | 0.1 / 0.6 / 1.3 % off: already follows | unchanged (nothing written) |
+| Triangle_Net_01 @64 | - | one LOD only | nothing to do |
+| Kids_Game_P7Z @32 | 1-4 | 99.99 / 77 / 79 / 79 % off; LOD1 overlap 76 % | **unchanged**: refused before the write, 11 / 7 / 7 / 7 % of the surface would be collapsed or flipped (its LOD0 is itself collapsed: 100 % tiny at 32, the volumetric fallback's case) |
+| Cabinet_028 @32 | 1 | 1.5 %: already follows | unchanged |
+| | 2 / 3 / 4 | 41 / 99.7 / 99.9 % off, overlap 0.02-0.05 % | 0.05 / 0.03 / 0.04 % off, overlap 0.03 / 0 / 0 % |
+| DishCabinet01Washer @32 | 1 / 2 / 3 / 4 | 32 / 99.9 / 97.5 / 100 % off, overlap 0.31 / 0.03 / 0.02 / 0 % | 0.2 / 0.07 / 0.05 / 0.2 % off, overlap 0.03 % on each |
+| Cabinet_028, post-write failure forced on LOD3 | 3 | 99.7 % off, 218 islands | reverted by the reload: 99.7 % off, 218 islands, overlap 0.05 %, generation on, exactly the original; LOD2 / LOD4 copied again after the reload and saved |
+
+What the review fixes changed in these numbers: before them DishCabinet01Washer's small LODs came out at 3.5-4 % real
+overlap and Cabinet_028 LOD2 at 2.3 % (the back faces of the thin cabinet walls captured front triangles); now
+0.03 % and 0.03 %. Kids_Game_P7Z's LODs had been written (0 % off by the centroid alone) with 7-11 % of their surface
+squeezed or flipped; now refused. Rock_5 LOD1/2 read 1.3 / 1.2 % off instead of 0 %: their squeezed seam slivers now
+count.
+The brief's premise was half right: Rock_5's LOD1-3 are the imported originals (`generate_lightmap_u_vs` True), but
+Bridge_01's LODs already follow its regenerated LOD0 and Triangle_Net_01 has no LOD. The tiny share of a copied LOD is
+LOD0's (DishCabinet01Washer: LOD0 85 % tiny at 32, so are the LODs now); it is reported, not judged.
+Found on the way: Kids_Game_P7Z's imported LOD1-4 render data hold 22 / 17 / 17 / 17 more triangles than their source
+models, before any write; the write is checked against the triangles written (`write_check`, same 0.1 % tolerance).
+
+Cost (headless, the action alone): Rock_5 3.9 s for 3 LODs, Cabinet_028 3.7 s, DishCabinet01Washer 2.8 s, Bridge_01
+5.1 s (measuring only), Kids_Game_P7Z **136 s** for 4 LODs (82,300 triangles), nothing written: measuring, projecting
+and judging. The same-facing preference widens each query's reach to `facing_tol`, so the box test lets more
+triangles through than in the first version (57 s on Kids_Game_P7Z, writing). `LOD_COPY_MAX_TRIS` 60,000 caps a LOD.
+The audit's fact (`lod_follow_of`, 400 sampled triangles per LOD) on the whole Serre_GRP01 map, read-only, measured
+with the FIRST version of the measure: 71 lightmapped multi-LOD meshes (220 components), 283 LODs in 13.3 s; 69
+meshes / 217 components have a LOD that does not follow (224 of the 283 LODs over 90 % off). With one row per mesh
+that is about 69 rows; the scan was not re-run with the reworked measure. Copying all of them was not run.
+
+**The engine's number after the copy is unverified**: no bake was allowed (the map and real assets were not touched),
+so whether Lightmass' per-LOD warnings (Rock_5 1.6 / 1.1 %, Cabinet_028's five values, DishCabinet01Washer's three) go
+away is not known; the bake report's oracle line will say after the next audit + bake.

@@ -8,9 +8,11 @@ Facts live in ctx.world_facts["scene"] (JSON-safe, so a recorded level replays w
                  material paths, "bp" (built by a Blueprint construction script). Kept here and not in CompFacts so
                  bake_rules' COMP_KEYS stays untouched.
   materials      material path -> {"root", "tint", "textured", "emissive"} (WebShip master instances only)
-  lod_uv_follow  mesh key -> {"lod": n, "follow": bool}: does LOD n's lightmap UVs follow LOD0's, n = the LOD the web
-                 trim draws (only meshes it swaps, only on a deep audit). A bare bool (recorded before 2026-12-11) was
-                 LOD1, checked on every multi-LOD mesh.
+  lod_uv_follow  mesh key -> {"lods": {"n": {"follows": bool, "off": share}}, "lod": t, "follow": bool}: does each
+                 LOD n >= 1's lightmap UVs follow LOD0's (bake_rules.lod_follow_of, sampled), for every lightmapped
+                 multi-LOD mesh on a deep audit (step 3f: Lightmass bakes and rates every LOD); t = the LOD the web
+                 trim draws when it swaps the mesh (else None), "follow" its answer. Older recordings: {"lod", "follow"}
+                 for the trim's LOD only (2026-12-11), or a bare bool for LOD1 (before).
   web_trim       {"max_tris", "play_plant_lod"}: web_trim.settings() when the facts were read
 and the lights of world_facts["lights"] gain "cast_shadows" and "pos" (m).
 
@@ -175,7 +177,7 @@ def scene_facts(world, ctx) -> None:
         loc = comp.get_world_location()
         e["pos"] = [loc.x / 100.0, loc.y / 100.0, loc.z / 100.0]
         refs["lights"][i] = comp
-    if ctx.deep:                             # one call per mesh (it reads two LODs' render data)
+    if ctx.deep:                             # one read per LOD of each lightmapped multi-LOD mesh (render data)
         from webship import web_trim
         wt = web_trim.settings()             # intake "web" over web_trim.DEFAULTS, as trim() reads it
         scene["web_trim"] = {"max_tris": int(wt["max_tris"]), "play_plant_lod": int(wt["play_plant_lod"])}
@@ -183,14 +185,24 @@ def scene_facts(world, ctx) -> None:
         seen: set = set()
         for cf in ctx.components:
             mf, key = cf["mf"], cf["mesh_key"]
-            if not _trim_swaps(cf, scene["web_trim"]["max_tris"]) or cf["_mesh"] is None or key in seen:
+            if not _lod_baked(cf) or cf["_mesh"] is None or key in seen:
                 continue
             seen.add(key)
-            try:                             # the LOD trim() would draw, not LOD1 blindly
-                lod = web_trim._lod_under(cf["_mesh"], scene["web_trim"]["max_tris"])
-                if lod > 0:
-                    scene["lod_uv_follow"][key] = {
-                        "lod": lod, "follow": bool(web_trim.lightmap_uvs_match(cf["_mesh"], lod, cache))}
+            mesh = cf["_mesh"]
+            try:
+                lods = {}
+                for n in range(1, mesh.get_num_lods()):
+                    f = bake_rules.lod_follow_of(mesh, n, cache)
+                    if f and f["follows"] is not None:
+                        lods[str(n)] = {"follows": bool(f["follows"]), "off": f["off_share"]}
+                cache.pop(("lod0ref", mesh.get_path_name(),
+                           int(mesh.get_editor_property("light_map_coordinate_index"))), None)
+                e = {"lods": lods, "lod": None, "follow": None}
+                if _trim_swaps(cf, scene["web_trim"]["max_tris"]):   # the LOD trim() would draw
+                    t = web_trim._lod_under(mesh, scene["web_trim"]["max_tris"])
+                    if t > 0 and str(t) in lods:
+                        e["lod"], e["follow"] = t, lods[str(t)]["follows"]
+                scene["lod_uv_follow"][key] = e
             except Exception:  # noqa: BLE001 - not measurable: no row
                 pass
     ctx.world_facts["scene"] = scene
@@ -241,6 +253,13 @@ def _trim_swaps(cf: dict, max_tris: int) -> bool:
     mf = cf["mf"]
     return (bake_rules._baked_single(cf) and not cf.get("foliage") and (mf.lods or 1) > 1
             and mf.num_tris is not None and mf.num_tris > max_tris)
+
+
+def _lod_baked(cf: dict) -> bool:
+    """Does Lightmass bake this component's LODs from its own lightmap? Lightmapped (instancers too: Lightmass gives
+    each instance a lightmap and ignores Force volumetric there), not a plant (M_WS_Foliage: the foliage rule takes it
+    out of the bake), with LODs."""
+    return bake_rules._lightmapped(cf) and not cf.get("foliage") and (cf["mf"].lods or 1) > 1
 
 
 BP_NOTE = (": built by the actor's Blueprint (DatasmithAreaLight_C...), a write here does not survive the save; change "
@@ -441,32 +460,79 @@ def rule_compress_lightmaps(ctx) -> list:
 
 
 def rule_lod_uv_follow(ctx) -> list:
-    """A lightmapped mesh the web trim draws at a lower LOD whose lightmap UVs do not follow LOD0's: the trim
-    (web_trim.lightmap_uvs_match) exports that LOD unlit instead of mis-lit, so the object is dark on the web. Only
-    the components the trim swaps (_trim_swaps: LOD0 over its max_tris, not plants) and the LOD it would pick (its
-    first LOD under max_tris): checking LOD1 of every multi-LOD mesh fired on 212 of Serre_GRP01's components
-    (2026-12-11), most of which the trim never swaps. The fix (copying LOD0's UVs to the LODs, lod_uv_copy) is a
-    later step. Deep audits only (the UV match reads two LODs). metrics["lod"]: the LOD checked.
-    Facts recorded before 2026-12-11 (no "web_trim", one bool per mesh for LOD1) replay as they were recorded: which
-    LOD the trim picks needs every LOD's triangle count, which they do not hold. The restriction lives in
-    scene_facts (it measures only the meshes the trim swaps) and is checked again here on new facts."""
+    """A lightmapped mesh whose LOD1+ lightmap UVs do not follow LOD0's. Lightmass bakes one mapping per (component,
+    LOD) and rates every one (notes "3e": Cabinet_028's five values per component, Rock_5's 1.6 / 1.1 % with its
+    untouched imported LOD1-3 behind a regenerated LOD0), and the web trim exports such a LOD unlit
+    (web_trim.lightmap_uvs_match). So, step 3f: ONE row per mesh (on its first lightmapped multi-LOD component,
+    _lod_baked; "(x N components)", metrics components / instances_total), warn, scope both, action lod_uv_copy:
+    the asset is shared, so one copy serves every placement and counts as one fix. It fires when the facts list a
+    LOD that does not follow, AND on every multi-LOD mesh whose LOD0 this run's regen_uvs rewrites
+    (bake_rules._regen_meshes): the facts were measured against the OLD LOD0, so a LOD that followed it will not
+    follow the new one (the action re-measures each LOD after the regen, and keeps one that already follows).
+    A mesh one of whose components the web trim swaps to a non-following LOD keeps the web wording and category
+    ("draws LODn without its lightmap"); the others go under the lightmap UV layout. Components another rule sends to
+    the volumetric lightmap (foliage / small / detailed) do not count. Deep audits only (the facts read every LOD).
+    metrics: "lods" (to copy), "lod" (the first, or the trim's), "off_share" (per LOD, from the facts), "mesh_res"
+    (the resolutions it is baked at: the action judges overlap there), "overlap_max", "tiny_texels", "regen".
+    Facts recorded before 3f ({"lod", "follow"} for the trim's LOD, or a bare bool for LOD1) replay as recorded: the
+    trim's LOD on the swapped components (or LOD1 on every plain multi-LOD one), web wording."""
     if not ctx.deep:
         return []
     scene = _scene(ctx)
     follow = scene.get("lod_uv_follow") or {}
     recorded = scene.get("web_trim")
     max_tris = int((recorded or {}).get("max_tris", WEB_MAX_TRIS))
-    out = []
+    extra = {"overlap_max": ctx.cfg.get("overlap_max", bake_rules.OVERLAP_MAX_DEFAULT),
+             "tiny_texels": ctx.cfg.get("tiny_island_texels", 2)}
+    regen = bake_rules._regen_meshes(ctx)
+    hits: dict = {}                          # mesh key -> [(cf, lods, trim lod or None, off)]
     for cf in ctx.components:
         v = follow.get(cf["mesh_key"])
-        lod, ok = (v.get("lod"), v.get("follow")) if isinstance(v, dict) else (1, v)
-        due = _trim_swaps(cf, max_tris) if recorded else (bake_rules._baked_single(cf) and (cf["mf"].lods or 1) > 1)
-        if ok is False and due:
-            out.append(_row(cf, "lod-uv-follow", "web", "warn", "web",
-                            f"LOD{lod}'s lightmap UVs do not follow LOD0's: the web export draws LOD{lod} without "
-                            f"its lightmap (LOD0 has {cf['mf'].num_tris or 0:,} triangles, the trim's limit "
-                            f"{max_tris:,})", "lod_uv_copy",
-                            {"lod": lod, "max_tris": max_tris}))
+        in_bake = _lod_baked(cf) and (cf["instanced"] or not bake_rules.volumetric_category(cf, ctx.cfg))
+        if isinstance(v, dict) and "lods" in v:                           # 3f facts: every LOD
+            if not in_bake:
+                continue
+            bad = sorted(int(n) for n, x in v["lods"].items() if x.get("follows") is False)
+            off = {int(n): x.get("off") for n, x in v["lods"].items() if x.get("follows") is False}
+            trim = v.get("lod") if (recorded and v.get("lod") in bad and _trim_swaps(cf, max_tris)) else None
+        elif v is not None:                                               # an older recording
+            lod, ok = (v.get("lod"), v.get("follow")) if isinstance(v, dict) else (1, v)
+            due = _trim_swaps(cf, max_tris) if recorded else (bake_rules._baked_single(cf)
+                                                              and (cf["mf"].lods or 1) > 1)
+            if ok is not False or not due:
+                continue
+            bad, off, trim = [lod], {}, lod
+        else:
+            bad, off, trim = [], {}, None
+            if not in_bake:
+                continue
+        if cf["mesh_key"] in regen and in_bake:                           # LOD0 rewritten this run: every LOD
+            bad = list(range(1, int(cf["mf"].lods or 1)))
+        if bad:
+            hits.setdefault(cf["mesh_key"], []).append((cf, bad, trim, off))
+    out = []
+    for key, lst in hits.items():
+        cf, bad, _t, off = lst[0]
+        trim = next((t for _c, _b, t, _o in lst if t is not None), None)
+        n = len(lst)
+        res = sorted({int(c["res"]) for c, *_ in lst if c["res"]})
+        names = ", ".join(f"LOD{x}" for x in bad)
+        suffix = f" (x {n} components)" if n > 1 else ""
+        if trim is not None:
+            reason = (f"LOD{trim}'s lightmap UVs do not follow LOD0's: the web export draws LOD{trim} without its "
+                      f"lightmap (LOD0 has {cf['mf'].num_tris or 0:,} triangles, the trim's limit {max_tris:,})"
+                      + (f"; Lightmass also bakes {names} on them" if len(bad) > 1 else ""))
+        elif key in regen:
+            reason = (f"LOD0's lightmap UVs are regenerated this run (regen_uvs): {names} must follow the new layout "
+                      "(Lightmass bakes every LOD)")
+        else:
+            reason = (f"{names}'s lightmap UVs do not follow LOD0's: Lightmass bakes every LOD with its own layout, "
+                      "and rates each (an overlap warning can come from a LOD LOD0's fix never touched)")
+        r = _row(cf, "lod-uv-follow", "web" if trim is not None else "uv_layout", "warn", "both", reason + suffix,
+                 "lod_uv_copy", {"lod": trim if trim is not None else bad[0], "lods": bad, "off_share": off,
+                                 "max_tris": max_tris, "mesh_res": res, "components": n, "regen": key in regen,
+                                 "instances_total": sum(int(c["instances"] or 0) for c, *_ in lst), **extra})
+        out.append(r)
     return out
 
 
@@ -525,7 +591,7 @@ ACTIONS = {
     "hide_duplicate": act_hide_duplicate, "emissive_static": act_emissive_static,
     "two_sided_lighting": act_two_sided_lighting, "clamp_radius": act_clamp_radius,
     "compress_lightmaps_off": act_compress_lightmaps_off,
-}   # fix_mirrored and lod_uv_copy stay bake_rules' own stubs (Tests/test_bake_rules.py asserts the latter's "5a" text)
+}   # fix_mirrored stays bake_rules' own stub; lod_uv_copy is bake_rules' (act_lod_uv_copy, step 3f)
 
 
 def register() -> None:

@@ -45,8 +45,8 @@ def test_registered_into_bake_rules():
     assert len([r for r in bake_rules.RULES if r is bake_rules_scene.rule_mirrored]) == 1
     for a in ("hide_duplicate", "emissive_static", "two_sided_lighting", "clamp_radius", "compress_lightmaps_off"):
         assert bake_rules.implemented(a), a
-    for a in ("fix_mirrored", "lod_uv_copy"):
-        assert a in bake_rules.ACTIONS and not bake_rules.implemented(a), a
+    assert "fix_mirrored" in bake_rules.ACTIONS and not bake_rules.implemented("fix_mirrored")
+    assert bake_rules.implemented("lod_uv_copy")                  # bake_rules.act_lod_uv_copy (step 3f)
     for cat in ("geometry", "lights", "materials", "settings", "web"):
         assert cat in bake_rules.CATEGORY_LABEL
 
@@ -172,9 +172,13 @@ def test_lod_uv_follow():
     rows = rows_of(c, "lod-uv-follow")
     assert [r["label"] for r in rows] == ["Statue"]
     assert (rows[0]["category"], rows[0]["severity"], rows[0]["scope"], rows[0]["action"]) == \
-        ("web", "warn", "web", "lod_uv_copy")
+        ("web", "warn", "both", "lod_uv_copy")                    # Lightmass bakes the LODs too: both targets
+    assert rows[0]["metrics"]["lods"] == [1], rows[0]["metrics"]   # an old recording: LOD1 only
     assert bake_rules.gate(rows) == []                            # visible, not a gate failure
-    assert bake_rules.run_actions(rows) == (0, [])                # stub: skipped, never raises
+    rows[0]["component"] = object()
+    not_fixed = {"lod_uv_copy": lambda r: r.update(not_fixed=True)}
+    assert bake_rules.run_actions(rows, not_fixed) == (0, [])     # no LOD changed: no fix, no failure
+    assert rows[0]["severity"] == "warn" and bake_rules.gate(rows) == []   # never stops the run
     assert rows_of(ctx(deep=False), "lod-uv-follow") == []
 
 

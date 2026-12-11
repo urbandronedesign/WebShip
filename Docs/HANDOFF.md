@@ -57,7 +57,11 @@ UE_TO_WEBXR; the viewer: THREE_VIEWER.
 - **On the headset:** everything of Phase 2 (adaptive quality, tour, loading screen, light switches, photo in VR, tiers).
 - **Niagara effects:** the FX library has to be authored (`/Game/WebShip/FX/NS_<type>`); the web viewer draws its own
   particles and does not need it.
-- The `fix_mirrored` and `lod_uv_copy` actions are stubs: their rows are reported, nothing runs.
+- The `fix_mirrored` action is a stub: its rows are reported, nothing runs. `lod_uv_copy` is built (step 3f): gated on
+  copies only (Rock_5, Cabinet_028, DishCabinet01Washer: their LODs follow LOD0 after it, re-read after a reload;
+  Kids_Game_P7Z refused, its LOD0 is collapsed; a forced failure undone by a reload from disk); **not verified**: a
+  bake after it (does Lightmass stop warning on the LODs?), the settings-only path for LODs the build reduces from
+  LOD0 (none met), and a full audit applying it to Serre_GRP01's ~69 meshes.
 - The Twinmotion cameras of Serre_GRP01 lie outside the scene (150-200 m); the tour skips them and lists them in `tour.json`.
 - `Rope_3D_Model_01` goes to the volumetric lightmap (no layout xatlas or PatchBuilder could give it).
 - The owner's visual check of a re-baked Serre_GRP01 (still open from Phase 1).
@@ -105,7 +109,10 @@ Owner decisions: **gate + auto-fix**, **measured loop**, **WebXR first** (APK ru
   the interior band of 16 to 40).
 - **compress_lightmaps** was on: the web lightmaps scored blockiness 1.59 and 1.41; the audit turns it off.
 - `lod-uv-follow` fired on **212** components when it checked LOD1 of every multi-LOD mesh; restricted to the meshes the
-  web trim really swaps (and the LOD it picks) it fires on **2**.
+  web trim really swaps (and the LOD it picks) it fires on **2**. Step 3f widened it again, on purpose: Lightmass bakes
+  and rates every LOD, so every lightmapped mesh with a LOD that does not follow LOD0 now gets a row and `lod_uv_copy`
+  (one row per mesh; Serre_GRP01, read-only, first version of the measure: 69 of 71 such meshes, 217 components;
+  notes "3f").
 - The four meshes Lightmass logged as 12 to 33 % overlapping are collapsed layouts; `uv-islands-tiny` flags all four
   before the bake and `regen_uvs` repairs them. The Lightmass percentage itself cannot be reproduced (PLAN, "Key findings").
 - A Blueprint-built component (`DatasmithAreaLight_C`) reverted a two-sided-lighting write on save: rows on such
@@ -119,7 +126,7 @@ Owner decisions: **gate + auto-fix**, **measured loop**, **WebXR first** (APK ru
   regenerated lightmap UVs, the map needs a new bake). Nothing visual has been judged yet.
 - **The editor must be restarted** to get the new menu entries; the panel asset `EUW_WebShip` was regenerated with the
   Bake card (`panel_build.build` on the host project).
-- Not built: the `fix_mirrored` and `lod_uv_copy` actions (their rows are reported, nothing runs); the texel-budget
+- Not built: the `fix_mirrored` action (its rows are reported, nothing runs; `lod_uv_copy` landed in 3f); the texel-budget
   rule only reports its plan; the profile's `test_bake` thresholds (`black_share_max`, `noise_max`) are recorded and not
   checked; the test bake quality comes from `intake.json` `"lighting": {"test_quality"}`, not from the profile.
 - **Phase 2** (professional quality on Quest and the web): viewer (directional lightmaps, probe irradiance, adaptive

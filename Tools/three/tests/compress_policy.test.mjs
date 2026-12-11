@@ -126,3 +126,23 @@ test('near_colour_mb: textures of the fewest near meshes, then the smallest, fal
   p = run({ near_colour_mb: 0, uastc_materials: ['many'] });   // pinned are kept whatever the budget
   assert.equal(p.many.mode, 'uastc'); assert.equal(p.few_big.mode, 'etc1s');
 });
+
+test('near_colour_mb: a merged mesh (extras.wsSources) counts as the nodes it replaced', () => {
+  const doc = new Document(), buf = doc.createBuffer(), sc = doc.createScene();
+  const mk = (name, meshes, sources) => {
+    const tex = doc.createTexture(name).setMimeType('image/png').setImage(png(1, 1000));
+    const mat = doc.createMaterial(name).setBaseColorTexture(tex);
+    for (let i = 0; i < meshes; i++) {
+      const pos = doc.createAccessor().setType('VEC3').setBuffer(buf).setArray(new Float32Array([1, 0, 1, 2, 0, 1, 2, 0, 2]));
+      const mesh = doc.createMesh(name + i).addPrimitive(doc.createPrimitive().setAttribute('POSITION', pos).setMaterial(mat));
+      if (sources) mesh.setExtras({ wsSources: sources });
+      sc.addChild(doc.createNode(`${name}${i}`).setMesh(mesh));
+    }
+  };
+  mk('merged', 1, 5); mk('two', 2, 0);                 // ~1.0 MB each; room for one
+  let p = byName(doc, classifyTextures(doc, ZONES, { near_colour_mb: 1.3 }, { cap: 1024 }));
+  assert.equal(p.merged.mode, 'uastc'); assert.equal(p.two.mode, 'etc1s');   // 5 sources beat 2 meshes
+  doc.getRoot().listMeshes()[0].setExtras({});          // unweighted: 1 mesh loses to 2
+  p = byName(doc, classifyTextures(doc, ZONES, { near_colour_mb: 1.3 }, { cap: 1024 }));
+  assert.equal(p.merged.mode, 'etc1s'); assert.equal(p.two.mode, 'uastc');
+});

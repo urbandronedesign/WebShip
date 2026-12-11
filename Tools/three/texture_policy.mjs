@@ -7,7 +7,8 @@
 //   normal_cap_near = normal_cap  largest side of the normal maps of near materials: no automatic upsizing, the key opts in
 //   normal_cap      1024   largest side of the other normal maps (compress.mjs --normal-cap wins)
 //   near_colour_mb  120    budget of the near UASTC colour set (pixels x 1 byte, 8 bpp); the rest falls back to ETC1S,
-//                          most near meshes first, then most pixels (uastc_materials are kept and count first)
+//                          most near meshes first (a merged mesh counts its sources), then most pixels (uastc_materials
+//                          are kept and count first)
 //   mip_filter      lanczos4  ktx "--mipmap-filter" (lanczos = lanczos4)
 // A texture shared by a near and a far material is near. A lightmap is never near or far (UASTC, full size, no RDO).
 import { listTextureSlots } from '@gltf-transform/functions';
@@ -119,7 +120,10 @@ export function classifyTextures(doc, zonesBox, webCfg = {}, opts = {}) {
   const nearMat = new Map();            // material -> number of near nodes drawing it
   if (box) for (const node of root.listNodes()) {
     if (!node.getMesh() || !nodeNear(node, box, cache)) continue;
-    for (const prim of node.getMesh().listPrimitives()) if (prim.getMaterial()) nearMat.set(prim.getMaterial(), (nearMat.get(prim.getMaterial()) || 0) + 1);
+    // a merged mesh (merge_static.mjs) counts as the nodes it replaced (extras.wsSources), so merging doesn't demote
+    // its textures in the near_colour_mb ranking
+    const weight = Number((node.getMesh().getExtras() || {}).wsSources) || 1;
+    for (const prim of node.getMesh().listPrimitives()) if (prim.getMaterial()) nearMat.set(prim.getMaterial(), (nearMat.get(prim.getMaterial()) || 0) + weight);
   }
   const lm = new Set(root.listNodes().map(n => n.getExtension('EPIC_lightmap_textures')).filter(Boolean)
     .map(l => l.getTexture()).filter(Boolean));

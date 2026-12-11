@@ -14,11 +14,13 @@
 // The policy is texture_policy.mjs (keys documented there and in Docs/THREE_VIEWER.md). Every KTX2 carries its mip chain
 // (toktx --generate-mipmap, filter "web" mip_filter).
 // Meshes -> EXT_meshopt_compression, positions / texcoords quantized to 16 bits (lightmap UVs address 4096 atlases).
+// Draw calls: 4+ copies of a mesh -> GPU instancing; then static nodes per material + lightmap texture + grid cell ->
+// one merged mesh (merge_static.mjs; "web" merge_cell_m, --merge-cell-m, 0 = off).
 // Needs KTX-Software 4.3+ (ktx.exe): %LOCALAPPDATA%\WebShip\KTX-Software-4.4.2\bin, else on PATH.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { NodeIO } from '@gltf-transform/core';
+import { NodeIO, Logger } from '@gltf-transform/core';
 import { ALL_EXTENSIONS, EXTMeshGPUInstancing } from '@gltf-transform/extensions';
 import { dedup, prune, meshopt, listTextureSlots } from '@gltf-transform/functions';
 import { toktx, Mode } from '@gltf-transform/cli';
@@ -28,6 +30,8 @@ import { EpicLightmapTextures } from './epic_lightmaps.mjs';
 import { nearFirst } from './viewer/loading.js';
 import { nodeKeys } from './extract_layer.mjs';
 import { classifyTextures, mipFilter, ktx2Info, CLASSES, POLICY_DEFAULTS } from './texture_policy.mjs';
+import { planMerge, applyMerge, variantsNamesOf, MERGE_DEFAULTS } from './merge_static.mjs';
+import { autoCell, AUTO_CELL } from './viewer/reflections.js';
 
 const args = process.argv.slice(2);
 const project = args[0];
@@ -147,6 +151,60 @@ await doc.transform(dedup());
   lmBefore -= lmInstanceNodes - lmInstanced;         // merged on purpose: n lightmapped nodes -> 1
 }
 
+// draw-call merge (merge_static.mjs): static nodes sharing a material + lightmap texture + UV channel, per grid cell of
+// "web" merge_cell_m (default 8; 0 = off), one mesh each with the lightmap entries per vertex. After instancing (copies
+// stay instanced), before the texture policy and the near-first split (they see the merged mesh's union bounds).
+// The cell is capped at the automatic reflection probes' cell (viewer/reflections.js autoCell of collision.json's
+// bounds, 2-6 m): the viewer picks ONE probe (and one SH irradiance) per mesh at its bounds centre, so a merged mesh
+// wider than a probe cell would reflect / be lit from the wrong probe at its far end.
+let mergeRecord = null;
+{
+  let want = Number(opt('merge-cell-m', numOr(intakeWeb.merge_cell_m, MERGE_DEFAULTS.cellM)));
+  if (!Number.isFinite(want)) { console.warn('merge: merge_cell_m is not a number, merge off'); want = 0; }
+  let probeCell = null;
+  try {
+    const b = JSON.parse(fs.readFileSync(path.join(dir, 'collision.json'), 'utf8')).bounds_gltf;
+    if (b) probeCell = autoCell({ min: { x: b.min[0], z: b.min[2] }, max: { x: b.max[0], z: b.max[2] } });
+  } catch { /* no collision.json: no cap */ }
+  // no collision.json: the automatic probes' largest cell (they may grow past it to stay under 24 probes, and a
+  // probes.json box or ?probecell= ignores it: the cap matches the automatic probes only)
+  const cellM = want > 0 ? Math.min(want, probeCell ?? AUTO_CELL.max) : want;
+  if (cellM > 0) {
+    const variantsJson = ['variants.json', path.join('..', 'variants.json')].map(f => path.join(dir, f)).find(f => fs.existsSync(f));
+    let variantsNames = null;
+    if (!variantsJson) console.log('merge: no variants.json found');
+    else try { variantsNames = variantsNamesOf(JSON.parse(fs.readFileSync(variantsJson, 'utf8'))); }
+    catch (e) { console.warn(`merge: ${variantsJson} unreadable (${e.message}): treated as none`); }
+    // light layers (planned: three/layers/layers.json by light_layers.py; extracted: scene_c/layers.json): their per-node
+    // entries can't follow a merged mesh, so the keyed lightmapped nodes stay apart. The base layer's keys when it
+    // can be read, else every keyed node. Layers baked AFTER a merge: re-run compress (the layers are kept).
+    const layersIndex = [path.join(outDir, 'layers.json'), path.join(dir, 'layers', 'layers.json')].find(f => fs.existsSync(f));
+    let layeredKeys = null;
+    if (layersIndex) {
+      layeredKeys = true;
+      try {
+        const ix = JSON.parse(fs.readFileSync(path.join(outDir, 'layers.json'), 'utf8'));
+        layeredKeys = new Set(Object.keys(JSON.parse(fs.readFileSync(path.join(outDir, ix.base), 'utf8')).nodes || {}));
+      } catch { /* planned only, or no base yet: every keyed node */ }
+      console.log(`merge: light layers (${path.relative(dir, layersIndex)}): ${layeredKeys === true ? 'every keyed' : layeredKeys.size} lightmapped node${layeredKeys === true || layeredKeys.size !== 1 ? 's' : ''} kept apart`);
+    }
+    const lmCount = () => doc.getRoot().listNodes().filter(n => n.getExtension('EPIC_lightmap_textures')).length;
+    const lm0 = lmCount(), tm = Date.now();
+    const plan = planMerge(doc, { cellM, variantsNames, maxVerts: numOr(intakeWeb.merge_max_verts, MERGE_DEFAULTS.maxVerts),
+      sharedMaxVerts: Number(opt('merge-shared-max-verts', numOr(intakeWeb.merge_shared_max_verts, MERGE_DEFAULTS.sharedMaxVerts))),
+      layeredKeys });
+    mergeRecord = applyMerge(doc, plan).record;
+    lmBefore += lmCount() - lm0;                     // merged on purpose: n lightmapped nodes -> 1
+    mergeRecord.probe_cell_m = probeCell; mergeRecord.seconds = +((Date.now() - tm) / 1000).toFixed(1);
+    console.log(`merge: cell ${cellM.toFixed(1)} m${probeCell && probeCell < want ? ` (capped at the probe cell, merge_cell_m ${want})` : cellM < want ? ` (capped at the probes' largest automatic cell, no collision.json)` : ''}; ` +
+      `${mergeRecord.sourceNodes} nodes -> ${mergeRecord.mergedMeshes} meshes in ${mergeRecord.cells} cells; mesh nodes ` +
+      `${mergeRecord.nodesBefore} -> ${mergeRecord.nodesAfter}, draw calls (primitives) ${mergeRecord.drawCallsBefore} -> ` +
+      `${mergeRecord.drawCallsAfter}; ${mergeRecord.seconds} s`);
+    console.log(`  kept apart: ${Object.entries(plan.skipped).map(([k, v]) => `${k} ${v}`).join(', ') || 'none'}`);
+    for (const [m, v] of Object.entries(mergeRecord.byMaterial)) console.log(`  ${m.padEnd(40)} ${v.sources} -> ${v.meshes}`);
+  } else console.log(`merge: off (merge_cell_m ${want})`);
+}
+
 const sizeCap = [cap, cap];
 const doKtx = !args.includes('--no-ktx'), doMeshopt = !args.includes('--no-meshopt');
 // keepAttributes: no material reads the lightmap UVs (TEXCOORD_1), so a default prune deletes them (first version:
@@ -218,8 +276,18 @@ if (doKtx) {
     uastc('colour_far', { rdo: true, rdoLambda, resize: sizeCap }),
     toktx({ ...common, mode: Mode.ETC1S, quality: etc1sQ, compression: 2, resize: sizeCap, pattern: new RegExp(`^${TAG}colour_(near|far)_etc1s_`) }));
 }
-if (doMeshopt) steps.push(meshopt({ encoder: MeshoptEncoder, level: 'medium', quantizePosition: 16, quantizeTexcoord: 16 }));
+// quantizeGeneric 16: the merged meshes' per-vertex lightmap entries (_LM_*, merge_static.mjs) inside [-1, 1] are
+// quantized as generic attributes (12 bits by default: coordinateScaleBias off by a texel of a 4096 atlas)
+if (doMeshopt) steps.push(meshopt({ encoder: MeshoptEncoder, level: 'medium', quantizePosition: 16, quantizeTexcoord: 16, quantizeGeneric: 16 }));
+// quantize logs "Skipping _LM_x; out of [-1,1] range" once per merged mesh (those stay float, by design): counted, one line
+const quiet = { n: 0 };
+const docLogger = doc.getLogger();
+doc.setLogger(new (class extends Logger {
+  warn(text) { if (/Skipping _LM_\w+; out of/.test(text)) quiet.n++; else super.warn(text); }
+})(docLogger.verbosity ?? Logger.Verbosity.INFO));
 await doc.transform(...steps);
+doc.setLogger(docLogger);
+if (quiet.n) console.log(`quantize: ${quiet.n} per-vertex lightmap attributes outside [-1, 1] kept as float (merged meshes)`);
 
 // per-class report: count and MB after compression, plus mips and codec read back from the KTX2 headers
 const classes = {};
@@ -351,7 +419,7 @@ const out = {
   src: fs.statSync(src).size, dst: sceneBytes, limits, seconds: Math.round((Date.now() - t0) / 1000),
   texturesBefore: before.textures, textureMBBefore: +(before.textureBytes / 1e6).toFixed(1),
   texturesAfter: doc.getRoot().listTextures().length, textureMBAfter: +(sizes() / 1e6).toFixed(1),
-  lightmappedNodes: lmAfter, notKtx2: notKtx, cap, colorMode, textureClasses, nearColourDemoted: policy.demoted.length, nearColourUastcMB: +policy.nearUastcMB.toFixed(1), texturesWithoutMips: noMips.length, instancedMeshes: instanced, instancedNodes: instanceNodes, lightmappedInstanced: globalThis.__lmInstanced, manifest,
+  lightmappedNodes: lmAfter, notKtx2: notKtx, cap, colorMode, textureClasses, nearColourDemoted: policy.demoted.length, nearColourUastcMB: +policy.nearUastcMB.toFixed(1), texturesWithoutMips: noMips.length, instancedMeshes: instanced, instancedNodes: instanceNodes, lightmappedInstanced: globalThis.__lmInstanced, merge: mergeRecord, manifest,
 };
 fs.writeFileSync(path.join(dir, 'scene_c.json'), JSON.stringify(out, null, 2) + '\n');
 console.log(`${(out.src / 1e6).toFixed(1)} MB -> ${(out.dst / 1e6).toFixed(1)} MB in ${out.seconds} s; textures ` +

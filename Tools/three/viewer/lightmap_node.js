@@ -81,7 +81,8 @@ export class LightmappedMaterial extends MeshStandardNodeMaterial {
     }
     if (lmTexture) {
       this.lmChannel = lm.texture.texCoord || 0;
-      // instanced lightmapped copies (compress.mjs): the entry is per instance (lightmap.js renames the attributes)
+      // instanced lightmapped copies / merged meshes (compress.mjs): the entry is per instance / per vertex (lightmap.js
+      // renames the attributes)
       const f = lm.wsLayerFetch;                        // layered instanced copies: the base from the data texture too
       this.lmScaleBias = f ? f(0) : lm.instanced ? attribute('wsLmSB', 'vec4') : uniform(new Vector4(...lm.coordinateScaleBias));
       this.lmScale = f ? f(1) : lm.instanced ? attribute('wsLmScale', 'vec4') : uniform(new Vector4(...lm.lightmapScale));
@@ -90,6 +91,11 @@ export class LightmappedMaterial extends MeshStandardNodeMaterial {
         const { scale, add } = coef1(lm);
         this.lmScale1 = uniform(new Vector4(...scale));
         this.lmAdd1 = uniform(new Vector4(...add));
+      }
+      // merged meshes (merge_static.mjs): coefficient 1's scale / add per vertex when the sources had it
+      if (lm.instanced && lm.attrDirectional && LM_OPTS.directional) {
+        this.lmScale1 = attribute('wsLmScale1', 'vec4');
+        this.lmAdd1 = attribute('wsLmAdd1', 'vec4');
       }
     }
     // normalWorld in the fragment stage = the shading normal (normal map applied)

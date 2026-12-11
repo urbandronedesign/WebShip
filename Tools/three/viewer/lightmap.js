@@ -145,6 +145,22 @@ const LM_INST_VERT_DECL = '\nattribute vec4 wsLmSB;\nattribute vec4 wsLmScale;\n
 const LM_INST_VERT_MAIN = '\nuLmScaleBias = wsLmSB;\nuLmScale = wsLmScale;\nuLmAdd = wsLmAdd;';
 const LM_DECL = '\nuniform vec4 uLmScaleBias;\nuniform vec4 uLmScale;\nuniform vec4 uLmAdd;\nuniform vec4 uLmScale1;\nuniform vec4 uLmAdd1;';
 const LM_INST_FRAG_DECL = '\nvarying vec4 uLmScaleBias;\nvarying vec4 uLmScale;\nvarying vec4 uLmAdd;';
+// ... and per vertex (merge_static.mjs: merged meshes), with the directional term when the source entries had it
+const LM_INST_DIR_VERT_DECL = '\nattribute vec4 wsLmScale1;\nattribute vec4 wsLmAdd1;\nvarying vec4 uLmScale1;\nvarying vec4 uLmAdd1;';
+const LM_INST_DIR_VERT_MAIN = '\nuLmScale1 = wsLmScale1;\nuLmAdd1 = wsLmAdd1;';
+const LM_INST_DIR_FRAG_DECL = '\nvarying vec4 uLmScale1;\nvarying vec4 uLmAdd1;';
+
+// The lightmap entry as attributes: per instance (compress.mjs instancing, kept as named) or per vertex (merged meshes,
+// merge_static.mjs: GLTFLoader lower-cases a primitive's custom attribute names, _LM_SB -> _lm_sb). has(name) -> bool.
+// Returns null, or { renames: [[glTF name, shader name]...], directional } (shader names wsLmSB / wsLmScale / wsLmAdd /
+// wsLmScale1 / wsLmAdd1).
+const LM_ATTRS = [['_LM_SB', 'wsLmSB'], ['_LM_SCALE', 'wsLmScale'], ['_LM_ADD', 'wsLmAdd'], ['_LM_SCALE1', 'wsLmScale1'], ['_LM_ADD1', 'wsLmAdd1']];
+export function lmEntryAttributes(has) {
+  const renames = LM_ATTRS.map(([from, to]) => [[from, from.toLowerCase(), to].find(has), to]).filter(([from]) => from);
+  const got = new Set(renames.map(([, to]) => to));
+  if (!['wsLmSB', 'wsLmScale', 'wsLmAdd'].every(n => got.has(n))) return null;
+  return { renames: renames.filter(([from, to]) => from !== to), directional: got.has('wsLmScale1') && got.has('wsLmAdd1') };
+}
 
 // a lightmapped (and optionally probe-reflected) copy of a glTF material; tex/lm may be null (probe only).
 // irr (probes.js, lightmap-less only): { id, sh: Vector3[9] } = this mesh's own copy, lit by the probes' SH.
@@ -159,9 +175,12 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null) {
   // per-instance entries of instanced copies (then the base's too: the attributes below are the real map's bake)
   const lay = tex && lm.wsLayers ? lm.wsLayers : null;
   const layInst = !!(lay && lay.data);
+  // lm.instanced: the entry comes from attributes, per instance (instanced copies) or per vertex (merged meshes)
   const inst = !!(tex && lm.instanced && !layInst);
-  // instanced copies carry coefficient 0's scale / add per instance only: they keep the constant
-  const dir = !!(tex && !inst && !layInst && LM_OPTS.directional && hasDirectional(lm));
+  // instanced copies carry coefficient 0's scale / add per instance only: they keep the constant; merged meshes carry
+  // coefficient 1's too when their sources had it (lm.attrDirectional)
+  const dir = !!(tex && !layInst && LM_OPTS.directional && (inst ? lm.attrDirectional : hasDirectional(lm)));
+  const instDir = inst && dir;
   // as many layers as the material has texture units left (light_layers_plan.js layerRoom; brightest first)
   const nLay = lay ? Math.min(lay.slots.length, layerRoom(c, { instanced: layInst })) : 0;
   const slots = lay ? lay.slots.slice(0, nLay) : [];
@@ -194,11 +213,12 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null) {
   if (layInst) u.wsLayerData = { value: lay.data };
   const mapsChunk = !lay ? CHUNKS.maps : CHUNKS.mapsT.replace('__WS_DECODE__', (layInst ? WS_LAYER_INST_GLSL : '') + DECODE +
     slots.map((l, i) => layerGLSL(i, { inst: layInst, dir: dirLay })).join(''));
-  if (dir) {
+  if (dir && !inst) {
     const { scale, add } = coef1(lm);
     Object.assign(u, { uLmScale1: { value: new THREE.Vector4(...scale) }, uLmAdd1: { value: new THREE.Vector4(...add) } });
     c.defines = Object.assign({}, c.defines, { WS_DIR_LM: '' });
   }
+  if (instDir) c.defines = Object.assign({}, c.defines, { WS_DIR_LM: '' });
   if (probe) {
     c.envMap = probe.envMap;
     c.envMapIntensity = 1;
@@ -224,12 +244,12 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null) {
   c.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, u);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWsPos;' + (inst ? LM_INST_VERT_DECL : '') +
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWsPos;' + (inst ? LM_INST_VERT_DECL : '') + (instDir ? LM_INST_DIR_VERT_DECL : '') +
         (layInst ? '\nvarying float vWsInst;' : ''))
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWsPos = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;' +
-        (inst ? LM_INST_VERT_MAIN : '') + (layInst ? '\nvWsInst = float( gl_InstanceID );' : ''));
+        (inst ? LM_INST_VERT_MAIN : '') + (instDir ? LM_INST_DIR_VERT_MAIN : '') + (layInst ? '\nvWsInst = float( gl_InstanceID );' : ''));
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWsPos;\nuniform vec3 uWsSunDir;\nuniform vec3 uWsSun;\nuniform vec3 uWsSky;\nuniform vec3 uWsGround;' + (inst ? LM_INST_FRAG_DECL : layInst ? '' : LM_DECL) +
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWsPos;\nuniform vec3 uWsSunDir;\nuniform vec3 uWsSun;\nuniform vec3 uWsSky;\nuniform vec3 uWsGround;' + (inst ? LM_INST_FRAG_DECL + (instDir ? LM_INST_DIR_FRAG_DECL : '') : layInst ? '' : LM_DECL) +
         (lay ? layerDeclGLSL(nLay, { inst: layInst, dir: dirLay }) : '') + '\nuniform vec3 uProbeMin;\nuniform vec3 uProbeMax;\nuniform vec3 uProbePos;\nuniform float uWsSoRef;\nuniform float uWsSoK;' + (irr ? '\nuniform vec3 wsSh[ 9 ];' : ''))
       .replace('#include <envmap_physical_pars_fragment>', CHUNKS.env)
       // without a lightmap: the fill above (the probe's diffuse is then dropped: the fill holds the ambient), or,
@@ -281,15 +301,16 @@ export async function applyEpicLightmaps(gltf, make = makeMaterial) {
     const meshes = obj.isMesh ? [obj] : obj.children.filter(c => c.isMesh && !(parser.associations.get(c) || {}).nodes);
     for (const mesh of meshes) {
       const g = mesh.geometry;
-      if (mesh.isInstancedMesh && g.getAttribute('_LM_SB')) {
-        // compress.mjs: one lightmap entry per instance; GLSL-friendly names for the shader
-        for (const [from, to] of [['_LM_SB', 'wsLmSB'], ['_LM_SCALE', 'wsLmScale'], ['_LM_ADD', 'wsLmAdd']]) {
-          g.setAttribute(to, g.getAttribute(from));
-          g.deleteAttribute(from);
-        }
+      // compress.mjs: one lightmap entry per instance (InstancedMesh) or per vertex (a merged mesh); GLSL-friendly
+      // names for the shader. One path for both: a vertex attribute and an instanced one are declared alike.
+      const per = lmEntryAttributes(n => !!g.getAttribute(n));
+      if (per) for (const [from, to] of per.renames) {
+        g.setAttribute(to, g.getAttribute(from));
+        g.deleteAttribute(from);
       }
-      if (mesh.isInstancedMesh && g.getAttribute('wsLmSB')) {
-        lmOfMesh.set(mesh, { tex, lm: { ...lm, instanced: true }, lmIndex: `${e.lightmap}i` });
+      if (per) {
+        lmOfMesh.set(mesh, { tex, lm: { ...lm, instanced: true, attrDirectional: per.directional },
+                             lmIndex: `${e.lightmap}i${per.directional ? 'd' : ''}` });
       } else lmOfMesh.set(mesh, { tex, lm, lmIndex: e.lightmap });
     }
   }

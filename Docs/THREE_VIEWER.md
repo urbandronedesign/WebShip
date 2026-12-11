@@ -94,6 +94,9 @@ glTF exporter sees. The collision export and `compress.mjs` read the same block:
 | `normal_cap_near` | = `normal_cap` | Largest side of the normal maps of near materials. Not set: same as `normal_cap` (no automatic upsizing); set it higher to opt in |
 | `near_colour_mb` | 120 | Budget of the near UASTC colour set (pixels x 1 byte). Beyond it the textures drawn by the fewest near meshes (then the smallest) fall back to ETC1S; `uastc_materials` are kept and count first |
 | `mip_filter` | `lanczos4` | Filter that builds the mip chain of every KTX2 (`lanczos` = `lanczos4`; also `mitchell`, `kaiser`, `box`...) |
+| `merge_cell_m` | 8 | Draw-call merge cell (`compress.mjs`, `--merge-cell-m` wins; 0 or not a number = off), capped at the automatic probes' cell (2-6 m; without `collision.json`: 6 m) |
+| `merge_max_verts` | 65536 | Most vertices per merged mesh (above 65535: 32-bit indices) |
+| `merge_shared_max_verts` | 1000 | (`--merge-shared-max-verts` wins) Shared geometry (a mesh several nodes draw, or one model under several materials) is merged only up to this many vertices per primitive: merging copies it per use |
 | `collision_tolerance_cm` | 1 | Collision simplification tolerance (env `WEBSHIP_COLLISION_TOLERANCE_CM` wins) |
 | `denoise` | true | `false`: no denoising or dilation (the lightmaps go out as baked; a `scene.glb` denoised by an earlier export is restored from `scene_raw.glb`) |
 | `denoise_strength` | 1 | Blend of the denoised lightmap with the baked one (0..1; `--strength` of `denoise_lightmaps.mjs`) |
@@ -133,6 +136,24 @@ Also:
   survives. Without the OIDN binary the tool only dilates.
 - **`compress.mjs`** turns 4 or more copies of a mesh under one parent into one `EXT_mesh_gpu_instancing` node.
   Lightmapped, skinned and parent nodes are left alone.
+- **Draw-call merge** (`merge_static.mjs`, after instancing, before the texture policy and the near-first split):
+  the static nodes left over that share a material, a lightmap texture and its UV channel, and a grid cell of
+  `merge_cell_m`, become one mesh in world space named `merge_<cell>_<n>`. Each source's lightmap entry goes per vertex
+  (`_LM_SB`, `_LM_SCALE`, `_LM_ADD`, plus `_LM_SCALE1` / `_LM_ADD1` when the bake is directional), and `lightmap.js` /
+  `lightmap_node.js` read them like the per-instance ones. Kept apart: instanced, skinned, morphed or animated nodes,
+  grabbables and variant targets (`variants.json`; unreadable = none, with a warning), BLEND materials (sorted per
+  object), mirror-like materials (the planar mirror looks for one flat mesh), nodes with a camera or another extension,
+  nodes larger than a cell, and shared geometry over `merge_shared_max_verts`. The viewer picks one reflection probe and
+  one irradiance per mesh at its bounds centre, so the cell is capped at the automatic probes' cell (`autoCell` of
+  `collision.json`'s bounds, else its 6 m maximum). The cap matches the automatic probes only: they may grow their cell
+  to stay under `autoprobes`, and `probes.json` boxes or `?probecell=` don't follow it. Merged attributes outside
+  [-1, 1] stay float: the quantize step counts them in one `quantize:` line.
+  With light layers (`three/layers/layers.json` planned or `scene_c/layers.json` extracted) the lightmapped nodes stay
+  apart: a layer's entries are per node, a merged mesh has none. Layers baked after a merge: re-run `compress.mjs`.
+  A merged mesh carries `extras.wsSources` (its source count); the texture policy weighs it by that in the
+  `near_colour_mb` ranking. A merged lightmapped node lists its sources' keys in `extras.wsMergedKeys` (informational,
+  nothing reads it). `scene_c.json` `"merge"` has the counts. Serre_GRP01 (6 m cells): 182 nodes into 65 meshes,
+  1,039 to 880 primitives, +3.0 MB (geometry +2.4).
 
 Serre_GRP01 (`texture_cap` 1024, `normal_cap` 512, `collision_tolerance_cm` 5):
 - lit scene 392 → 146.5 MB, 17,878 → 713 mesh nodes;

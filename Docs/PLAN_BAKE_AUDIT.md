@@ -244,6 +244,28 @@ Changed: `bake_audit.py` (now a facade over the engine), `check.py`, `lighting.p
 decisions from the rules), `profiles.py` and `Templates/Profiles/*.json` (`"bake"`), `menu.py`, `panel.py`,
 `panel_build.py`, `toolsets.py`, `Tools/tm-step.ps1`, `Tools/three/export-all.ps1`.
 
+## Export cost (2026-12-11)
+
+The glTF export baked materials per mesh (the exporter's default `USE_MESH_DATA`): SUITE_1, 2,672 components, 140 unique
+materials, 1,367 evaluations (Color_1 x441). Two levers, measured on a copy of SUITE_1's baked map (RTX box, one run each):
+
+| Export | Wall (editor start + load + export) | Exporter | Material evaluations | Output |
+| --- | ---: | ---: | --- | --- |
+| Per mesh (before) | not finished: stopped at 48 min (GPU backend run) | , | 1,367 for 140 materials | , |
+| Per mesh, this copy | stopped at 11 min, unfinished | , | 162 after 11 min, Color_1 already x57 | , |
+| `SIMPLE`, once per material (`options()` default) | 740 s | 695 s | 250 lines, 250 distinct materials | 324 MB, 271 materials, 173 images, 256 lightmaps |
+| `--lightmaps-only` (`DISABLED`) | 44 s | 5 s | none | 300 MB, 9 images, 256 lightmaps |
+
+The exporter has only a global bake mode (`default_input_bake_settings` sets size, filter and tiling per input
+group, there is no per-material override), so `SIMPLE` is global: a material that reads mesh data (vertex colour,
+world or object position, per-instance data, UV1+) is baked on a quad. `gltf_bake.scan_materials` lists them in
+`scene.json` / the report, but it does not evaluate static switches: on SUITE_1 it flags 272 of 273 materials, all
+instances of the two Twinmotion masters (M_TMStdOpaque, M_StdTranslucentNEW), because the masters carry
+dither / triplanar / weather functions behind switches. Do not read that list as "272 broken materials"; the viewer
+smoke (the textured wood renders) is the check. `WEBSHIP_GLTF_BAKE=mesh` restores the old mode. The lightmap
+audit of the lightmaps-only and the SIMPLE exports is identical (same 256 nodes, same medians). Not measured:
+Serre_GRP01 after the change (its before: gltf 266 s).
+
 ## Phase 2
 
 Viewer adaptive quality, texture encoding by distance, Twinmotion effects (particles) and the rest were planned in

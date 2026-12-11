@@ -390,9 +390,11 @@ if ($Step -eq "testbake") {
     $copyBuilt = Join-Path $proj ("Content\" + $copyMap.Substring(6).Replace("/", "\") + "_BuiltData.uasset")
     if (-not (Test-Path $copyBuilt)) { Write-Host "WebShip testbake: the bake left no $copyBuilt on disk: nothing was baked." -ForegroundColor Red; exit 1 }
     # 3) export the copy's lit scene to WebShip\three\testbake (the real scene.glb stays)
-    $env:WEBSHIP_MAP = $copyMap; $env:WEBSHIP_THREE_OUT = $tbOut
-    try { Invoke-TestBakeStep "export the lit scene" @("-run=pythonscript", "-script=$scripts/ws_gltf.py", "-AllowCommandletRendering") "WEBSHIP_GLTF PASS" "WEBSHIP_GLTF FAIL" }
-    finally { Remove-Item Env:WEBSHIP_MAP, Env:WEBSHIP_THREE_OUT -ErrorAction SilentlyContinue }
+    # lightmaps-only: the scorer reads lightmaps + TEXCOORD_1 + the EPIC extension, never a material, and baking materials
+    # was most of the export time (webship\gltf_bake.py). This glb is NOT a viewer scene.
+    $env:WEBSHIP_MAP = $copyMap; $env:WEBSHIP_THREE_OUT = $tbOut; $env:WEBSHIP_GLTF_LIGHTMAPS_ONLY = "1"
+    try { Invoke-TestBakeStep "export the lit scene (lightmaps only)" @("-run=pythonscript", "-script=$scripts/ws_gltf.py", "-AllowCommandletRendering") "WEBSHIP_GLTF PASS" "WEBSHIP_GLTF FAIL" }
+    finally { Remove-Item Env:WEBSHIP_MAP, Env:WEBSHIP_THREE_OUT, Env:WEBSHIP_GLTF_LIGHTMAPS_ONLY -ErrorAction SilentlyContinue }
     # 4) score it
     Write-Host "== score the lightmaps ..."
     $scoreArgs = "--glb `"$(Join-Path $tbOut 'scene.glb')`" --out `"$(Join-Path $tbOut 'lightmap_audit.json')`" --report `"$(Join-Path $repDir "${n}_quality.md")`""

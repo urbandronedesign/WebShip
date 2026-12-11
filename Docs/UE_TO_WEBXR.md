@@ -116,7 +116,7 @@ E:\UE5Projects\WebShip\Tools\three\export-all.ps1 -Project E:\UE5Projects\<Proje
 | Step | What it does | Writes |
 | --- | --- | --- |
 | `collision` | Walkable and solid geometry | `collision.glb`, `collision.json` |
-| `gltf` | The lit scene with the baked lightmaps (and, when the editor module is built, each lightmap's directional term) | `scene.glb`, `scene.json` |
+| `gltf` | The lit scene with the baked lightmaps (and, when the editor module is built, each lightmap's directional term). Each material is baked once, not once per mesh (a scene with 140 computed materials went from over 48 minutes to 12) | `scene.glb`, `scene.json` |
 | `denoise` | Open Image Denoise on the lightmap atlases plus chart dilation (dilation only without the denoiser; off with `"web": {"denoise": false}`) | `scene.glb` rewritten, the export kept as `scene_raw.glb` |
 | `audit` | Scores the baked lightmaps (waste, black share, noise, clipping, seams) | `lightmap_audit.json`, `WebShip\reports\bake_quality.md` |
 | `probes` | Reflection captures and planar mirrors | `probes.json` |

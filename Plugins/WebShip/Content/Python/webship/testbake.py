@@ -95,6 +95,13 @@ def finish(project_dir: str, copy_map_path: str, n: int | None = None, quality: 
     except (OSError, ValueError):
         pass
     built = bake_log.built_data_size(project_dir, parsed["built_package"] or copy_map_path)
+    export = {}                                          # what the scorer was fed: a lightmaps-only export has no materials
+    try:
+        e = _json(os.path.join(project_dir, "WebShip", "three", "testbake", "scene.json"))
+        export = {"lightmaps_only": bool(e.get("lightmaps_only")), "bake_mode": e.get("bake_mode"),
+                  "exporter_seconds": e.get("exporter_seconds"), "seconds": e.get("seconds")}
+    except (OSError, ValueError):
+        pass
     pcts = [w["overlap_pct"] for w in parsed["uv_warnings"] if w["overlap_pct"] is not None]
     run = {"n": n or next_run(project_dir), "time": time.strftime("%Y-%m-%d %H:%M"), "map": copy_map_path,
            "quality": log_quality or quality or DEFAULT_QUALITY,
@@ -103,6 +110,8 @@ def finish(project_dir: str, copy_map_path: str, n: int | None = None, quality: 
            "worst_overlap": max(pcts, default=None), "lightmap_audit": _audit_summary(audit),
            "lighting": intake.get("lighting") or {}, "log": os.path.basename(log),
            "backend": parsed.get("backend") or "cpu"}
+    if export:
+        run["export"] = export
     d = runs_dir(project_dir)
     os.makedirs(d, exist_ok=True)
     with open(os.path.join(d, f"{run['n']}.json"), "w", encoding="utf-8") as f:
@@ -138,7 +147,12 @@ def to_markdown(run: dict) -> str:
              f"- Lightmap atlases: {run['atlases']}",
              f"- Meshes with lightmap UV warnings: {run['uv_warning_count']}"
              + (f" (worst overlap {run['worst_overlap']}%)" if run["worst_overlap"] is not None else ""), "",
-             "## Lightmap quality (lightmap_audit.mjs, on the exported scene)", "",
+             "## Lightmap quality (lightmap_audit.mjs, on the exported scene)", ""]
+    ex = run.get("export") or {}
+    if ex.get("lightmaps_only"):
+        lines += ["Scored on a **lightmaps-only export** (material baking disabled, "
+                  f"{ex.get('seconds')} s): it measures lightmaps, it is not a viewer scene.", ""]
+    lines += [
              f"{a['audited']} of {a['lightmapped']} lightmapped nodes audited; their UVs cover {t['covered']:,} texels of "
              f"{t['allocated']:,} allocated ({_f(a['waste_overall'])} wasted overall).", "",
              "| Median per node | Value |", "| --- | ---: |"]

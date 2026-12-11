@@ -27,11 +27,16 @@ import time
 
 import unreal
 
+from webship import gltf_bake as _bake
 from webship import intake as _intake
 
 
-def options(lightmaps: bool = True, jpeg_quality: int = 85) -> "unreal.GLTFExportOptions":
+def options(lightmaps: bool = True, jpeg_quality: int = 85, lightmaps_only: bool = False) -> "unreal.GLTFExportOptions":
     o = unreal.GLTFExportOptions()
+    # Material baking: SIMPLE = once per material on a flat quad (the default USE_MESH_DATA bakes per mesh that uses the
+    # material: 1,367 evaluations for 140 materials on SUITE_1, 40+ min); DISABLED for a lightmaps-only export (see
+    # gltf_bake.py for why the mode is global and how the materials that read mesh data are listed).
+    _bake.apply_bake_options(o, unreal.GLTFMaterialBakeMode, lightmaps_only)
     o.set_editor_property("export_lightmaps", lightmaps)
     o.set_editor_property("texture_image_format", unreal.GLTFTextureImageFormat.JPEG)
     o.set_editor_property("texture_image_quality", jpeg_quality)
@@ -221,7 +226,19 @@ def export(world, out_dir: str | None = None, name: str = "scene") -> dict:
     if unreal.SystemLibrary.is_unattended():          # headless: the loaded map is never saved (webship.web_trim)
         from webship import web_trim
         trimmed = web_trim.trim(world)
-    r = unreal.GLTFExporter.export_to_gltf(world, path, options(), set())
+    lm_only = _bake.lightmaps_only_requested()
+    opts = options(lightmaps_only=lm_only)
+    bake_mode = _bake.bake_mode_name(lm_only)
+    mesh_data = {"used": 0, "mesh_data": {}}
+    if bake_mode == "SIMPLE":                         # the quad bake mis-renders what reads mesh data: name those materials
+        try:
+            mesh_data = _bake.scan_materials(world, unreal)
+        except Exception as e:
+            mesh_data = {"used": 0, "mesh_data": {}, "error": repr(e)}
+            unreal.log_warning(f"WebShip: the mesh-data material scan failed: {e!r}")
+    t_exp = time.time()
+    r = unreal.GLTFExporter.export_to_gltf(world, path, opts, set())
+    t_exp = time.time() - t_exp
     ok, messages = (r if isinstance(r, tuple) else (r, None))
     warnings = list(messages.warnings) if messages is not None else []
     errors = list(messages.errors) if messages is not None else []
@@ -253,20 +270,33 @@ def export(world, out_dir: str | None = None, name: str = "scene") -> dict:
         "images": len(images), "png_images": sum(1 for i in images if i.get("mimeType") == "image/png"),
         "extensions_used": gltf.get("extensionsUsed", []),
         "warnings": len(warnings), "errors": len(errors), "first_warnings": [str(w) for w in warnings[:15]],
-        "seconds": round(time.time() - t0, 1), "web_trim": trimmed, "directional_lightmaps": directional, "foliage_wind": foliage,
+        "seconds": round(time.time() - t0, 1), "exporter_seconds": round(t_exp, 1),
+        "lightmaps_only": lm_only, "bake_mode": bake_mode, "mesh_data_materials": mesh_data,
+        "web_trim": trimmed, "directional_lightmaps": directional, "foliage_wind": foliage,
     }
     if lightmaps:
         info["lightmap_example"] = lightmaps[0]
     with open(os.path.join(out_dir, f"{name}.json"), "w", encoding="utf-8") as f:
         json.dump(info, f, indent=2)
         f.write("\n")
-    lines = ["# Scene export (three.js)", "",
+    lines = ["# Scene export (three.js)", ""]
+    if lm_only:
+        lines += ["**Lightmaps-only export** (material baking disabled): scores lightmaps, it is NOT a viewer scene.", ""]
+    lines += [
              f"- Map: `{info['map']}`", f"- File: `{path}` ({info['bytes'] / 1e6:.1f} MB)",
              f"- {mesh_nodes} mesh nodes, {lit_nodes} with a lightmap ({len(lightmaps)} lightmaps); "
              f"{info['materials']} materials; {len(images)} images ({info['png_images']} PNG)",
              f"- Extensions: {', '.join(info['extensions_used'])}",
              _directional_line(directional),
-             f"- Exporter: {len(errors)} errors, {len(warnings)} warnings", f"- {info['seconds']} s"]
+             f"- Exporter: {len(errors)} errors, {len(warnings)} warnings",
+             f"- Material baking: {bake_mode} ({len(gltf.get('materials', []))} materials in the file)",
+             f"- {info['seconds']} s ({info['exporter_seconds']} s in the exporter)"]
+    flagged = mesh_data.get("mesh_data") or {}
+    if flagged:
+        lines += [f"- {len(flagged)} of {mesh_data.get('used')} materials have a graph that reads mesh data (static switches "
+                  "not evaluated) and were baked on a quad: look at them in the viewer; WEBSHIP_GLTF_BAKE=mesh restores "
+                  "per-mesh baking. By master (flagged / used):"]
+        lines += [f"  - `{b}`: {n[0]} / {n[1]}" for b, n in sorted((mesh_data.get("by_base") or {}).items()) if n[0]]
     lines += [f"- web trim: {t}" for t in trimmed]
     lines += [f"  - {w}" for w in info["first_warnings"]]
     _intake.write_report(name + ("_testbake" if env_out else ""), "\n".join(lines) + "\n")

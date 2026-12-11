@@ -18,6 +18,13 @@ saved, not failed), the save of the map + `_BuiltData` only with the plugin's se
 patch stamp that rebuilds the plugin when the patch changes. The next GPU bake rebuilds the plugin once (no stamp yet).
 Numbers, traps and open items: PLAN_BAKE_AUDIT "GPU Lightmass backend";
 operator: USER_GUIDE 6.2. Tests: `Tests/test_gpu_bake.py`.
+**glTF export cost (materials baked once; lightmaps-only for the test bake).** SUITE_1 (2,673 mesh nodes, 140 unique
+materials + the master instances): the exporter's per-mesh material baking ran 40+ minutes (1,367 evaluations for 140 materials);
+`gltf_scene.options` now sets `GLTFMaterialBakeMode.SIMPLE` (12 min, each material evaluated once), and the test bake
+exports with `--lightmaps-only` / `WEBSHIP_GLTF_LIGHTMAPS_ONLY=1` (`DISABLED`: 9 s in the exporter). Code
+`webship/gltf_bake.py`, test `Tests/test_gltf_options.py`. Not measured: Serre (Twinmotion) after the change; its
+scene_raw.glb must stay equal within noise, check before relying on it (`WEBSHIP_GLTF_BAKE=mesh` is the old mode).
+Docs/PLAN_BAKE_AUDIT.md "Export cost".
 
 **Panel buttons died at the first garbage collection; fixed, and the button test proves it.** The owner's "Preview in
 browser did nothing" was every panel button: `add_callable` proxies are kept alive only by a live Python wrapper of the

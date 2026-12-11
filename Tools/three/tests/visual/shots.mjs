@@ -106,7 +106,9 @@ export async function main(argv) {
       page.on('response', r => { if (r.status() >= 400 && !/favicon\.ico|\/site\.json$|\/(effects|tour|lights|probes|variants|glass_presets)\.json$/.test(r.url())) errors.push(`HTTP ${r.status()} ${r.url()}`); });
       page.on('pageerror', e => errors.push('PAGEERROR ' + e.message));
       page.on('requestfailed', r => errors.push('REQFAIL ' + r.url()));
-      let url = `http://127.0.0.1:${o.port}/?debug=0${v.query}`;
+      // wind=0, fx=0: the foliage sway and the particles move with time, so two shots of the same export differed on
+      // every palm frond (SSIM 0.96 on Serre, 0.99 without them); --params can turn them back on for a look
+      let url = `http://127.0.0.1:${o.port}/?debug=0&wind=0&fx=0${v.query}`;
       if (exposure != null) url += `&exposure=${exposure}`;
       if (o.params) url += '&' + o.params;
       await page.goto(url, { waitUntil: 'load', timeout: 120000 });

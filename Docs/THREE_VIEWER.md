@@ -64,6 +64,7 @@ The step-by-step commands (without the script) are in [PUBLISH_THREE_WEBXR.md](P
 | Lit scene | `Tools\editor\ws_gltf.py` | `-AllowCommandletRendering`, **no** `-nullrhi` | The exporter reads lightmaps back from the GPU. Vol3: 141.6 MB, 192 s. |
 | Probes | `Tools\editor\ws_probes.py` | `-nullrhi` | Box/sphere captures, planar reflections. |
 | Lights | `Tools\editor\ws_lights.py` | `-nullrhi` | All lights with mobility; the viewer adds only the unbaked ones. |
+| Effects | `Tools\tm-step.ps1 -Step effects` (`Tools\editor\tm_effects.py`) | `-nullrhi` | Not an exporter here: the Twinmotion intake step writes `<Project>\WebShip\effects.json` (particle + sound anchors); `export-all.ps1` copies it next to `lights.json` when the `lights` step runs. The viewer draws it (`particles.js`); no file = no effects. |
 | Lightmap audit | `node Tools\three\lightmap_audit.mjs <Project>` | `--glb f` `--out f` `--report f` `--worst 20` | Step `audit` of `export-all.ps1`, after `gltf`: reads the **uncompressed** `scene.glb` (not `scene_c`: compression re-encodes the lightmaps). Writes `lightmap_audit.json` and `WebShip\reports\bake_quality.md`; prints `WEBSHIP_LMAUDIT PASS/FAIL`. A FAIL marks the step but the next ones still run. How to read it: USER_GUIDE section 6.3 |
 | Compression | `node Tools\three\compress.mjs <Project>` | `--cap 2048 --normal-cap 1024 --color etc1s\|uastc --no-ktx --no-meshopt --out f` | Needs KTX-Software 4.4.2 at `%LOCALAPPDATA%\WebShip\KTX-Software-4.4.2`. Vol3: 141.6 → 65.3 MB, 34 s. |
 
@@ -260,6 +261,7 @@ Combine with `&`, e.g. `?xrscale=0.8&mirrors=0`.
 | `snap=<deg>` | 45 | VR: snap turn angle |
 | `vignette=<0..1>` | 0.85 | VR: comfort vignette strength while moving (0 = off) |
 | `tour=auto\|0\|<n>` | stops listed | `auto`: play the tour in a loop until any key, click or wheel (`dwell=<s>` per stop, default 8); `0`: no tour UI; `<n>`: open at stop n |
+| `fx=0\|rain\|snow\|rain,snow` | effects.json only | `0`: no particle effects. `rain` / `snow`: add the scene-wide weather around the visitor (Twinmotion keeps it in the scene settings, not as an actor: nothing exports it yet) |
 | `pos=x,y,z` / `dir=x,y,z` | start point | Camera position (placed on the floor) and look direction, glTF metres. Used for headless screenshots |
 
 **Loading screen** (`viewer\loading.js`). The page opens on black with the project title (`site.json`, written by
@@ -333,6 +335,8 @@ and the Lightmass bake already has the bounce and AO.
 - `walkable` = triangles facing up within 45° (includes roof tops and furniture tops; `standProblem` filters them).
 
 **`tour.json`** (`ws_tour.py`, optional, copied to the site): `{"stops": [...], "frame": "gltf-metres"}`. One stop per `CameraActor` (Twinmotion cameras keep their names; a label starting with `_` is skipped), the PlayerStart first as `"Start"`: `name`, `position` (the EYE, metres), `direction` (unit forward vector), `fov` (horizontal degrees, informational: the viewer keeps its own), `order` (position in the list). Order = the label's trailing number (`Camera 2` before `Camera 10`), then labels without one. Same conversion as every export (`collision_export.to_gltf`). Fewer than two stops: no tour.
+
+**`effects.json`** (`webship\effects.py`, Twinmotion intake step `effects`, optional, copied to the site): `{"frame": "gltf-metres", "effects": [...], "audio": [...]}`. Per effect: `type` (a `Templates\Particles\catalog.json` type: `fire`, `candle`, `smoke`, `steam`, `fountain`, `water_jet`, `waterfall`, `fog`, `dust`, `leaves`, `rain`, `snow`, `confetti`), `name`, `position` (metres, the anchor; a flame card: its base centre), `rotation_yaw` (degrees about +Y, right-handed: UE's yaw negated, so the anchor's forward, UE's actor X, is glTF `(cos, 0, -sin)`), `scale` (largest axis), `params` = the catalog defaults of the type (`size_m`, `rate`, `speed`, `colour` linear, `light` `{colour, intensity_cd, flicker}` or null, `sprite`), `niagara_present`. The viewer drops entries with an unknown type or a bad position and fills missing params from its own copy of the catalog defaults (`particles.js` `TYPES`, kept equal by `tests\particles.test.mjs`). `audio` (`name`, `position`, `asset`) is for the audio work, not drawn.
 
 **`collision.json`:** `start` (point and facing, from the PlayerStart), `bounds_gltf`, `play_box_cm`, and the export
 statistics (triangles before / after, `left_out`, `tolerance_cm`, `seconds`).
@@ -446,6 +450,27 @@ never tilts. The VR fade is a black quad on the camera (`xr.setFade`) with the c
 stops are listed in the help box (click = go); in VR a **Tour** tab in the variant menu lists them with Previous /
 Next (the menu follows the visitor after a jump). Autoplay (`?tour=auto`) waits the dwell after each *arrival*, loops,
 and stops on any key, click or wheel (and when a VR session starts).
+
+**Particle effects (`particles.js`).** One system per `effects.json` entry (the water types add a second one: a
+splash where the jet lands, mist at the foot of a waterfall), each a single instanced quad batch (one draw call) whose
+shader computes every particle from time alone: per instance only a seed, a birth phase, a lifetime, an origin and a
+launch velocity, written once at load. Each frame sets uniforms (time, camera, light flicker) and per system a LOD
+state; no particle is touched on the CPU. Particles are camera-facing sprites (droplets and rain stretched along their
+motion), from one canvas atlas drawn at load (soft disc, smoke puff, streak, flake, leaf, card, flame, droplet); no
+depth write, no soft-particle depth fade. Fire and candle are additive and emissive, at a fixed brightness before tone
+mapping (scaled by 1 / exposure, so auto exposure does not blow them out or hide them); everything else is alpha
+blended and lit by the probe irradiance at the emitter (the SH at an up normal, E / PI x 0.8; scene-wide weather: at
+the visitor, once a second; no probe SH: a neutral grey). Water jets and fountains are ballistic arcs landing
+`size_m` below the nozzle (fountain: six arcs around the anchor, steeper); a waterfall is a band `size_m` wide along
+the anchor's local Z, leaving forward and falling `size_m`. Rain and snow fill a 20 m column around the visitor with
+world-anchored positions (the column follows, the rain does not slide with it); they ignore roofs. Fire lights: a
+fixed pool of PointLights (4 on the Quest, 8 on the desktop, never more than there are fires, no shadows) moved to the
+fires nearest the visitor twice a second, flickering at 8-12 Hz; the count never changes, so no material recompiles.
+Budget: per type the catalog's Quest `max_particles` (desktop twice that), shared out of a global cap (4,000 Quest,
+12,000 desktop) by distance at load (full within 10 m, then 10 / d of it; over the cap all scale down). LOD: beyond
+40 m half the particles (the instances are ordered so any prefix is spread evenly over the cycle), beyond 80 m asleep
+(not drawn), with a 2 m hysteresis; scene-wide weather never sleeps. The "Quest" flag is the Quest Browser's user
+agent or the native app. WebGLRenderer only (none with `?post=`). `?fx=0` turns them off.
 
 **Adaptive quality (`quality.js`).** Frame times come from the render-loop deltas, as a rolling median / p95 over 1 s
 (gaps over 1 s, e.g. a paused tab, are ignored). The target is the real refresh rate (VR: `session.frameRate`, or the

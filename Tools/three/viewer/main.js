@@ -22,6 +22,7 @@ import { createXR } from './xr.js';
 import { createTour } from './tour.js';
 import { createQuality } from './quality.js';
 import { createLoading } from './loading.js';
+import { createParticles } from './particles.js';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
@@ -630,6 +631,9 @@ async function main() {
   }
   tour = await createTour({ renderer, camera, rig, collider, menu: variants, walker: () => walker, xr: () => xr, flash,
                             walk: () => { if (mode !== 'walk') setMode('walk'); } }, params);   // ?tour=auto|0|<n>, ?dwell=<s>
+  const particles = await createParticles({ scene, renderer, camera, fx: params.get('fx'),   // ?fx=0 off, ?fx=rain|snow weather
+    isVR: NATIVE || /OculusBrowser|Quest/i.test(navigator.userAgent),
+    irradianceAt: probes.some(p => p.sh) ? createIrradianceField(probes, { collider }).irradianceAt : null });
   window.__app = { THREE, scene, rig, camera, renderer, walker, grab, variants, xr, collider };
   window.__ready = true;
   loading.ready();                                     // fade from black into the start view, help collapsed
@@ -639,6 +643,7 @@ async function main() {
   renderer.setAnimationLoop(() => {
     const dt = Math.min(clock.getDelta(), 0.1);
     quality.tick();
+    if (particles) particles.update(dt);               // uniforms only: time, camera, fire-light flicker
     frames++; fpsT += dt; if (fpsT > 0.5) { fps = Math.round(frames / fpsT); frames = 0; fpsT = 0; }
     if (renderer.xr.isPresenting) {
       xr.update(dt);                                    // also steps the dropped objects

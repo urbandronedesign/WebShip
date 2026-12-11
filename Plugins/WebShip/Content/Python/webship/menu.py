@@ -722,6 +722,12 @@ def open_guide():
 # --------------------------------------------------------------------------------------------- menu
 
 # (section, label, function); the tooltip is the function's docstring.
+def rebuild_panel():
+    """Rebuild the WebShip panel from its layout (panel_build; resets any restyling done in the UMG designer)."""
+    from webship import panel
+    panel.rebuild_panel()
+
+
 ENTRIES = [
     ("Three", "Export for three.js / WebXR (and preview)", three_export),
     ("Three", "Preview three.js in the browser", three_preview),
@@ -735,6 +741,7 @@ ENTRIES = [
     ("Setup", "Open WebShip panel", open_panel),
     ("Setup", "New project from Twinmotion / SketchUp...", new_from_twinmotion),
     ("Setup", "Check setup (doctor)", run_doctor),
+    ("Setup", "Rebuild panel (reset design)", rebuild_panel),
     ("Lighting", "Bake audit: what to keep out of the light bake", bake_audit),
     ("Lighting", "Apply bake audit advice", bake_audit_apply),
     ("Lighting", "Open last bake audit report", bake_audit_report),
@@ -771,6 +778,7 @@ ICONS = {
     "grab_add_selected": "Icons.Plus", "grab_remove_selected": "Icons.Delete", "variant_add_from_selection": "Icons.Link",
     "variants_undo": "Icons.Refresh", "edit_variants": "Icons.Edit",
     "open_panel": "Icons.Details", "new_from_twinmotion": "Icons.Import", "run_doctor": "Icons.Tools",
+    "rebuild_panel": "Icons.Refresh",
     "bake_audit": "Icons.Audit", "bake_audit_apply": "Icons.Check", "bake_audit_report": "Icons.Documentation",
     "bake_quality_report": "Icons.Documentation", "bake_report_open": "Icons.Documentation",
     "test_bake_headless": "Icons.Clipboard", "remove_twinmotion_lighting": "Icons.Delete", "bake_lighting_now": "Icons.Play",

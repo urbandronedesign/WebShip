@@ -3,6 +3,9 @@
   "private": true,
   "type": "module",
   "description": "WebShip three.js viewer + headless tests (node_modules only for the tests; the browser uses the CDN, same versions)",
+  "scripts": {
+    "test": "node --test tests/"
+  },
   "devDependencies": {
     "@gltf-transform/cli": "^4.5.1",
     "meshoptimizer": "^1.3.0",

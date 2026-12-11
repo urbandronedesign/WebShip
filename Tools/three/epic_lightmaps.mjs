@@ -1,7 +1,9 @@
 // glTF-Transform support for EPIC_lightmap_textures (UE glTF exporter, bExportLightmaps), so that compression
 // keeps the lightmaps: without it the extension is dropped and its textures are pruned as unused.
 // Root: extensions.EPIC_lightmap_textures.lightmaps[] = { name, texture: { index, texCoord }, lightmapScale,
-// lightmapAdd, coordinateScaleBias }; node: extensions.EPIC_lightmap_textures = { lightmap: i }.
+// lightmapAdd, coordinateScaleBias, lightmapScale1?, lightmapAdd1? }; node: extensions.EPIC_lightmap_textures =
+// { lightmap: i }. lightmapScale1 / lightmapAdd1 (coefficient 1, the directional SH) are WebShip's own addition
+// (webship/gltf_scene.py add_directional_lightmaps): carried through when present, never invented.
 // The texture edge declares RGBA, linear (no isColor): UE's HQ lightmap keeps log-luminance in alpha, so KTX2
 // encoding must keep alpha and must not use sRGB.
 import { Extension, ExtensionProperty, PropertyType, TextureChannel, TextureInfo } from '@gltf-transform/core';
@@ -21,6 +23,7 @@ export class EpicLightmap extends ExtensionProperty {
       lightmapTexture: null,
       lightmapTextureInfo: new TextureInfo(this.graph, 'lightmapTextureInfo'),
       lightmapScale: [1, 1, 1, 1], lightmapAdd: [0, 0, 0, 0], coordinateScaleBias: [1, 1, 0, 0],
+      lightmapScale1: null, lightmapAdd1: null,
     });
   }
   getTexture() { return this.getRef('lightmapTexture'); }
@@ -47,6 +50,10 @@ export class EpicLightmapTextures extends Extension {
       p.set('lightmapScale', l.lightmapScale);
       p.set('lightmapAdd', l.lightmapAdd);
       p.set('coordinateScaleBias', l.coordinateScaleBias);
+      if (Array.isArray(l.lightmapScale1) && Array.isArray(l.lightmapAdd1)) {
+        p.set('lightmapScale1', l.lightmapScale1);
+        p.set('lightmapAdd1', l.lightmapAdd1);
+      }
       return p;
     });
     (json.nodes || []).forEach((nodeDef, i) => {
@@ -69,6 +76,10 @@ export class EpicLightmapTextures extends Extension {
           lightmapScale: lm.get('lightmapScale'), lightmapAdd: lm.get('lightmapAdd'),
           coordinateScaleBias: lm.get('coordinateScaleBias'),
         };
+        if (lm.get('lightmapScale1') && lm.get('lightmapAdd1')) {
+          def.lightmapScale1 = lm.get('lightmapScale1');
+          def.lightmapAdd1 = lm.get('lightmapAdd1');
+        }
         if (lm.getName()) def.name = lm.getName();
         list.push(def);
       }

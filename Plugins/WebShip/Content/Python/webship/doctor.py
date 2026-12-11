@@ -151,9 +151,26 @@ def check_quest(adb: Path) -> dict:
     return _check("Quest (adb)", "warn", "no device (plug in the Quest, developer mode on)")
 
 
+def check_editor_module() -> dict:
+    """WebShipEditor (the one C++ module: lightmap coefficient 1 for directional lightmaps in the three.js export).
+    Warn only: without it the export still works, with UE's constant directionality."""
+    try:
+        import unreal
+        if hasattr(unreal, "WebShipLightmapLibrary"):
+            return _check("WebShipEditor module", "ok", "loaded")
+    except ImportError:
+        pass
+    dll = Path(__file__).resolve().parents[3] / "Binaries" / "Win64" / "UnrealEditor-WebShipEditor.dll"
+    if dll.is_file():
+        return _check("WebShipEditor module", "ok", f"built ({dll.name})")
+    return _check("WebShipEditor module", "warn",
+                  "not built: the three.js export keeps constant lightmap directionality. Build the WebShip host "
+                  "editor target (Build.bat WebShipHostEditor Win64 Development -Project=<WebShip>\\WebShipHost.uproject)")
+
+
 def check_web() -> list[dict]:
     c, _ = _env_check("EMSDK")
-    return [c]
+    return [c, check_editor_module()]
 
 
 def check_project(project_dir: str | Path) -> list[dict]:

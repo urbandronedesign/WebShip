@@ -330,6 +330,13 @@ statistics (triangles before / after, `left_out`, `tolerance_cm`, `seconds`).
 - glTF node names = **UE actor labels**.
 - Baked material instances are named `<MaterialInstance>_<Mesh>` (one per mesh); variant matching uses the prefix.
 - Lightmaps: root `extensions.EPIC_lightmap_textures.lightmaps[]` + a per-node reference; TEXCOORD_1 = lightmap UVs.
+  One entry per lightmapped component (UE's exporter): `name` (the component's object name), `texture`,
+  `lightmapScale` / `lightmapAdd` (coefficient 0), `coordinateScaleBias`, and WebShip's own optional
+  **`lightmapScale1` / `lightmapAdd1`** (coefficient 1, the directional SH, 4-vectors; w = 0 / 0.282095). The export
+  adds them after UE's exporter (`gltf_scene.add_directional_lightmaps`, through the `WebShipEditor` C++ module);
+  an entry is only given them when its component is confirmed (node name, entry name, texture, coefficient 0 and
+  the atlas rectangle all equal). `compress.mjs` carries them through (`epic_lightmaps.mjs`). Absent = constant
+  directionality 0.6. The scene report says "N of M entries carry coefficient 1".
 
 **`variants.json`** (same file as the APK, `<Project>\WebShip\variants.json`):
 
@@ -393,8 +400,9 @@ after the normal map, so normal maps and bevels respond to the baked light direc
 times the colour's own scale gives back exactly the baked irradiance. The constant 0.6 (UE's value when the term is
 off) is therefore not the same brightness: relative to the directional result at the vertex normal it is 0.71 for
 light straight along the normal, about 0.9 for an evenly lit hemisphere, and above 1 for grazing light (1.3 for a low
-sun on a floor). **The data is not exported yet:** coefficient 1's scale / add are per lightmap (the bake's min /
-max) and UE's glTF exporter writes only coefficient 0's (`lightmapScale` / `lightmapAdd`). The viewer reads them as
+sun on a floor). Coefficient 1's scale / add are per lightmap (the bake's min / max) and UE's glTF exporter writes
+only coefficient 0's (`lightmapScale` / `lightmapAdd`); WebShip's export adds them afterwards through its
+`WebShipEditor` C++ module (section 7; without the module built, the export leaves them out). The viewer reads them as
 `lightmapScale1` / `lightmapAdd1` on the lightmap entry (w defaults to UE's forced 0 / 0.282095); entries without
 them, and instanced lightmapped copies (whose per-instance attributes carry coefficient 0 only), keep the constant.
 The console says how many entries carry them. `?dirlm=0` forces the constant everywhere.

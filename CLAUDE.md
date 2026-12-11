@@ -72,8 +72,13 @@ copy.
 
 ## Rules specific to WebShip
 
-- **Editor-only plugin:** `TargetAllowList ["Editor"]`, Python content only, no runtime module. ToolsetRegistry
-  crashes a Wasm cook.
+- **Editor-only plugin:** `TargetAllowList ["Editor"]`, Python content + ONE editor-only C++ module
+  (`Source/WebShipEditor`, `"Type": "Editor"`: lightmap coefficients for the web export, `unreal.WebShipLightmapLibrary`),
+  no runtime module. ToolsetRegistry crashes a Wasm cook. UBT compiles an Editor module into editor targets only
+  (`ModuleDescriptor.cs` `IsCompiledInConfiguration`). Built with the host project, editor closed:
+  `"<UE_5.9>\Engine\Build\BatchFiles\Build.bat" WebShipHostEditor Win64 Development -Project="<WebShip>\WebShipHost.uproject" -WaitMutex`
+  (binaries land in `Plugins/WebShip/Binaries`, gitignored, shared by every junctioned project; rebuild after a C++
+  change). A project with its own C++ module builds it with its own editor target too.
 - **`WebShipXR`** (decided in M2) is the only runtime piece: C++ VR logic, module and `.uproject` entry limited to
   `PlatformAllowList ["Win64","Android"]`. Its assets get into the Android cook only through the game mode
   Blueprint referenced from `Config/Android`.

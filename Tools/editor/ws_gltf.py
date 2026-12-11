@@ -39,6 +39,9 @@ try:
     msg = (f"{r['bytes'] / 1e6:.1f} MB, {r['mesh_nodes']} mesh nodes, {r['lightmapped_nodes']} with lightmaps "
            f"({r['lightmaps']}), {r['materials']} materials, {r['images']} images; exporter {r['errors']} errors / "
            f"{r['warnings']} warnings; {r['seconds']} s. {r['glb']}")
+    d = r.get("directional_lightmaps") or {}
+    msg += (f" Directional lightmaps: {d['with_coef1']} of {d['entries']} entries carry coefficient 1."
+            if d.get("available") else f" Directional lightmaps: {d.get('error') or 'WebShipEditor module not loaded'}.")
     unreal.log("WEBSHIP_GLTF PASS " + msg)
     if not unreal.SystemLibrary.is_unattended():
         unreal.EditorDialog.show_message("WebShip: scene export", msg, unreal.AppMsgType.OK)

@@ -4,7 +4,7 @@
 	"VersionName": "0.1.0",
 	"EngineVersion": "5.9.0",
 	"FriendlyName": "WebShip",
-	"Description": "Internal, editor-only: ships one project as a web build (Wasm/WebGPU) and a Meta Quest 3 VR APK. Python content only, no runtime module.",
+	"Description": "Internal, editor-only: ships one project as a web build (Wasm/WebGPU) and a Meta Quest 3 VR APK. Python content plus one editor-only C++ module (WebShipEditor), no runtime module.",
 	"Category": "Other",
 	"CreatedBy": "",
 	"CreatedByURL": "",
@@ -15,6 +15,13 @@
 	"IsBetaVersion": false,
 	"IsExperimentalVersion": true,
 	"Installed": false,
+	"Modules": [
+		{
+			"Name": "WebShipEditor",
+			"Type": "Editor",
+			"LoadingPhase": "Default"
+		}
+	],
 	"Plugins": [
 		{
 			"Name": "PythonScriptPlugin",

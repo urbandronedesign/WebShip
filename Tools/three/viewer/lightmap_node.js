@@ -1,13 +1,16 @@
 // UE Lightmass lightmaps + local reflection probes for three.js's WebGPURenderer (node materials; GTAO / SSGI / SSR).
-// Same decode as lightmap.js (GetLightMapColorHQ, Directionality 0.6, x PI), in TSL:
+// Same decode as lightmap.js (GetLightMapColorHQ, lightmap_decode.js: directional where the export has coefficient 1's
+// scale / add, else Directionality 0.6; x PI), in TSL:
 //  - setupLightMap() returns the decoded irradiance (IrradianceNode -> indirect diffuse, so screen-space AO and
-//    SSGI's AO multiply it like any ambient term);
+//    SSGI's AO multiply it like any ambient term); without a lightmap, with irr (probes.js), the probes' SH at this
+//    mesh instead of the probe cube's diffuse;
 //  - envNode = the probe's cube (PMREM'd by pmremTexture), box-projected; with a lightmap the environment is used
 //    for reflections only (its diffuse part would add to the lightmap).
 // Use: applyEpicLightmaps(gltf, makeNodeMaterial) (lightmap.js), then assignMaterials(..., makeNodeMaterial).
 import { MeshStandardNodeMaterial, EnvironmentNode, IrradianceNode, Vector4 } from 'three/webgpu';
-import { texture, uv, uniform, vec2, vec3, exp2, max, min, normalize, pmremTexture, reflectVector, positionWorld, Fn,
-  attribute } from 'three/tsl';
+import { texture, uv, uniform, vec2, vec3, vec4, exp2, max, min, dot, normalize, pmremTexture, reflectVector, positionWorld,
+  Fn, attribute, normalWorld, uniformArray, getShIrradianceAt } from 'three/tsl';
+import { LOG_BLACK_POINT, DIRECTIONALITY_OFF, hasDirectional, coef1, LM_OPTS } from './lightmap_decode.js';
 
 class SpecularOnlyEnvironmentNode extends EnvironmentNode {
   setup(builder) {
@@ -31,7 +34,7 @@ const boxProject = Fn(([dir, boxMin, boxMax, capturePos]) => {
 export class LightmappedMaterial extends MeshStandardNodeMaterial {
   static get type() { return 'LightmappedMaterial'; }
 
-  constructor(source, lmTexture, lm, probe) {
+  constructor(source, lmTexture, lm, probe, irr = null) {
     super();
     for (const key in source) {              // the renderer's own conversion does the same (NodeLibrary.fromMaterial)
       if (key === 'uuid' || key === 'id' || key === 'type' || key === 'version') continue;
@@ -44,7 +47,14 @@ export class LightmappedMaterial extends MeshStandardNodeMaterial {
       this.lmScaleBias = lm.instanced ? attribute('wsLmSB', 'vec4') : uniform(new Vector4(...lm.coordinateScaleBias));
       this.lmScale = lm.instanced ? attribute('wsLmScale', 'vec4') : uniform(new Vector4(...lm.lightmapScale));
       this.lmAdd = lm.instanced ? attribute('wsLmAdd', 'vec4') : uniform(new Vector4(...lm.lightmapAdd));
+      if (!lm.instanced && LM_OPTS.directional && hasDirectional(lm)) {
+        const { scale, add } = coef1(lm);
+        this.lmScale1 = uniform(new Vector4(...scale));
+        this.lmAdd1 = uniform(new Vector4(...add));
+      }
     }
+    // normalWorld in the fragment stage = the shading normal (normal map applied)
+    if (!lmTexture && irr) this.irrSh = uniformArray(irr.sh);
     if (probe) {
       const dir = boxProject(reflectVector, uniform(probe.box.min.clone()), uniform(probe.box.max.clone()),
                              uniform(probe.position.clone()));
@@ -54,27 +64,36 @@ export class LightmappedMaterial extends MeshStandardNodeMaterial {
   }
 
   setupLightMap() {
-    if (!this.lmTexture) return null;
+    if (!this.lmTexture) return this.irrSh ? new IrradianceNode(max(getShIrradianceAt(normalWorld, this.irrSh), vec3(0))) : null;
     const sb = this.lmScaleBias, sc = this.lmScale, ad = this.lmAdd;
     const uv0 = uv(this.lmChannel).mul(sb.xy).add(sb.zw).mul(vec2(1, 0.5));
     const lm0 = texture(this.lmTexture, uv0);
     const lm1 = texture(this.lmTexture, uv0.add(vec2(0, 0.5)));
     const logL = lm0.a.add(lm1.a.mul(1 / 255)).sub(0.5 / 255).mul(sc.w).add(ad.w);
     const uvw = lm0.rgb.mul(lm0.rgb).mul(sc.xyz).add(ad.xyz);
-    const L = max(exp2(logL).sub(0.01858136), 0);
-    return new IrradianceNode(uvw.mul(L).mul(0.6 * Math.PI));
+    const L = max(exp2(logL).sub(LOG_BLACK_POINT), 0);
+    // UE: max(0, dot(SH, float4(WorldNormal.yzx, 1))); UE (X, Y, Z) = glTF (x, z, y)
+    const dir = this.lmScale1 ? max(dot(lm1.mul(this.lmScale1).add(this.lmAdd1), vec4(normalWorld.zyx, 1)), 0)
+      : DIRECTIONALITY_OFF;
+    return new IrradianceNode(uvw.mul(L).mul(dir).mul(Math.PI));
   }
 
   setupEnvironment(builder) {
     const env = super.setupEnvironment(builder);
-    if (!env || !this.lmTexture) return env;  // no lightmap: the environment is the ambient light too
+    if (!env || !(this.lmTexture || this.irrSh)) return env;  // no lightmap, no SH: the environment is the ambient too
     return new SpecularOnlyEnvironmentNode(env.envNode);
   }
 }
 
 const cache = new Map();
-export function makeNodeMaterial(src, tex, lm, lmIndex, probe) {
-  const key = `${src.uuid}/${lmIndex}/${probe ? probe.index : -1}`;
-  if (!cache.has(key)) cache.set(key, new LightmappedMaterial(src, tex, lm, probe));
+// irr: as lightmap.js makeMaterial (probes.js swaps the shared lightmap-less copy, wsMake, per mesh)
+export function makeNodeMaterial(src, tex, lm, lmIndex, probe, irr = null) {
+  irr = tex ? null : irr;
+  const key = `${src.uuid}/${lmIndex}/${probe ? probe.index : -1}` + (irr ? `/${irr.id}` : '');
+  if (!cache.has(key)) {
+    const m = new LightmappedMaterial(src, tex, lm, probe, irr);
+    if (!tex && !irr) m.userData = Object.assign({}, m.userData, { wsMake: { src, lmIndex, probe } });
+    cache.set(key, m);
+  }
   return cache.get(key);
 }

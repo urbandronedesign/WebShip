@@ -1,0 +1,137 @@
+// Probe irradiance for the meshes without a lightmap (foliage, small props, grabbed objects once unbaked): UE lights
+// them from its volumetric lightmap, which the glTF export doesn't carry. Here: each reflection probe's HDR cube
+// (reflections.js captureProbes) -> SH9 (three's LightProbeGenerator), blended between the probes around a point,
+// replacing the single sun / sky fill measured at the start point (lightmap.js FILL) as their ambient light.
+// Each such mesh gets its own material copy (lightmap.js / lightmap_node.js `irr`: uniform wsSh[9]) evaluated at its
+// bounds centre, re-evaluated when it has moved more than 20 cm (grab.js). The Static sun's direct light and shadow
+// map stay as they are.
+import * as THREE from 'three';
+
+// SH of every captured probe (p.cubeRT): one read-back of the 6 faces each (about 50 ms of CPU per 256 px probe)
+export async function probeSH(renderer, probes) {
+  const { LightProbeGenerator } = await import('three/addons/lights/LightProbeGenerator.js');
+  for (const p of probes) {
+    if (p.cubeRT) p.sh = (await LightProbeGenerator.fromCubeRenderTarget(renderer, p.cubeRT)).sh;
+  }
+}
+
+// irradianceAt(point, out?) -> SphericalHarmonics3. Weights: per probe a tent over one box size around its position
+// on each axis (the autoprobes' box = one grid cell, so on the regular grid this is exactly trilinear), divided by the
+// box's floor area (a small UE box inside a big UE sphere wins where both reach, as probePicker's smallest box).
+// The point is first clamped to the box of the probe positions (outside the grid: the edge value). With a collider,
+// probes hidden from the point by the collision mesh drop out (no light through a wall from the next room), unless
+// that hides them all (a centre inside a collision solid). No weight at all (a hole in the grid): the nearest box.
+export function createIrradianceField(probes, { collider = null } = {}) {
+  const list = probes.filter(p => p.sh);
+  const lo = new THREE.Vector3(Infinity, Infinity, Infinity), hi = new THREE.Vector3(-Infinity, -Infinity, -Infinity);
+  const size = list.map(p => {
+    lo.min(p.position); hi.max(p.position);
+    return p.box.getSize(new THREE.Vector3()).max(new THREE.Vector3(1e-3, 1e-3, 1e-3));
+  });
+  const q = new THREE.Vector3(), d = new THREE.Vector3();
+  const w = new Float64Array(list.length), seen = new Float64Array(list.length);
+  const ray = new THREE.Raycaster();
+  ray.firstHitOnly = true;
+  const visible = (from, p) => {
+    d.subVectors(p.position, from);
+    const l = d.length();
+    if (l < 1e-3) return true;
+    ray.set(from, d.divideScalar(l)); ray.far = l;
+    return ray.intersectObject(collider, false).length === 0;
+  };
+
+  function irradianceAt(point, out = new THREE.SphericalHarmonics3()) {
+    out.zero();
+    if (!list.length) return out;
+    q.copy(point).clamp(lo, hi);
+    let sum = 0;
+    for (let i = 0; i < list.length; i++) {
+      const p = list[i].position, s = size[i];
+      const t = Math.max(0, 1 - Math.abs(q.x - p.x) / s.x) * Math.max(0, 1 - Math.abs(q.y - p.y) / s.y) *
+                Math.max(0, 1 - Math.abs(q.z - p.z) / s.z);
+      w[i] = t / (s.x * s.z);
+      sum += w[i];
+    }
+    if (collider && sum > 0) {
+      let vis = 0;
+      for (let i = 0; i < list.length; i++) { seen[i] = w[i] > 0 && visible(point, list[i]) ? w[i] : 0; vis += seen[i]; }
+      if (vis > 0) { w.set(seen); sum = vis; }
+    }
+    if (!(sum > 0)) {
+      let best = 0, bd = Infinity;
+      for (let i = 0; i < list.length; i++) {
+        const di = list[i].box.distanceToPoint(point) + 1e-3 * list[i].position.distanceTo(point);
+        if (di < bd) { bd = di; best = i; }
+      }
+      w.fill(0); w[best] = 1; sum = 1;
+    }
+    for (let i = 0; i < list.length; i++) {
+      if (!w[i]) continue;
+      const c = list[i].sh.coefficients, k = w[i] / sum;
+      for (let j = 0; j < 9; j++) out.coefficients[j].addScaledVector(c[j], k);
+    }
+    return out;
+  }
+  return { probes: list, irradianceAt };
+}
+
+// Per-mesh SH materials. The lightmap-less materials lightmap.js / lightmap_node.js make are shared and marked
+// userData.wsMake; each mesh here swaps them for its own copy with `irr` = { id, sh } (sh = the uniform's Vector3[9],
+// updated in place). Through the meshes' onBeforeRender (both renderers call it): materials assigned later (grab.js
+// unbaking a picked object, variants.js, the P key) are swapped on their first frame, and a mesh that has moved more
+// than moveMin is re-evaluated. Only the meshes of `entries` are watched (every standard-material slot of the scene).
+let active = null;
+export function attachIrradiance(entries, field, make, { moveMin = 0.2 } = {}) {
+  const state = new Map(), box = new THREE.Box3(), c = new THREE.Vector3(), m = new THREE.Matrix4();
+  const acc = new THREE.SphericalHarmonics3(), one = new THREE.SphericalHarmonics3();
+  // an InstancedMesh (compress.mjs copies) may spread over the whole map: the mean of its instances' SH (up to 64)
+  const evaluate = (mesh, sh) => {
+    mesh.updateWorldMatrix(true, false);
+    if (mesh.isInstancedMesh && mesh.count > 1) {
+      acc.zero();
+      const step = Math.ceil(mesh.count / 64);
+      let n = 0;
+      for (let i = 0; i < mesh.count; i += step, n++) {
+        mesh.getMatrixAt(i, m);
+        m.premultiply(mesh.matrixWorld);
+        if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+        mesh.geometry.boundingBox.getCenter(c).applyMatrix4(m);
+        field.irradianceAt(c, one);
+        for (let j = 0; j < 9; j++) acc.coefficients[j].add(one.coefficients[j]);
+      }
+      for (let j = 0; j < 9; j++) sh.coefficients[j].copy(acc.coefficients[j]).multiplyScalar(1 / n);
+    } else field.irradianceAt(box.setFromObject(mesh).getCenter(c), sh);
+  };
+  const update = mesh => {
+    let st = state.get(mesh);
+    const e = mesh.matrixWorld.elements;
+    if (st && (e[12] - st.x) ** 2 + (e[13] - st.y) ** 2 + (e[14] - st.z) ** 2 > moveMin * moveMin) {
+      evaluate(mesh, st.sh);
+      [st.x, st.y, st.z] = [e[12], e[13], e[14]];
+    }
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (let k = 0; k < mats.length; k++) {
+      const a = mats[k] && mats[k].userData.wsMake;
+      if (!a) continue;
+      if (!st) {
+        mesh.updateWorldMatrix(true, false);
+        st = { sh: new THREE.SphericalHarmonics3(), x: e[12], y: e[13], z: e[14] };
+        st.irr = { id: mesh.uuid, sh: st.sh.coefficients };
+        evaluate(mesh, st.sh);
+        state.set(mesh, st);
+      }
+      const mat = make(a.src, null, null, a.lmIndex, a.probe, st.irr);
+      if (Array.isArray(mesh.material)) mesh.material[k] = mat; else mesh.material = mat;
+    }
+  };
+  const meshes = [...new Set(entries.map(e => e.mesh))];
+  for (const mesh of meshes) {
+    const prev = Object.prototype.hasOwnProperty.call(mesh, 'onBeforeRender') ? mesh.onBeforeRender : null;
+    mesh.onBeforeRender = function (...args) { update(mesh); if (prev) prev.apply(this, args); };
+    update(mesh);
+  }
+  active = { refresh: () => meshes.forEach(update), meshes: state };
+  return active;
+}
+// after a bulk re-assignment (reflections.js useProbes): swap now rather than one frame later
+export function refreshIrradiance() { if (active) active.refresh(); }

@@ -1,24 +1,17 @@
 // UE Lightmass lightmaps in three.js (WebGLRenderer): decodes glTF extension EPIC_lightmap_textures (UE glTF
 // exporter, bExportLightmaps). Per node: { lightmap: i } -> root lightmaps[i] = { texture {index, texCoord},
 // lightmapScale, lightmapAdd, coordinateScaleBias }. The texture is UE's HQ lightmap: top half coefficient 0, bottom
-// half coefficient 1. Decode = GetLightMapColorHQ (Engine/Shaders/Private/LightmapCommon.ush) without the directional
-// term (Directionality 0.6, as UE does when it's off; the exporter only writes coefficient 0's scale/add).
+// half coefficient 1. Decode = GetLightMapColorHQ (Engine/Shaders/Private/LightmapCommon.ush, lightmap_decode.js):
+// with the directional term (coefficient 1 dotted with the shading normal) when the entry carries coefficient 1's
+// scale / add (lightmapScale1 / lightmapAdd1), else UE's own constant Directionality 0.6 (?dirlm=0 forces it).
 // UE: diffuse = albedo * lightmap; three: diffuse = irradiance * albedo / PI, hence * PI.
+// Meshes without a lightmap: the sun / sky fill below, or per mesh the probes' irradiance (probes.js, uniform wsSh[9]).
 // Reflections: an optional local probe per material (reflections.js): its PMREM cube as envMap, box-projected
 // (parallax-corrected) in the probe's box; the environment's diffuse part is dropped (the lightmap has it).
 import * as THREE from 'three';
 import { kelvinToRGB } from './lights.js';
-
-const DECODE = /* glsl */`
-		vec2 lmUv0 = ( vLightMapUv * uLmScaleBias.xy + uLmScaleBias.zw ) * vec2( 1.0, 0.5 );
-		vec4 lm0 = texture2D( lightMap, lmUv0 );
-		vec4 lm1 = texture2D( lightMap, lmUv0 + vec2( 0.0, 0.5 ) );
-		float lmLogL = lm0.w + lm1.w * ( 1.0 / 255.0 ) - ( 0.5 / 255.0 );
-		lmLogL = lmLogL * uLmScale.w + uLmAdd.w;
-		vec3 lmUVW = lm0.rgb * lm0.rgb * uLmScale.rgb + uLmAdd.rgb;
-		float lmL = max( exp2( lmLogL ) - 0.01858136, 0.0 );
-		vec3 lightMapIrradiance = lmL * 0.6 * lmUVW * PI * lightMapIntensity;
-`;
+import { DECODE_GLSL as DECODE, hasDirectional, coef1, LM_OPTS } from './lightmap_decode.js';
+export { LM_OPTS };
 
 // box projection: intersect the reflection ray from the shaded point with the probe box, look up the direction
 // from the capture point to that hit (world space)
@@ -44,14 +37,14 @@ function patchedChunks() {
   const line = 'reflectVec = transformDirectionByInverseViewMatrix( reflectVec, viewMatrix );';
   if (env.split(line).length !== 2) throw new Error('three.js envmap_physical_pars_fragment changed: update lightmap.js');
   env = env.replace(line, BOX_PROJECT);             // getIBLRadiance (the anisotropic variant isn't used here)
-  const fill = THREE.ShaderChunk.lights_fragment_maps.replace('iblIrradiance += getIBLIrradiance( geometryNormal );', '')
-    + FILL_GLSL;
+  const noIbl = THREE.ShaderChunk.lights_fragment_maps.replace('iblIrradiance += getIBLIrradiance( geometryNormal );', '');
+  const fill = noIbl + FILL_GLSL, irr = noIbl + IRR_GLSL;
   // lightmapped materials with WS_NO_DIRECT: no directional light (the baked sun is in the lightmap)
   const dirLine = '#if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )';
   let begin = THREE.ShaderChunk.lights_fragment_begin;
   if (begin.split(dirLine).length !== 2) throw new Error('three.js lights_fragment_begin changed: update lightmap.js');
   begin = begin.replace(dirLine, dirLine + ' && !defined( WS_NO_DIRECT )');
-  return { maps, env, fill, begin };
+  return { maps, env, fill, irr, begin };
 }
 let CHUNKS = null;
 
@@ -96,6 +89,17 @@ const FILL_GLSL = /* glsl */`
 			+ mix( uWsGround, uWsSky, wsN.y * 0.5 + 0.5 );
 	}
 `;
+// the same with the probes' irradiance at this mesh (probes.js) for the sky / ground fill: geometryNormal is the
+// shading normal here (three sets it after normal_fragment_maps), so normal maps see the probes' gradient. Clamped:
+// a bright sun lobe in the SH rings negative on the far side.
+const IRR_GLSL = /* glsl */`
+	{
+		vec3 wsN = inverseTransformDirection( geometryNormal, viewMatrix );
+		float nd = dot( wsN, uWsSunDir );
+		irradiance += uWsSun * ( max( nd, 0.0 ) + WS_WRAP * max( -nd, 0.0 ) )
+			+ max( shGetIrradianceAt( wsN, wsSh ), vec3( 0.0 ) );
+	}
+`;
 
 // Clear glass: UE's translucent glass exports as a white BLEND material at 10-25 % opacity with ior 1 (no
 // reflection at all), which three draws as a milky veil over the view. Drawn instead as UE's glass looks: the scene
@@ -127,18 +131,21 @@ function makeClearGlass(c) {
 const LM_INST_VERT_DECL = '\nattribute vec4 wsLmSB;\nattribute vec4 wsLmScale;\nattribute vec4 wsLmAdd;' +
   '\nvarying vec4 uLmScaleBias;\nvarying vec4 uLmScale;\nvarying vec4 uLmAdd;';
 const LM_INST_VERT_MAIN = '\nuLmScaleBias = wsLmSB;\nuLmScale = wsLmScale;\nuLmAdd = wsLmAdd;';
-const LM_DECL = '\nuniform vec4 uLmScaleBias;\nuniform vec4 uLmScale;\nuniform vec4 uLmAdd;';
+const LM_DECL = '\nuniform vec4 uLmScaleBias;\nuniform vec4 uLmScale;\nuniform vec4 uLmAdd;\nuniform vec4 uLmScale1;\nuniform vec4 uLmAdd1;';
 const LM_INST_FRAG_DECL = '\nvarying vec4 uLmScaleBias;\nvarying vec4 uLmScale;\nvarying vec4 uLmAdd;';
 
-// a lightmapped (and optionally probe-reflected) copy of a glTF material; tex/lm may be null (probe only)
-export function makeMaterial(src, tex, lm, lmIndex, probe) {
-  const key = `${src.uuid}/${lmIndex}/${probe ? probe.index : -1}`;
+// a lightmapped (and optionally probe-reflected) copy of a glTF material; tex/lm may be null (probe only).
+// irr (probes.js, lightmap-less only): { id, sh: Vector3[9] } = this mesh's own copy, lit by the probes' SH.
+export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null) {
+  const key = `${src.uuid}/${lmIndex}/${probe ? probe.index : -1}` + (irr ? `/${irr.id}` : '');
   if (materialCache.has(key)) return materialCache.get(key);
   CHUNKS = CHUNKS || patchedChunks();
   const c = src.clone();
   const u = {};
   if (isClearGlass(src)) makeClearGlass(c);
   const inst = !!(tex && lm.instanced);
+  // instanced copies carry coefficient 0's scale / add per instance only: they keep the constant
+  const dir = !!(tex && !inst && LM_OPTS.directional && hasDirectional(lm));
   if (tex) {
     c.lightMap = tex;
     c.lightMapIntensity = 1;
@@ -150,6 +157,11 @@ export function makeMaterial(src, tex, lm, lmIndex, probe) {
       uLmAdd: { value: new THREE.Vector4(...lm.lightmapAdd) },
     });
   }
+  if (dir) {
+    const { scale, add } = coef1(lm);
+    Object.assign(u, { uLmScale1: { value: new THREE.Vector4(...scale) }, uLmAdd1: { value: new THREE.Vector4(...add) } });
+    c.defines = Object.assign({}, c.defines, { WS_DIR_LM: '' });
+  }
   if (probe) {
     c.envMap = probe.envMap;
     c.envMapIntensity = 1;
@@ -159,15 +171,19 @@ export function makeMaterial(src, tex, lm, lmIndex, probe) {
     });
     c.defines = Object.assign({}, c.defines, { WS_BOX_PROBE: '' });
   }
-  const fill = !tex && FILL.on;
+  irr = tex ? null : irr;
+  const fill = !tex && (FILL.on || !!irr);
   if (fill) {
     const { on, shadowedSun, ...uniforms } = FILL;
     Object.assign(u, uniforms);
+    if (irr) u.wsSh = { value: irr.sh };
     // leaves: some sun through the back of the card (UE's two-sided foliage); props: none
     c.defines = Object.assign({}, c.defines, { WS_WRAP: c.alphaTest > 0 || c.side === THREE.DoubleSide ? '0.35' : '0.0' });
   }
   const noDirect = !!(tex && FILL.shadowedSun);   // the live sun is for the unlit meshes; this one has it baked
   if (noDirect) c.defines = Object.assign({}, c.defines, { WS_NO_DIRECT: '' });
+  // the shared lightmap-less copy: probes.js swaps it per mesh for one with irr once the probes' SH exist
+  if (!tex && !irr) c.userData.wsMake = { src, lmIndex, probe };
   c.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, u);
     shader.vertexShader = shader.vertexShader
@@ -175,15 +191,15 @@ export function makeMaterial(src, tex, lm, lmIndex, probe) {
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWsPos = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;' +
         (inst ? LM_INST_VERT_MAIN : ''));
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWsPos;\nuniform vec3 uWsSunDir;\nuniform vec3 uWsSun;\nuniform vec3 uWsSky;\nuniform vec3 uWsGround;' + (inst ? LM_INST_FRAG_DECL : LM_DECL) + '\nuniform vec3 uProbeMin;\nuniform vec3 uProbeMax;\nuniform vec3 uProbePos;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWsPos;\nuniform vec3 uWsSunDir;\nuniform vec3 uWsSun;\nuniform vec3 uWsSky;\nuniform vec3 uWsGround;' + (inst ? LM_INST_FRAG_DECL : LM_DECL) + '\nuniform vec3 uProbeMin;\nuniform vec3 uProbeMax;\nuniform vec3 uProbePos;' + (irr ? '\nuniform vec3 wsSh[ 9 ];' : ''))
       .replace('#include <envmap_physical_pars_fragment>', CHUNKS.env)
       // without a lightmap: the fill above (the probe's diffuse is then dropped: the fill holds the ambient), or,
       // when the bake had no Static sun, the environment's diffuse part as the only ambient light
-      .replace('#include <lights_fragment_maps>', tex ? CHUNKS.maps : fill ? CHUNKS.fill : '#include <lights_fragment_maps>')
+      .replace('#include <lights_fragment_maps>', tex ? CHUNKS.maps : irr ? CHUNKS.irr : fill ? CHUNKS.fill : '#include <lights_fragment_maps>')
       .replace('#include <lights_fragment_begin>', noDirect ? CHUNKS.begin : '#include <lights_fragment_begin>');
   };
-  c.customProgramCacheKey = () => 'ws-lightmap' + (tex ? (inst ? '-lmi' : '-lm') : '') + (probe ? '-box' : '') +
-    (fill ? '-fill' + c.defines.WS_WRAP : '') + (noDirect ? '-nd' : '');
+  c.customProgramCacheKey = () => 'ws-lightmap' + (tex ? (inst ? '-lmi' : '-lm') : '') + (dir ? '-dir' : '') +
+    (probe ? '-box' : '') + (fill ? (irr ? '-irr' : '-fill') + c.defines.WS_WRAP : '') + (noDirect ? '-nd' : '');
   materialCache.set(key, c);
   return c;
 }
@@ -238,6 +254,9 @@ export async function applyEpicLightmaps(gltf, make = makeMaterial) {
       } else lmOfMesh.set(mesh, { tex, lm, lmIndex: e.lightmap });
     }
   }
+  const withDir = (ext.lightmaps || []).filter(hasDirectional).length;
+  console.log(`[webship] directional lightmaps: ${withDir} of ${(ext.lightmaps || []).length} entries carry coefficient 1's ` +
+              `scale / add` + (LM_OPTS.directional ? (withDir ? '' : ' (constant 0.6 for the rest)') : ', off (?dirlm=0)'));
   let lit = 0, skipped = 0;
   gltf.scene.traverse(mesh => {
     if (!mesh.isMesh) return;

@@ -1,0 +1,63 @@
+// UE's HQ lightmap decode (Engine/Shaders/Private/LightmapCommon.ush, GetLightMapColorHQ), shared by lightmap.js
+// (GLSL), lightmap_node.js (TSL) and the tests (the JS twin below). No three.js import: node tests load it as is.
+//
+// Texture: top half coefficient 0 = (sqrt U, sqrt V, sqrt W, LogL), bottom half coefficient 1 = (SH dir x, y, z,
+// LogL residual). Coefficient 1's rgb is the directional part of a luminance SH, already diffuse-convolved and
+// normalised by Lightmass (GPULightmass LightmapEncoding.ush FinalizeLightmapSH, LightmapEncoding.cpp
+// ConvertToLightSample), stored as SH.yzw with the basis signs folded in, so the engine dots it with
+// WorldNormal.yzx; its w is forced to the SH constant term (LightMapScale[1].w = 0, LightMapAdd[1].w = 0.282095,
+// LightmapEncoding.cpp "Force SH constant term"). Directionality = max(0, dot(SH, (N.yzx, 1))).
+// Frame: UE (X, Y, Z) = glTF (x, z, y) (GLTFCoreUtilities ConvertVector), so UE's N.yzx = glTF n.zyx.
+// Coefficient 1's scale / add (rgb) are per lightmap (the min / max of the bake). UE's glTF exporter writes only
+// coefficient 0's (GLTFLightMapConverters.cpp: GetScaleArray()[0]), so the directional term needs lightmapScale1 /
+// lightmapAdd1 on the lightmap entry; without them the decode is UE's own fallback, Directionality 0.6.
+// UE: diffuse = albedo * lightmap; three: diffuse = irradiance * albedo / PI, hence * PI.
+
+export const LOG_BLACK_POINT = 0.01858136;   // LightmapCommon.ush: const half LogBlackPoint
+export const DIRECTIONALITY_OFF = 0.6;       // LightmapCommon.ush, !USE_LM_DIRECTIONALITY
+export const SH_DC = 0.282095;               // LightMapAdd[1].w (the SH band-0 basis)
+
+// directional: the real directional term where the export has it (main.js ?dirlm=0: the constant, for A/B)
+export const LM_OPTS = { directional: true };
+
+export const hasDirectional = lm => !!(lm && Array.isArray(lm.lightmapScale1) && Array.isArray(lm.lightmapAdd1));
+
+// coefficient 1's scale / add as the engine holds them (w = the forced constant term when the export leaves it out)
+export function coef1(lm) {
+  const s = lm.lightmapScale1, a = lm.lightmapAdd1;
+  return { scale: [s[0], s[1], s[2], s.length > 3 ? s[3] : 0], add: [a[0], a[1], a[2], a.length > 3 ? a[3] : SH_DC] };
+}
+
+// GLSL (inside three's lights_fragment_maps: `normal` = the shading normal in view space, after normal_fragment_maps)
+export const DECODE_GLSL = /* glsl */`
+		vec2 lmUv0 = ( vLightMapUv * uLmScaleBias.xy + uLmScaleBias.zw ) * vec2( 1.0, 0.5 );
+		vec4 lm0 = texture2D( lightMap, lmUv0 );
+		vec4 lm1 = texture2D( lightMap, lmUv0 + vec2( 0.0, 0.5 ) );
+		float lmLogL = lm0.w + lm1.w * ( 1.0 / 255.0 ) - ( 0.5 / 255.0 );
+		lmLogL = lmLogL * uLmScale.w + uLmAdd.w;
+		vec3 lmUVW = lm0.rgb * lm0.rgb * uLmScale.rgb + uLmAdd.rgb;
+		float lmL = max( exp2( lmLogL ) - 0.01858136, 0.0 );
+		#ifdef WS_DIR_LM
+			vec4 lmSH = lm1 * uLmScale1 + uLmAdd1;
+			vec3 lmN = inverseTransformDirection( normal, viewMatrix );
+			float lmDir = max( 0.0, dot( lmSH, vec4( lmN.zyx, 1.0 ) ) );
+		#else
+			float lmDir = 0.6;
+		#endif
+		vec3 lightMapIrradiance = lmL * lmDir * lmUVW * PI * lightMapIntensity;
+`;
+
+// JS twin of DECODE_GLSL for one texel: lm0 / lm1 = the two samples (0..1), lm = the glTF lightmap entry,
+// n = the world normal (glTF frame, unit) or null for the constant. Returns [r, g, b] (three's irradiance).
+export function decodeTexel(lm0, lm1, lm, n = null) {
+  const sc = lm.lightmapScale, ad = lm.lightmapAdd;
+  const logL = (lm0[3] + lm1[3] / 255 - 0.5 / 255) * sc[3] + ad[3];
+  const L = Math.max(2 ** logL - LOG_BLACK_POINT, 0);
+  let dir = DIRECTIONALITY_OFF;
+  if (n && hasDirectional(lm)) {
+    const { scale, add } = coef1(lm);
+    const sh = [0, 1, 2, 3].map(i => lm1[i] * scale[i] + add[i]);
+    dir = Math.max(0, sh[0] * n[2] + sh[1] * n[1] + sh[2] * n[0] + sh[3]);
+  }
+  return [0, 1, 2].map(i => L * dir * (lm0[i] * lm0[i] * sc[i] + ad[i]) * Math.PI);
+}

@@ -4,6 +4,7 @@
 // without reflections (one bounce). Each mesh takes the smallest probe box containing its centre, else the nearest.
 import * as THREE from 'three';
 import { assignMaterials } from './lightmap.js';
+import { refreshIrradiance } from './probes.js';
 
 export function loadProbes(data) {
   return (data.probes || []).map((p, index) => {
@@ -30,6 +31,7 @@ export function captureProbes(renderer, scene, probes, { WGPU = null, size = 256
     cam.position.copy(p.position);
     cam.update(renderer, scene);
     p.cubeTexture = rt.texture;                      // WebGPU: pmremTexture() filters it in the material
+    p.cubeRT = rt;                                   // probes.js probeSH reads it back
     if (pmrem) p.envMap = pmrem.fromCubemap(rt.texture).texture;
   }
   if (pmrem) pmrem.dispose();
@@ -62,6 +64,7 @@ export function probePicker(probes) {
 export function useProbes(entries, probes, make, on) {
   const pick = probePicker(probes);
   assignMaterials(entries, on ? pick : () => null, make);
+  refreshIrradiance();                               // the lightmap-less meshes back to their own SH copies
 }
 
 // Automatic box probes over the walkable floor (collision.glb "walkable"), at eye height, one per grid cell that has

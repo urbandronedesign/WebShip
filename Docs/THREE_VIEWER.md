@@ -230,6 +230,8 @@ Combine with `&`, e.g. `?xrscale=0.8&mirrors=0`.
 | `exposure=<x>` | auto | Tone-mapping exposure. Default: measured once at the start view (log average of the middle 80 % of the linear luminance, set to 0.18; clamped 0.25-64), like UE's eye adaptation |
 | `autoexposure=0` | on | Exposure 1.0 instead of the measured one |
 | `fill=0` | on | No sun / sky fill on the meshes without a lightmap (they get the probe's diffuse only) |
+| `irr=0` | on | The meshes without a lightmap keep the one sun / sky fill measured at the start point (default: each gets the reflection probes' irradiance at its own position, see 8) |
+| `dirlm=0` | on | UE's constant lightmap Directionality 0.6 instead of the directional term (A/B; the directional term needs coefficient 1's scale / add in the export, see 8) |
 | `sunshadow=0` | on | The baked sun lights the meshes without a lightmap unshadowed (default: a real light with a static shadow map, for those meshes only; lightmapped materials skip directional lights) |
 | `shadow=<px>` | 4096 | Shadow map size (baked sun for unlit meshes, unbaked lights) |
 | `sky=0` | on | No HDRI background (`sky.hdr` from lights.json `"sky"`) |
@@ -368,6 +370,33 @@ capsule clear). The arc is green when valid, red when not.
   Otherwise its baked shadows would travel with it.
 - Drop: the object falls with the hand's velocity (capped at 4 m/s). Each frame, a horizontal ray stops it at walls,
   and a downward ray lands it on `solid`. Below y = -20 m it goes back to its start.
+
+**Directional lightmaps.** UE's HQ lightmap stores, besides the colour (coefficient 0), a luminance SH per texel
+(coefficient 1, the bottom half of the texture). The engine (`GetLightMapColorHQ` in `LightmapCommon.ush`) scales the
+colour by `Directionality = max(0, dot(SH, (WorldNormal.yzx, 1)))`, with `SH = Lightmap1 * LightMapScale[1] +
+LightMapAdd[1]`; the viewer does the same (`viewer/lightmap_decode.js`, both renderer paths) with the shading normal,
+after the normal map, so normal maps and bevels respond to the baked light direction (UE's (X, Y, Z) is glTF's
+(x, z, y), so `N.yzx` becomes `n.zyx`). Lightmass normalises that SH so that, at the vertex normal, Directionality
+times the colour's own scale gives back exactly the baked irradiance. The constant 0.6 (UE's value when the term is
+off) is therefore not the same brightness: relative to the directional result at the vertex normal it is 0.71 for
+light straight along the normal, about 0.9 for an evenly lit hemisphere, and above 1 for grazing light (1.3 for a low
+sun on a floor). **The data is not exported yet:** coefficient 1's scale / add are per lightmap (the bake's min /
+max) and UE's glTF exporter writes only coefficient 0's (`lightmapScale` / `lightmapAdd`). The viewer reads them as
+`lightmapScale1` / `lightmapAdd1` on the lightmap entry (w defaults to UE's forced 0 / 0.282095); entries without
+them, and instanced lightmapped copies (whose per-instance attributes carry coefficient 0 only), keep the constant.
+The console says how many entries carry them. `?dirlm=0` forces the constant everywhere.
+
+**Probe irradiance.** The meshes without a lightmap (foliage, small props) and grabbed objects once they drop their
+lightmap are lit, for their ambient part, by the reflection probes instead of one sun / sky fill measured at the start
+point. Each probe's HDR cube (the one the reflections use) gives a 9-coefficient SH (`LightProbeGenerator`). At a
+point, the probes are blended with a tent of one box size around each probe on each axis (on the automatic probe grid:
+bilinear between the four cells around the point), weighted by 1 / the box's floor area so that a small UE box inside
+a big UE sphere wins where both reach. The point is clamped to the box of the probe positions first (outside the grid:
+the edge value), and probes hidden from it by `solid` drop out (no light through a wall from the next room) unless
+that hides them all. Each such mesh gets its own material copy (`uniform vec3 wsSh[9]`, `shGetIrradianceAt` with the
+shading normal), evaluated once at its bounds centre (an instanced mesh: the mean over its instances); a mesh that
+moves more than 20 cm is evaluated again (grab). The baked sun's direct light and shadow map are unchanged. Both
+renderer paths. Cost: about 50 ms of CPU per 256 px probe at load (the cube's read-back). `?irr=0` keeps the fill.
 
 **Variants.**
 - Each group lists its **slots**: every glTF primitive whose source material matches a target.

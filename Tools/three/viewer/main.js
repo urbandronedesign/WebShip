@@ -11,8 +11,9 @@ import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { createWalker, teleportTarget, HEIGHT, WALK, RUN } from './physics.js';
-import { applyEpicLightmaps, makeMaterial, setUnlitSun, setUnlitFill } from './lightmap.js';
+import { applyEpicLightmaps, makeMaterial, setUnlitSun, setUnlitFill, LM_OPTS } from './lightmap.js';
 import { loadProbes, captureProbes, useProbes, probePicker, autoProbes } from './reflections.js';
+import { probeSH, createIrradianceField, attachIrradiance } from './probes.js';
 import { addMirrors } from './mirrors.js';
 import { addUnbakedLights } from './lights.js';
 import { createGrab } from './grab.js';
@@ -444,6 +445,7 @@ async function main() {
       !String(l.mobility || '').toLowerCase().includes('static'));
     const unlitSun = !WGPU && params.get('fill') !== '0' && lightData &&
       setUnlitSun(lightData.lights, { shadowed: !liveSun && params.get('sunshadow') !== '0' });
+    LM_OPTS.directional = params.get('dirlm') !== '0';   // ?dirlm=0: UE's constant Directionality 0.6 (A/B)
     const r = await applyEpicLightmaps(sg, makeMat);
     litEntries = r.entries;
     sg.scene.traverse(o => { if (o.isMesh) o.raycast = () => {}; });   // walking and teleport use the collision
@@ -498,6 +500,12 @@ async function main() {
         useProbes(litEntries, probes, makeMat, true);
         probesOn = true;
         pickProbe = probePicker(probes);
+        // the meshes without a lightmap: the probes' SH at each mesh for the sun / sky fill (probes.js); ?irr=0: the fill
+        if (params.get('irr') !== '0') {
+          await probeSH(renderer, probes);
+          const irr = attachIrradiance(litEntries, createIrradianceField(probes, { collider }), makeMat);
+          console.log(`[webship] probe irradiance: ${probes.length} probes, ${irr.meshes.size} meshes`);
+        }
       }
       // planar mirrors at UE's PlanarReflection actors (after the probe capture: no mirror inside the cube maps)
       if (params.get('mirrors') !== '0') mirrors = await addMirrors(scene, visual, probeData.planar, WGPU);

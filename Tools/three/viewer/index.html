@@ -26,6 +26,9 @@
            border-left: 4px solid #ffb070; display: none; text-align: center; }
   #VRButton { background: rgba(0,0,0,.72) !important; opacity: 1 !important; border-color: #fff !important; }
   kbd { background: #333; border-radius: 3px; padding: 0 4px; }
+  #tourStops { margin-top: 4px; }
+  #tourStops button { font: inherit; color: inherit; background: #2b2f36; border: 1px solid #444; border-radius: 4px; padding: 1px 6px; margin: 2px 2px 0 0; cursor: pointer; }
+  #tourStops button.on { background: #3d8bfd; border-color: #9fc3ff; }
   #cross { position: fixed; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px; border-radius: 50%; background: #fff; opacity: .7; display: none; }
 </style>
 <script type="importmap">
@@ -47,6 +50,9 @@
   <div>
     <kbd>click</kbd> look around &nbsp; <kbd>WASD</kbd> move &nbsp; <kbd>Shift</kbd> run &nbsp; <kbd>E</kbd> go to where you look &nbsp; <kbd>R</kbd> back to start<br>
     <kbd>F</kbd> pick up / put down &nbsp; <kbd>T</kbd> put everything back &nbsp; <kbd>V</kbd> options (materials) &nbsp; <b>ENTER VR</b>: in a headset
+  </div>
+  <div id="tourStops" hidden>
+    Tour: <kbd>1</kbd>-<kbd>9</kbd> jump &nbsp; <kbd>N</kbd> next &nbsp; <kbd>P</kbd> previous<br><span></span>
   </div>
   <div class="debug">
     <kbd>Tab</kbd> walk / orbit (double-click: go there) &nbsp; <kbd>Space</kbd> jump &nbsp; <kbd>6</kbd> lit scene / collision &nbsp; <kbd>[</kbd> <kbd>]</kbd> exposure<br>

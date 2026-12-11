@@ -3,7 +3,7 @@
   WebShip three.js / WebXR: export a map for the three.js viewer, preview it in a browser or on the Quest.
 
 .DESCRIPTION
-  Export = the four read-only exporters headless (collision, lit scene with lightmaps, probes, lights), the
+  Export = the five read-only exporters headless (collision, lit scene with lightmaps, probes, lights, tour), the
   lightmap scorer (audit: lightmap_audit.mjs, a measurement of the lit scene: WebShip\three\lightmap_audit.json and
   reports\bake_quality.md; a FAIL there does not stop the steps after it), then the GPU compression (compress.mjs). Files go to <Project>\WebShip\three\; a summary to export.json + ExportReport.txt
   there. The exporters read the map from disk: save it first. Works with the project's editor open (read-only).
@@ -22,7 +22,7 @@
 param(
     [Parameter(Mandatory = $true)] [string] $Project,
     [string] $Map,
-    [string[]] $Only,                    # collision, gltf, audit, probes, lights, compress (default: all)
+    [string[]] $Only,                    # collision, gltf, audit, probes, lights, tour, compress (default: all)
     [switch] $Serve,                     # after the export: serve and open the browser
     [switch] $ServeOnly,                 # no export: serve the last one
     [switch] $Quest,                     # with -Serve / -ServeOnly: adb reverse so the Quest Browser opens localhost
@@ -132,7 +132,7 @@ function Start-Viewer {
 if ($ServeOnly) { Start-Viewer; exit 0 }
 
 # ---------------------------------------------------------------------------------------------- export
-$AllSteps = @("collision", "gltf", "audit", "probes", "lights", "compress")
+$AllSteps = @("collision", "gltf", "audit", "probes", "lights", "tour", "compress")
 $steps = $AllSteps
 if ($Only) { $steps = $Only | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim().ToLower() } | Where-Object { $_ } }
 $bad = @($steps | Where-Object { $_ -notin $AllSteps })   # check the step names before anything else (F16)
@@ -159,6 +159,7 @@ $def = @{
     gltf      = @("ws_gltf.py", "WEBSHIP_GLTF", @("-AllowCommandletRendering"))
     probes    = @("ws_probes.py", "WEBSHIP_PROBES", @("-nullrhi"))
     lights    = @("ws_lights.py", "WEBSHIP_LIGHTS", @("-nullrhi"))
+    tour      = @("ws_tour.py", "WEBSHIP_TOUR", @("-nullrhi"))      # cameras -> tour.json; a FAIL stops nothing else
 }
 foreach ($s in $steps) {
     if ($def.ContainsKey($s)) {
@@ -212,7 +213,7 @@ foreach ($s in $steps) {
         $report.steps["compress"] = [ordered]@{ ok = [bool]$ok; seconds = $secs; result = $text; log = $log }
         if (-not $ok) { $failed += "compress" }
     }
-    else { throw "Unknown step '$s' (collision, gltf, audit, probes, lights, compress)" }
+    else { throw "Unknown step '$s' (collision, gltf, audit, probes, lights, tour, compress)" }
 }
 
 # effects.json (tm-step effects: Twinmotion particle + sound anchors) travels with the export, next to lights.json. It is
@@ -223,7 +224,7 @@ if (($steps -contains "lights") -and (Test-Path $fx)) { Copy-Item $fx (Join-Path
 $report.finished = (Get-Date).ToString("s")
 $report.ok = ($failed.Count -eq 0) -and -not ($report.steps.Values | Where-Object { -not $_.ok })
 $report.files = [ordered]@{}
-foreach ($f in "collision.glb", "scene.glb", "scene_c.glb", "probes.json", "lights.json", "effects.json") {
+foreach ($f in "collision.glb", "scene.glb", "scene_c.glb", "probes.json", "lights.json", "effects.json", "tour.json") {
     $p = Join-Path $Out $f
     if (Test-Path $p) { $report.files[$f] = [ordered]@{ mb = [math]::Round((Get-Item $p).Length / 1MB, 1); time = (Get-Item $p).LastWriteTime.ToString("s") } }
 }

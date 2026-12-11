@@ -5,11 +5,14 @@
 // match is accepted. An option whose material isn't in the scene file is shown greyed out (not exported).
 // The lightmap of each slot is kept: only the surface changes (like UE swapping a material on a static mesh).
 // The panel is built in 3D (works the same on the desktop and in the headset) from canvas-texture buttons.
+// A second page, "Tour" (the stops of tour.js as buttons + Previous / Next), is added by setTour(); a tab row above
+// each page switches between them.
 import * as THREE from 'three';
 
 // GAP / ROW - BTN_H >= 12 mm between buttons (Meta hands UI: minimum spacing between adjacent targets)
 const W = 0.56, ROW = 0.062, BTN_H = 0.048, GAP = 0.012, PAD = 0.02, TITLE_H = 0.034;
 const PX = 1400;                                      // canvas pixels per metre
+const TAB_H = ROW + PAD, SLOTS = 16;                  // tab strip above a page (when there is a tour); tour stop buttons per page
 
 function baseName(path) { return path ? String(path).split('/').pop().split('.').pop() : null; }
 
@@ -106,43 +109,120 @@ export function createVariants(ctx, data, opts = {}) {
     });
     y -= ROW;
   });
+  // ---- Tour page: tour.js hands its API over through setTour() (the stops as buttons + Previous / Next). With variant
+  // groups too, a tab row above each page switches between them; with none only the tour is shown.
+  const tourPanel = new THREE.Group();
+  tourPanel.name = 'WS_TourMenu';
+  tourPanel.visible = false;
+  const tourButtons = [];
+  let tour = null, tourH = 0, tourOffset = 0, page = 'options', isOpen = false, lastCamera = null;
   const hovered = new Map();                           // pointer id → button
+
+  function addButton(parent, list, x, yTop, w, data) {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, BTN_H), new THREE.MeshBasicMaterial({ transparent: true, toneMapped: false }));
+    m.position.set(x, yTop - ROW / 2, 0.002);
+    m.renderOrder = 12;
+    m.userData = { ...data, w };
+    parent.add(m); list.push(m);
+    return m;
+  }
+  // two equal buttons side by side: x of column 0 / 1 and their width
+  const half = () => { const w = (W - 2 * PAD - GAP) / 2; return { w, x: c => -W / 2 + PAD + w / 2 + c * (w + GAP) }; };
+  function addTabs(parent, list) {
+    const strip = new THREE.Mesh(new THREE.PlaneGeometry(W, TAB_H),
+      new THREE.MeshBasicMaterial({ color: 0x15171a, transparent: true, opacity: 0.88, toneMapped: false }));
+    strip.position.y = TAB_H / 2; strip.renderOrder = 10;
+    parent.add(strip);
+    const h = half();
+    ['options', 'tour'].forEach((tab, c) => addButton(parent, list, h.x(c), TAB_H / 2 + ROW / 2, h.w, { tab }));
+  }
+
   function redraw() {
+    if (tour && tour.index >= 0) tourOffset = Math.floor(tour.index / SLOTS) * SLOTS;
     const hov = new Set(hovered.values());
-    for (const b of buttons) {
-      const { gi, oi, w } = b.userData, g = model[gi], o = g.options[oi];
-      const state = `${g.selected === oi}|${hov.has(b)}`;
-      if (b.userData.state === state) continue;
-      b.userData.state = state;
+    for (const b of buttons.concat(tourButtons)) {
+      const u = b.userData;
+      let text, selected = false, disabled = false;
+      if (u.tab) { text = u.tab === 'tour' ? 'Tour' : 'Options'; selected = page === u.tab; }
+      else if (u.slot != null) {
+        const i = tourOffset + u.slot, st = tour && tour.stops[i];
+        b.visible = !!st;
+        if (!st) continue;
+        text = `${i + 1}. ${st.name}`; selected = tour.index === i;
+      } else if (u.nav) text = u.nav === 'prev' ? '‹ Previous' : 'Next ›';
+      else {
+        const g = model[u.gi], o = g.options[u.oi];
+        disabled = !o.original && !o.material;
+        text = o.name + (disabled ? ' (n/a)' : ''); selected = g.selected === u.oi;
+      }
+      const state = `${text}|${selected}|${hov.has(b)}`;
+      if (u.state === state) continue;
+      u.state = state;
       if (b.material.map) b.material.map.dispose();
-      const disabled = !o.original && !o.material;
-      b.material.map = label(o.name + (disabled ? ' (n/a)' : ''), w, BTN_H,
-        { selected: g.selected === oi, hover: hov.has(b), disabled });
+      b.material.map = label(text, u.w, BTN_H, { selected, hover: hov.has(b), disabled });
       b.material.needsUpdate = true;
     }
   }
+
+  function setTour(t) {
+    if (tour || !t || !t.stops || t.stops.length < 2) return;
+    tour = t;
+    const n = Math.min(SLOTS, t.stops.length), rows = Math.ceil(n / 2);
+    tourH = PAD * 2 + TITLE_H + (rows + 1) * ROW;
+    const bgT = new THREE.Mesh(new THREE.PlaneGeometry(W, tourH),
+      new THREE.MeshBasicMaterial({ color: 0x15171a, transparent: true, opacity: 0.88, toneMapped: false }));
+    bgT.position.y = -tourH / 2; bgT.renderOrder = 10;
+    tourPanel.add(bgT);
+    const tt = new THREE.Mesh(new THREE.PlaneGeometry(W - 2 * PAD, TITLE_H),
+      new THREE.MeshBasicMaterial({ map: label('Tour: jump to a view', W - 2 * PAD, TITLE_H, { title: true }), transparent: true, toneMapped: false }));
+    tt.position.set(0, -PAD - TITLE_H / 2, 0.001); tt.renderOrder = 11;
+    tourPanel.add(tt);
+    const h = half();
+    for (let i = 0; i < n; i++) addButton(tourPanel, tourButtons, h.x(i % 2), -PAD - TITLE_H - Math.floor(i / 2) * ROW, h.w, { slot: i });
+    ['prev', 'next'].forEach((nav, c) => addButton(tourPanel, tourButtons, h.x(c), -PAD - TITLE_H - rows * ROW, h.w, { nav }));
+    if (model.length) { addTabs(panel, buttons); addTabs(tourPanel, tourButtons); }
+    else page = 'tour';
+    ctx.scene.add(tourPanel);
+    t.onArrive(() => { redraw(); if (isOpen && lastCamera) place(lastCamera, true); });   // the viewer moved: bring the panel along
+    redraw();
+    sync();
+  }
+
+  const sync = () => { panel.visible = isOpen && page === 'options'; tourPanel.visible = isOpen && page === 'tour'; };
+  const active = () => (page === 'tour' ? tourButtons : buttons).filter(b => b.visible);
+  function showPage(p) {
+    page = p; hovered.clear(); sync(); redraw();
+    if (isOpen && lastCamera) place(lastCamera);
+  }
+
   redraw();
   ctx.scene.add(panel);
 
-  const tmp = new THREE.Vector3(), q = new THREE.Quaternion(), box = new THREE.Box3();
+  const q = new THREE.Quaternion(), box = new THREE.Box3();
+  // in front of the viewer, a little below the eyes, facing them
+  function place(camera, fresh = false) {
+    lastCamera = camera;
+    if (fresh) camera.updateWorldMatrix(true, false);    // the rig has just moved (a tour jump): the camera's world matrix is a frame old
+    const head = camera.getWorldPosition(new THREE.Vector3());
+    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.getWorldQuaternion(q));
+    fwd.y = 0; fwd.normalize();
+    const p = page === 'tour' ? tourPanel : panel, h = page === 'tour' ? tourH : H;
+    p.position.copy(head).addScaledVector(fwd, 0.6);
+    p.position.y = head.y + h / 2 - 0.12;
+    p.lookAt(head.x, p.position.y, head.z);
+    p.updateMatrixWorld(true);
+  }
   return {
-    model, select, panel,
-    visible: () => panel.visible,
-    // in front of the viewer, a little below the eyes, facing them
-    toggle(camera, open = !panel.visible) {
-      panel.visible = open;
+    model, select, panel, setTour,
+    visible: () => isOpen,
+    toggle(camera, open = !isOpen) {
+      isOpen = open; sync();
       if (!open) { hovered.clear(); redraw(); return; }
-      const head = camera.getWorldPosition(new THREE.Vector3());
-      const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.getWorldQuaternion(q));
-      fwd.y = 0; fwd.normalize();
-      panel.position.copy(head).addScaledVector(fwd, 0.6);
-      panel.position.y = head.y + H / 2 - 0.12;
-      panel.lookAt(head.x, panel.position.y, head.z);
-      panel.updateMatrixWorld(true);
+      place(camera); redraw();
     },
     hit(raycaster) {
-      if (!panel.visible || !raycaster) return null;
-      const h = raycaster.intersectObjects(buttons, false)[0];
+      if (!isOpen || !raycaster) return null;
+      const h = raycaster.intersectObjects(active(), false)[0];
       return h ? h.object : null;
     },
     hover(id, button) {
@@ -152,13 +232,17 @@ export function createVariants(ctx, data, opts = {}) {
     },
     press(button) {
       if (!button) return false;
-      return select(button.userData.gi, button.userData.oi);
+      const u = button.userData;
+      if (u.tab) { showPage(u.tab); return true; }
+      if (u.slot != null) { const i = tourOffset + u.slot; if (tour && tour.stops[i]) { tour.goTo(i); return true; } return false; }
+      if (u.nav) { if (u.nav === 'prev') tour.prev(); else tour.next(); return true; }
+      return select(u.gi, u.oi);
     },
     // the button nearest to a point (hand), within dist; null if none
     near(point, dist) {
-      if (!panel.visible) return null;
+      if (!isOpen) return null;
       let best = null, bestD = dist;
-      for (const b of buttons) {
+      for (const b of active()) {
         const d = box.setFromObject(b).distanceToPoint(point);
         if (d <= bestD) { best = b; bestD = d; }
       }

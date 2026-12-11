@@ -21,7 +21,8 @@ Unreal project (baked map)
   ├─ ws_gltf.py ──────► scene.glb + scene.json           lit scene with UE lightmaps (EPIC_lightmap_textures)
   ├─ lightmap_audit.mjs ► lightmap_audit.json            measures the lightmaps of scene.glb (reports\bake_quality.md)
   ├─ ws_probes.py ────► probes.json                      reflection captures + planar mirrors
-  └─ ws_lights.py ────► lights.json                      lights NOT in the lightmaps (Stationary / Movable)
+  ├─ ws_lights.py ────► lights.json                      lights NOT in the lightmaps (Stationary / Movable)
+  └─ ws_tour.py ──────► tour.json                        cameras + PlayerStart as tour stops (optional)
 compress.mjs: scene.glb ─► scene_c/scene.gltf            KTX2 textures + meshopt geometry, in files < 100 MB
 <Project>\WebShip\variants.json                          grabbables + variant groups (shared with the APK)
             │
@@ -195,6 +196,7 @@ triangles, fps, position, probes), the debug keys below and the "n/a" options.
 | P | Probe reflections / generic environment |
 | M | Planar mirrors on / off |
 | L | Unbaked lights (sun) on / off |
+| 1-9, N, P | Guided tour (only when the map has cameras, `tour.json`): jump to stop 1-9, next, previous. In `?debug=1` the digits and P keep their developer meaning above; N still works |
 | G, `,` `.`, H | With `?post=`: effect on / off, strength, show one buffer |
 
 ### Quest (WebXR)
@@ -254,6 +256,7 @@ Combine with `&`, e.g. `?xrscale=0.8&mirrors=0`.
 | `turn=smooth` | `snap` | VR: smooth turn with the right stick instead of snap turns |
 | `snap=<deg>` | 45 | VR: snap turn angle |
 | `vignette=<0..1>` | 0.85 | VR: comfort vignette strength while moving (0 = off) |
+| `tour=auto\|0\|<n>` | stops listed | `auto`: play the tour in a loop until any key, click or wheel (`dwell=<s>` per stop, default 8); `0`: no tour UI; `<n>`: open at stop n |
 | `pos=x,y,z` / `dir=x,y,z` | start point | Camera position (placed on the floor) and look direction, glTF metres. Used for headless screenshots |
 
 ## 5. Renderer paths
@@ -314,6 +317,8 @@ and the Lightmass bake already has the bounce and AO.
 **`collision.glb`:** two meshes on one vertex buffer.
 - `solid` = everything the visitor collides with.
 - `walkable` = triangles facing up within 45° (includes roof tops and furniture tops; `standProblem` filters them).
+
+**`tour.json`** (`ws_tour.py`, optional, copied to the site): `{"stops": [...], "frame": "gltf-metres"}`. One stop per `CameraActor` (Twinmotion cameras keep their names; a label starting with `_` is skipped), the PlayerStart first as `"Start"`: `name`, `position` (the EYE, metres), `direction` (unit forward vector), `fov` (horizontal degrees, informational: the viewer keeps its own), `order` (position in the list). Order = the label's trailing number (`Camera 2` before `Camera 10`), then labels without one. Same conversion as every export (`collision_export.to_gltf`). Fewer than two stops: no tour.
 
 **`collision.json`:** `start` (point and facing, from the PlayerStart), `bounds_gltf`, `play_box_cm`, and the export
 statistics (triangles before / after, `left_out`, `tolerance_cm`, `seconds`).
@@ -409,6 +414,16 @@ renderer paths. Cost: about 50 ms of CPU per 256 px probe at load (the cube's re
   baked lighting stays.
 - The menu is a 3D panel of canvas-texture buttons (0.56 m wide, up to 4 buttons per row). It opens 0.6 m in front of
   the head. The same panel is used on desktop (V, then click).
+
+**Tour (`tour.js`).** A jump fades to black in 350 ms, places the visitor, fades back in. Placement: the feet on the floor
+under the stop's eye (a ray down, 4 m, through `teleportTarget`: walkable and room to stand), else the eye's height
+minus 1.65 m (gravity does the rest); facing the stop's direction. On the desktop the camera takes the whole direction
+(pitch included). In VR the rig is only ever turned about the vertical axis (`xr.turnBy`, about the head, by the
+shortest angle from the head's heading to the stop's), then `xr.teleportTo` puts the head over the target: the horizon
+never tilts. The VR fade is a black quad on the camera (`xr.setFade`) with the comfort vignette closing in with it. Desktop: the
+stops are listed in the help box (click = go); in VR a **Tour** tab in the variant menu lists them with Previous /
+Next (the menu follows the visitor after a jump). Autoplay (`?tour=auto`) waits the dwell after each *arrival*, loops,
+and stops on any key, click or wheel (and when a VR session starts).
 
 **Adaptive quality (`quality.js`).** Frame times come from the render-loop deltas, as a rolling median / p95 over 1 s
 (gaps over 1 s, e.g. a paused tab, are ignored). The target is the real refresh rate (VR: `session.frameRate`, or the

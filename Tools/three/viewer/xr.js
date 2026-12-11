@@ -119,6 +119,14 @@ export function createXR(ctx, opts = {}) {
   camera.add(vignette);
   if (!camera.parent) scene.add(camera);        // a camera child is only drawn when the camera is in the scene
   let vigAmount = 0;
+  // tour.js: a jump blinks. A black quad in the same place (setFade 0..1, driven by the tour's clock) and the
+  // vignette follows it (update below), so a tour teleport closes in like the stick's movement does
+  const fadeQuad = new THREE.Mesh(new THREE.PlaneGeometry(2 * VIG_HALF, 2 * VIG_HALF),
+    new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0, depthTest: false, depthWrite: false, toneMapped: false }));
+  fadeQuad.position.z = -VIG_D; fadeQuad.renderOrder = 1e9 + 1; fadeQuad.frustumCulled = false; fadeQuad.visible = false;
+  camera.add(fadeQuad);
+  let fade = 0;
+  function setFade(a) { fade = a; fadeQuad.material.opacity = a; fadeQuad.visible = a > 0.001; }
 
   const ray = new THREE.Raycaster();
   const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), v3 = new THREE.Vector3(), q1 = new THREE.Quaternion();
@@ -363,7 +371,7 @@ export function createXR(ctx, opts = {}) {
     // no stick walking this frame (hands, or the stick at rest): still settle a visitor left in the air
     if (stickWalk && !stepped && !(walkerSynced && walker.onGround)) locomote(dt, 0, 0);
     // vignette eases in fast, out slower
-    const target = motion * vignetteMax;
+    const target = Math.max(motion, fade) * vignetteMax;
     vigAmount += (target - vigAmount) * Math.min(1, dt * (target > vigAmount ? 12 : 4));
     vigMat.uniforms.uAmount.value = vigAmount;
     vignette.visible = vigAmount > 0.01;
@@ -387,5 +395,5 @@ export function createXR(ctx, opts = {}) {
     return o;
   }
 
-  return { update, enterAt, teleportTo, snapTurn, turnBy, locomote, walker, vignette, slots, opts: { stickWalk, smoothTurn, snapDeg, vignetteMax } };
+  return { update, enterAt, teleportTo, setFade, snapTurn, turnBy, locomote, walker, vignette, slots, opts: { stickWalk, smoothTurn, snapDeg, vignetteMax } };
 }

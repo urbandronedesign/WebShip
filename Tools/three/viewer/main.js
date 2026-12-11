@@ -19,6 +19,7 @@ import { addUnbakedLights } from './lights.js';
 import { createGrab } from './grab.js';
 import { createVariants } from './variants.js';
 import { createXR } from './xr.js';
+import { createTour } from './tour.js';
 import { createQuality } from './quality.js';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 
@@ -100,6 +101,7 @@ let mode = 'walk', collider = null, walkable = null, info = null, walker = null,
 let marker = null, visual = null, visualInfo = '', view = 'collision', fx = null, fxOn = true, fxStrength = 1;
 let makeMat = null, litEntries = [], probes = [], probesOn = false, mirrors = [], unbaked = null;
 let grab = null, variants = null, xr = null, deskHeld = null, pickProbe = () => null;
+let tour = null;                                  // tour.js: the camera stops of tour.json (no file = null)
 const deskHolder = new THREE.Object3D();          // desktop: a held object keeps its offset to the camera
 camera.add(deskHolder);
 
@@ -139,6 +141,7 @@ addEventListener('keydown', e => {
   keys[e.code] = true;
   if (e.key === '?') { helpEl.open = !helpEl.open; return; }
   if (e.code === 'Backquote') { DEBUG = !DEBUG; document.body.classList.toggle('debug', DEBUG); return; }
+  if (tour && tour.key(e, DEBUG)) return;          // 1-9 jump, N / P next / previous (digits and P stay developer keys in ?debug=1)
   if (!walker) return;
   if (e.code === 'Tab') { e.preventDefault(); setMode(mode === 'walk' ? 'orbit' : 'walk'); }
   if (e.code === 'Space' && mode === 'walk') walker.jump();
@@ -606,6 +609,8 @@ async function main() {
     (navigator.xr.offerSession ? navigator.xr.offerSession('immersive-vr', init) : navigator.xr.requestSession('immersive-vr', init))
       .then(go).catch(e => console.error('[webship] XR session refused', e));
   }
+  tour = await createTour({ renderer, camera, rig, collider, menu: variants, walker: () => walker, xr: () => xr, flash,
+                            walk: () => { if (mode !== 'walk') setMode('walk'); } }, params);   // ?tour=auto|0|<n>, ?dwell=<s>
   window.__app = { THREE, scene, rig, camera, renderer, walker, grab, variants, xr, collider };
   window.__ready = true;
 

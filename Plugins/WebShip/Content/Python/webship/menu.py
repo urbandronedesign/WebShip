@@ -380,7 +380,9 @@ def bake_audit_apply():
         return
     n = _ba.apply(_editor_world(), todo)
     _last_audit.clear()
-    _say("WebShip: bake audit", f"{n} components changed. Rebuild the lighting (Build > Build Lighting Only) to see it.")
+    note = _ba.not_fixed_note(todo)
+    _say("WebShip: bake audit", f"{n} components changed. Rebuild the lighting (Build > Build Lighting Only) to see it."
+         + (f"\n\n{note}" if note else ""))
 
 
 @_guard

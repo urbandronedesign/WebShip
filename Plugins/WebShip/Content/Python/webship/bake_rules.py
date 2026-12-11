@@ -1321,11 +1321,16 @@ def _render_layout(mesh, ch: int) -> dict | None:
 
 
 def same_layout(a: dict | None, b: dict | None) -> bool:
-    """Two {islands, utilisation} reads of one layout: the same island count and utilisation within 0.01 (the render
-    data re-orders vertices, so it is compared by these, not UV by UV)."""
-    if not a or not b or a.get("islands") is None or a.get("utilisation") is None:
+    """Two {islands, utilisation} reads of one layout (a: the render data after the write, b: the generated mesh):
+    the island count within max(2, 1 %) and utilisation within 0.01 (the render data re-orders vertices, so it is
+    compared by these, not UV by UV). Not exact: the engine's build drops degenerate (zero-area) triangles, which can
+    split or remove an island (write_check already tolerates 0.1 % of them gone), so an exact count would restore a
+    write that is the generated layout."""
+    if not a or not b or a.get("islands") is None or a.get("utilisation") is None or b.get("islands") is None:
         return False
-    return a["islands"] == b.get("islands") and abs(a["utilisation"] - (b.get("utilisation") or 0.0)) <= 0.01
+    want = b["islands"]
+    return (abs(a["islands"] - want) <= max(2, math.ceil(0.01 * want))
+            and abs(a["utilisation"] - (b.get("utilisation") or 0.0)) <= 0.01)
 
 
 # The write drops degenerate triangles: Serre_GRP01's Kids_Game_S25 came back with 68,654 of its 68,672 (18 fewer,
@@ -1418,7 +1423,9 @@ def _generate_lightmap_uvs(dm, ch: int, res: int, tris: int, min_texels: float, 
         uvs, pos = read_lightmap_triangles(dm, ch)
         s = uv_summary(uvs, pos)
         cnt, share = tiny_islands_of(s["islands_uv"] or [], res, min_texels)
-        ov = uv_overlap_share(uvs, overlap_grid(res)) if uvs else 0.0
+        # the summary already rasterised at UV_GRID: reuse it (a pure-Python O(tris) raster per try, 100k triangles)
+        ov = ((s["overlap_256"] if overlap_grid(res) == UV_GRID else uv_overlap_share(uvs, overlap_grid(res)))
+              if uvs else 0.0)
         t = {"generator": g, "patches": count, "islands": s["islands"], "tiny_share": round(share, 3),
              "overlap": round(ov, 4)}
         info["tried"].append(t)
@@ -1502,17 +1509,20 @@ def regen_lightmap_uvs(mesh, res: int, min_texels: float = 2, info: dict | None 
         restore(f"regen_uvs: {mesh.get_name()} {bad} ({slots} / {tris:,} -> {slots_after} / {tris_after:,})")
     rendered, want = _render_layout(mesh, ch), info.get("generated")
     info["rendered"] = rendered
+    info["dropped_tris"] = dropped      # before the check: the row keeps the note whichever way it goes
     if not same_layout(rendered, want):
         restore(f"the engine did not apply the written lightmap UVs to {mesh.get_name()} (render data channel {ch}: "
-                f"{rendered}, written {want})", UVNotFixed)
-    info["dropped_tris"] = dropped
+                f"{rendered}, written {want}; the write dropped {dropped:,} triangles)", UVNotFixed)
     return restore
 
 
 def _regressed(before: dict, after: dict, limits: dict) -> list:
     """Hard rules (HARD_UV_RULES) the regen pushed OVER their limit at some resolution while making them worse there:
     [(rule, res, before, after)]. The fired rule improving is not enough: Serre_GRP01's Bridge_01 was saved with
-    10.4 % overlap because its tiny share improved (see _generate_lightmap_uvs)."""
+    10.4 % overlap because its tiny share improved (see _generate_lightmap_uvs).
+    Hysteresis: over the limit AND worse than before by max(0.005, 10 %) - the accept test in _generate_lightmap_uvs
+    runs on the packing grid, the audit measures on each component's own grid (finer above 256), so a layout accepted
+    at 0.048 can read 0.052 later; that is the same layout, not a regression."""
     out = []
     for res, a in after.items():
         b = before.get(res) or {}
@@ -1520,7 +1530,7 @@ def _regressed(before: dict, after: dict, limits: dict) -> list:
             va, vb = a.get(rule), b.get(rule)
             if lim is None or va is None or va <= lim:
                 continue
-            if vb is None or va > vb:
+            if vb is None or va > vb + max(0.005, 0.1 * (vb or 0)):
                 out.append((rule, res, vb, va))
     return out
 
@@ -1596,7 +1606,8 @@ def act_regen_uvs(r: dict) -> None:
         m["dropped_tris"] = info["dropped_tris"]
     if "error" in done:
         if done.get("not_fixed"):
-            r["severity"], r["not_fixed"] = "fail", True
+            if r["rule"] in HARD_UV_RULES:      # like the collapsed branch: the mesh's other rows keep their severity
+                r["severity"], r["not_fixed"] = "fail", True
             r["reason"] += f"; regenerating the lightmap UVs did not fix it ({done['why']}): fix in the source"
             return
         if done["collapsed"] and r["rule"] in HARD_UV_RULES:

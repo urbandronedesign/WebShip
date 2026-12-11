@@ -265,3 +265,8 @@ Gate on copies (worktree code, regen then save, measured again in a NEW process 
 The render data re-read matched the generated layout on both written copies (969 / 0.3309, 103 / 0.1064). Serre's
 three real assets still carry the 14:03 PatchBuilder layouts; the next audit with this code replaces Bridge_01's and
 Triangle_Net_01's and sends Rope_3D_Model_01 to the volumetric lightmap. Not yet seen: a bake of the xatlas layouts.
+
+Tolerances (fix-up): the render-data re-read matches the generated layout within max(2, 1 %) islands and 0.01 utilisation,
+because the engine's build drops degenerate triangles (write_check allows 0.1 %) and that can split or remove an island.
+A regression needs the rule over its limit AND worse by max(0.005, 10 %): the accept test runs on the packing grid, the
+audit on each component's grid (finer above 256), so a layout accepted at 0.048 can read 0.052 later.

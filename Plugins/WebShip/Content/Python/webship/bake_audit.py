@@ -44,3 +44,15 @@ def select(rows: list) -> int:
 
 def apply(world, rows: list) -> int:
     return bake_rules.apply_safe(world, rows, "WebShip: apply bake audit")
+
+
+def not_fixed_note(rows: list) -> str:
+    """"" or "N meshes could not be fixed (fix in the source): names" for the rows apply() marked not_fixed (it changes
+    the rows in place; the count it returns leaves them out). One mesh has several rows: counted once, by its mesh name (the label when a row has no mesh)."""
+    def name(r):
+        m = r.get("mesh")
+        return m.get_name() if m is not None and hasattr(m, "get_name") else (r.get("label") or "?")
+    names = sorted({name(r) for r in rows if r.get("not_fixed")})
+    if not names:
+        return ""
+    return f"{len(names)} meshes could not be fixed (fix in the source): {', '.join(names)}"

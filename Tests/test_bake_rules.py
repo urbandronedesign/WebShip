@@ -726,7 +726,7 @@ def test_regen_write_not_applied_or_unchanged():
     finally:
         undo()
     assert bake_rules.same_layout({"islands": 3, "utilisation": 0.40}, {"islands": 3, "utilisation": 0.405})
-    assert not bake_rules.same_layout({"islands": 3, "utilisation": 0.40}, {"islands": 4, "utilisation": 0.40})
+    assert not bake_rules.same_layout({"islands": 3, "utilisation": 0.40}, {"islands": 8, "utilisation": 0.40})
     assert not bake_rules.same_layout(None, {"islands": 3, "utilisation": 0.40})
 
 
@@ -776,6 +776,67 @@ def test_regen_not_fixed_is_a_source_side_fail():
     finally:
         undo()
         bake_rules._REGEN_DONE.clear()
+
+
+def test_same_layout_tolerates_a_few_split_islands():
+    """The engine's build drops degenerate triangles, which can split or remove an island: 1 % (at least 2) off the
+    generated island count still is the generated layout; more is not."""
+    want = {"islands": 100, "utilisation": 0.30}
+    assert bake_rules.same_layout({"islands": 99, "utilisation": 0.305}, want)
+    assert bake_rules.same_layout({"islands": 100, "utilisation": 0.30}, want)
+    assert not bake_rules.same_layout({"islands": 90, "utilisation": 0.30}, want)
+    assert not bake_rules.same_layout({"islands": 100, "utilisation": 0.35}, want)
+    assert bake_rules.same_layout({"islands": 3, "utilisation": 0.3}, {"islands": 5, "utilisation": 0.3})   # floor of 2
+    assert not bake_rules.same_layout(None, want) and not bake_rules.same_layout(want, None)
+
+
+def test_regressed_hysteresis():
+    """A layout accepted at 0.048 on the packing grid can read 0.052 on the component's finer grid: not a regression."""
+    lim = {"uv-overlap": 0.05}
+    assert bake_rules._regressed({64: {"uv-overlap": 0.049}}, {64: {"uv-overlap": 0.051}}, lim) == []
+    assert bake_rules._regressed({64: {"uv-overlap": 0.049}}, {64: {"uv-overlap": 0.070}}, lim) == \
+        [("uv-overlap", 64, 0.049, 0.070)]
+    assert bake_rules._regressed({64: {}}, {64: {"uv-overlap": 0.06}}, lim) == [("uv-overlap", 64, None, 0.06)]
+    assert bake_rules._regressed({64: {"uv-overlap": 0.01}}, {64: {"uv-overlap": 0.04}}, lim) == []   # under the limit
+
+
+def test_not_fixed_only_on_hard_rules():
+    """The mesh's non-hard rows keep their severity and only get the reason suffix (like the collapsed branch)."""
+    mesh = _FakeMesh("Bridge_01", tris=36030)
+    log, undo = _regen_harness({128: _S(0.104, 0.0)}, {128: _S(0.104, 0.0)})
+    try:
+        bake_rules._REGEN_DONE.clear()
+        hard, _ = _fallback_row("uv-overlap", mesh, ["single"], res_list=(128,))
+        soft, _ = _fallback_row("uv-stretch", mesh, ["single"], res_list=(128,))
+        assert "uv-stretch" not in bake_rules.HARD_UV_RULES
+        bake_rules.act_regen_uvs(hard)
+        bake_rules.act_regen_uvs(soft)
+        assert hard["severity"] == "fail" and hard["not_fixed"], hard
+        assert soft["severity"] == "warn" and not soft.get("not_fixed"), soft
+        assert soft["reason"].endswith(": fix in the source"), soft["reason"]
+    finally:
+        undo()
+        bake_rules._REGEN_DONE.clear()
+
+
+def test_menu_note_names_the_not_fixed_meshes():
+    """bake_audit.not_fixed_note (the menu's Apply message), fake rows, no Unreal."""
+    import types
+    stub = "unreal" not in sys.modules          # bake_audit imports unreal (and intake): a stand-in just for this import
+    if stub:
+        sys.modules["unreal"] = types.ModuleType("unreal")
+    try:
+        from webship import bake_audit
+    finally:
+        if stub:
+            sys.modules.pop("unreal", None)
+    a, b = _FakeMesh("Bridge_01"), _FakeMesh("Rope_01")
+    a.get_name = lambda: "Bridge_01"
+    b.get_name = lambda: "Rope_01"
+    rows = [{"mesh": a, "label": "K0", "not_fixed": True}, {"mesh": a, "label": "K1", "not_fixed": True},
+            {"mesh": b, "label": "K2", "not_fixed": True}, {"mesh": b, "label": "K3"}]
+    assert bake_audit.not_fixed_note(rows) == "2 meshes could not be fixed (fix in the source): Bridge_01, Rope_01"
+    assert bake_audit.not_fixed_note([{"mesh": b, "label": "K3"}]) == ""
 
 
 def test_apply_error_carries_the_applied_count():

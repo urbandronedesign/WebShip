@@ -31,7 +31,7 @@ from pathlib import Path
 WEBSHIP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(WEBSHIP / "Plugins" / "WebShip" / "Content" / "Python"))
 
-from webship import fidelity, tmfile  # noqa: E402
+from webship import fidelity, tm_hdri, tmfile  # noqa: E402
 
 
 def survey(udatasmith: str | None, tm: str | None) -> dict:
@@ -46,6 +46,20 @@ def survey(udatasmith: str | None, tm: str | None) -> dict:
             out["tm_error"] = tm_error_text(e)
     out["lost"] = fidelity.lost_issues(out["udatasmith"] or {}, out["tm"])
     return out
+
+
+def hdri_record(intake: dict, inv: dict, tm: str, project: Path) -> None:
+    """The Twinmotion HDRI sky (webship/tm_hdri.py): intake "twinmotion"."inventory"."hdri", and "lighting" when the
+    scene's sky is that image. The inventory summary was just rewritten, so the record is rebuilt with it (else it
+    would vanish on every survey). Its failure costs the sky, never the survey: the reason is recorded."""
+    try:
+        rec = tm_hdri.record(intake, inv, tm, project)
+        if rec:
+            print(f"WebShip survey: HDRI sky: {rec['reason']}" + (f"; extracted {Path(rec['extracted']).name}"
+                                                                    if rec.get("extracted") else ""))
+    except Exception as e:  # noqa: BLE001 - see above
+        intake["twinmotion"]["inventory"]["hdri"] = {"extracted": None, "reason": tm_error_text(e).replace(
+            "the .tm could not be read", "the HDRI could not be extracted")}
 
 
 def tm_error_text(e: BaseException) -> str:
@@ -197,6 +211,7 @@ def main(argv: list[str] | None = None) -> int:
         if tw is not None:
             if s.get("tm"):
                 tw["inventory"] = tmfile.inventory_summary(s["tm"])
+                hdri_record(intake, s["tm"], args.tm, Path(args.project))
             else:
                 tw.pop("inventory", None)     # a stale inventory would disagree with check.tm_lost below
         chk = intake.setdefault("check", {})

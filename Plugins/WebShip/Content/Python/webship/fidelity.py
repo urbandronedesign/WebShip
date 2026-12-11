@@ -261,9 +261,12 @@ def lost_issues(survey: dict, tm: dict | None = None) -> list:
 
     if tm.get("hdri"):
         used = (tm.get("sun") or {}).get("mSkyDomeHDRI") or (tm.get("sun") or {}).get("mBackdropHDRI")
+        # used: the intake extracts it (webship/tm_hdri.py) and the lighting step uses it, but the export still lacks
+        # it, and a backdrop's ground projection is not reproduced, so the line stays (worded for what happens)
         out.append(_issue("hdri", len(tm["hdri"]), f"{len(tm['hdri'])} HDRI image(s) in the project "
-                          f"({', '.join(sorted(set(tm['hdri']))[:3])}), {'used as the sky' if used else 'imported but not used as the sky'}: "
-                          "not exported", "tm"))
+                          f"({', '.join(sorted(set(tm['hdri']))[:3])}), "
+                          + ("used as the sky: not exported; the intake extracts it to WebShip/hdri for the lighting step"
+                             if used else "imported but not used as the sky: not exported"), "tm"))
 
     cam = tm.get("camera") or {}
     exp = tm.get("exposure") or {}

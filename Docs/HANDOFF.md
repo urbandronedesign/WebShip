@@ -122,6 +122,21 @@ Production bake 7 min 53 s, 1070 meshes, 24 atlases, `_BuiltData` 85.6 MB agains
   Adobe_Props_16 3.7 %, Rock_8 1.2 %. The bake report's oracle line lists them. The engine's measure cannot be matched
   (3e), so what is left is LOD0 layouts the engine itself generated; the next lever is a source re-export, not the audit.
 
+## 2026-12-11 (night): plan item 9, the Twinmotion HDRI sky (uncommitted)
+
+The embedded HDRI is a **BC6H cube map** (six 512 x 512 faces, UE face order; a second record has the sun removed),
+not an image file: `webship\tm_hdri.py` decodes it in pure Python, rebuilds the 2048 x 1024 equirectangular with UE's
+own mapping and writes `<project>\WebShip\hdri\<name>.hdr` + `.json` (hdri_sun.py keys). Serre (scratch copy, forced:
+its HDRI is unused): sun 0.1 degree from the stored direction, the beach image as Poly Haven's; the stored average colour
+is only matched to 2-8 %. `tm_intake.py` / `tm_survey.py --project` record intake `"twinmotion"."inventory"."hdri"` and
+set `"lighting"` (`hdri`, `hdri_exposure` = 1.5 + log2 intensity, `twinmotion_sky_angle_deg`, `hdri_sun_matching`,
+`hdri_source`) unless the user chose a sky. Merged with item 1's sky turn: `hdri.rotation_for` is the one place
+(hand-set `hdri_rotation_deg` > Twinmotion angle > sun alignment > 0); the sky light now gets `-turn` (UE's copy
+shader turns the other way: with the same number it turned against the dome); with sun matching on, the sun follows
+the image (`sun_source` `twinmotion_hdri`). Open: no scene uses an HDRI yet (mode values and angle sense are guesses), the backdrop's
+ground projection is not reproduced. Evidence: [TWINMOTION_FIDELITY.md](TWINMOTION_FIDELITY.md) item 9. Test:
+`python Tests\test_tm_hdri.py`.
+
 ## 2026-12-11 (evening): Twinmotion fidelity survey, first rung
 
 The particle method (read the `.tm` for what Datasmith drops, put an equivalent on both sides) applied to everything

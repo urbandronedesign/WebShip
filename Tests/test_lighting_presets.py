@@ -253,6 +253,8 @@ def test_post_process_takes_the_look_and_keeps_the_baseline():
 
 
 def test_the_sky_turns_with_the_sun_dome_and_sky_light_by_the_same_yaw_delta():
+    # the same delta, so the sky light's angle is its NEGATIVE: UE's CopyCubemapToCubeFaceColorPS turns the source the
+    # other way from the dome's lookup (hdri.apply; Docs/TWINMOTION_FIDELITY.md item 9)
     sys.modules.setdefault("unreal", mock.MagicMock())
     sys.path.insert(0, str(PY))
     from webship import hdri
@@ -301,7 +303,7 @@ def test_the_sky_turns_with_the_sun_dome_and_sky_light_by_the_same_yaw_delta():
             mock.patch.object(hdri, "build_dome_material", lambda cube, rep, name, rot=0.0: dome_args.update(rot=rot)), \
             mock.patch.object(hdri.unreal, "Rotator", lambda roll, pitch, yaw: (roll, pitch, yaw)):
         hdri.apply(object(), hdr_path=hdr, aim=aim)
-    assert dome_args["rot"] == sky_props["source_cubemap_angle"] == turn, (dome_args, sky_props, turn)
+    assert dome_args["rot"] == -sky_props["source_cubemap_angle"] == turn, (dome_args, sky_props, turn)
     assert abs(sun.rot[2] - (230.7 + turn)) < 1e-9                            # the HDRI's sun, turned with its sky
     # unturned by default
     dome_args.clear(); sky_props.clear()
@@ -309,7 +311,7 @@ def test_the_sky_turns_with_the_sun_dome_and_sky_light_by_the_same_yaw_delta():
             mock.patch.object(hdri, "import_cube", lambda *a, **k: mock.MagicMock()), \
             mock.patch.object(hdri, "build_dome_material", lambda cube, rep, name, rot=0.0: dome_args.update(rot=rot)):
         hdri.apply(object(), hdr_path=hdr)
-    assert dome_args["rot"] == sky_props["source_cubemap_angle"] == 0.0
+    assert dome_args["rot"] == -sky_props["source_cubemap_angle"] == 0.0
     # a preset keeps the HDRI's own sun: no aim, no turn
     assert lighting.sky_aim(_settings({"preset": "day"})) is None
     assert lighting.sky_aim(_settings({}, {**TM_FACTS, "scene_environment": {**TM_FACTS["scene_environment"], "mDate": "2020-06-21T02:00:00"}})) is None

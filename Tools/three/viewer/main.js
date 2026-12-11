@@ -336,12 +336,25 @@ function orientSky(tex, data) {
     for (let i = 0; i < w * h; i++) { const l = val(4 * i) + val(4 * i + 1) + val(4 * i + 2); if (l > best) { best = l; bi = i; } }
     uv = [(bi % w + 0.5) / w, 1 - (Math.floor(bi / w) + 0.5) / h];   // HDR rows run top to bottom, data is flipped
   }
+  // ONE rule: with a sun, the sky is turned to it (above); only without one, the dome's own turn (lights.json
+  // sky.rotation_deg = hdri.py's "Rotation": positive moves the sky's sun to a larger UE yaw). UE's lookup
+  // u = atan2(X, -Y)/2pi + .5 is three's u = atan2(z, x)/2pi + .5 turned a quarter, and a larger UE yaw is a smaller
+  // three background yaw, so the turn is 90 deg - rotation. hdri.py turns the HDRI-aimed sun with the sky, so with a
+  // sun both agree; the warning below shows when they don't (a sun aimed elsewhere: a date, a hand rotation).
+  const domeYaw = THREE.MathUtils.degToRad(90 - (sky.rotation_deg || 0));
   if (sun) {
     const phiSky = (uv[0] - 0.5) * 2 * Math.PI;
     const toSun = new THREE.Vector3(...sun.direction).negate();
     const yaw = phiSky - Math.atan2(toSun.z, toSun.x);
     scene.backgroundRotation.set(0, yaw, 0);
     scene.environmentRotation.set(0, yaw, 0);
+    const off = THREE.MathUtils.radToDeg(Math.atan2(Math.sin(yaw - domeYaw), Math.cos(yaw - domeYaw)));
+    if (sky.rotation_deg !== undefined && Math.abs(off) > 2) {
+      console.log(`[webship] the sun is ${off.toFixed(1)} deg off the dome's own turn: sky turned to the sun`);
+    }
+  } else if (sky.rotation_deg !== undefined) {
+    scene.backgroundRotation.set(0, domeYaw, 0);
+    scene.environmentRotation.set(0, domeYaw, 0);
   }
   scene.backgroundIntensity = sky.intensity || 1;
   console.log(`[webship] sky ${sky.source || sky.hdri}, yaw ${THREE.MathUtils.radToDeg(scene.backgroundRotation.y).toFixed(1)} deg`);

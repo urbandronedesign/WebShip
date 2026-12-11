@@ -110,11 +110,10 @@ def preset_settings(name: str) -> dict:
 
 
 def _hdr_path(hdr):
-    """A preset's file name -> the plugin's Templates/HDRI file (as lighting.setup resolves it); a path stays."""
+    """intake "hdri" -> a file, as lighting.setup resolves it (hdri.resolve_hdr: the project's own file, else a preset's
+    file name in Templates/HDRI; a path stays)."""
     from webship import hdri
-    if hdr and not os.path.isabs(hdr):
-        hdr = os.path.join(os.path.dirname(hdri.__file__), "..", "..", "..", "Templates", "HDRI", hdr)
-    return hdr
+    return hdri.resolve_hdr(hdr) if isinstance(hdr, str) else hdr
 
 
 def apply_settings(world, settings: dict, dome_material: str = "M_WS_HDRISky") -> list[str]:
@@ -127,9 +126,12 @@ def apply_settings(world, settings: dict, dome_material: str = "M_WS_HDRISky") -
     own material asset (a copy must not rebuild the real map's M_WS_HDRISky with its sky). Returns report lines."""
     from webship import hdri, lighting
     cfg = {**lighting.settings(), **settings}
+    if "hdri" in settings:          # another sky: the Twinmotion sky's own angle (tm_hdri) belongs to that sky only
+        for k in lighting.TWINMOTION_SKY_KEYS:
+            cfg.pop(k, None)
     report = list(hdri.apply(world, hdr_path=_hdr_path(cfg.get("hdri")), exposure_bias=float(cfg.get("hdri_exposure", 2.0)) + cfg.get("look_ev", 0.0),
                              portals=bool(cfg.get("portals", False)), dome_material=dome_material, reuse_cube=True,
-                             rotation_deg=cfg.get("hdri_rotation_deg"), aim=lighting.sky_aim(cfg)))
+                             **lighting.sky_turn_args(cfg)))
     lighting._sun_sky(world, cfg, report)
     # the real map's sun direction (a user's sun_rotation or the .tm's site), from the PROJECT's settings, not the
     # scenario's preset: the layers are summed with a base baked under that sun
@@ -148,6 +150,10 @@ def apply_preset(name: str, world=None) -> dict:
     world = world or _world()
     data = _intake.load_intake()
     cfg = data.setdefault("lighting", {})
+    # a preset replaces a Twinmotion sky (tm_hdri): its angle and marker go with it, or the preset's sky would be turned
+    # by the Twinmotion angle and a later intake would think the sky is still its own to replace
+    for k in ("hdri_source", "twinmotion_sky_angle_deg", "hdri_sun_matching", "twinmotion_auto"):
+        cfg.pop(k, None)
     cfg.update(preset_settings(name))
     warn = []
     if p["twinmotion_lights"] == "on" and not twinmotion_lighting(world)["lamps"]:

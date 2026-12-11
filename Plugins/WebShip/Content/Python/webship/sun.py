@@ -268,6 +268,9 @@ def resolve(lighting: dict | None, inventory: dict | None) -> dict:
       "user"        intake lighting "sun_rotation" ([pitch, yaw] or {"pitch", "yaw"}) wins over everything; with
                     "sun_pitch" / "sun_yaw" alone (the old hand-edited keys) it only records the source: those already
                     drove the first sun WebShip adds.
+      "twinmotion_hdri"  the sky is the Twinmotion scene's own HDRI (webship/tm_hdri.py: "hdri_source": "twinmotion")
+                    with Twinmotion's sun matching on ("hdri_sun_matching", default on): the sun stays aimed at that
+                    image's sun, as Twinmotion shows it (hdri.apply turns it with the sky), not at the date's.
       "preset"      a lighting preset was chosen ("preset" key): the sun stays aimed at the preset's HDRI sun.
       "twinmotion"  the .tm's date + coordinates: also returns sun_pitch, sun_yaw, sun_azimuth, sun_elevation,
                     sun_utc_offset_hours, and sun_off (below the horizon); sun_temperature when the .tm sets one
@@ -284,6 +287,8 @@ def resolve(lighting: dict | None, inventory: dict | None) -> dict:
         return {"sun_source": "user", "aim_sun": True, "sun_pitch": rot[0], "sun_yaw": rot[1]}
     if lighting.get("sun_pitch") is not None or lighting.get("sun_yaw") is not None:
         return {"sun_source": "user", "aim_sun": False}
+    if lighting.get("hdri_source") == "twinmotion" and lighting.get("hdri_sun_matching", True) is not False:
+        return {"sun_source": "twinmotion_hdri", "aim_sun": False}
     if lighting.get("preset"):
         return {"sun_source": "preset", "aim_sun": False}
     site = _site(inventory)

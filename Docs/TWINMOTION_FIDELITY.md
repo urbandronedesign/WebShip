@@ -2,8 +2,8 @@
 
 Status: **survey and first rung done 2026-12-11** (uncommitted when written). The survey is `Tools/tm_survey.py`,
 run by `tm-step.ps1 -Step survey`. `tm_intake.py` records the `.tm` inventory in `intake.json`
-(`"twinmotion"."inventory"`). `check.py` lists one `tm-lost-<feature>` info issue per lost feature. Nothing below
-the ranked plan is built yet.
+(`"twinmotion"."inventory"`). `check.py` lists one `tm-lost-<feature>` info issue per lost feature. Of the ranked
+plan, item 9 (the HDRI sky) is built (2026-12-11, uncommitted when written); the rest is not.
 
 The goal (owner, 2026-12-11) is to get the Unreal build and the web page as close to Twinmotion as possible, using the
 method that worked for particles. Datasmith carried no particle system, but the `.tm` named the library item behind
@@ -208,7 +208,7 @@ Effort: **S** is under a day, **M** is 1-3 days, **L** is more. Value is for an 
 | **Weather**: clouds, fog, rain/snow | .tm only (`mCloudsCoverage`, `mFogEnabled`, `mFogDensity`, `mWeather`, `mPrecipitationToggle`) | nothing; viewer has `?fx=rain\|snow`, but nothing writes it | **all** | all | Weather in `effects.json` `"weather"` (the viewer's rain and snow already exist) plus fog. UE: ExponentialHeightFog from `mFogDensity`, Niagara rain and snow from `catalog.json`. Web: `THREE.FogExp2` and `?fx`. Clouds: pick the HDRI preset by cover. | S (fog, rain flag) / M (clouds) | high (exteriors) | measured (values), guess (unit mapping) |
 | Wet / puddle materials | XML `WeatherToggle` 789, `PuddlesToggle` 545 | dropped | wet look when raining (guess) | same (guess) | Only when `mWeather` > 0: roughness down, darken (a master switch) | M | low | measured (params), guess (look) |
 | **Sun, time of day, location** | .tm (`mDate`, `mCoordinates`; scene env fields 4/5); XML `<Geolocation/>` empty | lighting presets (`lighting_presets.py`) ignore it | **sun direction and colour** | same | Solar azimuth and elevation from date + latitude/longitude (NOAA formula, pure Python) feed the sun rotation in the lighting step, which `lights.json` carries to the viewer. `mSunTemperature` gives the sun colour. The closest preset gives the sky. | S | high | measured (values), documented (formula) |
-| HDRI sky / backdrop image | .tm (`1028` + its `TMDA` data blob, about 3 MB; the `mHDRIMode` / `mSkyDomeHDRI` / `mBackdrop*` tracks) | own HDRI presets (`hdri.py`) | the authored sky | same | Plan item 9: extract the embedded image and feed it to `hdri.py` and `lights.json` | L | high (when used; unused on Serre) | measured (presence, payload layout), guess (pixel format) |
+| HDRI sky / backdrop image | .tm (`1028` + its `TMDA` data blob, about 3 MB; the `mHDRIMode` / `mSkyDomeHDRI` / `mBackdrop*` tracks) | **extracted** (`tm_hdri.py`) and used by the lighting step when it is the sky | backdrop ground projection only | same | Plan item 9 (built) | L | high (when used; unused on Serre) | measured (payload decoded, BC6H cube), guess (`mHDRIMode` values, angle sense) |
 | **Camera look**: exposure, white balance, vignette, bloom, DOF, LUT | .tm (image tracks); XML `<Post>` empty | `tour.py` keeps positions only; viewer auto-exposure | **look** | look | Per image: `mManualExposureBias` and `mWhiteTemperature` drive a UE PostProcessVolume and the viewer's exposure. Vignette and bloom go to the UE volume and a viewer post pass. A LUT is a name only. | S (exposure, WB) / M (bloom, vignette) | medium | measured |
 | **Images not exported** | .tm (`1062` + pose tracks) vs XML cameras | `tour.py` uses CameraActors | Image6, Image7 | same | Add the missing images as tour stops from their .tm pose (position cm, quaternion) | S | medium | measured |
 | Videos, panoramas, presentations | .tm (`1054`, `1011`, `1097`) | nothing | all | all | Decode first: a diff of two saves | L | low | guess |
@@ -267,13 +267,14 @@ look in the editor and in the browser.
     lux. It is mapped by its ratio to that default onto WebShip's sun (`3.14 lux x ratio`, clamped to 0-3x); Serre's is
     ratio 1, so unchanged. A hand-set `"sun_intensity"` wins.
   - **The sky turns with the sun.** `hdri.apply` turns the dome (the `M_WS_HDRISky` material's `Rotation` parameter, in
-    degrees) and the sky light (`source_cubemap_angle`) by the same number, so the HDRI's sun azimuth meets WS_Sun's. The
-    number is `sun.hdri_rotation(sun yaw, the HDRI's sidecar azimuth)`; `"hdri_rotation_deg"` in intake `"lighting"` sets
-    it by hand (and is the key plan item 9's extracted HDRIs use). The applied turn is written to
+    degrees) and the sky light, so the HDRI's sun azimuth meets WS_Sun's. The number is `sun.hdri_rotation(sun yaw, the
+    HDRI's sidecar azimuth)`; `"hdri_rotation_deg"` in intake `"lighting"` sets it by hand, and item 9's Twinmotion sky
+    angle comes between the two (`hdri.rotation_for`, see item 9). The sky light gets **minus** that number (item 9:
+    UE's copy shader turns the other way; it first got the same number). The applied turn is written to
     `"hdri_rotation_applied"` (output only). Elevation cannot be turned: the report logs the gap between the HDRI's sun
     and the real one. `lights.json` `"sky"."rotation_deg"` carries the turn for reference; the viewer still aligns the sky
-    by `sun_uv` and the sun's direction, which gives the same answer. The sign of the cubemap angle in the editor is
-    unchecked: confirm the visible sun sits under the sun's shadows.
+    by `sun_uv` and the sun's direction, which gives the same answer. The sky light's sign is now taken from the engine's
+    shader (item 9); a rendered check is still owed: confirm the visible sun sits under the sun's shadows.
 
 ### 2. Missing images as tour stops (S, sonnet)
 
@@ -366,7 +367,7 @@ look in the editor and in the browser.
 - **Gate**: Serre's pool.
 - **Files**: `materials.py`, `materials_features.py`.
 
-### 9. Backdrop HDRI translation (L, opus) — owner's request, 2026-12-11
+### 9. Backdrop HDRI translation (L, opus) — owner's request, 2026-12-11. **Built** (uncommitted when written)
 
 When the Twinmotion scene uses an HDRI or a backdrop image as its sky, WebShip uses that image instead of a preset.
 
@@ -382,47 +383,138 @@ When the Twinmotion scene uses an HDRI or a backdrop image as its sky, WebShip u
 - Sun matched to the image: `mHDRISunMatchingEnabled`, `mSunHDRIIntensityFactor`, `mSunHDRIColor`,
   `mSunHDRITemperature`, `mSunHDRIUseTemperature`, `mSunHDRISourceAngle`, `mSunHDRIRoughness`.
 - No blur property was seen in the 217 tracks.
+- Serre's values: every intensity 1.0, both angles 0, backdrop size 8000, projection offset 300, height offset -10.
 
-**The payload (measured on Serre's `spiaggia_di_mondello_2k`, data blob `1F71009D...`, 3,014,236 bytes stored).**
-- `TMDA` header, compressed flag 1, Oodle Kraken: it decompresses (`tmfile.blob_body`) to 3,145,902 bytes, `00` +
-  varint + a protobuf message. It is **not** an `.hdr`, `.exr` or `.png` container: no `#?RADIANCE`, EXR or PNG
-  magic anywhere in it.
+**The payload (decoded, measured on Serre's `spiaggia_di_mondello_2k`, data blob `1F71009D...`).**
+- The `1028` object's own block is `{2: {1: {2: {1: "Embedded:<sha1>"}}}}`, the `DataBlobs.hash` of its image. Serre
+  has two `1028` objects with the same name and the same blob (imported twice).
+- `TMDA` header, compressed flag 1, Oodle Kraken: 3,014,236 bytes stored decompress (`tmfile.blob_body`) to
+  3,145,902 bytes, `00` + varint + a protobuf message. Not an `.hdr`, `.exr` or `.png` container: Twinmotion keeps
+  only the GPU texture it built from the import.
 - The message is `{1: {803: {...}}}`:
-  - `1` and `7`: two texture records `{902: {1: 1024, 2: 1024, 3: 55, 4: 1, 5: 3145728, 6: <varint 3145728>, 7:
-    <1,572,864 bytes>}}`: 1024 × 1024, pixel format 55, one mip. In UE 5.x's `EPixelFormat` ordering 55 is
-    `PF_BC6H` (guess until decoded).
-    - Open: the declared size (3,145,728 bytes = 3 bytes per pixel) and the stored bytes (1,572,864) disagree with
-      plain BC6H (1 byte per pixel = 1,048,576). Either a second compression layer (Oodle Texture, whose
-      `oo2tex` DLLs ship with Twinmotion) or another layout. A square 1024² texture for a 2:1 source also suggests a
-      remapped projection (octahedral or a cube unfold), not the equirectangular original.
-  - `2`: two fixed32 ints, 2048 × 1024: the source image's size (a 2k equirectangular).
-  - `3`: a unit vector (0.534, -0.729, 0.428): the sun direction found in the image (what `mHDRISunMatchingEnabled`
-    uses).
-  - `4`: a colour (sun colour, guess); `5`: 3.8476 (the same value as the environment's field 104); `6`: 0.572;
-    `8`: an average colour (0.76, 0.91, 1.07, 1).
-- So the original 2048 × 1024 file is not stored, only a GPU-ready derivative. The plan reconstructs an
-  equirectangular image from it.
+  - `1`: `{902: {1: 1024, 2: 1024, 3: 55, 4: 1, 5: 3145728, 6: <varint 3145728>, 7: <1,572,864 bytes>}}`. **A cube
+    map in BC6H**: six faces of **512 x 512**, BC6H unsigned (16 bytes per 4 x 4 block, so 1 byte per texel:
+    6 x 512 x 512 = 1,572,864, exactly the stored size), faces in UE's order +X, -X, +Y, -Y, +Z, -Z, blocks
+    row-major within a face, one mip.
+  - `7`: the same record with the sun's core removed: 61 bytes differ, all in face 3 (-Y) around texel (444, 105),
+    where record 1 holds BC6H's maximum (65504) and record 7 holds 1. It is the sky to show behind a sun-matched
+    directional light. WebShip extracts record 1 (the image as imported).
+  - `2`: two fixed32 ints, 2048 x 1024: the source image's size.
+  - `3`: a unit vector (0.534, -0.729, 0.428), doubles: the sun direction in UE world axes (Z up).
+  - `4`: (0.975, 1.0, 0.910, 1.9e-5): the sun colour and a 4th value (a solid angle?). `5`: 3.8476 (also the
+    environment's field 104). `6`: 0.572. `8`: (0.759, 0.914, 1.075, 1): an average colour (see the mean-colour
+    check below: not reproduced exactly).
+- Open: `1`/`2` say 1024, which is what UE's `ComputeLongLatCubemapExtents` gives a 2048-wide source, yet the faces
+  are stored at 512. `5`/`6` (3,145,728) is twice the stored bytes; what it counts is not known. The decoder takes
+  the face size from the stored bytes, so neither matters to it.
 
-**Change.**
-- `tmfile.hdri_payload(tm, name)`: find the `1028` object, follow its `Embedded:<sha1>` reference to `DataBlobs`,
-  decode the texture record (BC6H decode in pure Python or via an optional decoder, after settling the layout
-  question above), remap to equirectangular 2:1 if the stored projection is not, write
-  `<Project>/WebShip/hdri/<name>.hdr`.
-- Lighting: when the tracks say the sky uses an HDRI (`mHDRIMode` / a non-empty `mSkyDomeHDRI` or
-  `mBackdropHDRI`), set intake `"lighting": {"hdri": <that file>, "hdri_exposure": <from mSkyDomeIntensity and
-  the exposure tracks>}`. The rotation (`mSkyDomeAngle` or `mBackdropAngle`) goes into the dome and the sky-light
-  rotation in `hdri.py`. The sun comes from field `3` (or from `Tools/hdri_sun.py` on the extracted file, as today).
-  `lights.json` carries the sky to the viewer exactly as for a preset.
-- The backdrop's ground projection (`mBackdropSize`, `mBackdropOrigin`, `mBackdropHeightOffset`, ...) maps to UE's
-  HDRI Backdrop parameters; the viewer has no ground projection today (open).
+**The evidence for BC6H.**
+- `PixelFormat.h` (UE 5.9): `PF_BC6H = 55`. UE stores it as `DXGI_FORMAT_BC6H_UF16`.
+- The byte sizes rule out the other candidates: BC1 / BC7 / BC6H at 1024 x 1024 are 0.5-1 MiB, RGBA16F and R11G11B10
+  are 8 and 4 MiB; 6 x 512 x 512 BC6H is exactly 1,572,864.
+- The mode field of all 98,304 16-byte blocks: no reserved mode (`10011`, `10111`, `11011`, `11111`) occurs. Random
+  or entropy-coded data (an Oodle Texture or Kraken layer) would hit one 1 time in 8. The 13 modes found, in the spec's numbering:
+  1 (11,262 blocks), 2 (328), 3 (29,589), 4 (11,035), 5 (646), 6 (9,828), 7 (3,110), 8 (1,188), 9 (250), 10 (5),
+  11 (2,988), 12 (12,249), 13 (15,826); 14 does not occur. The byte entropy (7.95 bits) is that of BC6H, whose
+  index bits look random.
+- Modes 12-14 also have synthetic blocks (`Tests/test_tm_hdri.py`, a one-subset packer), checked against Pillow the
+  same way (8-bit, at most 1 off); mode 14 never occurs in Serre's sky, so that is its only independent check.
+- An independent decoder agrees: Pillow 13's BC6H decoder (from a scratch install, not a WebShip dependency) and
+  `tm_hdri.decode_bc6h` agree on 175,446 sampled texels to 1/255 at most (Pillow outputs 8 bits), and on all 16
+  texels of one block of each of the 13 modes.
+- Decoded as six 512 x 512 faces, the image is a coherent sky: +Z is the zenith (blue), -Z the sand, the four sides
+  show the beach, the sea horizon, pines and the mountain; the 2:1 equirectangular rebuilt from it is the Poly Haven
+  `spiaggia_di_mondello` view, seamless, with a straight horizon.
+- **Sun check**: the brightest texel (on -Y, the only face where the records differ) lies **0.1 degree** from the
+  stored direction through UE's face mapping. On the rebuilt `.hdr`, `Tools/hdri_sun.py` (independent code) finds
+  the sun at u 0.6008, v 0.3589 (elevation 25.4, sun yaw 126.3); the stored direction gives u 0.6007, v 0.3594
+  (elevation 25.3, yaw 126.2): **0.2 degree** apart.
+- **Mean-colour check (not exact)**: the stored `8` is (0.759, 0.914, 1.075). The closest of the averages tried is
+  the plain mean of the upper half of the rebuilt equirectangular: (0.784, 0.917, 1.103) at 1024 x 512, (0.719,
+  0.846, 1.052) at 2048 x 1024, so within 2-8 % per channel. About 70 % of that mean is the sun, which BC6H clips
+  at 65504 and the resampling spreads, so the number moves with the resolution. Full-sphere, solid-angle or
+  cosine-weighted means, and every mean of record 7, are much further off (0.25-0.95). How Twinmotion computes `8`
+  is not known; the sun direction, the picture and Pillow are the proof of the layout.
 
-**Gate.**
-- Serre's embedded image extracts to a readable 2k equirectangular `.hdr` named `spiaggia_di_mondello_2k`, whose
-  brightest region agrees with field `3`'s sun direction.
-- On a scene that uses its HDRI as the sky (none of the three exports does: make one in Twinmotion), the lighting
-  step uses it instead of the preset, rotated as in Twinmotion.
+**Built.**
+- `webship/tm_hdri.py` (pure Python, no numpy: the engine Python has none). A BC6H decoder (all 14 modes, the
+  D3D11 tables written out as the spec lists them), UE's own cube <-> long-lat mapping
+  (`TextureCompressorModule.cpp`: `u = (1 + atan2(X, -Y) / pi) / 2`, `v = acos(Z) / pi`, the face table of
+  `TransformSideToWorldSpace`), a bilinear rebuild of the equirectangular at the source size, and a Radiance `.hdr`
+  writer (RLE scanlines). About 6 s for Serre's sky. The output size is the payload's 2 : 1 source size when sane
+  (positive, at most 16 M pixels), else 4 x 2 face widths; any failure (a malformed setting, a locked file) becomes the
+  record's reason, never a failed step.
+- `tmfile.inventory` adds `hdri_objects` (guid, name, `Embedded:` reference), and a reference value now carries the
+  referenced guid next to its name (two HDRIs can share a name).
+- `tm_hdri.record`, called by `tm_intake.py` and by `tm_survey.py --project` (both rewrite the inventory summary),
+  writes intake `"twinmotion"."inventory"."hdri"`: `{mode, kind, name, angle_deg, intensity, extracted, reason,
+  images}` (+ `backdrop` settings and a `note` for a backdrop). When the image is the sky it writes
+  `<project>/WebShip/hdri/<name>.hdr` and `<name>.json` (the `Tools/hdri_sun.py` keys `u`, `v`, `elevation`,
+  `azimuth`, `sun_yaw`, `sun_pitch`, `size`, from the stored sun direction, plus the measured brightest texel, the
+  sun colour, the average colour and the settings).
+- Intake `"lighting"` gets `{"hdri": <that .hdr>, "hdri_exposure", "twinmotion_sky_angle_deg", "hdri_sun_matching",
+  "hdri_source": "twinmotion"}`, unless the user chose a sky: a `"preset"`, or an `"hdri"` WebShip did not write. A
+  re-run replaces its own sky, and removes it when the scene stops using its HDRI. Applying a preset (or a lighting
+  scenario's preset sky) drops these keys. The angle has its own key so that `"hdri_rotation_deg"` stays the user's
+  override.
+  - `"hdri"` is stored relative to the project folder (`WebShip/hdri/<name>.hdr`), so a moved project keeps its sky:
+    `hdri.resolve_hdr` reads a relative `"hdri"` as the project's own file when it exists there, else as a preset's
+    file name in `Templates/HDRI`.
+  - `"hdri_exposure"` and `"hdri_sun_matching"` can be tuned by hand: a re-run writes them only while absent or still
+    equal to what WebShip wrote last time (remembered in `"twinmotion_auto"`), so a hand-tuned exposure survives.
+- **Dynamic exteriors** get the Twinmotion sky too (`lighting.hdri_applies`): the dome, the sky light cubemap, the sun
+  aim and the exposure need no bake; only the Lightmass Portals are bake-only (off on that path). It runs before
+  `_make_dynamic`, so a sky light it adds is made Movable. A preset's HDRI stays baked-only there, as before.
+- **The sun**: with Twinmotion's sun matching on (`mHDRISunMatchingEnabled`, on in Serre), `sun.resolve` returns
+  `"sun_source": "twinmotion_hdri"` and does not aim the sun at the `.tm` date: `hdri.apply` aims it at the image's
+  stored sun, turned with the sky, as Twinmotion shows it. With matching off, the date's sun (items 1) aims it.
+- **Exposure mapping**: `hdri_exposure = 1.5 + log2(intensity)` (clamped to -4..8 EV). 1.5 is the "day" preset's
+  starting point, tuned on Serre; Twinmotion's sky intensity multiplies the sky's radiance, and +1 EV doubles what
+  the camera sees. A starting point, like the presets' values.
+- **Rotation, one mechanism** (shared with item 1). `hdri.rotation_for` decides the turn, in this order: a hand-set
+  `"hdri_rotation_deg"`; the Twinmotion sky's angle, while the extracted Twinmotion HDRI is the sky
+  (`lighting.sky_turn_args` passes it only then), as `turn = -angle`; the sun-alignment turn
+  (`sun.hdri_rotation`, from the HDRI's sidecar, which the extraction writes with the same keys as a preset's);
+  else 0. Positive = the sky's sun moves to a larger UE yaw.
+  - The dome: the `Rotation` parameter = turn, lookup at the view direction turned by -turn,
+    `(x c + y s, -x s + y c, z)`. The HDRI-aimed suns: `sun_yaw + turn`.
+  - The sky light: `source_cubemap_angle = -turn`. UE's `CopyCubemapToCubeFaceColorPS`
+    (`ReflectionEnvironmentShaders.usf`) samples the source at `(x cos a - y sin a, x sin a + y cos a, z)`, which moves
+    the sky to a SMALLER yaw. Before the merge the sky light got `+turn` and so turned against the dome and the sun.
+  - The Twinmotion angle's sense and unit are **assumed**: degrees, in the sky light's sense (hence `-angle`). This
+    stays unmeasured until a scene authored with a non-zero angle exists.
+  - A sun aimed by hand (`"sun_rotation"`, `sun_source` `user`) outranks the Twinmotion angle: the sky follows that sun
+    (the sun-alignment turn), so the visible sun disc and the light agree.
+  - The merged graph was built and compiled headless (`-AllowCommandletRendering`) with no compile failure and
+    `Rotation` read back. `build_dome_material` also fails on a logged compile failure, or when `Rotation` does not
+    read back, and every ComponentMask channel is set explicitly (a new mask starts as R + G: that broke the compile
+    once).
+- **Viewer**: one rule. With a sun, the sky is turned to it (`sun_uv`, item 1's path; the sun carries the turn).
+  Without one, the background is turned by `90 deg - sky.rotation_deg` (three's long-lat lookup is UE's turned a
+  quarter, and a larger UE yaw is a smaller three yaw); with both, the console logs it when they differ by more than
+  2 degrees.
+- **Backdrop**: the image is used as a sky dome; the ground projection (`mBackdropSize`, `mBackdropOrigin`,
+  `mBackdropHeightOffset`, `mBackdropProjectionOffset`, `mBackdropProjectionTilt`) is recorded but **not
+  reproduced**, in Unreal or on the web. UE's HDRI Backdrop actor could take it later; the viewer has no ground
+  projection.
 
-**Files**: `tmfile.py` (payload), `hdri.py`, `lighting.py`, `lights_export.py`, a pure test with a synthetic payload.
+**Not verified (no scene uses its HDRI).**
+- What `mHDRIMode`'s values mean: 1 = sky dome, 2 = backdrop is a guess; another value falls back to whichever
+  image reference is set.
+- The sense and unit of `mSkyDomeAngle` / `mBackdropAngle`: read as degrees with the sky light's sense. Twinmotion is
+  a UE application, but nothing measured confirms it.
+- Rendering: dome and sky light rotate by the same formula, but no rendered frame compared them.
+- **Gate still open**: make a Twinmotion scene that uses an HDRI as its sky (and one with an angle), export it, and
+  check that the lighting step uses it, turned as in Twinmotion.
+
+**Proof run (Serre, from a scratch copy of the `.tm`).** `record` gives `{mode 0, reason "not used as the sky
+(mHDRIMode 0)", extracted null}` and leaves the lighting alone. Forced, `extract` writes a 2048 x 1024 `.hdr`
+(4.8 MB) in 6 s; sun check 0.1 degree.
+
+**Files**: `webship/tm_hdri.py` (new), `webship/tmfile.py`, `webship/hdri.py`, `webship/lighting.py`,
+`webship/lighting_presets.py`, `webship/sun.py` (the `twinmotion_hdri` source), `webship/fidelity.py` (wording), `Tools/tm_intake.py`,
+`Tools/tm_survey.py`, `Tools/three/viewer/main.js`, `Tests/test_tm_hdri.py` (synthetic `.tm`: a BC6H mode-11
+encoder, an 8 x 4 gradient round trip, one real block per mode, a six-face cube with a sun, the intake rules).
 
 **Later**:
 
@@ -448,7 +540,8 @@ When the Twinmotion scene uses an HDRI or a backdrop image as its sky, WebShip u
 - **Unnamed media**: `1054` (7 objects, resolution 1920 × 1080), `1097` (object lists), `1011` (viewpoints:
   position + yaw) and `1118`-`1120`, `1128`, `1162`, `1802`, `1808`.
 - **Binary archives**: the `F8 0D 59 00` bodies (grass instances, already in the export as HISMs) and most `TMDA` data
-  payloads (meshes, textures). The HDRI payload's container is decoded (plan item 9); its pixel data is not.
+  payloads (meshes, textures). The HDRI payload is decoded (plan item 9: a BC6H cube map); its records' fields
+  `5`/`6`, and payload fields `4`-`6` and `8`, are only partly understood.
 - **Per-instance particle sliders**: still unread (the particle note says the same).
 - **Scenes Serre lacks**: phasing, section cuts, notes, measurements, vehicles and paths are not present on Serre, so
   their classes are unknown.

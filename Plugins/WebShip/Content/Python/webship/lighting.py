@@ -490,6 +490,44 @@ def sky_aim(cfg) -> tuple | None:
     return None
 
 
+TWINMOTION_SKY_KEYS = ("hdri_source", "twinmotion_sky_angle_deg", "hdri_sun_matching", "twinmotion_auto")  # tm_hdri writes them
+
+
+def sky_turn_args(cfg) -> dict:
+    """hdri.apply / hdri.rotation_for's turn arguments from the settings; hdri.rotation_for applies the precedence
+    (hand-set hdri_rotation_deg > the Twinmotion sky's own angle > the sun-alignment turn > 0). The Twinmotion angle
+    counts only while the sky IS the extracted Twinmotion HDRI ("hdri_source": "twinmotion", webship/tm_hdri.py), and
+    not when the user aims the sun by hand (sun_source "user" with an aim): then the sky follows that sun, so the visible
+    sun disc and the light agree."""
+    tm = cfg.get("twinmotion_sky_angle_deg") if cfg.get("hdri_source") == "twinmotion" else None
+    if cfg.get("sun_source") == "user" and sky_aim(cfg) is not None:
+        tm = None
+    return {"rotation_deg": cfg.get("hdri_rotation_deg"), "aim": sky_aim(cfg),
+            "twinmotion_angle": None if tm is None else float(tm)}
+
+
+def hdri_applies(cfg, dynamic: bool) -> bool:
+    """Whether the lighting step puts an HDRI sky on the map. Baked: any "hdri" (a preset's or the user's). Dynamic
+    (exteriors): only the Twinmotion scene's own extracted sky ("hdri_source": "twinmotion") - the dome, the sky light
+    cubemap, the sun aim and the exposure need no bake, and an exterior is where the authored sky matters most; a
+    preset's HDRI stays baked-only there, as before (no change for existing dynamic exteriors). sun.resolve's
+    "twinmotion_hdri" (no date aim) relies on this being true whenever "hdri_source" is "twinmotion"."""
+    if not cfg.get("hdri"):
+        return False
+    return (not dynamic) or cfg.get("hdri_source") == "twinmotion"
+
+
+def _apply_hdri(world, cfg, report, portals: bool):
+    """hdri.apply with the settings' sky, turn and exposure, then the sun / sky intensities. Returns the applied turn.
+    Lightmass Portals are the only bake-only part of hdri.apply: the dynamic path passes portals=False."""
+    from webship import hdri
+    hdr = hdri.resolve_hdr(cfg["hdri"]) if isinstance(cfg["hdri"], str) else None
+    report.extend(hdri.apply(world, hdr_path=hdr, exposure_bias=float(cfg.get("hdri_exposure", 2.0)) + cfg.get("look_ev", 0.0),
+                             portals=portals, **sky_turn_args(cfg)))
+    _sun_sky(world, cfg, report)
+    return hdri.rotation_for(hdr, **sky_turn_args(cfg))[0]
+
+
 def _aim_sun(world, cfg, report):
     """Aim WS_Sun where settings() says: sun.resolve's "aim_sun" (a user's sun_rotation, or the .tm's date and site), after
     hdri.apply has pointed every sun at its HDRI's. A night (sun below the horizon) switches the sun off instead of aiming it
@@ -649,6 +687,8 @@ def setup(world=None) -> dict:
             kind = "interior" if profile in ("interior", "product") else "exterior"
             report.append(f"scene profile {profile}: lighting {mode}")
         if (mode == "dynamic") or (mode is None and kind == "exterior" and cfg["exterior_mode"] == "dynamic"):
+            if hdri_applies(cfg, dynamic=True):        # before _make_dynamic: a sky light it adds is made Movable too
+                sky_turn = _apply_hdri(world, cfg, report, portals=False)
             _make_dynamic(world, cfg, report)
             kind = "exterior-dynamic"
         else:
@@ -679,16 +719,8 @@ def setup(world=None) -> dict:
                 _lightmap_density(world, zones, cfg, report)
             if lamps_on:
                 _lamps_back_on(world, report)
-            if cfg.get("hdri"):
-                from webship import hdri
-                hdr = cfg["hdri"] if isinstance(cfg["hdri"], str) else None
-                if hdr and not os.path.isabs(hdr):           # a preset's file name: the plugin's Templates/HDRI
-                    hdr = os.path.join(os.path.dirname(hdri.__file__), "..", "..", "..", "Templates", "HDRI", hdr)
-                report.extend(hdri.apply(world, hdr_path=hdr, exposure_bias=float(cfg.get("hdri_exposure", 2.0)) + cfg.get("look_ev", 0.0),
-                                         portals=bool(cfg.get("portals", False)),
-                                         rotation_deg=cfg.get("hdri_rotation_deg"), aim=sky_aim(cfg)))
-                sky_turn = hdri.rotation_for(hdr, cfg.get("hdri_rotation_deg"), sky_aim(cfg))[0]
-                _sun_sky(world, cfg, report)
+            if hdri_applies(cfg, dynamic=False):
+                sky_turn = _apply_hdri(world, cfg, report, portals=bool(cfg.get("portals", False)))
             if bake == "final":                          # after hdri.apply: it may have added the sky light
                 _sky_lower_hemisphere(world, cfg, report)
         _aim_sun(world, cfg, report)                     # last: hdri.apply aimed every sun at its HDRI's

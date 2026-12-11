@@ -31,7 +31,7 @@ from pathlib import Path
 WEBSHIP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(WEBSHIP / "Plugins" / "WebShip" / "Content" / "Python"))
 
-from webship import check, classify, config, credits, newproject, tmfile  # noqa: E402
+from webship import check, classify, config, credits, newproject, tm_hdri, tmfile  # noqa: E402
 
 ENGINE = Path(r"C:\Program Files\Epic Games\UE_5.9\Engine")
 EDITOR_CMD = ENGINE / "Binaries" / "Win64" / "UnrealEditor-Cmd.exe"
@@ -345,6 +345,15 @@ def finish(args, name: str, udatasmith: Path, app_name: str, source: dict) -> in
     if isinstance(data.get("twinmotion"), dict):
         if inv is not None:
             data["twinmotion"]["inventory"] = tmfile.inventory_summary(inv)  # the full dump: tm-step.ps1 -Step survey
+            # the Twinmotion HDRI sky (plan item 9): extracted to WebShip/hdri and set as intake "lighting" "hdri" when
+            # it is the scene's sky and the user chose no sky; a failure only costs the sky (the preset stays)
+            try:
+                rec = tm_hdri.record(data, inv, data["twinmotion"]["path"], uproject.parent)
+                if rec:
+                    say(f"  HDRI sky: {rec['reason']}; lighting: {rec['lighting']}")
+            except Exception as e:  # noqa: BLE001 - see above
+                data["twinmotion"]["inventory"]["hdri"] = {"extracted": None,
+                                                           "reason": f"{type(e).__name__}: not extracted"}
         else:
             data["twinmotion"].pop("inventory", None)    # stale from an earlier run: would contradict check.tm_lost
     n = credits.write(udatasmith, uproject.parent / "WebShip" / credits.FILE_NAME)   # CC-BY attribution for the viewer's Credits page

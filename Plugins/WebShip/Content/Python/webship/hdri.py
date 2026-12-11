@@ -7,11 +7,11 @@ apply(world, hdr_path, exposure_bias):
   removes the engine sky sphere (WS_SkySphere);
 - WS_SkyLight: source = that cubemap (stays Static: baked);
 - WS_Sun: rotated to the HDRI's sun (`Tools/hdri_sun.py` writes <hdr>.json; UE's long-lat mapping);
-- the sky turned about the vertical by `rotation_deg` (intake "lighting" "hdri_rotation_deg" when set by hand, else the turn
-  that puts the HDRI's sun under WS_Sun's aim, lighting._aim_sun / sun.hdri_rotation): the dome (the M_WS_HDRISky "Rotation"
-  parameter, degrees) AND the sky light cubemap (source_cubemap_angle) get the SAME number, so the visible sun, the
-  sky light's directional term and the shadows agree. Positive = the HDRI's sun moves to a larger UE yaw. Item 9's
-  extracted HDRIs use the same key;
+- the sky turned about the vertical by one number, `turn` (rotation_for decides it, in this order: intake "lighting"
+  "hdri_rotation_deg" set by hand; a Twinmotion sky dome's own angle when the extracted Twinmotion HDRI is the sky,
+  webship/tm_hdri.py; the turn that puts the HDRI's sun under WS_Sun's aim, sun.hdri_rotation; else 0). Positive = the
+  HDRI's sun moves to a larger UE yaw. The dome (M_WS_HDRISky "Rotation" = turn), the sky light (source_cubemap_angle
+  = -turn: UE's copy shader turns the OTHER way, see apply) and the HDRI-aimed suns (yaw + turn) all move together;
 - Lightmass Portals (WS_Portal_*) on the openings of the building's outer walls (wall_openings: empty or glazed
   holes in each side of its box);
 - manual exposure bias on the WebShip post-process.
@@ -72,20 +72,44 @@ def default_hdr() -> Path:
     return Path(__file__).resolve().parents[3] / "Templates" / "HDRI" / "kloofendal_48d_partly_cloudy_puresky_2k.hdr"
 
 
+def resolve_hdr(hdr, project_dir: str | None = None):
+    """intake "lighting" "hdri" -> a file path: absolute stays; relative is the project folder's when the file is there
+    (webship/tm_hdri.py stores WebShip/hdri/<name>.hdr relative, so a moved project keeps its sky), else a preset's
+    file name in the plugin's Templates/HDRI. None / True (the default sky) -> None."""
+    import os
+    if not isinstance(hdr, str) or not hdr:
+        return None
+    if os.path.isabs(hdr):
+        return hdr
+    if project_dir is None:
+        from webship import intake
+        project_dir = intake._project_dir()
+    mine = os.path.join(project_dir, hdr)
+    return mine if os.path.isfile(mine) else str(default_hdr().parent / hdr)
+
+
 def sidecar(hdr_path: str | Path | None = None) -> dict:
     """The HDRI's sun as Tools/hdri_sun.py wrote it (<hdr>.json: u, v, elevation, azimuth, sun_yaw, sun_pitch)."""
     hdr = Path(hdr_path) if hdr_path else default_hdr()
     return json.loads(hdr.with_suffix(".json").read_text(encoding="utf-8"))
 
 
-def rotation_for(hdr_path: str | Path | None, rotation_deg: float | None = None, aim: tuple | None = None):
-    """(degrees to turn the sky, note) for apply(): the explicit rotation_deg when given (intake "hdri_rotation_deg"), else
-    the turn that puts the HDRI's sun under `aim` = (pitch, yaw) of the sun light (sun.hdri_rotation), else (0.0, ""). The
-    note names the elevation gap that turning cannot close. Pure but for reading the sidecar."""
+def rotation_for(hdr_path: str | Path | None, rotation_deg: float | None = None, aim: tuple | None = None,
+                 twinmotion_angle: float | None = None):
+    """(degrees to turn the sky, note) for apply(), the ONE place that decides it: the explicit rotation_deg when given
+    (intake "hdri_rotation_deg", by hand), else twinmotion_angle (a Twinmotion sky dome's mSkyDomeAngle / mBackdropAngle,
+    passed only while the extracted Twinmotion HDRI is the sky: lighting.sky_turn_args), else the turn that puts the
+    HDRI's sun under `aim` = (pitch, yaw) of the sun light (sun.hdri_rotation), else (0.0, ""). The note names the
+    elevation gap that turning cannot close. Pure but for reading the sidecar."""
     from webship import sun
-    info = sidecar(hdr_path)
     if rotation_deg is not None:
         return float(rotation_deg), f"sky turned {float(rotation_deg):+.1f} deg (hdri_rotation_deg)"
+    if twinmotion_angle is not None:
+        # ASSUMED (no scene uses its HDRI yet, Docs/TWINMOTION_FIDELITY.md item 9): Twinmotion, a UE application, turns
+        # its dome like UE's sky light SourceCubemapAngle, which moves the sky to a SMALLER yaw: so the turn is -angle
+        turn = -float(twinmotion_angle)
+        return turn, f"sky turned {turn:+.1f} deg (Twinmotion sky angle {float(twinmotion_angle):g})"
+    info = sidecar(hdr_path)
     if aim is None:
         return 0.0, ""
     rot = round(sun.hdri_rotation(aim[1], info["azimuth"]), 3)
@@ -127,7 +151,7 @@ def build_dome_material(cube, report: list, name: str = "M_WS_HDRISky", rotation
     comps = []
     for i, ch in enumerate(("R", "G", "B")):
         m = mel.create_material_expression(mat, unreal.MaterialExpressionComponentMask, -650, -200 + 100 * i)
-        for c in ("r", "g", "b"):
+        for c in ("r", "g", "b", "a"):                  # every channel explicitly: a new mask starts as R + G
             m.set_editor_property(c, c == ch.lower())
         mel.connect_material_expressions(neg, "", m, "")
         comps.append(m)
@@ -167,8 +191,24 @@ def build_dome_material(cube, report: list, name: str = "M_WS_HDRISky", rotation
     mel.connect_material_expressions(tex, "RGB", mul, "A")
     mel.connect_material_expressions(inten, "", mul, "B")
     mel.connect_material_property(mul, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    # UE logs a broken graph as a Warning ("Failed to compile Material ... Default Material will be used") and the dome
+    # then renders the default grid: scan the log as materials.build_masters does (a ComponentMask left at its default
+    # R + G did exactly that, 2026-12-11), and read the parameter back (an unused or broken one reads 0)
+    import os
+    from webship import materials
+    log = materials._log_path()
+    start = os.path.getsize(log) if os.path.exists(log) else 0
     mel.recompile_material(mat)
     unreal.EditorAssetLibrary.save_loaded_asset(mat)
+    if os.path.exists(log):
+        with open(log, encoding="utf-8", errors="replace") as f:
+            f.seek(start)
+            bad = [l.strip() for l in f.read().splitlines() if "Failed to compile Material" in l and f"/{name}." in l]
+        if bad:
+            raise RuntimeError(f"{path} failed to compile: {bad[0]}")
+    got = mel.get_material_default_scalar_parameter_value(mat, "Rotation")
+    if abs(got - float(rotation_deg)) > 1e-3:
+        raise RuntimeError(f"{path}: Rotation reads {got}, expected {rotation_deg} (the rotation graph did not build)")
     _log(report, f"sky dome material {path} (unlit, view-direction cubemap, Rotation {float(rotation_deg):+.1f} deg)")
     return mat
 
@@ -371,7 +411,7 @@ SITE_M = 150.0                    # a "house" box wider than this is a site (Ser
 
 def apply(world=None, hdr_path: str | Path | None = None, exposure_bias: float = 2.0,
           portals: bool | None = None, dome_material: str = "M_WS_HDRISky", reuse_cube: bool = False,
-          rotation_deg: float | None = None, aim: tuple | None = None) -> list:
+          rotation_deg: float | None = None, aim: tuple | None = None, twinmotion_angle: float | None = None) -> list:
     """portals: OPT-IN (intake lighting "portals": true; None and False place none). The automatic ones were wrong on
     SUITE_1 (Docs/HANDOFF.md: the owner deleted them by hand), and a bad portal costs a bake. When on, a site box
     wider than SITE_M still gets none: wall_openings rasterizes each side of the box at 10 cm, which a 1.8 km site
@@ -382,7 +422,7 @@ def apply(world=None, hdr_path: str | Path | None = None, exposure_bias: float =
     hdr = Path(hdr_path) if hdr_path else default_hdr()
     report: list = []
     sun_info = sidecar(hdr)
-    turn, note = rotation_for(hdr, rotation_deg, aim)
+    turn, note = rotation_for(hdr, rotation_deg, aim, twinmotion_angle)
     cube = import_cube(hdr, report, reuse=reuse_cube)
     mat = build_dome_material(cube, report, dome_material, turn)
     if note:
@@ -417,7 +457,10 @@ def apply(world=None, hdr_path: str | Path | None = None, exposure_bias: float =
             sky.modify()
             sc.set_editor_property("source_type", unreal.SkyLightSourceType.SLS_SPECIFIED_CUBEMAP)
             sc.set_editor_property("cubemap", cube)
-            sc.set_editor_property("source_cubemap_angle", turn)       # the dome's Rotation, the same number
+            # NEGATED: ReflectionEnvironmentShaders.usf CopyCubemapToCubeFaceColorPS samples the source at
+            # (x cos a - y sin a, x sin a + y cos a, z) = R(+a)·dir, which moves the sky to a SMALLER yaw; the dome samples
+            # at R(-turn)·dir (a larger yaw, with the sun at yaw + turn). The same number on both turned them apart.
+            sc.set_editor_property("source_cubemap_angle", -turn)
             sc.recapture_sky()
             _log(report, f"{sky.get_actor_label()}: specified cubemap {cube.get_name()}, "
                          f"{sc.get_editor_property('mobility')}, intensity {sc.get_editor_property('intensity')}")

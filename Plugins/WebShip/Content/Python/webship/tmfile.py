@@ -580,7 +580,9 @@ def _value(v, names: dict) -> object:
         return {"longitude": lon, "latitude": lat, "altitude": alt}
     if f in (2, 22):
         g = _guid(x)
-        return None if g is None else {"ref": names.get(g) or g}
+        # the guid too: two HDRI objects can share a name (Serre imports spiaggia_di_mondello_2k twice), and
+        # tm_hdri must follow the reference to the right one
+        return None if g is None else {"ref": names.get(g) or g, "guid": g}
     if f == 18:
         t = _msg(x)
         return {"rotation": _vec(_msg(_one(t, 1)), (1, 2, 3, 4)), "position": _vec(_msg(_one(t, 2))),
@@ -588,6 +590,18 @@ def _value(v, names: dict) -> object:
     if f == 21:
         return {"bytes": len(x) if isinstance(x, (bytes, str)) else 0}
     return {"field": f}
+
+
+def _embedded(msg, depth: int = 0) -> str | None:
+    """The first "Embedded:<sha1>" string anywhere in a message (Serre's 1028 block: {2: {1: {2: {1: ...}}}})."""
+    for _f, _w, v in msg or []:
+        if isinstance(v, str) and v.startswith("Embedded:"):
+            return v
+        if isinstance(v, list) and depth < 8:
+            found = _embedded(v, depth + 1)
+            if found:
+                return found
+    return None
 
 
 def _library_category(asset: str) -> str | None:
@@ -694,6 +708,10 @@ def inventory(tm_path: str | Path, oodle: "_Oodle | None | bool" = True) -> dict
     out["sounds"] = kinds.get("sound", 0)
     out["particles"] = kinds.get("particle", 0)
     out["hdri"] = sorted(names[g] for g, (cid, _b) in objs.items() if CLASSES.get(cid) == "hdri")
+    # each HDRI's image is a data blob named by an "Embedded:<sha1>" string in its own block (tm_hdri decodes it)
+    out["hdri_objects"] = sorted(({"guid": g, "name": names[g], "data": _embedded(_own(b, cid))}
+                                  for g, (cid, b) in objs.items() if CLASSES.get(cid) == "hdri"),
+                                 key=lambda o: (o["name"], o["guid"]))
     out["water_volumes"] = kinds.get("water_volume", 0)
 
     # media and their per-image settings (property tracks -> named values)

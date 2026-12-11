@@ -289,6 +289,10 @@ with tempfile.TemporaryDirectory() as tmp:
     check("summary: compact, no per-property dump", "settings" not in summ and "library" not in summ
           and summ["people_animated"] == [{"name": "Derek", "asset": "SK_DerekCity"}]
           and [m["name"] for m in summ["media"]] == ["Image1", "Image9"], summ)
+    sm1 = next(m for m in summ["media"] if m["name"] == "Image1")
+    check("summary: the image pose (position + rotation, no scale) survives for the tour",
+          sm1["pose"] == {"position": [100.0, 200.0, 170.0], "rotation": m1["pose"]["rotation"]}
+          and all(("pose" in m) == m["has_pose"] for m in summ["media"]), sm1)
     check("summary: JSON-safe", bool(json.dumps(summ)))
 
     # a truncated blob is unparsed, never a raise

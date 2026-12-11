@@ -25,6 +25,7 @@ import { shadowReserve, scenarioLights, lightsOn, exposureFactor, scenarioStart,
 import { installLod, shadowState } from './lod.js';
 import { createXR } from './xr.js';
 import { createTour } from './tour.js';
+import { loadCredits, creditsPage } from './credits.js';
 import { createQuality, chooseTier } from './quality.js';
 import { createLoading } from './loading.js';
 import { createParticles } from './particles.js';
@@ -807,6 +808,11 @@ async function main() {
   if (variants) variants.setPage('photo', { tab: 'Photo', title: `Photo: a still (${VR_SIZE[0]}x${VR_SIZE[1]} in VR) + share link`, cols: 1, max: 1,
     items: () => [{ id: 'shot', label: 'Take photo' }], press: () => photo.request(), status: () => photo.state.status || 'Desktop: K. The PNG is saved on the page',
     picture: { canvas: photo.qr, size: 0.26, has: () => photo.hasQr() }, onChange: cb => photo.onChange(cb) });
+  // Sketchfab attribution (credits.js): a Credits page, only when scene/credits.json exists and lists a model
+  if (variants) {
+    const credits = await loadCredits();
+    if (credits.length) variants.setPage('credits', creditsPage(credits));
+  }
   // auto exposure, once, from the start view: UE's eye adaptation brightens a dim (sun + sky only) interior bake,
   // a fixed exposure 1.0 here leaves it near black. ?exposure= wins; [ ] still adjust it.
   if (visual && !WGPU && !params.get('exposure') && params.get('autoexposure') !== '0') {

@@ -2,7 +2,8 @@
 
 Every CameraActor is a stop (Twinmotion cameras keep their names, so a tour made in Twinmotion arrives as authored);
 a camera whose label starts with "_" is skipped (working views). The PlayerStart is stop 0, "Start", when the map has
-one. Per stop: name, position (the EYE, glTF metres: the viewer puts the feet on the floor under it), direction (unit
+one. A Twinmotion image the Datasmith export dropped (Serre: Image6 and Image7 have no CameraActor) is a stop too, from
+its pose track in the .tm ("source": "tm"; the CameraActors are "camera"). Per stop: name, position (the EYE, glTF metres: the viewer puts the feet on the floor under it), direction (unit
 forward vector, glTF frame), fov (horizontal degrees), order (index in the list). Stops are ordered by the label's
 trailing number ("Camera 2" before "Camera 10"); labels without a number come after, by label. A camera that looks at
 no scene (scene_verdict) is not a stop: it is listed under "skipped" (name, reason) in tour.json and in the log. Read-only.
@@ -77,22 +78,58 @@ def scene_verdict(loc_cm, boxes, play: dict | None = None, min_objects: int = MI
     return None
 
 
-def build_stops(cams: list, start: dict | None = None, boxes: list = (), play: dict | None = None) -> tuple:
+def quat_forward(q) -> list:
+    """UE forward (+X) rotated by the quaternion q = [x, y, z, w] (tmfile's pose "rotation"). The rotation formula is
+    frame-agnostic, so it stays in the UE frame the pose is in and goes through to_gltf with the position."""
+    x, y, z, w = (float(c) for c in q)
+    n = math.sqrt(x * x + y * y + z * z + w * w) or 1.0
+    x, y, z, w = x / n, y / n, z / n, w / n
+    return [1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w)]
+
+
+def tm_cameras(media: list, camera_labels) -> list:
+    """The .tm images that need a stop of their own, as build_stops cams: every media record of kind image (or the
+    summary's name + pose) that has a pose and whose name matches no CameraActor label (case-insensitive: Datasmith
+    keeps the name, but a rename in the editor must not make a second stop). pose = {"position" (UE cm), "rotation"
+    (quaternion x, y, z, w)}, as tmfile.inventory writes it."""
+    have = {str(l).lower() for l in camera_labels}
+    out = []
+    for m in media or ():
+        pose = m.get("pose")
+        if m.get("kind", "image") != "image" or not isinstance(pose, dict):
+            continue
+        pos, rot = pose.get("position"), pose.get("rotation")
+        if not (isinstance(pos, (list, tuple)) and len(pos) == 3 and isinstance(rot, (list, tuple)) and len(rot) == 4):
+            continue
+        if not m.get("name") or m["name"].lower() in have:
+            continue
+        out.append({"label": m["name"], "location": tuple(pos), "forward": tuple(quat_forward(rot)), "source": "tm"})
+    return out
+
+
+def build_stops(cams: list, start: dict | None = None, boxes: list = (), play: dict | None = None,
+                tm_images: list = ()) -> tuple:
     """cams: [{"label", "location" (cm), "forward", "fov"}]; start: {"location" (PlayerStart, cm), "yaw" (degrees)};
-    boxes/play: the scene (scene_verdict). Returns (stops, skipped): the ordered stops, Start first, each with
-    "order"; skipped: [{"name", "reason"}] for the cameras that look at nothing."""
+    boxes/play: the scene (scene_verdict); tm_images: tm_cameras() output, ordered and checked with the cameras.
+    Returns (stops, skipped): the ordered stops, Start first, each with "order" and "source" (camera | tm; Start has
+    none); skipped: [{"name", "reason"}] for the cameras and images that look at nothing."""
     stops, skipped = [], []
     if start:
         x, y, z = start["location"]
         yaw = math.radians(start.get("yaw", 0.0))
         stops.append(stop_from_ue(START_NAME, (x, y, z - PLAYER_START_HALF_HEIGHT_CM + EYE_CM),
                                   (math.cos(yaw), math.sin(yaw), 0.0)))
-    for c in sorted((c for c in cams if not c["label"].startswith(SKIP_PREFIX)), key=lambda c: order_key(c["label"])):
+    # a camera of the map wins over an image of the same name, whatever the caller passed
+    taken = {c["label"].lower() for c in cams}
+    allc = list(cams) + [c for c in tm_images if c["label"].lower() not in taken]
+    for c in sorted((c for c in allc if not c["label"].startswith(SKIP_PREFIX)), key=lambda c: order_key(c["label"])):
         reason = scene_verdict(c["location"], boxes, play)
         if reason:
             skipped.append({"name": c["label"], "reason": reason})
             continue
-        stops.append(stop_from_ue(c["label"], c["location"], c["forward"], c.get("fov", DEFAULT_FOV)))
+        st = stop_from_ue(c["label"], c["location"], c["forward"], c.get("fov", DEFAULT_FOV))
+        st["source"] = c.get("source", "camera")
+        stops.append(st)
     for i, s in enumerate(stops):
         s["order"] = i
     return stops, skipped
@@ -126,13 +163,30 @@ def _collect(world) -> tuple:
     return cams, start, _zones._scene_boxes(world), play
 
 
+def _tm_media() -> list:
+    """The .tm images with a pose: from intake.json (tm_intake keeps them in "twinmotion"."inventory"."media"), else
+    read once from the .tm itself when intake "twinmotion"."path" is still a readable file (a project imported before
+    the poses were kept). [] without a .tm: the tour is then the cameras alone, as before. Read-only."""
+    tm = _intake.load_intake().get("twinmotion") or {}
+    media = (tm.get("inventory") or {}).get("media") or []
+    if any("pose" in m for m in media) or not tm.get("path") or not os.path.isfile(tm["path"]):
+        return media
+    try:
+        from webship import tmfile
+        return tmfile.inventory(tm["path"]).get("media") or []
+    except Exception as e:  # noqa: BLE001 - the images are a bonus: the cameras still make the tour
+        import unreal
+        unreal.log_warning(f"WEBSHIP_TOUR the .tm images could not be read ({type(e).__name__})")
+        return []
+
+
 def export(world, out_dir: str | None = None) -> dict:
     import unreal
     out_dir = out_dir or os.path.join(_intake._project_dir(), "WebShip", "three")
     os.makedirs(out_dir, exist_ok=True)
     path = os.path.join(out_dir, "tour.json")
     cams, start, boxes, play = _collect(world)
-    stops, skipped = build_stops(cams, start, boxes, play)
+    stops, skipped = build_stops(cams, start, boxes, play, tm_cameras(_tm_media(), [c["label"] for c in cams]))
     if skipped:                                 # the operator sees why a camera is not a stop
         unreal.log("WEBSHIP_TOUR skipped: " + ", ".join(f"{s['name']} ({s['reason']})" for s in skipped))
     if not stops:                               # no file = no tour in the viewer (and no stale one)

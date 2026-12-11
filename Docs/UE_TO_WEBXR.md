@@ -121,7 +121,7 @@ E:\UE5Projects\WebShip\Tools\three\export-all.ps1 -Project E:\UE5Projects\<Proje
 | `audit` | Scores the baked lightmaps (waste, black share, noise, clipping, seams) | `lightmap_audit.json`, `WebShip\reports\bake_quality.md` |
 | `probes` | Reflection captures and planar mirrors | `probes.json` |
 | `lights` | Lights that are not in the lightmaps, the sky, the Twinmotion effect anchors | `lights.json`, `sky.hdr`, `effects.json` (copied from the Effects step) |
-| `tour` | The map's cameras and the PlayerStart as tour stops (cameras outside the scene are skipped) | `tour.json` |
+| `tour` | The map's cameras, the Twinmotion images the export dropped (from the `.tm` pose) and the PlayerStart as tour stops (those outside the scene are skipped) | `tour.json` |
 | `compress` | KTX2 + meshopt, instancing, draw-call merge, distance culling of small props, quality tiers and budget check | `scene_c/` (and `scene_c_hd/`, `scene_c.json`, `manifest.json`) |
 | `shots` | Optional, needs Chrome and `puppeteer-core`: headless screenshots at the start and the tour stops, to compare two exports | `shots\<date>\*.png`, `shots.json` |
 

@@ -281,10 +281,15 @@ foreach ($s in $steps) {
 $fx = Join-Path $ProjectDir "WebShip\effects.json"
 if (($steps -contains "lights") -and (Test-Path $fx)) { Copy-Item $fx (Join-Path $Out "effects.json") -Force }
 
+# credits.json (Sketchfab attribution: tm_intake writes it from the .udatasmith into <Project>\WebShip\) travels the same way.
+# CC-BY needs the author named, so it is copied whenever the lights or tour step runs; no file = no Credits page.
+$cr = Join-Path $ProjectDir "WebShip\credits.json"
+if ((($steps -contains "lights") -or ($steps -contains "tour")) -and (Test-Path $cr)) { Copy-Item $cr (Join-Path $Out "credits.json") -Force }
+
 $report.finished = (Get-Date).ToString("s")
 $report.ok = ($failed.Count -eq 0) -and -not ($report.steps.Values | Where-Object { -not $_.ok })
 $report.files = [ordered]@{}
-foreach ($f in "collision.glb", "scene.glb", "scene_raw.glb", "scene_c.glb", "probes.json", "lights.json", "effects.json", "tour.json") {
+foreach ($f in "collision.glb", "scene.glb", "scene_raw.glb", "scene_c.glb", "probes.json", "lights.json", "effects.json", "tour.json", "credits.json") {
     $p = Join-Path $Out $f
     if (Test-Path $p) { $report.files[$f] = [ordered]@{ mb = [math]::Round((Get-Item $p).Length / 1MB, 1); time = (Get-Item $p).LastWriteTime.ToString("s") } }
 }

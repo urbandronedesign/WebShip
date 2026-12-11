@@ -767,6 +767,9 @@ def inventory_summary(inv: dict) -> dict:
     out["people_animated"] = [{"name": p["name"], "asset": p["asset"].rsplit("/", 1)[-1].split(".")[0]}
                               for p in inv.get("people_animated", [])]
     # the media_other objects (class 1054: same media base, no name, not decoded: videos or panoramas?) are only counted
-    out["media"] = [{"name": m["name"], "has_pose": "pose" in m} for m in inv.get("media", []) if m["kind"] == "image"]
+    # the pose (UE cm + quaternion) stays: tour.py turns an image the export dropped into a tour stop
+    out["media"] = [{"name": m["name"], "has_pose": "pose" in m,
+                     **({"pose": {k: m["pose"][k] for k in ("position", "rotation") if k in m["pose"]}} if "pose" in m else {})}
+                    for m in inv.get("media", []) if m["kind"] == "image"]
     out["media_other"] = sum(1 for m in inv.get("media", []) if m["kind"] != "image")
     return out

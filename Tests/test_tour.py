@@ -115,6 +115,7 @@ def test_no_start_no_cameras():
 def cam_stop(name):
     s = tour.stop_from_ue(name, (0.0, 0.0, 160.0), (1.0, 0.0, 0.0), 60.0)
     s["order"] = 0
+    s["source"] = "camera"
     return s
 
 
@@ -123,12 +124,74 @@ def test_json_roundtrip():
     far = cam("Image1", 20000)
     with tempfile.TemporaryDirectory() as d:
         tour._collect = lambda world: ([cam("Camera 1"), far], {"location": (0.0, 0.0, 92.0), "yaw": 0.0}, scene(), None)
+        tour._tm_media = lambda: []                                       # no .tm: the cameras alone, as before
         r = tour.export(None, d)
         data = json.load(open(os.path.join(d, "tour.json"), encoding="utf-8"))
         assert r["count"] == 2 and data["frame"] == "gltf-metres" and data["stops"] == stops
         assert data["skipped"] == [{"name": "Image1", "reason": "no scene within 30 m"}] == r["skipped"]
         tour._collect = lambda world: ([], None, [], None)
         assert tour.export(None, d)["count"] == 0 and not os.path.exists(os.path.join(d, "tour.json"))   # no stale tour
+
+
+def tm_media(n=7, far=()):
+    """n Twinmotion images Image1..n with a pose (UE cm + quaternion x, y, z, w): at (100 * i, 0, 160) looking +X;
+    names in `far` sit 200 m from the site."""
+    out = []
+    for i in range(1, n + 1):
+        x = 20000.0 if f"Image{i}" in far else 100.0 * i
+        out.append({"name": f"Image{i}", "kind": "image", "pose": {"position": [x, 0.0, 160.0], "rotation": [0, 0, 0, 1]}})
+    return out
+
+
+def test_quat_forward():
+    assert near(tour.quat_forward([0, 0, 0, 1]), (1, 0, 0))
+    s = math.sqrt(0.5)
+    assert near(tour.quat_forward([0, 0, s, s]), (0, 1, 0))                  # +90 degrees about UE Z: +X -> +Y
+    assert near(tour.quat_forward([0, 0, 1, 0]), (-1, 0, 0))                 # 180 degrees
+    assert near(tour.quat_forward([0, 0, 2, 2]), (0, 1, 0))                  # not unit: normalised first
+    assert near(tour.quat_forward([0, s, 0, s]), (0, 0, -1))                 # +90 degrees about UE Y (pitch): +X -> -Z (down)
+
+
+def test_missing_images_become_stops():
+    """The gate (plan item 2): 7 images and 5 cameras -> the 2 extra stops, converted, marked "tm"."""
+    s = scene()
+    cams = [cam(f"Image{i}", 100.0 * i) for i in range(1, 6)]
+    extra = tour.tm_cameras(tm_media(7), [c["label"] for c in cams])
+    assert [c["label"] for c in extra] == ["Image6", "Image7"]
+    stops, skipped = tour.build_stops(cams, None, s, None, extra)
+    assert skipped == [] and [st["name"] for st in stops] == [f"Image{i}" for i in range(1, 8)]
+    assert [st["source"] for st in stops] == ["camera"] * 5 + ["tm"] * 2
+    assert near(stops[5]["position"], (6.0, 1.6, 0.0)) and near(stops[6]["position"], (7.0, 1.6, 0.0))   # cm -> glTF m
+    assert near(stops[5]["direction"], (1, 0, 0), 1e-4) and stops[5]["fov"] == tour.DEFAULT_FOV
+    assert [st["order"] for st in stops] == list(range(7))
+    # a camera label matches case-insensitively; an image without a pose, a "_" image and a malformed pose are no stops
+    media = tm_media(3) + [{"name": "NoPose", "kind": "image"}, {"name": "_work", "kind": "image", "pose": tm_media(1)[0]["pose"]},
+                           {"name": "Bad", "kind": "image", "pose": {"position": [1, 2], "rotation": [0, 0, 0, 1]}},
+                           {"name": "Vid", "kind": "other", "pose": tm_media(1)[0]["pose"]}]
+    got = tour.tm_cameras(media, ["image1", "IMAGE2"])
+    assert [c["label"] for c in got] == ["Image3", "_work"]
+    stops, _ = tour.build_stops([], None, s, None, got)
+    assert [st["name"] for st in stops] == ["Image3"]                        # "_work" is skipped like a working camera
+
+
+def test_missing_image_outside_the_scene_is_skipped():
+    s = scene()
+    cams = [cam(f"Image{i}", 100.0 * i) for i in range(1, 6)]
+    extra = tour.tm_cameras(tm_media(7, far=("Image7",)), [c["label"] for c in cams])
+    stops, skipped = tour.build_stops(cams, None, s, None, extra)
+    assert [st["name"] for st in stops][-1] == "Image6" and len(stops) == 6
+    assert skipped == [{"name": "Image7", "reason": "no scene within 30 m"}]
+
+
+def test_json_roundtrip_with_tm_images():
+    cams = [cam(f"Image{i}", 100.0 * i) for i in range(1, 6)]
+    with tempfile.TemporaryDirectory() as d:
+        tour._collect = lambda world: (cams, None, scene(), None)
+        tour._tm_media = lambda: tm_media(7)
+        r = tour.export(None, d)
+        data = json.load(open(os.path.join(d, "tour.json"), encoding="utf-8"))
+        assert r["count"] == 7 and [s["source"] for s in data["stops"]][5:] == ["tm", "tm"]
+        assert near(data["stops"][6]["position"], (7.0, 1.6, 0.0))
 
 
 if __name__ == "__main__":

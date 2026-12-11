@@ -31,7 +31,7 @@ from pathlib import Path
 WEBSHIP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(WEBSHIP / "Plugins" / "WebShip" / "Content" / "Python"))
 
-from webship import check, classify, config, newproject, tmfile  # noqa: E402
+from webship import check, classify, config, credits, newproject, tmfile  # noqa: E402
 
 ENGINE = Path(r"C:\Program Files\Epic Games\UE_5.9\Engine")
 EDITOR_CMD = ENGINE / "Binaries" / "Win64" / "UnrealEditor-Cmd.exe"
@@ -347,6 +347,8 @@ def finish(args, name: str, udatasmith: Path, app_name: str, source: dict) -> in
             data["twinmotion"]["inventory"] = tmfile.inventory_summary(inv)  # the full dump: tm-step.ps1 -Step survey
         else:
             data["twinmotion"].pop("inventory", None)    # stale from an earlier run: would contradict check.tm_lost
+    n = credits.write(udatasmith, uproject.parent / "WebShip" / credits.FILE_NAME)   # CC-BY attribution for the viewer's Credits page
+    say(f"  credits: {n} Sketchfab credit(s) -> WebShip/{credits.FILE_NAME}" if n else "  credits: no Sketchfab props")
     data["effects"] = effect_anchors(source.get("twinmotion"), facts)
     data["check"] = {"status": facts["status"], "issues": [i["code"] for i in facts["issues"]],
                      "guess": cls["profile"], "confidence": cls["confidence"],

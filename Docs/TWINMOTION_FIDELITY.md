@@ -250,6 +250,14 @@ look in the editor and in the browser.
   so it converts through `to_gltf`, and stays subject to `scene_verdict`.
 - **Gate**: Serre's `tour.json` lists Image6 and Image7.
 - **Files**: `tour.py`, `Tests/test_tour.py`.
+- **Status (2026-12-11): done; verified on Serre's files.** `tour.tm_cameras` + `build_stops(..., tm_images)`;
+  stops carry `"source": "tm"` (cameras `"camera"`). `tmfile.inventory_summary` now keeps each image's pose
+  (position + rotation), so intake.json holds it; `tour._tm_media` falls back to reading the `.tm` for a project imported
+  before. The synthetic gate (7 images, 5 cameras, two extra stops with converted positions) is `Tests/test_tour.py`.
+  Verified on Serre (read-only): Image1..5's `.tm` poses equal their CameraActor transforms to six decimals (0 cm, 0
+  degrees), so the quaternion is UE's own (x, y, z, w). Image6 and Image7 are never-placed default cameras (quaternion
+  (0.5, 0.5, -0.5, 0.5), straight down, z = 0, nothing within 30 m): `scene_verdict` lists them under `skipped`, like
+  Image1..5. Serre's tour stays the Start stop; the mechanism waits for a scene whose images sit in the building.
 
 ### 3. Exposure and white balance per image (S, sonnet)
 
@@ -267,6 +275,12 @@ look in the editor and in the browser.
   closes the CC-BY attribution gap.
 - **Gate**: Serre's 116 entries.
 - **Files**: `fidelity.py` (read), `three.py` (write), the viewer menu.
+- **Status (2026-12-11): done; verified on Serre's files.** `webship/credits.py` (pure; own reader, one entry
+  per author + name, so 116 blocks give fewer entries when a model is placed several times), `tm_intake` writes
+  `WebShip/credits.json`, `export-all.ps1` and `three.py` carry it, the viewer has a Credits page (`credits.js`). Tests:
+  `Tests/test_credits.py`, `tests/credits.test.mjs`. Verified on Serre (read-only): every key carries the `_tm-meta-<hex>`
+  tail (`name_`, `author_`, `license-slug_`, `license-timestamp_`, 116 each), all 116 blocks are `cc_by`, 20 authors,
+  21 credits after the author + name dedupe (counts sum to 116), no model URL in the metadata.
 
 ### 5. Weather: fog, rain and snow, wind strength (S to M, sonnet)
 

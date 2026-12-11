@@ -15,7 +15,7 @@ import shutil
 import sys
 import time
 
-SCENE_FILES = ("collision.glb", "collision.json", "scene_c.glb", "probes.json", "lights.json", "effects.json", "tour.json", "sky.hdr")
+SCENE_FILES = ("collision.glb", "collision.json", "scene_c.glb", "probes.json", "lights.json", "effects.json", "tour.json", "credits.json", "sky.hdr")
 SCENE_DIRS = ("scene_c", "scene_c_hd")    # compress.mjs: scene.gltf + scene_<n>.bin + tex/ (no file near the 100 MB limit); scene_c_hd = the desktop tier (opt-in, shares its geometry with scene_c via ../scene_c/ URIs)
 NEVER_PUBLISH = ("scene.glb", "collision_raw.glb")       # uncompressed / test files
 PAGES_FILE_LIMIT = 100 * 2**20                            # GitHub: hard limit per file
@@ -69,7 +69,7 @@ def status(project_dir: str) -> dict:
     """What the panel shows: last export (export.json from export-all.ps1, else the files), counts, site folder."""
     out = out_dir(project_dir)
     files = {}
-    for f in ("collision.glb", "scene.glb", "scene_c.glb", "probes.json", "lights.json", "effects.json", "tour.json"):
+    for f in ("collision.glb", "scene.glb", "scene_c.glb", "probes.json", "lights.json", "effects.json", "tour.json", "credits.json"):
         p = os.path.join(out, f)
         if os.path.exists(p):
             files[f] = {"mb": os.path.getsize(p) / 2**20, "mtime": os.path.getmtime(p)}

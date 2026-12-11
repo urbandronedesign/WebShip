@@ -19,10 +19,7 @@ XR_PAWN = "/Game/XRFramework/Blueprints/BP_XRPawn.BP_XRPawn_C"
 
 ENGINE_ASSETS = {
     "cylinder": "/Engine/BasicShapes/Cylinder.Cylinder",
-    "cube": "/Engine/BasicShapes/Cube.Cube",
     "shape_material": "/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial",
-    "text_material": "/Engine/EngineMaterials/DefaultTextMaterialOpaque.DefaultTextMaterialOpaque",
-    "text_font": "/Engine/EngineFonts/RobotoDistanceField.RobotoDistanceField",
 }
 
 

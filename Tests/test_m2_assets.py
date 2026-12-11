@@ -24,7 +24,7 @@ try:
     vs = cdo.get_editor_property("variant_set")
     report("variant set", vs is not None, str(vs and vs.get_path_name()))
     vis = cdo.get_editor_property("visuals")
-    for prop in ("cylinder", "cube", "shape_material", "text_material", "text_font"):
+    for prop in ("cylinder", "shape_material"):
         report(f"visuals.{prop}", vis.get_editor_property(prop) is not None)
     if vs:
         for g in vs.get_editor_property("groups"):

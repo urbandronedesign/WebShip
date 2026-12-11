@@ -1,28 +1,19 @@
 #include "WebShipVariantMenu.h"
 
+#include "WebShipMenuWidget.h"
 #include "WebShipVariantSet.h"
+#include "Blueprint/UserWidget.h"
 #include "Components/StaticMeshComponent.h"
-#include "Components/TextRenderComponent.h"
-#include "Materials/MaterialInstanceDynamic.h"
+#include "Components/WidgetComponent.h"
 #include "EngineUtils.h"
 #include "Engine/World.h"
 
 namespace WebShipMenuLayout
 {
-	// Centimetres, menu-local: +X faces the viewer, the viewer's right is -Y, Z is up.
-	constexpr float ButtonWidth = 14.f;
-	constexpr float ButtonHeight = 5.f;
-	constexpr float ButtonDepth = 1.f;
-	constexpr float ColumnStep = 16.f;
-	constexpr float RowStep = 8.f;
-	constexpr float LabelWidth = 16.f;
-	constexpr float TextSize = 2.2f;
+	// Centimetres.
 	constexpr float Distance = 50.f;       // in front of the viewer
 	constexpr float BelowEyes = 15.f;
-
-	const FLinearColor Idle(0.12f, 0.12f, 0.15f);
-	const FLinearColor Hover(0.20f, 0.32f, 0.60f);
-	const FLinearColor Chosen(0.08f, 0.45f, 0.22f);
+	constexpr float CmPerPixel = 0.05f;    // 1 UMG px = 0.5 mm at 50 cm: a 20 px label is 1 cm tall (~1.1 degrees)
 }
 
 AWebShipVariantMenu::AWebShipVariantMenu()
@@ -30,9 +21,22 @@ AWebShipVariantMenu::AWebShipVariantMenu()
 	PrimaryActorTick.bCanEverTick = false;
 	Root = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
 	RootComponent = Root;
+
+	WidgetComponent = CreateDefaultSubobject<UWidgetComponent>(TEXT("MenuWidget"));
+	WidgetComponent->SetupAttachment(Root);
+	WidgetComponent->SetWidgetSpace(EWidgetSpace::World);
+	WidgetComponent->SetGeometryMode(EWidgetGeometryMode::Plane);
+	WidgetComponent->SetPivot(FVector2D(0.5, 0.5));
+	WidgetComponent->SetTwoSided(false);
+	WidgetComponent->SetRelativeScale3D(FVector(WebShipMenuLayout::CmPerPixel));
+	// Only the visibility channel sees it: the pointer ray's trace (and the widget interaction) hits it, nothing else.
+	WidgetComponent->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	WidgetComponent->SetCollisionResponseToAllChannels(ECR_Ignore);
+	WidgetComponent->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+	WidgetComponent->SetCastShadow(false);
 }
 
-void AWebShipVariantMenu::Init(UWebShipVariantSet* InSet, const FWebShipXRVisuals& Visuals)
+void AWebShipVariantMenu::Init(UWebShipVariantSet* InSet, const FWebShipXRVisuals& /*Visuals*/)
 {
 	using namespace WebShipMenuLayout;
 	Set = InSet;
@@ -68,61 +72,27 @@ void AWebShipVariantMenu::Init(UWebShipVariantSet* InSet, const FWebShipXRVisual
 		}
 	}
 
-	// One row per group: label on the left, then one button per option.
-	auto MakeText = [&](const FString& Text, const FVector& Location)
-	{
-		UTextRenderComponent* Label = NewObject<UTextRenderComponent>(this);
-		Label->SetupAttachment(Root);
-		Label->SetRelativeLocation(Location);
-		Label->SetText(FText::FromString(Text));
-		Label->SetWorldSize(TextSize);
-		Label->SetHorizontalAlignment(EHTA_Center);
-		Label->SetVerticalAlignment(EVRTA_TextCenter);
-		Label->SetTextRenderColor(FColor::White);
-		if (Visuals.TextMaterial) { Label->SetTextMaterial(Visuals.TextMaterial); }
-		if (Visuals.TextFont) { Label->SetFont(Visuals.TextFont); }
-		Label->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-		Label->RegisterComponent();
-		Owned.Add(Label);
-		return Label;
-	};
-
-	const float Top = (NumGroups - 1) * RowStep * 0.5f;
+	// The menu itself is UMG: one row per group, built from the same variant data.
+	TArray<FWebShipMenuGroup> MenuGroups;
 	for (int32 G = 0; G < NumGroups; ++G)
 	{
-		const FWebShipVariantGroup& Group = Set->Groups[G];
-		const float Z = Top - G * RowStep;
-		const float RowWidth = LabelWidth + Group.Options.Num() * ColumnStep;
-		const float Left = RowWidth * 0.5f;   // +Y is the viewer's left
-		MakeText(FString::Printf(TEXT("%s (%d)"), *Group.Name, GroupSlots[G].Num()), FVector(0.f, Left - LabelWidth * 0.5f, Z));
-
-		for (int32 O = 0; O < Group.Options.Num(); ++O)
+		FWebShipMenuGroup& Out = MenuGroups.AddDefaulted_GetRef();
+		Out.Name = FString::Printf(TEXT("%s (%d)"), *Set->Groups[G].Name, GroupSlots[G].Num());
+		for (const auto& Option : Set->Groups[G].Options)
 		{
-			const float Y = Left - LabelWidth - (O + 0.5f) * ColumnStep;
-			UStaticMeshComponent* Mesh = NewObject<UStaticMeshComponent>(this);
-			Mesh->SetupAttachment(Root);
-			Mesh->SetStaticMesh(Visuals.Cube);
-			Mesh->SetRelativeLocation(FVector(0.f, Y, Z));
-			Mesh->SetRelativeScale3D(FVector(ButtonDepth, ButtonWidth, ButtonHeight) / 100.f);
-			Mesh->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
-			Mesh->SetCollisionResponseToAllChannels(ECR_Ignore);
-			Mesh->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
-			Mesh->SetCastShadow(false);
-			UMaterialInstanceDynamic* Mid = Visuals.ShapeMaterial ? UMaterialInstanceDynamic::Create(Visuals.ShapeMaterial, this) : nullptr;
-			if (Mid) { Mesh->SetMaterial(0, Mid); }
-			Mesh->RegisterComponent();
-			Owned.Add(Mesh);
-			if (Mid) { Owned.Add(Mid); }
-
-			UTextRenderComponent* Label = MakeText(Group.Options[O].Name, FVector(ButtonDepth * 0.5f + 0.2f, Y, Z));
-			Buttons.Add({ Mesh, Label, Mid, G, O });
+			Out.Options.Add(Option.Name);
 		}
+		Out.Chosen = 0;
 	}
+	Widget = CreateWidget<UWebShipMenuWidget>(GetWorld(), UWebShipMenuWidget::StaticClass());
+	Widget->Build(MenuGroups);
+	Widget->OnOptionPressed.AddDynamic(this, &AWebShipVariantMenu::HandleOptionPressed);
+	WidgetComponent->SetDrawSize(FVector2D(Widget->GetDrawSize()));
+	WidgetComponent->SetWidget(Widget);
 
 	SetActorHiddenInGame(true);
 	SetActorEnableCollision(false);
-	RefreshColors();
-	UE_LOG(LogTemp, Log, TEXT("WebShipXR: variant menu with %d groups, %d buttons"), NumGroups, Buttons.Num());
+	UE_LOG(LogTemp, Log, TEXT("WebShipXR: variant menu with %d groups (UMG, %.0f x %.0f px)"), NumGroups, Widget->GetDrawSize().X, Widget->GetDrawSize().Y);
 }
 
 void AWebShipVariantMenu::Toggle(const FVector& ViewLocation, const FRotator& ViewRotation)
@@ -133,36 +103,20 @@ void AWebShipVariantMenu::Toggle(const FVector& ViewLocation, const FRotator& Vi
 	{
 		const FRotator Yaw(0.f, ViewRotation.Yaw, 0.f);
 		const FVector Location = ViewLocation + Yaw.Vector() * Distance - FVector(0.f, 0.f, BelowEyes);
-		SetActorLocationAndRotation(Location, FRotator(0.f, ViewRotation.Yaw + 180.f, 0.f));   // +X faces the viewer
+		SetActorLocationAndRotation(Location, FRotator(0.f, ViewRotation.Yaw + 180.f, 0.f));   // the widget plane's front is +X: it faces the viewer
 	}
 	SetActorHiddenInGame(!bOpen);
 	SetActorEnableCollision(bOpen);
-	SetHovered(nullptr);
 }
 
-bool AWebShipVariantMenu::IsButton(const UPrimitiveComponent* Component) const
+bool AWebShipVariantMenu::IsMenuComponent(const UPrimitiveComponent* Component) const
 {
-	return Component && Buttons.ContainsByPredicate([Component](const FButton& B) { return B.Mesh == Component; });
+	return Component && Component == WidgetComponent;
 }
 
-void AWebShipVariantMenu::SetHovered(const UPrimitiveComponent* Component)
+void AWebShipVariantMenu::HandleOptionPressed(int32 Group, int32 Option)
 {
-	if (Hovered.Get() != Component)
-	{
-		Hovered = Component;
-		RefreshColors();
-	}
-}
-
-bool AWebShipVariantMenu::Press(const UPrimitiveComponent* Component)
-{
-	const FButton* Button = Buttons.FindByPredicate([Component](const FButton& B) { return B.Mesh == Component; });
-	if (!Button)
-	{
-		return false;
-	}
-	ApplyOption(Button->Group, Button->Option);
-	return true;
+	ApplyOption(Group, Option);
 }
 
 void AWebShipVariantMenu::ApplyOption(int32 GroupIndex, int32 OptionIndex)
@@ -180,19 +134,5 @@ void AWebShipVariantMenu::ApplyOption(int32 GroupIndex, int32 OptionIndex)
 		}
 	}
 	Selected[GroupIndex] = OptionIndex;
-	RefreshColors();
-}
-
-void AWebShipVariantMenu::RefreshColors()
-{
-	using namespace WebShipMenuLayout;
-	for (const FButton& B : Buttons)
-	{
-		if (B.Material)
-		{
-			const bool bChosen = Selected.IsValidIndex(B.Group) && Selected[B.Group] == B.Option;
-			const FLinearColor Color = (Hovered.Get() == B.Mesh) ? Hover : (bChosen ? Chosen : Idle);
-			B.Material->SetVectorParameterValue(TEXT("Color"), Color);
-		}
-	}
+	if (Widget) { Widget->SetChosen(GroupIndex, OptionIndex); }
 }

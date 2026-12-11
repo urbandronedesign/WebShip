@@ -202,6 +202,37 @@ Those parts of the panel stay empty until you rebuild it.
 
 In Python: `panel_build.build(force=True)`. This is the only way the panel gets rebuilt.
 
+## Headset menu
+
+The variant menu in the Quest build (`Plugins/WebShipXR`) is a UMG widget, not meshes and 3D text: `UWebShipMenuWidget`
+shows a rounded panel (Panel colour, 92 % opaque, 8 px corners), a title, and per variant group a muted label with a
+wrapping row of option buttons. Buttons are Header grey, Hover when the ray is on them, Primary blue while pressed;
+the **chosen** option is Primary blue with white text (the three.js menu in the browser and headset uses the same
+blue, so a chosen option reads the same everywhere). The pointer ray turns AccentGreen over a menu button or a valid
+teleport spot and AccentRed over an invalid one.
+
+The widget builds its tree in code (`Build`), so no asset is needed; subclass it in a Blueprint to change sizes or
+text, or rebuild the tree. A `UWidgetComponent` shows it in world space (1 UMG px = 0.5 mm, 50 cm in front of the
+viewer) and a `UWidgetInteractionComponent` turns the pointer ray into hover and clicks.
+
+**Palette sharing rule.** The editor reads its colours live from the theme (`WebShipEditorStyle`); the runtime module
+has no editor theme, so `FWebShipPalette` (`WebShipMenuWidget.h`) holds a copy of the Starship values. They must match
+this table; `Tests/test_xr_palette.py` parses both and fails on a difference. Change a value in both places.
+
+| Name | sRGB | Used for |
+|---|---|---|
+| `Background` | `#151515` | reserved (darkest surface) |
+| `Panel` | `#242424` | menu panel |
+| `Header` | `#2F2F2F` | option button |
+| `Foreground` | `#C0C0C0` | text, group label (60 %) |
+| `ForegroundHover` | `#FFFFFF` | text on a chosen or hovered option |
+| `Primary` | `#0070E0` | chosen option, pressed |
+| `AccentBlue` | `#26BBFF` | reserved |
+| `AccentGreen` | `#8BC24A` | ray on a menu button / valid teleport |
+| `AccentYellow` | `#FFDC1A` | reserved |
+| `AccentRed` | `#FF4040` | ray on an invalid teleport |
+| `Hover` | `#575757` | hovered option button |
+
 ## Style lint
 
 `webship/ui_lint.py` checks a widget tree without Unreal. It fails on any of these:

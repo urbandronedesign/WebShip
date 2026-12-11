@@ -86,6 +86,20 @@ Production bake 7 min 53 s, 1070 meshes, 24 atlases, `_BuiltData` 85.6 MB agains
   act (regenerate at a higher packing resolution, else the volumetric fallback), and `bakereport` should assert zero
   overlap warnings as the plan says instead of only counting them.
 
+## 2026-12-11: Phase 3, UI-3: the headset menu as UMG (untested on a device, not compiled)
+
+- `UWebShipMenuWidget` (WebShipXR, builds its tree in code) replaces the cube + text-render buttons of
+  `AWebShipVariantMenu`; shown by a world-space `UWidgetComponent`, 1 px = 0.05 cm. Colours: `FWebShipPalette`
+  (copy of the editor theme; `Tests/test_xr_palette.py` holds it equal to the table in UI.md "Headset menu").
+- Pointer: the hand interaction keeps its own line trace and feeds it to a `UWidgetInteractionComponent` (source
+  Custom, `SetCustomHitResult`, left-click press/release), so hover and click are Slate's. `AWebShipVariantMenu`
+  lost `IsButton/SetHovered/Press`, gained `IsMenuComponent`. `FWebShipXRVisuals` lost Cube/TextMaterial/TextFont
+  and `vr.py` stops assigning them (an existing BP_WebShipXRGameMode keeps harmless stale data).
+- Ray colours: valid = AccentGreen, invalid = AccentRed; chosen = Primary blue (F30).
+- To check on first build/device: compile (RoundedBox outline fields, `UWrapBox` wrap size API), the widget's front
+  side faces the viewer (else yaw +0 instead of +180 in `Toggle`), hover + click through the Custom source on
+  Android/OpenXR, text size at 50 cm, DrawSize estimate fits the content.
+
 ## 2026-12-11: Phase 3, UI-1: the panel on the editor's design system (LayoutV3)
 
 Plan: Phase 3 of the plan file (owner, 2026-12-11). Usage and rules: [UI.md](UI.md); USER_GUIDE "The WebShip panel".

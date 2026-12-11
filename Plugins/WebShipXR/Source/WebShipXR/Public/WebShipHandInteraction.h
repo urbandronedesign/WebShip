@@ -12,13 +12,14 @@ class UStaticMeshComponent;
 class UMaterialInstanceDynamic;
 class UCameraComponent;
 class UMotionControllerComponent;
+class UWidgetInteractionComponent;
 class APlayerController;
 
 /**
  * Added to the VR pawn by AWebShipXRGameMode. Works next to the template pawn's own controller logic.
  *
  * Hands (OpenXR hand tracking):
- *   - right pinch on a menu button: select it;
+ *   - right pinch on a menu button: select it (the ray is forwarded to the menu widget by a UWidgetInteractionComponent);
  *   - right pinch elsewhere: aim a ray, release on a floor to teleport (projected on the NavMesh when there is one);
  *   - left pinch: open/close the variant menu.
  * Controllers (the template handles teleport/turn/grab):
@@ -79,6 +80,8 @@ private:
 	UStaticMeshComponent* MakeShape(const FLinearColor& Color, UMaterialInstanceDynamic*& OutMid);
 	APlayerController* GetPlayerController() const;
 	bool KeyPressedThisFrame(const FKey& Key);
+	/** Menu pointer: hover = the ray's hit on the menu widget (none: clears), press = a left-click on the widget under it. */
+	void PointMenu(const FHitResult* Hit, bool bPress);
 
 	FWebShipXRVisuals Visuals;
 
@@ -92,6 +95,9 @@ private:
 	TObjectPtr<UMotionControllerComponent> Grips[2];
 	UPROPERTY()
 	TArray<TObjectPtr<UStaticMeshComponent>> Grabbables;
+	/** Custom-source widget interaction: our own ray trace is fed to it, it drives Slate hover/click on the menu widget. */
+	UPROPERTY()
+	TObjectPtr<UWidgetInteractionComponent> MenuPointer;
 	UPROPERTY()
 	TObjectPtr<UStaticMeshComponent> RayMesh;
 	UPROPERTY()
@@ -103,6 +109,7 @@ private:
 
 	bool bPinching[2] = { false, false };   // [0] left, [1] right
 	FGrab Grabs[2];
+	bool bMenuPointerDown = false;   // a left-click is held on the menu pointer; released at the start of the next tick
 	bool bAimingTeleport = false;
 	bool bTeleportValid = false;
 	FVector TeleportTarget = FVector::ZeroVector;

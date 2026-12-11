@@ -182,7 +182,8 @@ cross-origin headers listed in `RUNBOOK.md` §6.
   **X** (left) opens the variant menu, the right trigger selects.
 - **Hands:** pinch thumb and index of the **right** hand: on a menu button it selects; elsewhere hold the pinch to
   aim, release to teleport. Pinch near a small object to pick it up. Pinch with the **left** hand to open or close
-  the menu.
+  the menu. The menu is a panel in front of you: point the ray at an option (it highlights) and pinch or press the
+  trigger; the chosen option is blue.
 
 ### 4.1 Connecting the headset (first time, then Wi-Fi)
 

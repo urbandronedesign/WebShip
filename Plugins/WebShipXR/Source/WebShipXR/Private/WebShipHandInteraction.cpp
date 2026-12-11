@@ -1,11 +1,13 @@
 #include "WebShipHandInteraction.h"
 
 #include "WebShipVariantMenu.h"
+#include "WebShipMenuWidget.h"
 #include "IHandTracker.h"
 #include "HeadMountedDisplayTypes.h"
 #include "MotionControllerComponent.h"
 #include "Camera/CameraComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/WidgetInteractionComponent.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Features/IModularFeatures.h"
 #include "GameFramework/Pawn.h"
@@ -51,8 +53,9 @@ namespace
 	}
 
 	const FLinearColor RayIdle(0.6f, 0.8f, 1.0f);
-	const FLinearColor RayValid(0.2f, 0.9f, 0.4f);
-	const FLinearColor RayInvalid(0.9f, 0.25f, 0.2f);
+	// The panel's status colours (FWebShipPalette: AccentGreen / AccentRed), so ray and menu read as one UI.
+	const FLinearColor RayValid = FWebShipPalette::ToLinear(FWebShipPalette::AccentGreen);
+	const FLinearColor RayInvalid = FWebShipPalette::ToLinear(FWebShipPalette::AccentRed);
 }
 
 UWebShipHandInteraction::UWebShipHandInteraction()
@@ -106,6 +109,14 @@ void UWebShipHandInteraction::BeginPlay()
 		else if (Source == FName(TEXT("LeftGrip")) || Source == FName(TEXT("Left"))) { Grips[0] = Controller; }
 		else if (Source == FName(TEXT("RightGrip")) || Source == FName(TEXT("Right"))) { Grips[1] = Controller; }
 	}
+	// Our own trace decides what the ray hits (the teleport needs it anyway); the interaction component only turns the
+	// hit on the menu widget into hover and clicks, so the source is Custom and the tick feeds it SetCustomHitResult.
+	MenuPointer = NewObject<UWidgetInteractionComponent>(Owner, TEXT("WebShipMenuPointer"));
+	MenuPointer->SetupAttachment(Owner->GetRootComponent());
+	MenuPointer->InteractionSource = EWidgetInteractionSource::Custom;
+	MenuPointer->InteractionDistance = RayLength;
+	MenuPointer->PointerIndex = 0;
+	MenuPointer->RegisterComponent();
 	if (Visuals.Cylinder)
 	{
 		UMaterialInstanceDynamic* Mid = nullptr;
@@ -346,6 +357,25 @@ void UWebShipHandInteraction::ToggleMenu()
 	}
 }
 
+void UWebShipHandInteraction::PointMenu(const FHitResult* Hit, bool bPress)
+{
+	if (!MenuPointer)
+	{
+		return;
+	}
+	if (bMenuPointerDown)   // release what an earlier tick pressed (a click needs the press and the release on the widget)
+	{
+		MenuPointer->ReleasePointerKey(EKeys::LeftMouseButton);
+		bMenuPointerDown = false;
+	}
+	MenuPointer->SetCustomHitResult(Hit ? *Hit : FHitResult());
+	if (Hit && bPress)
+	{
+		MenuPointer->PressPointerKey(EKeys::LeftMouseButton);
+		bMenuPointerDown = true;
+	}
+}
+
 void UWebShipHandInteraction::ShowRay(const FRay& Ray, float Length, const FLinearColor& Color)
 {
 	if (!RayMesh)
@@ -389,7 +419,7 @@ void UWebShipHandInteraction::TickComponent(float DeltaTime, ELevelTick TickType
 	if (bRightGrabbed || Grabs[1].Held.IsValid())
 	{
 		bAimingTeleport = false;
-		if (Menu) { Menu->SetHovered(nullptr); }
+		PointMenu(nullptr, false);
 		HideVisuals();
 		return;
 	}
@@ -410,21 +440,20 @@ void UWebShipHandInteraction::TickComponent(float DeltaTime, ELevelTick TickType
 	if (!Ray.bValid)
 	{
 		bAimingTeleport = false;
-		if (Menu) { Menu->SetHovered(nullptr); }
+		PointMenu(nullptr, false);
 		HideVisuals();
 		return;
 	}
 
 	FHitResult Hit;
 	const bool bHit = Trace(Ray, Hit);
-	const bool bOnButton = bHit && Menu && Menu->IsOpen() && Menu->IsButton(Hit.GetComponent());
-	if (Menu) { Menu->SetHovered(bOnButton ? Hit.GetComponent() : nullptr); }
+	const bool bOnButton = bHit && Menu && Menu->IsOpen() && Menu->IsMenuComponent(Hit.GetComponent());
+	PointMenu(bOnButton ? &Hit : nullptr, bOnButton && bSelectPressed);
 	const float Length = bHit ? Hit.Distance : RayLength;
 
 	if (bOnButton)
 	{
 		bAimingTeleport = false;
-		if (bSelectPressed) { Menu->Press(Hit.GetComponent()); }
 		ShowRay(Ray, Length, RayValid);
 		if (Marker) { Marker->SetVisibility(false); }
 		return;

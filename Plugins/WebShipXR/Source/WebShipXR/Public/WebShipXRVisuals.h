@@ -5,7 +5,6 @@
 
 class UStaticMesh;
 class UMaterialInterface;
-class UFont;
 
 /**
  * Assets the runtime pieces draw with. They are set on the game mode Blueprint (webship/vr.py), so the cooker sees
@@ -20,17 +19,9 @@ struct FWebShipXRVisuals
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Visuals")
 	TObjectPtr<UStaticMesh> Cylinder = nullptr;
 
-	/** Menu buttons; expects /Engine/BasicShapes/Cube (100 cm). */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Visuals")
-	TObjectPtr<UStaticMesh> Cube = nullptr;
-
-	/** Material with a "Color" vector parameter; expects /Engine/BasicShapes/BasicShapeMaterial. */
+	/** Ray and marker material with a "Color" vector parameter; expects /Engine/BasicShapes/BasicShapeMaterial.
+	 *  (The variant menu is a UMG widget since UI-3 and needs no mesh, material or font here.) */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Visuals")
 	TObjectPtr<UMaterialInterface> ShapeMaterial = nullptr;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Visuals")
-	TObjectPtr<UMaterialInterface> TextMaterial = nullptr;
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Visuals")
-	TObjectPtr<UFont> TextFont = nullptr;
 };

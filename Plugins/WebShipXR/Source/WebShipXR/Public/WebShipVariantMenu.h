@@ -6,15 +6,16 @@
 #include "WebShipVariantMenu.generated.h"
 
 class UWebShipVariantSet;
-class UStaticMeshComponent;
-class UTextRenderComponent;
-class UMaterialInstanceDynamic;
+class UWebShipMenuWidget;
+class UWidgetComponent;
 class UPrimitiveComponent;
 class UMaterialInterface;
 
 /**
- * World-space menu built at runtime from a UWebShipVariantSet: one row per group, one button per option. Selecting a
- * button swaps the materials of every mesh slot that used one of the group's target materials at startup.
+ * World-space menu built at runtime from a UWebShipVariantSet: one row per group, one button per option, as a UMG
+ * widget (UWebShipMenuWidget) in a UWidgetComponent. Selecting an option swaps the materials of every mesh slot that
+ * used one of the group's target materials at startup. The pointer reaches the widget through the hand interaction's
+ * UWidgetInteractionComponent (the menu itself does no hit-testing).
  */
 UCLASS(NotPlaceable)
 class WEBSHIPXR_API AWebShipVariantMenu : public AActor
@@ -31,12 +32,8 @@ public:
 	void Toggle(const FVector& ViewLocation, const FRotator& ViewRotation);
 	bool IsOpen() const { return bOpen; }
 
-	/** True if Component is one of this menu's buttons. */
-	bool IsButton(const UPrimitiveComponent* Component) const;
-	/** Highlight the hovered button (nullptr: none). */
-	void SetHovered(const UPrimitiveComponent* Component);
-	/** Apply the option behind a button. Returns false if Component isn't a button. */
-	bool Press(const UPrimitiveComponent* Component);
+	/** True if Component is this menu's widget component (what a pointer ray hits). */
+	bool IsMenuComponent(const UPrimitiveComponent* Component) const;
 
 	void ApplyOption(int32 GroupIndex, int32 OptionIndex);
 
@@ -48,16 +45,8 @@ private:
 		TObjectPtr<UMaterialInterface> Original = nullptr;
 	};
 
-	struct FButton
-	{
-		TObjectPtr<UStaticMeshComponent> Mesh = nullptr;
-		TObjectPtr<UTextRenderComponent> Label = nullptr;
-		TObjectPtr<UMaterialInstanceDynamic> Material = nullptr;
-		int32 Group = 0;
-		int32 Option = 0;
-	};
-
-	void RefreshColors();
+	UFUNCTION()
+	void HandleOptionPressed(int32 Group, int32 Option);
 
 	UPROPERTY()
 	TObjectPtr<USceneComponent> Root;
@@ -65,13 +54,13 @@ private:
 	UPROPERTY()
 	TObjectPtr<UWebShipVariantSet> Set;
 
-	/** Keeps the runtime-created components and materials alive (they're also owned by this actor). */
 	UPROPERTY()
-	TArray<TObjectPtr<UObject>> Owned;
+	TObjectPtr<UWidgetComponent> WidgetComponent;
+
+	UPROPERTY()
+	TObjectPtr<UWebShipMenuWidget> Widget;
 
 	TArray<TArray<FSlotRef>> GroupSlots;
 	TArray<int32> Selected;
-	TArray<FButton> Buttons;
-	TWeakObjectPtr<const UPrimitiveComponent> Hovered;
 	bool bOpen = false;
 };

@@ -14,6 +14,7 @@
   "entries": [
     {
       "id": "waterfall",
+      "twinmotion_paths": ["Waterfall01"],
       "type": "waterfall",
       "confidence": "verified",
       "match": { "labels": ["waterfall", "waterfall_*"], "card": false },
@@ -24,6 +25,7 @@
     },
     {
       "id": "fountain",
+      "twinmotion_paths": [],
       "type": "fountain",
       "confidence": "verified",
       "match": { "labels": ["fountain", "fountain_*"], "card": false },
@@ -34,6 +36,7 @@
     },
     {
       "id": "water_jet",
+      "twinmotion_paths": ["WaterJet*", "AnimatedWaterJet*", "ShowerWater01", "DrippingWater01"],
       "type": "water_jet",
       "confidence": "guess",
       "match": { "labels": ["water_jet*", "waterjet*", "animated_water_jet*", "shower*", "dripping_water*"], "card": false },
@@ -44,6 +47,7 @@
     },
     {
       "id": "fire",
+      "twinmotion_paths": ["Fire01", "Fire02", "Fire_Ethanol", "Fire_IndoorWood"],
       "type": "fire",
       "confidence": "guess",
       "match": { "labels": ["fire", "fire_*", "*_fire", "ethanol*", "indoor_wood*", "campfire*", "fireplace*"], "card": false },
@@ -54,6 +58,7 @@
     },
     {
       "id": "fire_card",
+      "twinmotion_paths": [],
       "type": "fire",
       "confidence": "guess",
       "match": { "labels": ["flame", "flame_*"], "card": true, "card_size_cm": [35, 22] },
@@ -64,6 +69,7 @@
     },
     {
       "id": "candle",
+      "twinmotion_paths": ["Fire_CandleFlame"],
       "type": "candle",
       "confidence": "guess",
       "match": { "labels": ["candle*"], "card": false },
@@ -74,6 +80,7 @@
     },
     {
       "id": "smoke",
+      "twinmotion_paths": ["Smoke01*", "SmokeStatic"],
       "type": "smoke",
       "confidence": "guess",
       "match": { "labels": ["smoke", "smoke_*", "chimney_smoke*"], "card": false },
@@ -84,6 +91,7 @@
     },
     {
       "id": "steam",
+      "twinmotion_paths": ["Steam"],
       "type": "steam",
       "confidence": "guess",
       "match": { "labels": ["steam", "steam_*"], "card": false },
@@ -94,6 +102,7 @@
     },
     {
       "id": "fog",
+      "twinmotion_paths": ["Fog01", "Fog02", "FogCards*", "GroundFog"],
       "type": "fog",
       "confidence": "guess",
       "match": { "labels": ["fog", "fog_*", "ground_fog*", "mist*"], "card": false },
@@ -103,7 +112,19 @@
       "quest": { "max_particles": 24, "half_res": true }
     },
     {
+      "id": "confetti",
+      "type": "confetti",
+      "confidence": "guess",
+      "twinmotion_paths": ["Confetti*"],
+      "match": { "labels": ["confetti", "confetti_*"], "card": false },
+      "tm_library": "/Game/Library/Particles/Confetti (16 themed Blueprints, Streamer, Smoke plume)",
+      "defaults": { "size_m": 3.0, "rate": 80, "speed": 3.0, "colour": [1.0, 0.8, 0.3], "light": null, "sprite": "confetti_a" },
+      "unreal": { "niagara": "/Game/WebShip/FX/NS_Confetti" },
+      "quest": { "max_particles": 100, "half_res": true }
+    },
+    {
       "id": "dust",
+      "twinmotion_paths": [],
       "type": "dust",
       "confidence": "guess",
       "match": { "labels": ["dust", "dust_*"], "card": false },
@@ -114,6 +135,7 @@
     },
     {
       "id": "leaves",
+      "twinmotion_paths": [],
       "type": "leaves",
       "confidence": "guess",
       "match": { "labels": ["falling_leaves*", "leaves_fall*"], "card": false },
@@ -124,6 +146,7 @@
     },
     {
       "id": "rain",
+      "twinmotion_paths": [],
       "type": "rain",
       "confidence": "guess",
       "match": { "labels": [], "card": false, "scene_wide": true },
@@ -134,6 +157,7 @@
     },
     {
       "id": "snow",
+      "twinmotion_paths": [],
       "type": "snow",
       "confidence": "guess",
       "match": { "labels": [], "card": false, "scene_wide": true },

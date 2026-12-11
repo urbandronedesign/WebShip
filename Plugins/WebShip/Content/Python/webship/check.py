@@ -141,6 +141,7 @@ def check(udatasmith: str | Path) -> dict:
     # --- actors (world-space transforms; nested under <children>)
     placed, veg_instances, decals, cameras, lights, points = 0, 0, 0, [], {}, []
     mirrored, actor_meshes, intensities = [], [], {}
+    anchor_labels: list[tuple[str, str]] = []      # (label, ResourceID guid)
     for a in _walk(scene):
         tag = a.tag
         if tag == "ActorMesh":
@@ -174,6 +175,13 @@ def check(udatasmith: str | Path) -> dict:
             cameras.append({"label": a.get("label") or a.get("name"), "pos": [round(x), round(y), round(z)]})
         elif tag == "DecalActor":
             decals += 1
+        elif tag == "Actor":
+            # an empty Actor with a Twinmotion.ResourceID tag and nothing under it: a particle effect or a sound emitter
+            # (a Twinmotion GROUP has the same tag and children, so it is not one)
+            kids = a.find("children")
+            rid = [t.get("value", "") for t in a.findall("tag") if (t.get("value") or "").startswith("Twinmotion.ResourceID.")]
+            if rid and (kids is None or len(kids) == 0):
+                anchor_labels.append((a.get("label") or a.get("name") or "?", rid[0][len("Twinmotion.ResourceID."):].replace("-", "").lower()))
         elif tag in LIGHT_TAGS:
             kind = a.get("type") or tag
             lights[kind] = lights.get(kind, 0) + 1
@@ -239,7 +247,7 @@ def check(udatasmith: str | Path) -> dict:
         "uses_twinmotion_content": uses_tm_content,
         "mirrored": mirrored, "mirrored_count": len(mirrored),
         "duplicates": duplicates, "duplicate_count": len(duplicates),
-        "light_intensity": light_intensity,
+        "light_intensity": light_intensity, "effect_anchors": anchor_labels,
     })
 
     # --- issues
@@ -282,6 +290,17 @@ def check(udatasmith: str | Path) -> dict:
         if r["max"] / r["min"] > 10:
             issue("info", "lamp-units", f"{kind} intensities range {r['min']:.0f} to {r['max']:.0f} ({r['count']} lamps): "
                   "mixed units from the source; check them after the bake")
+    if anchor_labels:
+        # classified by label here: the .tm is read at import (tm_intake.py), where the verified classification is
+        from webship import effects
+        cat = effects.load_catalog()
+        kinds = [effects.classify_label(lbl, cat) for lbl, _g in anchor_labels]
+        types = sorted({k["type"] for k in kinds if k["kind"] == "particle"})
+        sounds = sum(1 for k in kinds if k["kind"] == "audio")
+        fx = sum(1 for k in kinds if k["kind"] == "particle")
+        if fx or sounds:        # an anchor the labels don't name is not reported: the .tm may know it at import
+            issue("info", "effects-anchors", f"{fx} effect anchors ({', '.join(types)}) and {sounds} sound anchors: WebShip "
+                  "places the effects (step effects); Twinmotion's cloud sounds do not export", auto=True)
     if veg_instances:
         issue("info", "vegetation", f"{veg_instances:,} vegetation instances in {facts['veg_components']} instanced "
               "groups: culled by distance (web) and closer on Quest", auto=True)

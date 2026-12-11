@@ -215,10 +215,15 @@ foreach ($s in $steps) {
     else { throw "Unknown step '$s' (collision, gltf, audit, probes, lights, compress)" }
 }
 
+# effects.json (tm-step effects: Twinmotion particle + sound anchors) travels with the export, next to lights.json. It is
+# written to <Project>\WebShip\ by the effects step, not by an exporter here, so it is only copied (when "lights" runs).
+$fx = Join-Path $ProjectDir "WebShip\effects.json"
+if (($steps -contains "lights") -and (Test-Path $fx)) { Copy-Item $fx (Join-Path $Out "effects.json") -Force }
+
 $report.finished = (Get-Date).ToString("s")
 $report.ok = ($failed.Count -eq 0) -and -not ($report.steps.Values | Where-Object { -not $_.ok })
 $report.files = [ordered]@{}
-foreach ($f in "collision.glb", "scene.glb", "scene_c.glb", "probes.json", "lights.json") {
+foreach ($f in "collision.glb", "scene.glb", "scene_c.glb", "probes.json", "lights.json", "effects.json") {
     $p = Join-Path $Out $f
     if (Test-Path $p) { $report.files[$f] = [ordered]@{ mb = [math]::Round((Get-Item $p).Length / 1MB, 1); time = (Get-Item $p).LastWriteTime.ToString("s") } }
 }

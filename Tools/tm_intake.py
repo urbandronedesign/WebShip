@@ -274,6 +274,35 @@ def main_skp(args) -> int:
     return finish(args, name, udatasmith, skp.stem, {"sketchup": info, "twinmotion_sketchup_api": api})
 
 
+def effect_anchors(tm: dict | None, facts: dict) -> dict:
+    """intake "effects": how many particle / sound anchors the export holds and by which route they were classified:
+    "tm" = through the project's .tm (the asset path behind each ResourceID: verified), "labels" = the catalog's label
+    patterns (no .tm, or the .tm could not be read). Only a count: the effects step places them in the map."""
+    from webship import effects
+    catalog = effects.load_catalog()
+    found, source = None, "labels"
+    if tm and tm.get("path"):
+        try:
+            found = tmfile.anchors(tm["path"])
+            source = "tm"
+        except Exception as e:  # noqa: BLE001 - an unreadable .tm only costs the verified route
+            say(f"  effects: the .tm could not be read ({e}); anchors classified by label")
+    labels = facts.get("effect_anchors", [])         # [(label, resource guid)] of the export's empty tagged Actors
+    by_type: dict = {}
+    audio = 0
+    for label, guid in labels:
+        c = None
+        if found is not None and guid in found:
+            c = tmfile.classify(found[guid]["asset"], catalog)
+        if c is None or (c["kind"] == "particle" and c["type"] is None):
+            c = effects.classify_label(found[guid]["name"] if found and guid in found else label, catalog)
+        if c["kind"] == "audio":
+            audio += 1
+        elif c["kind"] == "particle" and c["type"]:
+            by_type[c["type"]] = by_type.get(c["type"], 0) + 1
+    return {"anchors": sum(by_type.values()) + audio, "by_type": by_type, "audio": audio, "source": source}
+
+
 def finish(args, name: str, udatasmith: Path, app_name: str, source: dict) -> int:
     # AutoPrep pre-import check (seconds, no Unreal): stop before making a project from a broken export
     facts = check.check(udatasmith)
@@ -297,6 +326,7 @@ def finish(args, name: str, udatasmith: Path, app_name: str, source: dict) -> in
     intake_file = uproject.parent / "WebShip" / "intake.json"
     data = json.loads(intake_file.read_text(encoding="utf-8")) if intake_file.exists() else {}
     data.update(source)
+    data["effects"] = effect_anchors(source.get("twinmotion"), facts)
     data["check"] = {"status": facts["status"], "issues": [i["code"] for i in facts["issues"]],
                      "guess": cls["profile"], "confidence": cls["confidence"]}
     intake_file.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")

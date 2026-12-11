@@ -145,3 +145,108 @@ def project_name_for(path: str | Path) -> str:
     if not stem[0].isalpha():
         stem = "TM_" + stem
     return stem[:20]
+
+
+# ------------------------------------------------------------------------------------------------ effect anchors
+# Twinmotion exports a particle effect AND a sound emitter as an empty Actor tagged "Twinmotion.ResourceID.<GUID>"
+# (Docs/notes/twinmotion-particles-2026-12-11.md). The .tm names the library item behind each GUID: table
+# ObjectBlobs(guid, part, data), guid = the ResourceID as a hyphenated lowercase UUID in plain byte order. Each blob is
+# "TMBL" + protobuf-like fields; two things are readable without a schema: the UE asset path as ASCII (/Game/...,
+# preceded by its one-byte length) and the display name (tag byte 0x22, one-byte length). Measured on Serre only, so
+# every read is tolerant: a blob that doesn't fit is skipped, never an error.
+
+_PATH_RE = re.compile(rb"/Game/[A-Za-z0-9_./-]+")
+_LIB_MARKS = (b"/Library/Particles/", b"/Sounds/")
+
+
+def _asset_path(data: bytes) -> tuple[str, int] | None:
+    """(asset path, end offset) of the best /Game/ path in a blob, else None. A path under Library/Particles or
+    Sounds wins over any other (a blob can also reference a mesh or texture). The byte before a protobuf string is
+    its length: it trims a path glued to the next field's tag when that tag is a printable byte ('*', ':', 'B'...)."""
+    best = None
+    for m in _PATH_RE.finditer(data):
+        raw = m.group(0)
+        n = data[m.start() - 1] if m.start() else 0
+        if 6 <= n < len(raw) <= n + 3:        # only a short glued tail: never cut a path on a coincidental byte
+            raw = raw[:n]
+        cand = (raw, m.start() + len(raw))
+        if any(k in raw for k in _LIB_MARKS):
+            best = cand
+            break
+        best = best or cand
+    return (best[0].decode("ascii"), best[1]) if best else None
+
+
+def _display_name(data: bytes, after: int) -> str:
+    """The 0x22-tagged length-prefixed string: the one right after the asset path when there is one (Serre), else the
+    first plausible one (printable, has a letter). 0x22 also occurs inside binary fields, hence the checks."""
+    def read(i):
+        if i + 2 > len(data) or data[i] != 0x22:
+            return None
+        n = data[i + 1]
+        raw = data[i + 2:i + 2 + n]
+        if not raw or len(raw) < n:
+            return None
+        try:
+            s = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            return None
+        return s if s.isprintable() and any(c.isalpha() for c in s) else None
+    s = read(after)
+    if s:
+        return s
+    for i in range(len(data)):
+        s = read(i)
+        if s:
+            return s
+    return ""
+
+
+def anchors(tm_path: str | Path) -> dict:
+    """{guid (32 lowercase hex, no hyphens): {"asset": "/Game/...", "name": display name}} for every object blob that
+    names a UE asset. Blobs without a /Game/ path (groups, lights, meshes...) are left out. Read-only, stdlib sqlite3.
+    A blob stored in several parts is joined in part order."""
+    path = Path(tm_path)
+    con = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
+    try:
+        rows = con.execute("select guid, part, data from ObjectBlobs order by guid, part").fetchall()
+    finally:
+        con.close()
+    blobs: dict[str, bytearray] = {}
+    for guid, _part, data in rows:
+        if isinstance(guid, (bytes, bytearray, memoryview)):
+            key = bytes(guid).hex() if len(guid) == 16 else bytes(guid).decode("ascii", "ignore")
+        else:
+            key = str(guid)
+        key = key.replace("-", "").lower()
+        if data is not None:
+            blobs.setdefault(key, bytearray()).extend(bytes(data))
+    out = {}
+    for key, data in blobs.items():
+        found = _asset_path(bytes(data))
+        if found:
+            out[key] = {"asset": found[0], "name": _display_name(bytes(data), found[1])}
+    return out
+
+
+def _fold(s: str) -> str:
+    return s.lower()
+
+
+def classify(asset_path: str, catalog: dict) -> dict:
+    """{"kind": "particle" | "audio" | "other", "type": catalog type or None, "folder": folder under
+    /Game/Library/Particles/ or None}. Particles: the folder is matched (case-insensitive fnmatch) against each catalog
+    entry's "twinmotion_paths"; a Library/Particles folder no entry lists is kind "particle" with type None (the
+    caller falls back to the label or reports it). Sounds: any path with a /Sounds/ segment."""
+    import fnmatch
+    p = asset_path or ""
+    m = re.search(r"/Library/Particles/([^/]+)/", p)
+    if m:
+        folder = m.group(1)
+        for e in catalog.get("entries", []):
+            if any(fnmatch.fnmatchcase(_fold(folder), _fold(pat)) for pat in e.get("twinmotion_paths", [])):
+                return {"kind": "particle", "type": e["type"], "folder": folder}
+        return {"kind": "particle", "type": None, "folder": folder}
+    if "/Sounds/" in p:
+        return {"kind": "audio", "type": None, "folder": None}
+    return {"kind": "other", "type": None, "folder": None}

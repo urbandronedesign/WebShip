@@ -25,6 +25,9 @@
     audit      bake audit, gate + auto-fix (Tools\editor\tm_audit.py; webship\bake_audit.py, bake_rules.py): applies every
                fix WebShip can make safely to the edit map, saves, re-audits, writes reports\bake_audit.md. Only problems
                the source must fix (Twinmotion / SketchUp / DCC: "Fix in the source") fail the step.
+    effects    Twinmotion particle + sound anchors (empty Actors tagged Twinmotion.ResourceID.*, classified from the .tm or by
+               label): Niagara actors FX_<type>_<n> where the system exists, and WebShip\effects.json for the three.js viewer
+               (Tools\editor\tm_effects.py; webship\effects.py). A missing Niagara system is reported, never a failure.
     start      start point below the camera in intake.json "start_camera" + default map      (webship\start.py)
     vr         VR game mode, variant set, NavMesh bounds over the play zone                   (webship\vr.py)
     ship       <map>_Ship = optimized copy of the edit map (instancing, merging) for builds + bake (webship\ship.py);
@@ -33,7 +36,7 @@
   Each step writes <Project>\WebShip\reports\<step>.md and records itself in <Project>\WebShip\intake.json.
 
     all        every step after the import, in the order that works: plan, optimize, materials, impostors, lighting, audit,
-               start,
+               effects, start,
                vr, ship (only with intake.json "prep_stage": "edit"), bake and bakereport (skipped when lighting chose
                dynamic, i.e. exteriors). Stops at the first step that fails; resume with -From <step>.
 
@@ -45,8 +48,8 @@
 #>
 param(
     [Parameter(Mandatory = $true)] [string] $Project,
-    [Parameter(Mandatory = $true)] [ValidateSet("survey", "plan", "optimize", "materials", "impostors", "lighting", "audit", "bake", "bakereport", "start", "vr", "ship", "testbake", "all")] [string] $Step,
-    [ValidateSet("plan", "optimize", "materials", "impostors", "lighting", "audit", "start", "vr", "ship", "bake", "bakereport")] [string] $From,
+    [Parameter(Mandatory = $true)] [ValidateSet("survey", "plan", "optimize", "materials", "impostors", "lighting", "audit", "effects", "bake", "bakereport", "start", "vr", "ship", "testbake", "all")] [string] $Step,
+    [ValidateSet("plan", "optimize", "materials", "impostors", "lighting", "audit", "effects", "start", "vr", "ship", "bake", "bakereport")] [string] $From,
     [ValidateSet("Preview", "Medium", "High", "Production")] [string] $Quality,   # with -Step bake / testbake: overrides intake.json lighting (bake_quality / test_quality) and the mode's default
     [string[]] $Compare,                 # with -Step testbake: two run numbers, e.g. 1,2 (no bake, just the comparison)
     [string] $EngineDir = "C:\Program Files\Epic Games\UE_5.9\Engine"
@@ -92,7 +95,7 @@ if ($Step -eq "all") {
     # Order: ship before bake (the bake lights the ship map), start + vr before ship (ship copies the edit map).
     $intakePath = Join-Path (Split-Path $uproject) "WebShip\intake.json"
     if (-not (Test-Path $intakePath)) { throw "No WebShip\intake.json in ${name}: import the scene first (tm-intake.ps1)." }
-    $order = @("plan", "optimize", "materials", "impostors", "lighting", "audit", "start", "vr", "ship", "bake", "bakereport")
+    $order = @("plan", "optimize", "materials", "impostors", "lighting", "audit", "effects", "start", "vr", "ship", "bake", "bakereport")
     $i0 = if ($From) { [array]::IndexOf($order, $From) } else { 0 }
     $tAll = Get-Date
     foreach ($s in $order[$i0..($order.Count - 1)]) {
@@ -230,6 +233,8 @@ switch ($Step) {
     "lighting"  { $args2 = @("-run=pythonscript", "-script=$scripts/tm_lighting.py", "-AllowCommandletRendering"); $tag = "WEBSHIP_LIGHTING" }
     # reads meshes + lightmap UVs through the geometry API; applies component overrides: no renderer
     "audit"     { $args2 = @("-run=pythonscript", "-script=$scripts/tm_audit.py", "-nullrhi"); $tag = "WEBSHIP_AUDIT" }
+    # reads actors and tags, spawns NiagaraActors (no rendering): never fails for a missing Niagara system
+    "effects"   { $args2 = @("-run=pythonscript", "-script=$scripts/tm_effects.py", "-nullrhi"); $tag = "WEBSHIP_EFFECTS" }
     "start"     { $args2 = @("-run=pythonscript", "-script=$scripts/tm_start.py", "-nullrhi"); $tag = "WEBSHIP_START" }
     "vr"        { $args2 = @("-run=pythonscript", "-script=$scripts/tm_vr.py", "-nullrhi"); $tag = "WEBSHIP_VR" }
     "ship"      { $args2 = @("-run=pythonscript", "-script=$scripts/tm_ship.py", "-nullrhi"); $tag = "WEBSHIP_SHIP" }

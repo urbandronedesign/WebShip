@@ -3,7 +3,7 @@ import fnmatch, json, sys
 from pathlib import Path
 
 CAT = Path(__file__).resolve().parent.parent / "Plugins/WebShip/Templates/Particles/catalog.json"
-TYPES = {"fire", "candle", "smoke", "steam", "fountain", "water_jet", "waterfall", "rain", "snow", "leaves", "dust", "fog"}
+TYPES = {"fire", "candle", "smoke", "steam", "fountain", "water_jet", "waterfall", "rain", "snow", "leaves", "dust", "fog", "confetti"}
 KEYS = {"id", "type", "confidence", "match", "defaults", "unreal", "quest"}
 DEFAULTS = {"size_m", "rate", "speed", "colour", "light", "sprite"}
 

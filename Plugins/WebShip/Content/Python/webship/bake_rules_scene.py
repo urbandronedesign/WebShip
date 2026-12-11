@@ -100,16 +100,19 @@ def _material_facts(mi):
 
 
 def _bp_built(c) -> bool:
-    """True when the component is created by a Blueprint construction script (SIMPLE / USER_CONSTRUCTION_SCRIPT).
-    Unreal regenerates those components from the Blueprint when the map loads, so a property written on one does not
-    survive the save: Serre_GRP01's Area_light_2 (a DatasmithAreaLight_C plane) passed its two-sided write, the re-read
-    said True, and the row came back on the next audit. Plain StaticMeshActor components keep their writes (118 of
-    them, 2026-12-11). A missing property reads as not built by a Blueprint."""
+    """True when the component is created by the actor Blueprint's construction script. Unreal regenerates those from
+    the Blueprint when the map loads, so a property written on one does not survive the save: Serre_GRP01's
+    Area_light_2 (a DatasmithAreaLight_C plane, component NODE_AddStaticMeshComponent-0) passed its two-sided write,
+    the re-read said True, and the row came back on the next audit; the 118 plain StaticMeshActor planes kept theirs
+    (2026-12-11). creation_method is not exposed to Python (5.9: "Failed to find property"), so the test is the one
+    the engine itself leaves on such components: a Blueprint-generated owner class and the construction-script node
+    name prefix NODE_ (AddComponent nodes), or any non-root component of a Blueprint actor."""
     import unreal
     try:
-        cm = c.get_editor_property("creation_method")
-        return cm in (unreal.ComponentCreationMethod.SIMPLE_CONSTRUCTION_SCRIPT,
-                      unreal.ComponentCreationMethod.USER_CONSTRUCTION_SCRIPT)
+        owner = c.get_owner()
+        if owner is None or not isinstance(owner.get_class(), unreal.BlueprintGeneratedClass):
+            return False
+        return c.get_name().startswith("NODE_") or c != owner.root_component
     except Exception:  # noqa: BLE001 - facts, not a failure: the component reads as a plain one
         return False
 

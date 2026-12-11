@@ -73,7 +73,7 @@ function Invoke-Exporter([string] $Name, [string] $Script, [string] $Tag, [strin
     Write-Host "== $Name  (log: $log)"
     $t0 = Get-Date
     $argList = @("`"$UProject`"", "-run=pythonscript", "-script=`"$(Join-Path $EditorDir $Script)`"",
-                 "-unattended", "-nop4", "-nosplash", "-abslog=`"$log`"") + $Flags
+                 "-unattended", "-nop4", "-nosplash", "-DisablePlugins=Fab", "-abslog=`"$log`"") + $Flags   # Fab: see tm-step.ps1
     # -abslog: the engine writes its full log there (stdout misses the Python lines)
     $p = Start-Process -FilePath $UE -ArgumentList $argList -NoNewWindow -PassThru -Wait `
         -RedirectStandardOutput "$log.stdout" -RedirectStandardError "$log.err"

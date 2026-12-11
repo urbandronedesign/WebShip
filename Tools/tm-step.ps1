@@ -106,7 +106,9 @@ if ($Step -eq "bakereport") {
 
 $editor = Join-Path $EngineDir "Binaries\Win64\UnrealEditor-Cmd.exe"
 $scripts = Join-Path $PSScriptRoot "editor"
-$common = @("-unattended", "-nop4", "-nosplash")
+# -DisablePlugins=Fab: the launcher rewrote the Fab plugin DLLs with a BuildId that does not match the engine (2026-12-11), and
+# UnrealEditor-Cmd then exits before any script runs. Fab is the marketplace browser: nothing headless needs it.
+$common = @("-unattended", "-nop4", "-nosplash", "-DisablePlugins=Fab")
 switch ($Step) {
     "survey"    { $args2 = @("-run=pythonscript", "-script=$scripts/tm_survey.py", "-nullrhi"); $tag = "WEBSHIP_SURVEY" }
     "plan"      { $args2 = @("-run=pythonscript", "-script=$scripts/tm_plan.py", "-nullrhi"); $tag = "WEBSHIP_PLAN" }

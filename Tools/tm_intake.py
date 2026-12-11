@@ -179,7 +179,7 @@ def run_import(uproject: Path, udatasmith: Path, name: str) -> dict:
     env = dict(os.environ, WEBSHIP_UDATASMITH=str(udatasmith), WEBSHIP_MAP_NAME=name)
     script = (WEBSHIP / "Tools" / "editor" / "tm_import.py").as_posix()
     cmd = [str(EDITOR_CMD), str(uproject), "-run=pythonscript", f"-script={script}",
-           "-unattended", "-nop4", "-nosplash", "-nullrhi"]
+           "-unattended", "-nop4", "-nosplash", "-nullrhi", "-DisablePlugins=Fab"]   # Fab: see tm-step.ps1
     say("Importing (headless editor, no window) ...")
     t0 = time.time()
     subprocess.run(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

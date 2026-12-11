@@ -572,7 +572,8 @@ def bake_command(uproject: str, map_name: str, quality: str = "Production") -> l
         if hasattr(unreal, "Paths") else r"C:\Program Files\Epic Games\UE_5.9\Engine"
     exe = os.path.join(engine, "Binaries", "Win64", "UnrealEditor-Cmd.exe")
     return [exe, uproject, "-run=resavepackages", "-buildlighting", f"-quality={quality}", f"-map={map_name}",
-            "-allowcommandletrendering", "-unattended", "-nop4", "-nosplash", "-AutoCheckOutPackages"]
+            "-allowcommandletrendering", "-unattended", "-nop4", "-nosplash", "-AutoCheckOutPackages",
+            "-DisablePlugins=Fab"]   # the launcher broke the Fab plugin DLLs (2026-12-11): see tm-step.ps1
 
 
 def capture(world, location: unreal.Vector, rotation: unreal.Rotator, png: str, width: int = 1600, height: int = 900,

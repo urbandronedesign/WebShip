@@ -432,6 +432,39 @@ def bake_audit_apply():
 
 
 @_guard
+def density_equalise():
+    """Lightmap density equalisation (webship/lightmap_density.py): measure every lightmapped component the way the
+    Lightmap Density view colours it, then set each one's resolution so it shows green (the project's ideal density),
+    within the profile's limits and texel budget, and measure again, up to 6 passes. One undo step for the resolutions;
+    a mesh repacked for a smaller lightmap is a saved asset change. Writes WebShip/reports/lightmap_density.md."""
+    from webship import lightmap_density as _ld
+    nl = "\n"
+    if not _ask("Equalise lightmap density", "Set the lightmap resolution of every lightmapped component in the open "
+                f"map so the Lightmap Density view shows it green?{nl}{nl}One undo step (Ctrl+Z) for the resolutions. "
+                "Meshes packed for a finer lightmap grid than they need are repacked and saved (not undone). "
+                "Rebuild the lighting afterwards."):
+        return
+    with _progress("equalising lightmap density", 1) as task:
+        task.enter_progress_frame(1, "Measuring lightmap UVs, solving resolutions, measuring again")
+        r = _ld.run(_editor_world())
+    flagged = sorted({x["mesh"] for x in r["rows_after"] if _ld.needs_uvs(x)})
+    _say("success", "Lightmap density", f"{r['outcome']}.{nl}{nl}Report: {r['report']}")
+    if flagged and _ask("Equalise lightmap density",
+                        f"{len(flagged)} meshes have lightmap UVs no resolution can fix (collapsed, or uneven "
+                        f"texel density): {', '.join(flagged[:12])}{' ...' if len(flagged) > 12 else ''}.{nl}{nl}"
+                        "Regenerate their lightmap UVs (xatlas; measured before anything is written, saved) and run "
+                        "the equalisation again?"):
+        with _progress("regenerating lightmap UVs", 1) as task:
+            task.enter_progress_frame(1, f"New lightmap UVs for {len(flagged)} meshes, then equalising again")
+            r = _ld.run(_editor_world(), regen=True)
+        kept = [k for k, v in (r.get("regen") or {}).items() if not v.startswith("regenerated")]
+        _say("success", "Lightmap density", f"{r['outcome']}.{nl}{nl}"
+             + (f"Kept their UVs (see the report): {', '.join(kept[:12])}{nl}{nl}" if kept else "")
+             + f"Report: {r['report']}")
+    open_text_file(r["report"])
+
+
+@_guard
 def bake_audit_report():
     """Open the last bake audit report (WebShip/reports/bake_audit.md): every finding with its rule, reason, lightmap
     texels and advised action, what to fix in the source, and the Lightmass settings."""
@@ -780,6 +813,7 @@ ENTRIES = [
     ("Lighting", "Bake audit: what to keep out of the light bake", bake_audit),
     ("Lighting", "Apply bake audit advice", bake_audit_apply),
     ("Lighting", "Open last bake audit report", bake_audit_report),
+    ("Lighting", "Equalise lightmap density", density_equalise),
     ("Lighting", "Open lightmap quality report", bake_quality_report),
     ("Lighting", "Open bake report", bake_report_open),
     ("Lighting", "Test bake (headless): copy the command", test_bake_headless),
@@ -815,6 +849,7 @@ ICONS = {
     "open_panel": "Icons.Details", "new_from_twinmotion": "Icons.Import", "run_doctor": "Icons.Tools",
     "rebuild_panel": "Icons.Refresh", "rebuild_fx_library": "Icons.Refresh",
     "bake_audit": "Icons.Audit", "bake_audit_apply": "Icons.Check", "bake_audit_report": "Icons.Documentation",
+    "density_equalise": "Icons.Adjust",
     "bake_quality_report": "Icons.Documentation", "bake_report_open": "Icons.Documentation",
     "test_bake_headless": "Icons.Clipboard", "remove_twinmotion_lighting": "Icons.Delete", "bake_lighting_now": "Icons.Play",
     "apply_quest_profile": "Icons.Settings", "setup_vr": "Icons.Adjust", "build_quest_development": "Icons.Tools",

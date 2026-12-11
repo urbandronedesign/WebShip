@@ -48,6 +48,14 @@
     audit      bake audit, gate + auto-fix (Tools\editor\tm_audit.py; webship\bake_audit.py, bake_rules.py): applies every
                fix WebShip can make safely to the edit map, saves, re-audits, writes reports\bake_audit.md. Only problems
                the source must fix (Twinmotion / SketchUp / DCC: "Fix in the source") fail the step.
+    density    NOT in "all": lightmap density equalisation (Tools\editor\tm_density.py; webship\lightmap_density.py). Measures
+               every lightmapped component as the Lightmap Density view colours it (the engine's formula, per lightmap UV
+               triangle), then sets each one's resolution so its median density sits on the target (the project's
+               IdealLightMapDensity, 20 texels/m by default; profile / intake "lighting" "density_target"), within
+               lightmap_min / max, the meshes' own min_lightmap_resolution and the texel budget (over it: the target is
+               lowered and everything re-solved), re-measured, at most 6 passes. Components no single resolution can fix
+               (uneven lightmap UVs) are listed; $env:WEBSHIP_DENSITY_REGEN = "1" regenerates their UVs and runs again.
+               Saves the edit map -> reports\lightmap_density.md + intake.json steps.density. Run after audit, before bake.
     effects    Twinmotion particle + sound anchors (empty Actors tagged Twinmotion.ResourceID.*, classified from the .tm or by
                label): Niagara actors FX_<type>_<n> where the system exists, and WebShip\effects.json for the three.js viewer
                (Tools\editor\tm_effects.py; webship\effects.py). A missing Niagara system is reported, never a failure.
@@ -71,7 +79,7 @@
 #>
 param(
     [Parameter(Mandatory = $true)] [string] $Project,
-    [Parameter(Mandatory = $true)] [ValidateSet("survey", "plan", "optimize", "materials", "impostors", "lighting", "audit", "effects", "bake", "bakereport", "start", "vr", "ship", "testbake", "testbake_gate", "bakelayers", "gpuopen", "all")] [string] $Step,
+    [Parameter(Mandatory = $true)] [ValidateSet("survey", "plan", "optimize", "materials", "impostors", "lighting", "audit", "density", "effects", "bake", "bakereport", "start", "vr", "ship", "testbake", "testbake_gate", "bakelayers", "gpuopen", "all")] [string] $Step,
     [ValidateSet("plan", "optimize", "materials", "impostors", "lighting", "audit", "effects", "start", "vr", "ship", "bake", "bakereport", "testbake", "testbake_gate")] [string] $From,
     [ValidateSet("Preview", "Medium", "High", "Production")] [string] $Quality,   # with -Step bake / testbake / bakelayers: overrides intake.json lighting (bake_quality / test_quality) and the mode's default
     [string[]] $Compare,                 # with -Step testbake: two run numbers, e.g. 1,2 (no bake, just the comparison)
@@ -588,6 +596,8 @@ switch ($Step) {
     "lighting"  { $args2 = @("-run=pythonscript", "-script=$scripts/tm_lighting.py", "-AllowCommandletRendering"); $tag = "WEBSHIP_LIGHTING" }
     # reads meshes + lightmap UVs through the geometry API; applies component overrides: no renderer
     "audit"     { $args2 = @("-run=pythonscript", "-script=$scripts/tm_audit.py", "-nullrhi"); $tag = "WEBSHIP_AUDIT" }
+    # reads lightmap UVs through the geometry API, writes component overrides (and repacks meshes): no renderer
+    "density"   { $args2 = @("-run=pythonscript", "-script=$scripts/tm_density.py", "-nullrhi"); $tag = "WEBSHIP_DENSITY" }
     # reads actors and tags, spawns NiagaraActors (no rendering): never fails for a missing Niagara system
     "effects"   { $args2 = @("-run=pythonscript", "-script=$scripts/tm_effects.py", "-nullrhi"); $tag = "WEBSHIP_EFFECTS" }
     "start"     { $args2 = @("-run=pythonscript", "-script=$scripts/tm_start.py", "-nullrhi"); $tag = "WEBSHIP_START" }

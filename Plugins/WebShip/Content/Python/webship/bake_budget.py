@@ -147,7 +147,12 @@ def _eligible(cf: dict) -> bool:
 
 
 def _sized(ctx, out: set | None = None) -> list:
-    """(index, cf, band, side) of every component the density rule sizes."""
+    """(index, cf, band, side) of every component the density rule sizes. None when the project's lightmaps are sized
+    by the Lightmap Density view (density_sizing "view", set by lightmap_density.run): the class bands would undo it
+    (SUITE_1 copy 2026-12-12: an audit after the equalisation proposed 240 resizes back to the bands), so the rule
+    stays quiet and the texel budget counts every component at its resolution."""
+    if ctx.cfg.get("density_sizing") == "view":
+        return []
     out = _out_of_bake(ctx) if out is None else out
     res = []
     for i, cf in enumerate(ctx.components):

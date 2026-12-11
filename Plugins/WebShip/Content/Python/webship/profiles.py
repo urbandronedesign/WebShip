@@ -41,12 +41,22 @@ BAKE_FALLBACK = {
     "density_texels_per_m": {"structure": [16, 40], "prop": [8, 20], "mid": [2, 6], "far": [1, 2], "foliage": None},
     "texel_budget_m": {"web": 24, "apk": 16}, "overlap_max": 0.05, "tiny_island_texels": 2, "utilisation_min": 0.35,
     "stretch_p90_p10_max": 4.0, "min_lightmap_resolution": 32, "compress_lightmaps_web": False,
+    # lightmap_density.py (equalisation): target texels/m (None = the project's IdealLightMapDensity, the view's green),
+    # the band around it that counts as done, and the P90 / P10 over which a component is flagged for new UVs (None =
+    # the band's own ratio: wider, and no single resolution puts both ends in the band)
+    "density_target": None, "density_band": [0.7, 1.4], "density_spread_max": None,
+    # who sizes the lightmaps: "class" = bake_budget's class bands (audit, lighting setup); "view" = the density step
+    # (lightmap_density.run writes it into intake.json "lighting" once it has equalised the map)
+    "density_sizing": "class",
     "volumetric_below_m": 0.6, "detail_tris_m2": 1500.0, "detail_below_m": 3.0, "detail_min_tris": 5000,
     # bake "final" (lighting._final_lightmass): the same values as lighting.DEFAULTS, so a profile that pins none bakes as before
     "final_lightmass": {"static_lighting_level_scale": 0.5, "indirect_lighting_quality": 4.0, "indirect_lighting_smoothness": 0.75,
                         "num_indirect_lighting_bounces": 4, "num_sky_lighting_bounces": 3, "use_ambient_occlusion": True,
                         "volumetric_lightmap_detail_cell_size": 50.0},
     "test_bake": {"quality": "Preview", "black_share_max": 0.15, "noise_max": 0.08},
+    # GPU Lightmass per-profile settings: gpu_bake.resolve reads the profile's own "gpu" (empty = its QUALITY table);
+    # listed so every profile key has a fallback (Tests/test_bake_rules.py holds the key sets equal)
+    "gpu": {},
 }
 # intake.json "lighting" / lighting.DEFAULTS key -> bake key (the old names keep working as overrides)
 LIGHTING_BAKE_KEYS = {"volumetric_below_m": "volumetric_below_m", "lightmap_detail_tris_m2": "detail_tris_m2",

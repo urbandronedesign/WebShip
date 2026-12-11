@@ -5,6 +5,8 @@ manual work is in `E:\UE5Projects\webproject\RUNBOOK.md` (§1–13) and `E:\UE5P
 
 ## State on 2026-12-11
 
+**Lightmap density equalisation (2026-12-12, uncommitted).** `webship/lightmap_density.py`, step `density` (not in `all`, after audit), menu Light baking > Equalise lightmap density: measures each component as the Lightmap Density view colours it (engine formula, validated 9/9 + 4/4 against the view's pixels), solves resolutions for the ideal (20 texels/m), repacks, budget loop, flags collapsed / uneven UVs (regen offered), then sets intake `lighting.density_sizing: "view"` so audit / lighting keep the sizes. SUITE_1 copy after audit: 591 components blue 258 / green 331 / red 2 -> 22 / 569 / 0, CPU Preview bake Success. The GPU "lighting needs rebuild" was the lighting preset re-applied after the bake, not the runner. PLAN_BAKE_AUDIT "Density equalisation".
+
 **Scale bug in scene_c fixed (Serre: socket props 15-20x too big).** The draw-call merge's partial path put the SAME
 primitive into a copy mesh per node; quantize() rescales a shared primitive for its first mesh only. Fixed in
 `merge_static.mjs` (clones, one copy per shared mesh) + `unsharePrimitives` before meshopt; guard `scale_check.mjs`, run

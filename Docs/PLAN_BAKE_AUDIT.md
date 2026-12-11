@@ -222,9 +222,83 @@ the "final" bake mode turns off for the web export because DXT blocks show in th
 lightmaps, about 4x the texture bytes on disk and in the Quest APK; the Quest cook re-encodes the atlases anyway, so its
 size follows the atlas AREA, and the GPU atlas area is the open problem for the APK.
 
+**"LIGHTING NEEDS TO BE REBUILT" after a GPU bake (2026-12-12): not the runner.** The owner's SUITE_1_gpu editor,
+reopened after a Production GPU bake, said "2926 unbuilt objects". Reproduced on a copy (Preview GPU bake through
+tm-step, then the editor reopened with the same `-dx12 -sm6 -EnablePlugins=GPULightmass` flags): as loaded, `MAP CHECK`
+clean and `DumpUnbuiltLightInteractions` 0 lights / 0 primitives; after `lighting_presets.apply_preset("golden_hour")`
+(what that editor's log shows 50 s after it opened, and again 3 min later: "WebShip: Lighting ... Sky Golden hour",
+lighting setup re-run and map saved) "Maps need lighting rebuilt", 2 lights (DirectionalLight, SpotLight) x 591 primitives.
+The count is light-primitive interactions whose light GUID the built data does not hold (`FLightCacheInterface::
+GetStaticInteraction`, `SceneCore.cpp`); setup changes the sun and lamps (mobility, rotation, intensity), which gives the
+lights new GUIDs. On the un-audited map 2926 would be 2672 primitives for the sun + 254 in the spot's range (consistent; not counted on the owner's map).
+Deleting the settings actor and saving only the map + `_BuiltData` are fine. Re-applying a lighting preset needs a bake
+(the panel already says "Bake to see it").
+
 **Open:** the GPU atlas area (166 atlases against CPU's 21 clusters: measured on the export, 65 % of the allocated texels are empty, GPU Lightmass packs a fixed 32 nodes per 1024 atlas);
 the lightmap scores of the GPU bake (export stopped, see the table); the volumetric lightmap with 0 bricks (CPU: 3, both
 near empty on this map); a GPU bake on Serre_GRP01 (the scene GPU is for); the visual side by side (not made).
+
+## Density equalisation (2026-12-12)
+
+Why: the owner's Lightmap Density view of SUITE_1 (walls green; bed, sofa, rugs, tiles blue; armchair, cabinets, shelves,
+frames red). The class bands (`bake_budget.py`) size by mesh surface and class; they cannot see a lightmap layout that
+uses 0.2 % of the map, nor where the engine's own ideal sits. `webship/lightmap_density.py`, step `density` (not in
+`all`), menu **Light baking ▸ Equalise lightmap density**. Operator view: USER_GUIDE 6.2 / 6.3.
+
+**The measure is the engine's.** `LightMapDensityShader.usf`: TexCoord = lightmap UV x LightMapResolutionScale x 2,
+density = |ddx x ddy| of TexCoord / |ddx x ddy| of world position, i.e. texel area per cm2 (a SQUARED density),
+compared with the squares of `GEngine->Min/Ideal/MaxLightMapDensity` (`LightMapDensityRendering.cpp`; BaseEngine.ini
+0 / 0.2 / 0.8 texels per cm = 0 / 20 / 80 per metre). The scale is the component's resolution minus 2 when
+`bPadMappings` (default on; the built path's atlas scale-bias drops the same 2 padding texels, `LightMap.cpp`), x2 in Y
+for HQ lightmaps which `GetLightMapCoordinates` halves back. Ramp: under ideal green = d2 / ideal2, blue = 1 - green; over
+it red = (d2 - ideal2) / (max2 - ideal2). So the view paints blue under 14.1 and red over 58.3 texels/m. A UV triangle is
+affine, so per triangle density = (res - 2) x sqrt(UV area / world area), read from LOD0's render data (the lightmap
+channel) with the component's world scale on the edges; per component the area-weighted P10 / median / P90. No power of
+two is required anywhere in 5.9: only multiples of 4 (`StaticMeshComponent::PostEditChangeProperty`).
+
+**Validated against the view** (SUITE_1 copy, GUI editor, view mode set by `AutomationLibrary.set_editor_viewport_view_mode`,
+each component shown alone, HighResShot; the density read back from the pixels by inverting the ramp on linear channel
+ratios): 9 of 9 components the right colour (3 blue, 3 green, 3 red); medians 8.1 / 3.0 / 1.4 / 16.4 / 22.5 / 23.4 / 76.2
+predicted against 8.1 / 3.3 / 1.9 / 16.4 / 23.2 / 24.0 / 76.1 from the pixels (the two red at 175 read 80: the shader clamps
+at max). The `viewmode lightmapdensity` console command is not reliable from Python (it toggles, and lands on whichever
+viewport has focus).
+
+**The loop:** measure, solve each out-of-band component for its median (target = the ideal, or `density_target`; band
+`density_band` 0.7-1.4), held to `[min_lightmap_resolution, lightmap_max]` and the mesh's own
+`min_lightmap_resolution` when the engine generates its UVs (pin `mesh_min`; a mesh where every component wants less is
+repacked, `act_set_min_lightmap_res`, and re-measured); over `texel_budget_m.web` the target is lowered uniformly and the
+level re-solved; apply (override + re-read), re-measure, at most 6 passes. A collapsed layout (UVs covering under 5 % of
+the map, `UV_COLLAPSED`) is pinned `uv_collapsed` and not sized: SUITE_1's sofa (FLEXFORM_Edmond) would need 1024 and still
+show blue, and its 64x texels would lower everyone's target through the budget (offline replay of the un-audited level:
+target 20 cost 41 M texels with them sized, 19.9 M without). Collapsed and uneven (P90 / P10 over `density_spread_max`,
+default 2) components are listed; `regen=True` (`WEBSHIP_DENSITY_REGEN=1`, the menu asks) regenerates them through
+`bake_rules.regen_lightmap_uvs` and runs the loop again. Once it has run, intake `"lighting": {"density_sizing": "view"}`
+makes `bake_budget` and `lighting._lightmap_density` keep the resolutions: an audit after the equalisation proposed 240
+resizes back to the class bands before that guard, 0 after.
+
+**Measured on a SUITE_1 copy** (2026-12-12; un-audited = the owner's screenshot state):
+
+| State | Lightmapped | Blue / green / red (components) | Area blue / green / red | Texels |
+| --- | ---: | --- | --- | ---: |
+| As imported (density measured, nothing changed) | 2672 | 71 / 375 / 2226 | 55 % / 27 % / 18 % | 44.8 M |
+| After `audit` (2,081 components to the volumetric lightmap: mostly objects under 0.6 m, plus 35 collapsed-UV fallbacks; class-band sizes) | 591 | 258 / 331 / 2 | 14.2 % / 85.7 % / 0.1 % | 2.57 M |
+| After `density` (regen on: 244 resized, 52 meshes repacked, 2 passes) | 591 | 22 / 569 / 0 | 0.9 % / 99.0 % / 0.1 % | 3.41 M |
+
+The step itself takes about 2 s on 591 components (28 s to measure all 2672 of the un-audited level). Left: 77 pinned
+(66 at `min_lightmap_resolution` 32, green but over the band; 10 collapsed layouts that regen_uvs could not fix, e.g.
+FLEXFORM_Edmond_003: PatchBuilder gave 916 islands at 2.9 % utilisation; `Rectangl*` / `Group_697` 100 % tiny islands:
+fix in the source; the 32 km2 `Starting_Ground` at lightmap_max). Area shares leave out single components over
+5,000 m2 (that ground plane would be 99.99 % of the area). CPU Preview bake of the result (tm-step `bake -Quality Preview`): Success, 0 errors, 17 warnings, Lightmass 9.5 s, 591 meshes stored in 5 clusters (591/2672 mappings), step 6.5 min.
+
+**The view still shows colours after the run, on objects that are not lightmapped:** the proxy's resolution
+(`FStaticMeshSceneProxy` from `GetStaticLightMapResolution`) ignores Force volumetric, so the view paints those
+components by a resolution Lightmass never uses. On the copy the biggest of the 2,081 are the owner's blue sofa
+(FLEXFORM_Edmond parts), cushions and cloths (`Cloth_Sha*`, `Agrupar_5/111`): collapsed layouts that the audit's regen
+could not fix and sent to the volumetric lightmap, so the after captures still show them blue. Not sized here on purpose (cosmetic); open if the owner wants the view all green.
+Captures before / after (start camera and its reverse) were taken on the copy.
+
+**Open:** the 2,081 objects on the volumetric lightmap are the audit's decision (`small` etc.), not this step's; their
+look is unjudged. Spread-flagged components are rare here (1): UE-generated layouts have uniform density.
 
 ## Files
 
@@ -239,6 +313,7 @@ near empty on this map); a GPU bake on Serre_GRP01 (the scene GPU is for); the v
 | `Tools/three/lightmap_audit.mjs` | Lightmap scorer (Node) |
 | `Tests/test_bake_*.py`, `test_testbake.py`, `Tools/three/tests/lightmap_audit.test.mjs` | Tests on recorded facts and fixtures |
 | `.../gpu_bake.py`, `Tools/editor/tm_bake_gpu.py`, `tm_bake_gpu_verify.py`, `Tests/test_gpu_bake.py` | GPU Lightmass backend (section above) |
+| `.../lightmap_density.py`, `Tools/editor/tm_density.py`, `Tests/test_lightmap_density.py` | Density equalisation (section above) |
 
 Changed: `bake_audit.py` (now a facade over the engine), `check.py`, `lighting.py` (takes its volumetric and density
 decisions from the rules), `profiles.py` and `Templates/Profiles/*.json` (`"bake"`), `menu.py`, `panel.py`,

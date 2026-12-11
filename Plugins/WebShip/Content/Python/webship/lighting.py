@@ -467,7 +467,10 @@ def _lightmap_density(world, zones, cfg, report):
     # cf["scale_area"] is the old s2 and cf["mf"].surface_m2 is _surface_m2(m, cache): the same area as before
     res_by = {i: bake_budget.target_res(cf, scfg) for i, (_c, cf, _r) in enumerate(todo)}
     plan = None
-    if profile:                                      # the budget levers act on the bands: none without a profile
+    view = bcfg.get("density_sizing") == "view"      # the density step sized them for the view: kept (bake_budget._sized)
+    if view:
+        res_by = {i: int(r0) for i, (_c, _cf, r0) in enumerate(todo)}
+    if profile and not view:                         # and no class-band levers then                                      # the budget levers act on the bands: none without a profile
         comps = []
         for i, (_c, cf, _r) in enumerate(todo):     # banded ones are sized by the plan; the rest count at their size
             banded = bake_budget.class_band(cf, scfg) and bake_budget.density(cf) is not None
@@ -482,7 +485,8 @@ def _lightmap_density(world, zones, cfg, report):
             c.set_editor_property("override_light_map_res", True)
             c.set_editor_property("overridden_light_map_res", res)
             sized += 1
-    how = (f"{cfg['lightmap_density']} texels/m" if not profile else "density bands " + ", ".join(
+    how = ("kept as the density step set them (density_sizing view)" if view else
+           f"{cfg['lightmap_density']} texels/m" if not profile else "density bands " + ", ".join(
         f"{k} {v[0]:g}-{v[1]:g}" for k, v in (plan or {}).get("bands", {}).items()) + " texels/m")
     report.append(f"lightmaps by surface ({how}, {cfg['lightmap_min']}-"
                   f"{cfg['lightmap_max']}): {sized} resized ({detailed} detailed objects, e.g. people, volumetric), "

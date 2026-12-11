@@ -248,6 +248,7 @@ Combine with `&`, e.g. `?xrscale=0.8&mirrors=0`.
 | `specocc=<k>` | 1 | Specular occlusion of the probe reflections in dim corners: 0 = off, k scales the effect |
 | `mirrors=0` | on | No planar mirrors (saves one scene render per frame, per eye in VR) |
 | `lights=0` | on | No unbaked lights |
+| `glass=real\|clear` | `clear` in a headset, `real` on the desktop | Materials with `KHR_materials_transmission`: `real` keeps three's transmission pass, `clear` replaces it by the clear-glass look (opacity + Fresnel, no full-screen pass) |
 | `shadow=<px>` | 4096 | Sun shadow map size |
 | `post=gtao,ssr,ssgi` | none | Switch to WebGPURenderer with those effects (desktop only; no VR) |
 | `strength=<x>` | effect default | Post effect strength |
@@ -296,6 +297,7 @@ and the Lightmass bake already has the bounce and AO.
 | `main.js` | Loads everything, desktop walk / orbit, keys, the render loop, the WebXR block; `window.__app` for tests |
 | `physics.js` | Capsule walker (three-mesh-bvh shapecast on "solid"), `teleportTarget`, `standProblem` |
 | `lightmap.js` | Decodes `EPIC_lightmap_textures` (UE `GetLightMapColorHQ`) for WebGL; `makeMaterial`, `applyEpicLightmaps`, `assignMaterials`. One lightmap texture copy per UV channel (UE packs UV1 and UV2 meshes into one atlas). `FILL`: meshes without a lightmap (UE lights them from the volumetric lightmap, not exported) get the Static sun from `lights.json`, unshadowed, plus a sky/ground fill measured at eye height over the start (`setUnlitSun`, `setUnlitFill`). WebGL only |
+| `material_features.js` | After load: clearcoat roughness floor 0.15, default sheen roughness 0.5, transmission -> clear glass on a headset (`?glass=`) |
 | `lightmap_node.js` | Same decode as TSL node materials for WebGPU (`makeNodeMaterial`) |
 | `reflections.js` | Renders one HDR cube per probe from the lightmapped scene; box projection; `probePicker` (smallest box containing a point) |
 | `mirrors.js` | Replaces the mirror-like surface at each planar reflection actor by a live planar reflection |
@@ -385,6 +387,17 @@ statistics (triangles before / after, `left_out`, `tolerance_cm`, `seconds`).
   Fix (not built yet): a material-library export (PLAN P1).
 
 ## 8. How the features work
+
+**Material features from Twinmotion.** `materials.py` converts a Twinmotion material to one of the WebShip masters;
+`materials_features.py` decides which glTF feature it can carry (the exporter reads clearcoat only from the Clear Coat
+shading model, sheen only from Cloth, `ior` only from an index-of-refraction translucent material). A Material Instance
+cannot change its parent's shading model, so there are separate masters: `M_WS_ClearCoat` (Twinmotion `UseClearCoat` on,
+`ClearCoatAmount`, `ClearCoatRoughness`; car paint always) and `M_WS_Cloth` (`M_TMStdFabric` with `FuzzynessAmount` > 0,
+sheen colour from `TintColor`); the glass master writes `ior` from `IndexOfRefraction`. Everything else converts as before.
+The exporter writes `KHR_materials_transmission` only for a Thin Translucent shading model with its export option on
+(off by default), so glass reaches the viewer as an alpha-blend material, drawn as clear glass (`lightmap.js`); a
+headset also replaces any transmission material by that look (`?glass=real` keeps it).
+
 
 **Start.** Desktop: the walker is placed on the floor at the start point. VR: on `sessionstart`, the rig is moved so
 that the head is above the walker's feet and faces the same way. On `sessionend`, the walker continues from where the

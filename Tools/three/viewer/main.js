@@ -23,6 +23,7 @@ import { createTour } from './tour.js';
 import { createQuality } from './quality.js';
 import { createLoading } from './loading.js';
 import { createParticles } from './particles.js';
+import { applyMaterialFeatures } from './material_features.js';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
@@ -463,6 +464,7 @@ async function main() {
     LM_OPTS.directional = params.get('dirlm') !== '0';   // ?dirlm=0: UE's constant Directionality 0.6 (A/B)
     const r = await applyEpicLightmaps(sg, makeMat);
     litEntries = r.entries;
+    applyMaterialFeatures(sg.scene, { params, headset: NATIVE || /OculusBrowser|Quest/i.test(navigator.userAgent) });   // clearcoat / sheen floors; transmission -> clear glass on a headset
     sg.scene.traverse(o => { if (o.isMesh) o.raycast = () => {}; });   // walking and teleport use the collision
     visual = sg.scene;
     scene.add(visual);

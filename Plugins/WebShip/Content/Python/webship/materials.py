@@ -20,6 +20,7 @@ import time
 import unreal
 
 from webship import intake as _intake
+from webship import materials_features as _features
 
 FOLDER = "/Game/WebShip/Materials"
 MEL = unreal.MaterialEditingLibrary
@@ -32,12 +33,22 @@ MASTERS = {   # name: (blend, two_sided, domain, emissive, opacity)
     # Twinmotion glass (M_StdTranslucentNEW): Metallic 1, Roughness 0, TintColor, OpacityAmount 0.03-0.9 (SUITE_1's
     # 20 glass instances, 2026-11-13). No refraction (mobile); forward-shaded surface for reflections.
     "M_WS_Glass": ("BLEND_TRANSLUCENT", False, "MD_SURFACE", False, "glass"),
+    # same graph as M_WS_Opaque + a shading model: a Material Instance cannot change its parent's shading model, so a
+    # glTF clearcoat / sheen material needs its own master (materials_features.py: what the exporter reads from where)
+    "M_WS_ClearCoat": ("BLEND_OPAQUE", False, "MD_SURFACE", False, None),
+    "M_WS_Cloth": ("BLEND_OPAQUE", False, "MD_SURFACE", False, None),
 }
+SHADING = {"M_WS_ClearCoat": "MSM_CLEAR_COAT", "M_WS_Cloth": "MSM_CLOTH"}
 TEXTURES = ("ColorMap", "NormalMap", "RoughnessMap", "MetallicMap", "AmbientOcclusionMap", "OpacityMap", "LuminanceFilterMap")
 SCALARS = {"RoughnessAmount": 1.0, "RoughnessMin": 0.0, "MetallicAmount": 0.0, "NormalMapAmount": 1.0, "InvertNormal": 0.0,
            "AmbientOcclusionAmount": 1.0, "SpecularAmount": 0.5, "ColorMapSaturation": 1.0, "UVRotation": 0.0,
-           "LuminanceAmount": 1.0, "Opacity": 1.0, "UseOpacityMap": 0.0, "OpacityAmount": 0.3, "InvertOpacity": 0.0}
-VECTORS = {"TintColor": (1, 1, 1, 1), "UVOffsetAndScale": (0, 0, 1, 1), "LuminanceFilter": (1, 1, 1, 1)}
+           "LuminanceAmount": 1.0, "Opacity": 1.0, "UseOpacityMap": 0.0, "OpacityAmount": 0.3, "InvertOpacity": 0.0,
+           "IndexOfRefraction": 1.5}
+# master-only parameters: kept out of SCALARS, which also decides what is copied from Twinmotion instances (a Twinmotion
+# ClearCoatAmount 0.75 must not land on every opaque instance)
+FEATURE_DEFAULTS = {"ClearCoatAmount": 1.0, "ClearCoatRoughness": 0.05, "ClothAmount": 1.0}
+VECTORS = {"TintColor": (1, 1, 1, 1), "UVOffsetAndScale": (0, 0, 1, 1), "LuminanceFilter": (1, 1, 1, 1),
+           "FuzzColor": (1, 1, 1, 1)}
 # Twinmotion master (root name) -> WebShip master; StdOpaque goes to Masked when it uses an opacity map
 FAMILY = {"M_TMStdOpaque": "M_WS_Opaque", "M_TMStdFoliage": "M_WS_Foliage", "M_TMStdEmissive": "M_WS_Emissive",
           "M_TMStdDecal": "M_WS_Decal", "M_TMCarPaint": "M_WS_Opaque", "M_TMStdTire": "M_WS_Opaque",
@@ -140,7 +151,7 @@ class _Graph:
             raise RuntimeError(f"connect {a.get_name()}.{out!r} -> {prop} failed")
 
     def scalar(self, name):
-        return self.node(unreal.MaterialExpressionScalarParameter, parameter_name=name, default_value=SCALARS[name])
+        return self.node(unreal.MaterialExpressionScalarParameter, parameter_name=name, default_value=SCALARS[name] if name in SCALARS else FEATURE_DEFAULTS[name])
 
     def vector(self, name):
         r, g, b, a = VECTORS[name]
@@ -159,6 +170,15 @@ class _Graph:
         self.link(a, a_out, m, "A")
         self.link(b, b_out, m, "B")
         return m
+
+
+def _mp(*names):
+    """unreal.MaterialProperty.MP_<name>; the first spelling the engine has (CustomData0 is spelled differently
+    across engine versions' Python names)."""
+    for n in names:
+        if hasattr(unreal.MaterialProperty, "MP_" + n):
+            return getattr(unreal.MaterialProperty, "MP_" + n)
+    raise RuntimeError("no unreal.MaterialProperty.MP_" + " / MP_".join(names))
 
 
 def _custom_input(name: str):
@@ -181,6 +201,10 @@ def _build_master(name: str) -> unreal.Material:
     mat.set_editor_property("material_domain", getattr(unreal.MaterialDomain, domain))
     if opacity == "glass":
         mat.set_editor_property("translucency_lighting_mode", unreal.TranslucencyLightingMode.TLM_SURFACE)
+        # the exporter writes KHR_materials_ior from MP_Refraction only in this mode (else a fixed ior 1.0)
+        mat.set_editor_property("refraction_method", unreal.RefractionMode.RM_INDEX_OF_REFRACTION)
+    if name in SHADING:
+        mat.set_editor_property("shading_model", getattr(unreal.MaterialShadingModel, SHADING[name]))
     g = _Graph(mat)
     P = unreal.MaterialProperty
 
@@ -275,6 +299,14 @@ def _build_master(name: str) -> unreal.Material:
         g.link(omap, "", use, "B")
         g.link(g.scalar("UseOpacityMap"), "", use, "Alpha")
         g.out(g.mul(use, g.scalar("OpacityAmount")), "", P.MP_OPACITY)
+    if opacity == "glass":
+        g.out(g.scalar("IndexOfRefraction"), "", _mp("REFRACTION"))
+    if name == "M_WS_ClearCoat":     # exporter: factor = CustomData0, roughness = CustomData1
+        g.out(g.scalar("ClearCoatAmount"), "", _mp("CUSTOM_DATA_0", "CUSTOM_DATA0"))
+        g.out(g.scalar("ClearCoatRoughness"), "", _mp("CUSTOM_DATA_1", "CUSTOM_DATA1"))
+    if name == "M_WS_Cloth":         # exporter: sheen colour = SubsurfaceColor, cloth amount = CustomData0
+        g.out(g.vector("FuzzColor"), "", _mp("SUBSURFACE_COLOR"))
+        g.out(g.scalar("ClothAmount"), "", _mp("CUSTOM_DATA_0", "CUSTOM_DATA0"))
     if emissive:
         lum = g.mul(g.tex("LuminanceFilterMap", uv, srgb=True), g.vector("LuminanceFilter"), "RGB", "RGB")
         g.out(g.mul(lum, g.scalar("LuminanceAmount")), "", P.MP_EMISSIVE_COLOR)
@@ -340,6 +372,16 @@ def _effective(mi, root) -> dict:
     return out
 
 
+def _feature_params(mi, root, values: dict) -> dict:
+    """The Twinmotion values materials_features.features_for reads: those the root actually has, plus TintColor."""
+    have = {str(n) for n in MEL.get_scalar_parameter_names(root)}
+    out = {n: MEL.get_material_instance_scalar_parameter_value(mi, n) for n in _features.FEATURE_SCALARS if n in have}
+    tint = values["vec"].get("TintColor")
+    if tint is not None:
+        out["TintColor"] = (tint.r, tint.g, tint.b)
+    return out
+
+
 def convert(content_root: str = "/Game/TM") -> dict:
     """Re-parent every Twinmotion material instance under content_root to a WebShip master. Returns a summary."""
     masters = build_masters()
@@ -362,6 +404,8 @@ def convert(content_root: str = "/Game/TM") -> dict:
         use_opacity = MEL.get_material_instance_scalar_parameter_value(mi, "UseOpacityMap") if family == "M_TMStdOpaque" else 0
         if family == "M_TMStdOpaque" and use_opacity > 0.5 and values["tex"].get("OpacityMap"):
             target = "M_WS_Masked"
+        feat = _features.features_for(_feature_params(mi, root, values), family, target)
+        target = feat["master"] or target
         MEL.set_material_instance_parent(mi, masters[target])
         MEL.clear_all_material_instance_parameters(mi)     # drops Twinmotion-only values (weather, season LUTs...)
         for name, tex in values["tex"].items():
@@ -371,6 +415,10 @@ def convert(content_root: str = "/Game/TM") -> dict:
                 MEL.set_material_instance_scalar_parameter_value(mi, name, float(v))
         for name, v in values["vec"].items():
             MEL.set_material_instance_vector_parameter_value(mi, name, v)
+        for name, v in feat["scalars"].items():
+            MEL.set_material_instance_scalar_parameter_value(mi, name, float(v))
+        for name, v in feat["vectors"].items():
+            MEL.set_material_instance_vector_parameter_value(mi, name, unreal.LinearColor(*v))
         MEL.update_material_instance(mi)
         unreal.EditorAssetLibrary.save_loaded_asset(mi, False)
         counts[f"{family} -> {target}"] = counts.get(f"{family} -> {target}", 0) + 1
@@ -446,7 +494,7 @@ def roughness_floor(content_root: str = "/Game", floor: float | None = None) -> 
             continue
         mi = a.get_asset()
         root = _root(mi)
-        if root is None or root.get_name() not in ("M_WS_Opaque", "M_WS_Masked"):
+        if root is None or root.get_name() not in ("M_WS_Opaque", "M_WS_Masked", "M_WS_ClearCoat", "M_WS_Cloth"):
             continue
         cmap = MEL.get_material_instance_texture_parameter_value(mi, "ColorMap")
         names = (mi.get_name() + " " + (cmap.get_name() if cmap else "")).lower()

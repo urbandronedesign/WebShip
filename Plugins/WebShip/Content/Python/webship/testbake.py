@@ -87,6 +87,8 @@ def finish(project_dir: str, copy_map_path: str, n: int | None = None, quality: 
     audit = _json(audit_path)
     with open(log, encoding="utf-8", errors="replace") as f:
         log_quality = _quality_of(f.read(), map_name)
+    if parsed.get("backend") == "gpu":     # GPU Lightmass: no -quality= command line, its START line says it
+        log_quality = (parsed.get("gpu") or {}).get("quality") or log_quality
     intake = {}
     try:
         intake = _json(os.path.join(project_dir, "WebShip", "intake.json"))
@@ -99,7 +101,8 @@ def finish(project_dir: str, copy_map_path: str, n: int | None = None, quality: 
            "lightmass_seconds": parsed["lightmass_seconds"], "built_data_bytes": built,
            "atlases": len(parsed["atlases"]), "uv_warning_count": len({w["mesh"] for w in parsed["uv_warnings"]}),
            "worst_overlap": max(pcts, default=None), "lightmap_audit": _audit_summary(audit),
-           "lighting": intake.get("lighting") or {}, "log": os.path.basename(log)}
+           "lighting": intake.get("lighting") or {}, "log": os.path.basename(log),
+           "backend": parsed.get("backend") or "cpu"}
     d = runs_dir(project_dir)
     os.makedirs(d, exist_ok=True)
     with open(os.path.join(d, f"{run['n']}.json"), "w", encoding="utf-8") as f:

@@ -162,8 +162,8 @@ Reuses the logic of `Tools/editor/quest_mesh_survey.py` and `vr.survey_materials
   - directional and sky light Stationary;
   - sky light captured, not real-time.
 - **Interiors:** lights Static.
-- **"Bake" button:** `LevelEditorSubsystem.build_light_maps(Production)` with CPU Lightmass (GPU Lightmass
-  crashes), then a check:
+- **"Bake" button:** `LevelEditorSubsystem.build_light_maps(Production)` with CPU Lightmass (GPU Lightmass: an opt-in
+  backend since 2026-12-11, PLAN_BAKE_AUDIT "GPU Lightmass backend"), then a check:
   - `_BuiltData` size (alert above ~150 MB);
   - lightmap UV overlap warnings in the log.
 

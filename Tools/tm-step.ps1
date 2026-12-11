@@ -14,6 +14,10 @@
     lighting   post-process, sun/sky (exteriors: dynamic, no bake), bake volume (interiors)  (webship\lighting.py)
                intake.json "lighting": {"hdri": true} = HDRI sky dome + sky light (baked only; webship\hdri.py)
     bake       interiors only: Lightmass bake, CPU, Production (30+ min); -Quality Preview|Medium|High|Production overrides
+               intake.json "lighting": {"backend": "gpu"} = GPU Lightmass instead (bake, testbake, bakelayers): a GUI
+               editor window opens for the bake (ray tracing needs a renderer) and closes itself; the first GPU bake
+               builds WebShip's fixed GPU Lightmass plugin and writes DX12 / SM6 / ray tracing into DefaultEngine.ini
+               (webship\gpu_bake.py, Tools\editor\tm_bake_gpu.py; Docs\PLAN_BAKE_AUDIT.md "GPU Lightmass backend")
     bakereport reads the bake's editor log (no editor): result, Lightmass time, lightmap atlases, meshes whose lightmap
                UVs overlap -> reports\bake_report.md + intake.json "bake_last"                  (webship\bake_log.py)
                and the oracle line: the meshes Lightmass warned on that the audit did not fix or send to the
@@ -105,6 +109,162 @@ function Invoke-Scorer([string] $ExtraArgs = "", [switch] $Needed) {
     $line = $o | Where-Object { $_ -match "WEBSHIP_LMAUDIT (PASS|FAIL)" } | Select-Object -Last 1
     if ($line) { Write-Host $line } else { Write-Host "WEBSHIP_LMAUDIT FAIL no result line: $($o | Select-Object -Last 3)" }
     return [bool]($line -and $line -match "WEBSHIP_LMAUDIT PASS")
+}
+
+# The bake backend: intake.json "lighting": {"backend": "cpu" | "gpu"} (default cpu). Read by webship\gpu_bake.py, which
+# raises on anything else (a typo must not quietly become a 30-minute CPU bake).
+function Get-BakeBackend {
+    $py = Join-Path $EngineDir "Binaries\ThirdParty\Python3\Win64\python.exe"
+    $gb = Join-Path $PSScriptRoot "..\Plugins\WebShip\Content\Python\webship\gpu_bake.py"
+    $prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+    $o = @(& $py $gb backend (Split-Path $uproject) 2>&1 | ForEach-Object { "$_" })
+    $ErrorActionPreference = $prevEap
+    $b = ($o | Select-Object -Last 1).Trim()
+    if ($b -notin @("cpu", "gpu")) { throw "intake.json lighting.backend: $($o -join ' ')" }
+    return $b
+}
+
+# GPU Lightmass bake of one map (webship\gpu_bake.py, Tools\editor\tm_bake_gpu.py). Not a commandlet: GPU Lightmass needs a
+# ray-tracing renderer, so this opens a GUI editor (UnrealEditor.exe, not -Cmd) with DX12 + SM6 + ray tracing + the
+# plugin forced for this session (command-line overrides; DefaultEngine.ini also gets DX12 / SM6 / ray tracing once, below).
+# The map is opened by the command line (loading it from Python killed the editor on its world-leak check). The runner
+# ticks until the bake ends, saves, and writes WEBSHIP_GPU_BAKE SAVED; then a fresh headless process loads the map from
+# disk and counts its lightmapped components (Tools\editor\tm_bake_gpu_verify.py). Passes only on SAVED, a _BuiltData
+# newer than the start, AND WEBSHIP_GPU_VERIFY PASS. Returns "PASS" or "FAIL" (callers take the last item: a stray output line must not turn a FAIL into a truthy array).
+# The fixed GPU Lightmass plugin (webship\gpu_bake.py PATCHES: the 5.9 Launcher plugin crashes every bake in VoxelizeScene).
+# Built once per engine install into <WebShip>\Intermediate\WebShipGPULightmass\GPULightmass (gitignored; ~1.5 min with
+# RunUAT BuildPlugin), rebuilt when the engine's own plugin DLL is newer (an engine update). The project gets a junction
+# Plugins\GPULightmass to it: a project plugin overrides the engine's of the same name, and it stays disabled (its
+# descriptor) outside the bake session, which enables it with -EnablePlugins. Returns nothing; throws on failure.
+function Install-GpuLightmass {
+    $root = Join-Path (Split-Path $PSScriptRoot) "Intermediate\WebShipGPULightmass"
+    $src = Join-Path $root "src"
+    $pkg = Join-Path $root "GPULightmass"
+    $dll = Join-Path $pkg "Binaries\Win64\UnrealEditor-GPULightmass.dll"
+    $stampFile = Join-Path $pkg "WEBSHIP_GPULIGHTMASS_PATCH.txt"      # gpu_bake.PATCH_MARK
+    $py = Join-Path $EngineDir "Binaries\ThirdParty\Python3\Win64\python.exe"
+    $gb = Join-Path $PSScriptRoot "..\Plugins\WebShip\Content\Python\webship\gpu_bake.py"
+    # the build's stamp (gpu_bake.patch_stamp: sha256 of the patch + the engine plugin DLL's size and mtime): a changed
+    # patch or an engine update rebuilds; so does a build without a stamp
+    $prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+    $stamp = (@(& $py $gb stamp $EngineDir 2>&1 | ForEach-Object { "$_" }) | Select-Object -Last 1)
+    $ErrorActionPreference = $prevEap
+    if ($stamp -notlike "patches=*") { throw "GPU Lightmass: could not compute the build stamp: $stamp" }
+    $built = if (Test-Path $stampFile) { (Get-Content $stampFile -Raw).Trim() } else { "" }
+    $stale = (-not (Test-Path $dll)) -or ($built -ne $stamp)
+    if ($stale) {
+        Write-Host "== GPU Lightmass: building the fixed plugin for this engine and patch (~2 min) ..."
+        # BuildPlugin compiles C++: without the MSVC toolchain UAT fails deep in its log; say what to install instead
+        $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+        $vc = if (Test-Path $vswhere) { @(& $vswhere -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath) } else { @() }
+        if (-not $vc) { throw "GPU Lightmass: building WebShip's fixed plugin needs Visual Studio 2022 with the 'Game development with C++' workload (MSVC x64 tools); none found. Install it, or use the CPU backend." }
+        $prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+        $o = @(& $py $gb patch $EngineDir $src 2>&1 | ForEach-Object { "$_" })
+        $code = $LASTEXITCODE
+        if ($code -eq 0) {
+            if (Test-Path $pkg) { Remove-Item -Recurse -Force $pkg }
+            $uat = Join-Path $EngineDir "Build\BatchFiles\RunUAT.bat"
+            $b = @(& $uat BuildPlugin "-Plugin=$(Join-Path $src 'GPULightmass.uplugin')" "-Package=$pkg" -HostPlatforms=Win64 -TargetPlatforms=Win64 -Rocket 2>&1 | ForEach-Object { "$_" })
+            $code = $LASTEXITCODE
+        }
+        $ErrorActionPreference = $prevEap
+        if ($code -ne 0 -or -not (Test-Path $dll)) {
+            throw "GPU Lightmass: patching or building the fixed plugin failed: $(($o + $b | Select-Object -Last 6) -join ' | ')"
+        }
+        # the package keeps a HostProject and Intermediate folder: not needed to load it
+        Remove-Item -Recurse -Force (Join-Path $pkg "HostProject"), (Join-Path $pkg "Intermediate") -ErrorAction SilentlyContinue
+        Set-Content -Path $stampFile -Value $stamp -Encoding ASCII
+    }
+    $link = Join-Path (Split-Path $uproject) "Plugins\GPULightmass"
+    # Get-Item -Force sees a junction whose target is gone (Test-Path does not): a copy made from another WebShip
+    # checkout, or a deleted worktree, leaves one; it is replaced by a link to this checkout's build
+    $item = Get-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue
+    if ($item) {
+        if ($item.LinkType -ne "Junction") { throw "$link is a real folder, not WebShip's junction: remove or rename it (it would shadow the fixed GPU Lightmass)." }
+        if (-not (Test-Path (Join-Path $link "GPULightmass.uplugin")) -or @($item.Target)[0].TrimEnd("\") -ne $pkg.TrimEnd("\")) { cmd /c rmdir "$link" | Out-Null }
+    }
+    if (-not (Test-Path $link)) {
+        New-Item -ItemType Directory -Force (Split-Path $link) | Out-Null
+        cmd /c mklink /J "$link" "$pkg" | Out-Null
+        if (-not (Test-Path (Join-Path $link "GPULightmass.uplugin"))) { throw "GPU Lightmass: could not link $link to $pkg" }
+    }
+}
+
+function Invoke-GpuBake([string] $MapPath, [string] $Quality, [string] $What = "GPU bake") {
+    # one GPU editor at a time on this machine (it takes the whole card; a second one would fight for VRAM)
+    $other = Get-CimInstance Win32_Process -Filter "Name='UnrealEditor.exe'" | Where-Object { $_.CommandLine -like "*tm_bake_gpu.py*" }
+    if ($other) { throw "A GPU Lightmass bake is already running (UnrealEditor pid $($other.ProcessId -join ', ')): one at a time." }
+    Install-GpuLightmass
+    $py = Join-Path $EngineDir "Binaries\ThirdParty\Python3\Win64\python.exe"
+    $gb = Join-Path $PSScriptRoot "..\Plugins\WebShip\Content\Python\webship\gpu_bake.py"
+    $proj = Split-Path $uproject
+    # the project's own settings (DX12, SM6 only, ray tracing: gpu_bake.PROJECT_INI), so a normal editor open can use GPU
+    # Lightmass too; idempotent. The first editor open after a change recompiles the Windows shaders once. The command
+    # line below still forces the same for this session (belt and braces).
+    $prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+    $ens = @(& $py $gb ensure $proj 2>&1 | ForEach-Object { "$_" })
+    $ErrorActionPreference = $prevEap
+    $ensLine = $ens | Where-Object { $_ -match "^WEBSHIP_GPU_SETTINGS" } | Select-Object -Last 1
+    if (-not $ensLine) { throw "GPU Lightmass project settings: $($ens -join ' ')" }
+    Write-Host "   $ensLine"
+    $prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+    $settings = @(& $py $gb settings $proj $Quality 2>&1 | ForEach-Object { "$_" })
+    $setCode = $LASTEXITCODE
+    $edArgs = @(& $py $gb args 2>&1 | ForEach-Object { "$_" })
+    $ErrorActionPreference = $prevEap
+    if ($setCode -ne 0 -or -not ($settings[-1] -like "{*")) { throw "GPU Lightmass settings: $($settings -join ' ')" }
+    $log = Join-Path $proj "Saved\Logs\$name.log"
+    $built = Join-Path $proj ("Content\" + $MapPath.Substring(6).Replace("/", "\") + "_BuiltData.uasset")
+    $timeoutMin = 240
+    $gui = Join-Path $EngineDir "Binaries\Win64\UnrealEditor.exe"
+    $script = (Join-Path $PSScriptRoot "editor\tm_bake_gpu.py").Replace("\", "/")
+    $all = @("`"$uproject`"", $MapPath, "-ExecutePythonScript=`"$script`"", "-unattended", "-nop4", "-nosplash", "-DisablePlugins=Fab") + $edArgs
+    Write-Host "== $What ($MapPath, $Quality, GPU Lightmass: an editor window opens and closes itself) ..."
+    $t = Get-Date
+    $env:WEBSHIP_GPU_MAP = $MapPath; $env:WEBSHIP_GPU_SETTINGS = $settings[-1]; $env:WEBSHIP_GPU_TIMEOUT_MIN = "$timeoutMin"
+    try {
+        $p = Start-Process -FilePath $gui -ArgumentList $all -PassThru
+        # the runner has its own timeout; this one is for a hung process (driver reset, a modal dialog)
+        if (-not $p.WaitForExit(($timeoutMin + 20) * 60 * 1000)) {
+            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+            Write-Host "WebShip ${What}: the editor did not exit in $($timeoutMin + 20) min; stopped (pid $($p.Id))." -ForegroundColor Red
+            return "FAIL"
+        }
+    } finally { Remove-Item Env:WEBSHIP_GPU_SETTINGS, Env:WEBSHIP_GPU_TIMEOUT_MIN -ErrorAction SilentlyContinue }
+    if (-not (Test-Path $log)) {
+        Remove-Item Env:WEBSHIP_GPU_MAP -ErrorAction SilentlyContinue
+        Write-Host "WebShip ${What}: the editor wrote no log ($log): it did not start." -ForegroundColor Red
+        return "FAIL"
+    }
+    # the fixed plugin, not the engine's (which crashes): the session must have loaded the project copy
+    if (-not (Select-String -Path $log -Pattern "InternalLoadLibrary: 'GPULightmass' \('.*Plugins/GPULightmass/Binaries" -Quiet)) {
+        Write-Host "WebShip ${What}: the session did not load the fixed GPU Lightmass from the project's Plugins\GPULightmass (see $log)." -ForegroundColor Red
+    }
+    $lines = @(Select-String -Path $log -Pattern "WEBSHIP_GPU_BAKE (SAVED|FAIL|STATS)|LogGPULightmass: Total lighting time" | ForEach-Object { $_.Line -replace '^\[[^\]]*\]\[[^\]]*\]', '' })
+    $lines | ForEach-Object { Write-Host "   $_" }
+    $fresh = (Test-Path $built) -and ((Get-Item $built).LastWriteTime -gt $t)
+    if (($lines -match "WEBSHIP_GPU_BAKE FAIL") -or -not ($lines -match "WEBSHIP_GPU_BAKE SAVED") -or -not $fresh) {
+        Remove-Item Env:WEBSHIP_GPU_MAP -ErrorAction SilentlyContinue
+        Write-Host ("WebShip ${What}: failed (no WEBSHIP_GPU_BAKE SAVED, a FAIL line, or no fresh {0}). Log: {1}" -f $built, $log) -ForegroundColor Red
+        Write-Host "  A crash leaves a report in $(Join-Path $proj 'Saved\Crashes')." -ForegroundColor Red
+        return "FAIL"
+    }
+    # the lightmaps from disk, in a fresh process (this session rotates the bake's log to a -backup- file; bakereport finds it)
+    $stats = $lines | Where-Object { $_ -match "WEBSHIP_GPU_BAKE STATS" } | Select-Object -Last 1
+    $env:WEBSHIP_GPU_BAKE_LIT = if ($stats -match '"lightmapped_components": (\d+)') { $Matches[1] } else { "1" }
+    try {
+        $prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+        & (Join-Path $EngineDir "Binaries\Win64\UnrealEditor-Cmd.exe") $uproject -run=pythonscript "-script=$(Join-Path $PSScriptRoot 'editor\tm_bake_gpu_verify.py')" -AllowCommandletRendering -unattended -nop4 -nosplash -DisablePlugins=Fab 2>&1 | Out-Null
+        $ErrorActionPreference = $prevEap
+    } finally { Remove-Item Env:WEBSHIP_GPU_MAP, Env:WEBSHIP_GPU_BAKE_LIT -ErrorAction SilentlyContinue }
+    $v = Select-String -Path $log -Pattern "WEBSHIP_GPU_VERIFY (PASS|FAIL)" | Select-Object -Last 1
+    if (-not $v -or $v.Line -notmatch "WEBSHIP_GPU_VERIFY PASS") {
+        Write-Host "WebShip ${What}: the lightmaps did not load back from disk: $(if ($v) { $v.Line -replace '^\[[^\]]*\]\[[^\]]*\]', '' } else { 'no WEBSHIP_GPU_VERIFY line' }). Log: $log" -ForegroundColor Red
+        return "FAIL"
+    }
+    Write-Host ("   {0}" -f ($v.Line -replace '^\[[^\]]*\]\[[^\]]*\]', ''))
+    Write-Host ("   PASS in {0:N0} min" -f ((Get-Date) - $t).TotalMinutes)
+    return "PASS"
 }
 
 if ($Step -eq "all") {
@@ -220,8 +380,12 @@ if ($Step -eq "testbake") {
     }
     # 1) the copy (headless, no renderer)
     Invoke-TestBakeStep "copy the map" @("-run=pythonscript", "-script=$scripts/tm_testbake.py", "-nullrhi") "WEBSHIP_TESTBAKE_COPY PASS" "WEBSHIP_TESTBAKE_COPY FAIL"
-    # 2) bake the copy: the bake step's command, other map and quality
-    Invoke-TestBakeStep "bake the copy ($quality)" @("-run=resavepackages", "-buildlighting", "-quality=$quality", "-map=$($copyMap.Split('/')[-1])", "-allowcommandletrendering") "Success - " "Failure - |error code: -?[1-9]"
+    # 2) bake the copy: the bake step's command (or its GPU Lightmass backend), other map and quality
+    if ((Get-BakeBackend) -eq "gpu") {
+        if (@(Invoke-GpuBake $copyMap $quality "bake the copy")[-1] -ne "PASS") { exit 1 }
+    } else {
+        Invoke-TestBakeStep "bake the copy ($quality)" @("-run=resavepackages", "-buildlighting", "-quality=$quality", "-map=$($copyMap.Split('/')[-1])", "-allowcommandletrendering") "Success - " "Failure - |error code: -?[1-9]"
+    }
     # ResavePackages says Success when it finds no map at all (SUITE_1, 2026-12-11: an unsaved copy): the proof is the built data
     $copyBuilt = Join-Path $proj ("Content\" + $copyMap.Substring(6).Replace("/", "\") + "_BuiltData.uasset")
     if (-not (Test-Path $copyBuilt)) { Write-Host "WebShip testbake: the bake left no $copyBuilt on disk: nothing was baked." -ForegroundColor Red; exit 1 }
@@ -274,8 +438,9 @@ if ($Step -eq "bakelayers") {
     $log = Join-Path $proj "Saved\Logs\$name.log"
     $layersOut = Join-Path $proj "WebShip\three\layers"
     $copyBuilt = Join-Path $proj ("Content\" + $copyMap.Substring(6).Replace("/", "\") + "_BuiltData.uasset")
+    $backend = Get-BakeBackend
     $tAll = Get-Date
-    Write-Host "WebShip bakelayers: $name, $copyMap at $quality quality (the real map is not touched; the copy stays on disk)"
+    Write-Host "WebShip bakelayers: $name, $copyMap at $quality quality, $backend Lightmass (the real map is not touched; the copy stays on disk)"
     function Invoke-LayerStep([string] $What, [string[]] $EdArgs, [string] $Pass, [string] $Fail) {
         Write-Host "== $What ..."
         $t = Get-Date
@@ -299,8 +464,12 @@ if ($Step -eq "bakelayers") {
         if ($Scenario) { $env:WEBSHIP_SCENARIO = $Scenario }
         try { Invoke-LayerStep "${Id}: copy + light state" @("-run=pythonscript", "-script=$scripts/tm_layers.py", "-nullrhi") "WEBSHIP_LAYERS PASS" "WEBSHIP_LAYERS FAIL" }
         finally { Remove-Item Env:WEBSHIP_LAYER, Env:WEBSHIP_SCENARIO -ErrorAction SilentlyContinue }
-        # 2) bake the copy: the bake step's command, the copy, the quality above
-        Invoke-LayerStep "${Id}: bake ($quality)" @("-run=resavepackages", "-buildlighting", "-quality=$quality", "-map=$($copyMap.Split('/')[-1])", "-allowcommandletrendering") "Success - " "Failure - |error code: -?[1-9]"
+        # 2) bake the copy: the bake step's command (or its GPU Lightmass backend), the copy, the quality above
+        if ($backend -eq "gpu") {
+            if (@(Invoke-GpuBake $copyMap $quality "${Id}: bake")[-1] -ne "PASS") { exit 1 }
+        } else {
+            Invoke-LayerStep "${Id}: bake ($quality)" @("-run=resavepackages", "-buildlighting", "-quality=$quality", "-map=$($copyMap.Split('/')[-1])", "-allowcommandletrendering") "Success - " "Failure - |error code: -?[1-9]"
+        }
         # ResavePackages says Success when it finds no map at all (SUITE_1, 2026-12-11): the proof is the built data
         if (-not (Test-Path $copyBuilt)) { Write-Host "WebShip bakelayers: the $Id bake left no $copyBuilt on disk: nothing was baked." -ForegroundColor Red; exit 1 }
         # 3) export the copy's lit scene to WebShip\three\layers\<id> (the real scene.glb stays)
@@ -398,7 +567,15 @@ switch ($Step) {
         # quality: -Quality, else intake.json "lighting": "bake_quality", else Medium for "bake": "fast", else Production
         $quality = if ($Quality) { $Quality } elseif ($intakeJson.lighting.bake_quality) { $intakeJson.lighting.bake_quality } elseif ($intakeJson.lighting.bake -eq "fast") { "Medium" } else { "Production" }   # "quest" and "final": Production
         Write-Host "WebShip bake: quality $quality"
-        $args2 = @("-run=resavepackages", "-buildlighting", "-quality=$quality", "-map=$($map.Split('/')[-1])", "-allowcommandletrendering")
+        if ((Get-BakeBackend) -eq "gpu") {
+            # GPU Lightmass: its own editor session and PASS rule (Invoke-GpuBake); the CPU path below is unchanged
+            $t0 = Get-Date
+            $ok = @(Invoke-GpuBake $map $quality "bake")[-1] -eq "PASS"
+            "bake (GPU Lightmass) took {0:N0} min. Next: -Step bakereport" -f ((Get-Date) - $t0).TotalMinutes
+            if (-not $ok) { exit 1 }
+            exit 0
+        }
+        $args2 =@("-run=resavepackages", "-buildlighting", "-quality=$quality", "-map=$($map.Split('/')[-1])", "-allowcommandletrendering")
         $tag = "Lightmass on|storing lightmap data|Success - |Failure - "
         $fail = "Failure - |error code: -?[1-9]"  # an alternation tag would match "$tag FAIL" on any line
     }

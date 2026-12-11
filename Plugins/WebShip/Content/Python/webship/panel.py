@@ -352,6 +352,13 @@ def _light_init(files: dict | None = None) -> None:
             t.set_text(unreal.Text(value))
 
 
+def _lightmap_mb(bl: dict) -> str:
+    """"14 MB", or "n/a (GPU)": GPU Lightmass logs no lightmap texture memory line (bake_log), which is not unknown."""
+    if bl.get("lightmap_mb") is not None:
+        return f"{bl['lightmap_mb']} MB"
+    return "n/a (GPU)" if bl.get("backend") == "gpu" else "? MB"
+
+
 def _bake_rows(bl: dict | None, oracle: dict | None) -> None:
     """The last bake's key / value rows (Audits & Baking tab): what bake_log recorded, one fact per row."""
     if not bl:
@@ -361,12 +368,15 @@ def _bake_rows(bl: dict | None, oracle: dict | None) -> None:
     secs, built, uv = bl.get("lightmass_seconds"), bl.get("built_data_bytes"), bl.get("uv_meshes") or 0
     worst = bl.get("worst_overlap_pct")
     _set_text("BakeLightmassValue", "unknown" if secs is None else f"{secs / 60:.0f} min", "ok" if secs else "unknown")
-    _set_text("BakeMapsValue", f"{bl.get('meshes', '?')} meshes · {bl.get('lightmap_mb') or '?'} MB of lightmap textures")
+    _set_text("BakeMapsValue", f"{bl.get('meshes', '?')} meshes · {_lightmap_mb(bl)} of lightmap textures")
     _set_text("BakeBuiltValue", "not found" if not built else f"{built / 2**20:.0f} MB", "unknown" if not built else "ok")
     _set_text("BakeUvValue", "no UV warnings" if not uv else f"{uv} mesh(es) with overlap warnings" +
               ("" if worst is None else f", worst {worst:g} %"), "ok" if not uv else "warn")
     if not oracle:
         _set_text("BakeOracleValue", "no bake report yet", "unknown")
+    elif oracle.get("left") is None and oracle.get("source") == "n/a":
+        # GPU Lightmass logs no overlap warnings (bake_log): there is no oracle, which is not the same as "none left"
+        _set_text("BakeOracleValue", "n/a (GPU Lightmass logs no overlap warnings)", "unknown")
     else:
         left = oracle.get("left") or 0
         names = oracle.get("names") or []
@@ -504,7 +514,7 @@ def refresh_ui() -> None:
         lm = "Lightmass time unknown" if secs is None else f"Lightmass {secs / 60:.0f} min"
         uv = bl.get("uv_meshes") or 0
         _set_text("BakeLastText", f"Last bake {bl.get('done', '-')}: {bl.get('result') or 'no result'} · {lm} · "
-                  f"{bl.get('meshes', '?')} meshes · {bl.get('lightmap_mb') or '?'} MB lightmaps · {uv} mesh(es) with UV warnings",
+                  f"{bl.get('meshes', '?')} meshes · {_lightmap_mb(bl)} lightmaps · {uv} mesh(es) with UV warnings",
                   "ok" if bl.get("result") == "success" and not uv else "warn" if bl.get("result") == "success"
                   else "fail")
     _bake_rows(bl, bk.get("oracle"))

@@ -9,7 +9,8 @@ setup(world) — one undo transaction, then saves:
   - Lightmass Importance Volume over the play zone only (zones.py; a volume over backdrops made 2.5 GB of data)
   - a sphere reflection capture over the play zone
   - Lightmass settings (exterior / interior presets) and lightmap resolution on big play-zone meshes
-Bake: bake(uproject, map) runs ResavePackages -buildlighting (CPU Lightmass; GPU Lightmass crashes, RUNBOOK §12).
+Bake: bake(uproject, map) runs ResavePackages -buildlighting (CPU Lightmass). GPU Lightmass is the other backend
+(intake "lighting": {"backend": "gpu"}): webship/gpu_bake.py, which also fixes the 5.9 VoxelizeScene crash (RUNBOOK §12).
 capture(world, location, rotation, png): a SceneCapture2D shot to PNG (visual checks; needs rendering).
 """
 

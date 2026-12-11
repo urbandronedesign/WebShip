@@ -178,6 +178,9 @@
       "quality": "Preview",
       "black_share_max": 0.15,
       "noise_max": 0.08
+    },
+    "gpu": {
+      "use_irradiance_caching": true
     }
   }
 }

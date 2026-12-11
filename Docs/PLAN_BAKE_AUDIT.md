@@ -35,6 +35,7 @@ report lists the 10 biggest black areas.
 | Phase 2: visual regression gate | `1b5cf9d`, `c0d4cf1` | Two runs of one export: SSIM 1.000 |
 | 3e regen judged at the baked res, pack res stepping, bakereport oracle line; tiny rows stay informational | `796a848` | No overlap measure matched the engine (best worst-case error 30.8 points on seven meshes, notes "3e"); the engine's warning does not follow the tiny share (14 tables at 100 % tiny baked silent), so the density-sized tiny rows stay information; the likelier source of the remaining warnings is the LODs' lightmap UVs (`lod_uv_copy`, not built). Gate on copies: regen judged at 32, two meshes collapse to the volumetric fallback, one rewritten and re-read; the engine's number: unknown (no bake) |
 | 3f `lod_uv_copy` (LOD0's lightmap UVs projected onto the LODs) and `lod-uv-follow` on every lightmapped multi-LOD mesh, one row per mesh | this commit | Gate on copies of six Serre_GRP01 meshes, saved and re-read in a new process: Rock_5 LOD1/2 99 % / 97 % off LOD0's layout to 1.3 % / 1.2 % (seam slivers), LOD3 100 % to 26 %; Cabinet_028 and DishCabinet01Washer LODs to 0.05-0.2 %, overlap unchanged at 0.03 %; Kids_Game_P7Z refused before the write (7-11 % of the surface would collapse: its LOD0 is collapsed); Bridge_01's LODs already followed; a forced post-write failure was undone by a reload from disk, exactly. Reduction-generated LODs (settings-only path): not met, untested. The engine's number after the copy: unknown (no bake) |
+| GPU Lightmass backend (`"lighting": {"backend": "gpu"}`), engine crash fixed in a project-level plugin copy | in this tree | SUITE_1 copy: Preview and Production GPU bakes end to end through tm-step, 2672/2672 components lightmapped, reloaded from disk; bakereport parses the GPU run. Serre_GRP01 and the headset: unknown. Section "GPU Lightmass backend" |
 
 Not built: the `fix_mirrored` action (reported only). Open: a re-baked Serre_GRP01 judged by eye and on
 the headset. Details: [HANDOFF.md](HANDOFF.md), "State on 2026-12-11".
@@ -128,6 +129,103 @@ when the numbers are right.
 - **The old audit skipped instanced meshes before its UV check**, which is how Serre's four meshes were missed.
   The new rules check instancers too.
 
+## GPU Lightmass backend (2026-12-11)
+
+The owner reversed the old "CPU only" decision: GPU Lightmass is a second bake backend, chosen per project with
+`intake.json` `"lighting": {"backend": "gpu"}` (default `"cpu"`, unchanged). Operator view: USER_GUIDE 6.2 "GPU
+Lightmass backend". Code: `webship/gpu_bake.py` (settings, quality table, project settings, the engine fix),
+`Tools/editor/tm_bake_gpu.py` (the bake session), `Tools/editor/tm_bake_gpu_verify.py` (the proof from disk),
+`Tools/tm-step.ps1` `Install-GpuLightmass` / `Invoke-GpuBake` (bake, testbake, bakelayers), `bake_log.py` (GPU runs).
+
+**The VoxelizeScene crash (RUNBOOK §12) is an engine bug, and every 5.9 GPU bake hits it.** Reproduced on a copy of
+SUITE_1, on a three-cube map, and with every mesh made Movable: `Breadcrumbs ... GPULightmass VoxelizeScene`, access
+violation in `UnrealEditor-Renderer.dll` called from `UnrealEditor-GPULightmass.dll`, two seconds after launch.
+Cause, read in the 5.9 source: `FSceneRenderState::SetupRayTracingScene` (LightmapRenderer.cpp) builds the member
+`ReferenceView` on a `FSceneViewFamily` that is a local variable, so `ReferenceView->Family` dangles after the call;
+5.9's `FMeshPassProcessor` constructor resolves a null scene through `View->Family->Scene`
+(`ResolveSceneFromViewIfNull`, MeshPassProcessor.cpp), and the voxelization pass builds its processor with a null scene.
+No setting avoids it (the processor is built even with no mesh). **Fix:** keep the families alive next to the view
+(`TArray<TUniquePtr<FSceneViewFamily>> ReferenceViewFamilies`, emptied in `DestroyRayTracingScene`): three text edits,
+`gpu_bake.PATCHES`. The engine install is never touched: tm-step copies the engine's plugin source to
+`<WebShip>/Intermediate/WebShipGPULightmass/src`, applies the edits (each must match exactly once, or it stops),
+builds it with `RunUAT BuildPlugin` (1.4 min on the RTX box) into `.../GPULightmass`, and junctions that into the project
+as `Plugins/GPULightmass`. A project plugin of the same name wins over the engine's (PluginManager: "prioritizing
+project plugin"), and its descriptor keeps it disabled except in the bake session (`-EnablePlugins=GPULightmass`).
+Epic's source is not committed; only the edits are. A future engine that fixes the bug: the edits stop matching, and
+the backend should then run on the engine's own plugin (drop the junction).
+
+**Other traps found on the way** (each cost a session):
+- A WebShip project targets `PCD3D_SM5` only, so the editor starts at SM5: "Ray tracing is disabled. Reason: not
+  supported by current RHI". The session forces `-dx12 -sm6` plus ray tracing through `-ini:` overrides, and
+  `gpu_bake.ensure_project_settings` writes the same into `DefaultEngine.ini` (DX12, `-SM5 +SM6`, `r.RayTracing`,
+  `r.SkinCache.CompileShaders`), so a normal editor open can bake too.
+- `-ExecutePythonScript` quits the editor on the first tick after the script returns unless the script calls
+  `unreal.EditorPythonScripting.set_keep_python_script_alive(True)`; the bake then launched into a closing engine
+  and crashed inside GPU Lightmass (a different crash, same plugin).
+- `LevelEditorSubsystem.load_level` from a tick callback on the startup map killed the editor on its world-leak check
+  (`EditorServer.cpp` "World Memory Leaks", Fatal). The map is opened from the command line instead, and the proof
+  from disk is a separate headless session (a leaked package would "reload" from memory).
+- Python has no getter for a world subsystem in 5.9 (`SubsystemBlueprintLibrary` is not exposed): the runner finds
+  the `GPULightmassSubsystem` whose outer is the editor world with `unreal.ObjectIterator`.
+- `OnLightBuildEnded` is a C++ delegate: the runner polls `is_running()` / `get_percentage()`; a Full Bake that reaches
+  100 % applies its lightmaps and stops itself IN THE SAME TICK, so the last poll can read 99 %. `gpu_bake.bake_end`
+  saves on a stop the runner did not ask for when the last poll was >= 95 % or the plugin logged "Total lighting time"
+  (it logs that on any stop); the proofs after the save (fresh `_BuiltData`, lightmapped components, the fresh-process
+  verify) catch a wrong call. A stop the runner made (stall, timeout) fails.
+- The plugin spawns a hidden `GPULightmassSettingsActor` into the map; the runner deletes it before saving (it is
+  spawned again on the next launch) and saves only the map package and its `<Map>_BuiltData` package (a separate
+  package), not every dirty package of the session. Not run in an editor yet (changed after the measured runs).
+- The fixed plugin build carries a stamp (`gpu_bake.patch_stamp`: sha256 of `PATCHES` + the engine plugin DLL's size and
+  mtime) in `WEBSHIP_GPULIGHTMASS_PATCH.txt`; tm-step rebuilds on any mismatch, and checks for the MSVC toolchain
+  (Visual Studio 2022, "Game development with C++") before `RunUAT BuildPlugin`.
+
+**Quality mapping** (`gpu_bake.QUALITY`; High = Epic's own defaults):
+
+| WebShip quality | GI samples | Stationary shadow samples | Irradiance cache quality | Volumetric quality multiplier |
+| --- | --- | --- | --- | --- |
+| Preview | 64 | 32 | 64 | 1 |
+| Medium | 256 | 64 | 128 | 2 |
+| High | 512 | 128 | 128 | 4 |
+| Production | 1024 | 256 | 256 | 8 |
+
+Always: Full Bake, Intel OIDN denoise on completion, irradiance caching from the profile (`"bake"` `"gpu"`: on for
+interior / product, off for exterior / large_site, Epic's guidance), compress lightmaps and the volumetric detail cell
+size taken from the world's Lightmass settings (what the CPU bake of the same map uses), non-realtime workload 32 tiles
+per tick. Not available on GPU: bounce counts, level scale, indirect quality (Lightmass world settings are ignored).
+
+**Measured on the SUITE_1 copy** (2672 static mesh components, interior profile, RTX 5090):
+
+| | CPU Lightmass Production | GPU Lightmass Production | GPU Lightmass Preview |
+| --- | --- | --- | --- |
+| Lightmass / bake time | 45.3 s | 5:28 min (328.7 s) | 50.6 s |
+| Step wall time | 6.2 min | 7.1 min (incl. the one-off 1.4 min plugin build) | 2 min |
+| `_BuiltData` | 25.6 MB | 231.3 MB | 191.2 MB (lightmaps uncompressed: superseded) |
+| Lit components | 2672 (21 clusters) | 2672/2672, proven from disk | 2672/2672 |
+| Atlases | not logged (DDC hits) | 83 HQ + 83 LQ, 1024x1024 | same |
+| Warnings / UV overlap warnings | 60 warnings, 42 meshes with overlap | n/a (none logged) | n/a |
+| Volumetric bricks | 3 | 0 | 0 |
+| lightmap_audit (black share / noise medians) | not measured (export stopped) | **not measured**: the glTF export was stopped after 42 min (per-mesh material baking, being fixed separately); redo with the lightmaps-only export when it lands | - |
+
+Reading: on a scene this small CPU Lightmass is already fast (45 s), so the GPU path is not faster at the Production
+mapping; its `_BuiltData` is 9x larger (more, smaller atlases: open, see below). Its use today is speed at Preview
+(a test bake in under a minute of baking) and scenes where Swarm is the bottleneck (Serre_GRP01: over 2 h CPU,
+untested on GPU).
+
+**`_BuiltData` size.** The Production GPU lightmaps are NOT stored uncompressed: its SETTINGS line has
+`compress_lightmaps: true` (the world's value on SUITE_1) and the log builds them `TFO_AutoDXT` (HQ) / `TFO_DXT1` (LQ),
+the same formats as CPU. The 9x comes from atlas area: 83 HQ + 83 LQ atlases of 1024x1024 written by GPU Lightmass,
+against CPU Lightmass' 21 resource clusters (CPU atlas sizes were not logged: DDC hits), with the same per-component
+lightmap resolutions; the uasset also carries each texture's editor-only source, which grows with the area. The
+Preview run's 191 MB is the one where compression was forced off (BGRA8, an early setting, since replaced by the
+world's value). Compression is a backend setting (`"gpu": {"compress_lightmaps": ...}`; default = the world's, which
+the "final" bake mode turns off for the web export because DXT blocks show in the viewer). Trade-off: off = cleaner web
+lightmaps, about 4x the texture bytes on disk and in the Quest APK; the Quest cook re-encodes the atlases anyway, so its
+size follows the atlas AREA, and the GPU atlas area is the open problem for the APK.
+
+**Open:** the GPU atlas area (166 atlases against CPU's 21 clusters: GPU Lightmass' own packing, not measured further);
+the lightmap scores of the GPU bake (export stopped, see the table); the volumetric lightmap with 0 bricks (CPU: 3, both
+near empty on this map); a GPU bake on Serre_GRP01 (the scene GPU is for); the visual side by side (not made).
+
 ## Files
 
 | New | Role |
@@ -140,6 +238,7 @@ when the numbers are right.
 | `Tools/editor/tm_audit.py`, `tm_testbake.py`, `ws_bake_audit.py` | Step runners (audit with fixes, map copy, read-only audit) |
 | `Tools/three/lightmap_audit.mjs` | Lightmap scorer (Node) |
 | `Tests/test_bake_*.py`, `test_testbake.py`, `Tools/three/tests/lightmap_audit.test.mjs` | Tests on recorded facts and fixtures |
+| `.../gpu_bake.py`, `Tools/editor/tm_bake_gpu.py`, `tm_bake_gpu_verify.py`, `Tests/test_gpu_bake.py` | GPU Lightmass backend (section above) |
 
 Changed: `bake_audit.py` (now a facade over the engine), `check.py`, `lighting.py` (takes its volumetric and density
 decisions from the rules), `profiles.py` and `Templates/Profiles/*.json` (`"bake"`), `menu.py`, `panel.py`,

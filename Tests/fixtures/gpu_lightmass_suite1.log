@@ -1,0 +1,40 @@
+LogGPULightmass: GPULightmass module is loaded
+LogInit: Command Line: /Game/Maps/SUITE_1 -ExecutePythonScript=<root>/Tools/editor/tm_bake_gpu.py -unattended -nop4 -nosplash -DisablePlugins=Fab -dx12 -sm6 -EnablePlugins=GPULightmass -ini:Engine:[/Script/Engine.RendererSettings]:r.RayTracing=True,[/Script/Engine.RendererSettings]:r.SkinCache.CompileShaders=True
+[2026.12.11-19.55.59:530][  2]LogPython: WEBSHIP_GPU_BAKE runner registered (ticks until the bake ends)
+[2026.12.11-19.56.00:224][ 31]LogPython: WEBSHIP_GPU_BAKE renderer: r.RayTracing=1, device ?
+[2026.12.11-19.56.00:256][ 32]LogPython: WEBSHIP_GPU_BAKE SETTINGS {"compress_lightmaps": true, "denoiser": "INTEL_OIDN", "denoising_options": "ON_COMPLETION", "gi_samples": 1024, "irradiance_cache_corner_rejection": 1.0, "irradiance_cache_quality": 256, "irradiance_cache_spacing": 32, "mode": "FULL_BAKE", "quality": "Production", "show_progress_bars": false, "stationary_light_shadow_samples": 256, "tile_passes_in_full_speed_mode": 32, "use_first_bounce_ray_guiding": false, "use_irradiance_caching": true, "volumetric_lightmap_detail_cell_size": 100, "volumetric_lightmap_quality_multiplier": 8}
+[2026.12.11-19.56.00:338][ 32]LogGPULightmass: LightmapTilePool created with 1095.94MB
+[2026.12.11-19.56.00:343][ 32]LogGPULightmass: Irradiance cache initialized with 576.00MB
+[2026.12.11-19.56.00:346][ 32]LogTemp: Static lighting system is created for world SUITE_1.
+[2026.12.11-19.56.00:520][ 32]LogPython: WEBSHIP_GPU_BAKE START /Game/Maps/SUITE_1 quality Production
+[2026.12.11-19.56.00:573][ 33]LogGPULightmass: Cached ray tracing scene is invalidated due to material changes
+[2026.12.11-19.56.00:618][ 33]LogPython: WEBSHIP_GPU_BAKE PROGRESS 0 % after 0 s
+[2026.12.11-19.56.01:174][ 48]LogGPULightmass: Allocated 0.02MB for volumetric lightmap indirection texture
+[2026.12.11-19.56.01:208][ 49]LogGPULightmass: Volumetric lightmap NumTotalBricks = 0
+[2026.12.11-19.56.01:208][ 49]LogGPULightmass: Irradiance cache initialized with 576.00MB
+[2026.12.11-19.56.01:210][ 49]LogGPULightmass: Working on: Component_100 Component_35 Component_36_1 Component_45 Component_107 Component_102 Component_99 Component_106 Component_109 Component_101 Com ...
+[2026.12.11-19.56.01:211][ 49]LogGPULightmass: Resizing GPULightmass scratch tile pool to (12, 12) 816x816
+[2026.12.11-19.56.30:750][282]LogPython: WEBSHIP_GPU_BAKE PROGRESS 6 % after 30 s
+[2026.12.11-19.57.00:764][534]LogPython: WEBSHIP_GPU_BAKE PROGRESS 14 % after 61 s
+[2026.12.11-19.57.10:894][614]LogGPULightmass: Cached ray tracing scene is invalidated due to material changes
+[2026.12.11-19.57.30:816][842]LogPython: WEBSHIP_GPU_BAKE PROGRESS 21 % after 91 s
+[2026.12.11-20.01.28:103][536]LogTexture: Display: Building texture TwoD: /Game/Maps/SUITE_1_BuiltData.SUITE_1_BuiltData:HQ_Lightmap0_6 (TFO_AutoDXT, 1024x1024 x1x1x1) (Required Memory Estimate: 171.416656 MB), EncodeSpeed: Fast
+[2026.12.11-20.01.28:103][536]LogTexture: Display: Building texture TwoD: /Game/Maps/SUITE_1_BuiltData.SUITE_1_BuiltData:LQ_Lightmap_0_2 (TFO_DXT1, 1024x1024 x1x1x1) (Required Memory Estimate: 124.041655 MB), EncodeSpeed: Fast
+[2026.12.11-20.01.28:103][536]LogTexture: Display: Building texture TwoD: /Game/Maps/SUITE_1_BuiltData.SUITE_1_BuiltData:HQ_Lightmap0_5 (TFO_AutoDXT, 1024x1024 x1x1x1) (Required Memory Estimate: 171.416656 MB), EncodeSpeed: Fast
+[2026.12.11-20.01.28:103][536]LogTexture: Display: Building texture TwoD: /Game/Maps/SUITE_1_BuiltData.SUITE_1_BuiltData:HQ_Lightmap0_7 (TFO_AutoDXT, 1024x1024 x1x1x1) (Required Memory Estimate: 171.416656 MB), EncodeSpeed: Fast
+[2026.12.11-20.01.28:103][536]LogTexture: Display: Building texture TwoD: /Game/Maps/SUITE_1_BuiltData.SUITE_1_BuiltData:HQ_Lightmap0_3 (TFO_AutoDXT, 1024x1024 x1x1x1) (Required Memory Estimate: 171.416656 MB), EncodeSpeed: Fast
+[2026.12.11-20.01.28:103][536]LogTexture: Display: Building texture TwoD: /Game/Maps/SUITE_1_BuiltData.SUITE_1_BuiltData:LQ_Lightmap_0_3 (TFO_DXT1, 1024x1024 x1x1x1) (Required Memory Estimate: 124.041655 MB), EncodeSpeed: Fast
+[2026.12.11-20.01.28:103][536]LogTexture: Display: Building texture TwoD: /Game/Maps/SUITE_1_BuiltData.SUITE_1_BuiltData:LQ_Lightmap_0_6 (TFO_DXT1, 1024x1024 x1x1x1) (Required Memory Estimate: 124.041655 MB), EncodeSpeed: Fast
+[2026.12.11-20.01.28:103][536]LogTexture: Display: Building texture TwoD: /Game/Maps/SUITE_1_BuiltData.SUITE_1_BuiltData:HQ_Lightmap0_4 (TFO_AutoDXT, 1024x1024 x1x1x1) (Required Memory Estimate: 171.416656 MB), EncodeSpeed: Fast
+[2026.12.11-20.01.28:103][536]LogTexture: Display: Building texture TwoD: /Game/Maps/SUITE_1_BuiltData.SUITE_1_BuiltData:LQ_Lightmap_0_7 (TFO_DXT1, 1024x1024 x1x1x1) (Required Memory Estimate: 124.041655 MB), EncodeSpeed: Fast
+[2026.12.11-20.01.28:103][536]LogTexture: Display: Building texture TwoD: /Game/Maps/SUITE_1_BuiltData.SUITE_1_BuiltData:HQ_Lightmap0_8 (TFO_AutoDXT, 1024x1024 x1x1x1) (Required Memory Estimate: 171.416656 MB), EncodeSpeed: Fast
+[2026.12.11-20.01.28:104][536]LogTexture: Display: Building texture TwoD: /Game/Maps/SUITE_1_BuiltData.SUITE_1_BuiltData:HQ_Lightmap0_2 (TFO_AutoDXT, 1024x1024 x1x1x1) (Required Memory Estimate: 171.416656 MB), EncodeSpeed: Fast
+[2026.12.11-20.01.28:104][536]LogTexture: Display: Building texture TwoD: /Game/Maps/SUITE_1_BuiltData.SUITE_1_BuiltData:LQ_Lightmap_0_4 (TFO_DXT1, 1024x1024 x1x1x1) (Required Memory Estimate: 124.041655 MB), EncodeSpeed: Fast
+[2026.12.11-20.01.28:847][536]LogGPULightmass: Total lighting time: 5:28 min
+[2026.12.11-20.01.28:889][536]LogTemp: Static lighting system is removed for world SUITE_1.
+[2026.12.11-20.01.28:958][536]LogPython: WEBSHIP_GPU_BAKE BAKED in 328.7 s
+[2026.12.11-20.01.29:815][536]LogSavePackage: Moving output files for package: /Game/Maps/SUITE_1
+[2026.12.11-20.01.31:242][536]LogSavePackage: Moving output files for package: /Game/Maps/SUITE_1_BuiltData
+[2026.12.11-20.01.32:092][536]LogSavePackage: Moving output files for package: /Game/Maps/SUITE_1_BuiltData
+[2026.12.11-20.01.32:557][536]LogPython: WEBSHIP_GPU_BAKE STATS {"bake_seconds": 328.7, "built_data_bytes": 242527161, "gi_samples": 1024, "lightmapped_components": 2672, "map": "/Game/Maps/SUITE_1", "quality": "Production", "static_mesh_components": 2672}
+[2026.12.11-20.01.32:557][536]LogPython: WEBSHIP_GPU_BAKE SAVED /Game/Maps/SUITE_1 Production in 5.5 min, 2672/2672 components lightmapped, _BuiltData 231.3 MB

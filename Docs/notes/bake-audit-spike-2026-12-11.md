@@ -187,3 +187,12 @@ chart COUNT is over what the map can carry, so `regen_lightmap_uvs` now picks th
   density rule's target) and the reason says so.
 * metrics: `generator`, `patches`, `uv_tries`, `pack_res`. Not yet run in Unreal: the gate has to re-run on the Rock_5
   copy to see whether 64 (or 32) PatchBuilder patches actually clear 40 % tiny at 64 px.
+
+## Regen gate result, PatchBuilder (2026-12-11, orchestrator)
+
+A copy of Serre_GRP01's Rock_5 (13,998 triangles, lit at 64 px), `bake_rules.regen_lightmap_uvs(copy, 64)` on main
+after step 3b: before {utilisation 0.012, islands 1155, tiny (1153, 61 %)}, after {utilisation 0.371, islands 52,
+tiny (0, 0 %)}, stretch 1.48 -> 2.85, real overlap unchanged (0.9 %), 0.5 s; saved (`save_loaded_asset` True), and
+the reloaded asset reads the same facts (build settings: generate_lightmap_u_vs False, src = dst = channel 3,
+min 64). xatlas alone had left 1,000 sub-texel charts: the generator choice by resolution is what makes the repair
+work. Still to see in a bake: whether a 52-chart layout at 64 px lights the rock without seams (step 7).

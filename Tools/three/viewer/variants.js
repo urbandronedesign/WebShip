@@ -5,8 +5,9 @@
 // match is accepted. An option whose material isn't in the scene file is shown greyed out (not exported).
 // The lightmap of each slot is kept: only the surface changes (like UE swapping a material on a static mesh).
 // The panel is built in 3D (works the same on the desktop and in the headset) from canvas-texture buttons.
-// A second page, "Tour" (the stops of tour.js as buttons + Previous / Next), is added by setTour(); a tab row above
-// each page switches between them.
+// A second page, "Tour" (the stops of tour.js as buttons + Previous / Next), is added by setTour(), a third, "Lights"
+// (light_layers.js: per switch a toggle + 0 / 50 / 100 %, then All on / All off), by setLights(); a tab row above each
+// page switches between them when there is more than one.
 import * as THREE from 'three';
 
 // GAP / ROW - BTN_H >= 12 mm between buttons (Meta hands UI: minimum spacing between adjacent targets)
@@ -116,6 +117,14 @@ export function createVariants(ctx, data, opts = {}) {
   tourPanel.visible = false;
   const tourButtons = [];
   let tour = null, tourH = 0, tourOffset = 0, page = 'options', isOpen = false, lastCamera = null;
+  const lightsPanel = new THREE.Group();
+  lightsPanel.name = 'WS_LightsMenu';
+  lightsPanel.visible = false;
+  const lightButtons = [];
+  let lights = null, lightsH = 0;
+  const TAB_TEXT = { options: 'Options', tour: 'Tour', lights: 'Lights' };
+  const pages = () => [model.length && 'options', tour && 'tour', lights && 'lights'].filter(Boolean);
+  const PAGE = () => ({ options: [panel, buttons, H], tour: [tourPanel, tourButtons, tourH], lights: [lightsPanel, lightButtons, lightsH] });
   const hovered = new Map();                           // pointer id → button
 
   function addButton(parent, list, x, yTop, w, data) {
@@ -128,22 +137,40 @@ export function createVariants(ctx, data, opts = {}) {
   }
   // two equal buttons side by side: x of column 0 / 1 and their width
   const half = () => { const w = (W - 2 * PAD - GAP) / 2; return { w, x: c => -W / 2 + PAD + w / 2 + c * (w + GAP) }; };
-  function addTabs(parent, list) {
+  function addTabs(parent, list, tabs) {
     const strip = new THREE.Mesh(new THREE.PlaneGeometry(W, TAB_H),
       new THREE.MeshBasicMaterial({ color: 0x15171a, transparent: true, opacity: 0.88, toneMapped: false }));
-    strip.position.y = TAB_H / 2; strip.renderOrder = 10;
+    strip.position.y = TAB_H / 2; strip.renderOrder = 10; strip.userData.tabStrip = true;
     parent.add(strip);
-    const h = half();
-    ['options', 'tour'].forEach((tab, c) => addButton(parent, list, h.x(c), TAB_H / 2 + ROW / 2, h.w, { tab }));
+    const w = (W - 2 * PAD - (tabs.length - 1) * GAP) / tabs.length;
+    tabs.forEach((tab, c) => addButton(parent, list, -W / 2 + PAD + w / 2 + c * (w + GAP), TAB_H / 2 + ROW / 2, w, { tab }));
+  }
+  // the tab row of every page, rebuilt when a page arrives (one tab per page; none with a single page)
+  function rebuildTabs() {
+    const tabs = pages();
+    if (!tabs.includes(page)) page = tabs[0] || 'options';
+    for (const [p, list] of Object.values(PAGE())) {
+      for (const o of [...p.children]) {
+        if (!o.userData.tabStrip && !o.userData.tab) continue;
+        p.remove(o); o.geometry.dispose(); if (o.material.map) o.material.map.dispose(); o.material.dispose();
+      }
+      for (let i = list.length - 1; i >= 0; i--) if (list[i].userData.tab) list.splice(i, 1);
+      if (tabs.length > 1) addTabs(p, list, tabs);
+    }
   }
 
   function redraw() {
     if (tour && tour.index >= 0) tourOffset = Math.floor(tour.index / SLOTS) * SLOTS;
     const hov = new Set(hovered.values());
-    for (const b of buttons.concat(tourButtons)) {
+    for (const b of buttons.concat(tourButtons, lightButtons)) {
       const u = b.userData;
       let text, selected = false, disabled = false;
-      if (u.tab) { text = u.tab === 'tour' ? 'Tour' : 'Options'; selected = page === u.tab; }
+      if (u.tab) { text = TAB_TEXT[u.tab]; selected = page === u.tab; }
+      else if (u.si != null) {
+        const w = lights.weight(u.si);
+        if (u.act === 'toggle') { text = lights.slots[u.si].name; selected = w > 0; }
+        else { text = `${Math.round(u.act * 100)} %`; selected = Math.abs(w - u.act) < 0.01; }
+      } else if (u.allLights != null) text = u.allLights ? 'All on' : 'All off';
       else if (u.slot != null) {
         const i = tourOffset + u.slot, st = tour && tour.stops[i];
         b.visible = !!st;
@@ -180,16 +207,46 @@ export function createVariants(ctx, data, opts = {}) {
     const h = half();
     for (let i = 0; i < n; i++) addButton(tourPanel, tourButtons, h.x(i % 2), -PAD - TITLE_H - Math.floor(i / 2) * ROW, h.w, { slot: i });
     ['prev', 'next'].forEach((nav, c) => addButton(tourPanel, tourButtons, h.x(c), -PAD - TITLE_H - rows * ROW, h.w, { nav }));
-    if (model.length) { addTabs(panel, buttons); addTabs(tourPanel, tourButtons); }
-    else page = 'tour';
     ctx.scene.add(tourPanel);
+    rebuildTabs();
     t.onArrive(() => { redraw(); if (isOpen && lastCamera) place(lastCamera, true); });   // the viewer moved: bring the panel along
     redraw();
     sync();
   }
 
-  const sync = () => { panel.visible = isOpen && page === 'options'; tourPanel.visible = isOpen && page === 'tour'; };
-  const active = () => (page === 'tour' ? tourButtons : buttons).filter(b => b.visible);
+  // ---- Lights page: light_layers.js hands its API over through setLights() (one row per switch: the switch's name as a
+  // toggle, then 0 / 50 / 100 %; a last row All on / All off)
+  function setLights(l) {
+    if (lights || !l || !l.slots || !l.slots.length) return;
+    lights = l;
+    const n = l.slots.length;
+    lightsH = PAD * 2 + TITLE_H + (n + 1) * ROW;
+    const bgL = new THREE.Mesh(new THREE.PlaneGeometry(W, lightsH),
+      new THREE.MeshBasicMaterial({ color: 0x15171a, transparent: true, opacity: 0.88, toneMapped: false }));
+    bgL.position.y = -lightsH / 2; bgL.renderOrder = 10;
+    lightsPanel.add(bgL);
+    const tt = new THREE.Mesh(new THREE.PlaneGeometry(W - 2 * PAD, TITLE_H),
+      new THREE.MeshBasicMaterial({ map: label('Lights', W - 2 * PAD, TITLE_H, { title: true }), transparent: true, toneMapped: false }));
+    tt.position.set(0, -PAD - TITLE_H / 2, 0.001); tt.renderOrder = 11;
+    lightsPanel.add(tt);
+    const inner = W - 2 * PAD - 3 * GAP, nameW = inner * 0.46, stepW = (inner - nameW) / 3;
+    for (let si = 0; si < n; si++) {
+      const yTop = -PAD - TITLE_H - si * ROW;
+      addButton(lightsPanel, lightButtons, -W / 2 + PAD + nameW / 2, yTop, nameW, { si, act: 'toggle' });
+      [0, 0.5, 1].forEach((act, c) => addButton(lightsPanel, lightButtons,
+        -W / 2 + PAD + nameW + GAP + stepW / 2 + c * (stepW + GAP), yTop, stepW, { si, act }));
+    }
+    const h = half();
+    [1, 0].forEach((allLights, c) => addButton(lightsPanel, lightButtons, h.x(c), -PAD - TITLE_H - n * ROW, h.w, { allLights }));
+    ctx.scene.add(lightsPanel);
+    rebuildTabs();
+    l.onChange(() => redraw());
+    redraw();
+    sync();
+  }
+
+  const sync = () => { const P = PAGE(); for (const k in P) P[k][0].visible = isOpen && page === k; };
+  const active = () => PAGE()[page][1].filter(b => b.visible);
   function showPage(p) {
     page = p; hovered.clear(); sync(); redraw();
     if (isOpen && lastCamera) place(lastCamera);
@@ -206,14 +263,14 @@ export function createVariants(ctx, data, opts = {}) {
     const head = camera.getWorldPosition(new THREE.Vector3());
     const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.getWorldQuaternion(q));
     fwd.y = 0; fwd.normalize();
-    const p = page === 'tour' ? tourPanel : panel, h = page === 'tour' ? tourH : H;
+    const [p, , h] = PAGE()[page];
     p.position.copy(head).addScaledVector(fwd, 0.6);
     p.position.y = head.y + h / 2 - 0.12;
     p.lookAt(head.x, p.position.y, head.z);
     p.updateMatrixWorld(true);
   }
   return {
-    model, select, panel, setTour,
+    model, select, panel, setTour, setLights,
     visible: () => isOpen,
     toggle(camera, open = !isOpen) {
       isOpen = open; sync();
@@ -234,6 +291,8 @@ export function createVariants(ctx, data, opts = {}) {
       if (!button) return false;
       const u = button.userData;
       if (u.tab) { showPage(u.tab); return true; }
+      if (u.si != null) { if (u.act === 'toggle') lights.toggle(u.si); else lights.set(u.si, u.act); return true; }
+      if (u.allLights != null) { lights.all(u.allLights); return true; }
       if (u.slot != null) { const i = tourOffset + u.slot; if (tour && tour.stops[i]) { tour.goTo(i); return true; } return false; }
       if (u.nav) { if (u.nav === 'prev') tour.prev(); else tour.next(); return true; }
       return select(u.gi, u.oi);

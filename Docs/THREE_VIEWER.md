@@ -24,6 +24,8 @@ Unreal project (baked map)
   ├─ ws_lights.py ────► lights.json                      lights NOT in the lightmaps (Stationary / Movable)
   └─ ws_tour.py ──────► tour.json                        cameras + PlayerStart as tour stops (optional)
 compress.mjs: scene.glb ─► scene_c/scene.gltf            KTX2 textures + meshopt geometry, in files < 100 MB
+tm-step.ps1 -Step bakelayers ─► scene_c/layers.json      light switches: one bake per lamp group on a map copy, their
+                              + scene_c/layers/<id>/*    lightmaps (extract_layer.mjs); optional, after the export
 <Project>\WebShip\variants.json                          grabbables + variant groups (shared with the APK)
             │
             ▼
@@ -66,6 +68,7 @@ The step-by-step commands (without the script) are in [PUBLISH_THREE_WEBXR.md](P
 | Lights | `Tools\editor\ws_lights.py` | `-nullrhi` | All lights with mobility; the viewer adds only the unbaked ones. |
 | Effects | `Tools\tm-step.ps1 -Step effects` (`Tools\editor\tm_effects.py`) | `-nullrhi` | Not an exporter here: the Twinmotion intake step writes `<Project>\WebShip\effects.json` (particle + sound anchors); `export-all.ps1` copies it next to `lights.json` when the `lights` step runs. The viewer draws it (`particles.js`); no file = no effects. |
 | Lightmap audit | `node Tools\three\lightmap_audit.mjs <Project>` | `--glb f` `--out f` `--report f` `--worst 20` | Step `audit` of `export-all.ps1`, after `gltf`: reads the **uncompressed** `scene.glb` (not `scene_c`: compression re-encodes the lightmaps). Writes `lightmap_audit.json` and `WebShip\reports\bake_quality.md`; prints `WEBSHIP_LMAUDIT PASS/FAIL`. A FAIL marks the step but the next ones still run. How to read it: USER_GUIDE section 6.3 |
+| Light layers | `Tools\tm-step.ps1 -Project <dir> -Step bakelayers [-Quality Preview\|Medium\|High\|Production]` | not in `-Step all` | Light switches (section 8): per layer a copy + light state (`tm_layers.py`), a bake of `<Map>_Layer`, an export to `WebShip\three\layers\<id>` and `node extract_layer.mjs <Project> <id>`, then `extract_layer.mjs <Project> --finish` writes `scene_c\layers.json`. One `WEBSHIP_BAKELAYER PASS <id>` line per bake. 1 + groups (+ merged) bakes: at Production, plan the time. `compress.mjs` keeps `scene_c\layers` across a re-compress |
 | Compression | `node Tools\three\compress.mjs <Project>` | `--cap 2048 --normal-cap 1024 --color etc1s\|uastc --no-ktx --no-meshopt --out f` | Needs KTX-Software 4.4.2 at `%LOCALAPPDATA%\WebShip\KTX-Software-4.4.2`. Vol3: 141.6 → 65.3 MB, 34 s. |
 
 `WEBSHIP_MAP` (environment) picks the map; the default is the project's `GameDefaultMap`.
@@ -249,6 +252,7 @@ Combine with `&`, e.g. `?xrscale=0.8&mirrors=0`.
 | `mirrors=0` | on | No planar mirrors (saves one scene render per frame, per eye in VR) |
 | `lights=0` | on | No unbaked lights |
 | `glass=real\|clear` | `clear` in a headset, `real` on the desktop | Materials with `KHR_materials_transmission`: `real` keeps three's transmission pass, `clear` replaces it by the clear-glass look (opacity + Fresnel, no full-screen pass) |
+| `lights=<group>:<w>,...` | every group 1 | Light switches (with `scene_c/layers.json`): initial weight 0..1 (or `50%`) per lamp group, by name or id; `all:<w>` sets every group. Entries without `:` are ignored, so `lights=0` keeps its meaning above |
 | `shadow=<px>` | 4096 | Sun shadow map size |
 | `post=gtao,ssr,ssgi` | none | Switch to WebGPURenderer with those effects (desktop only; no VR) |
 | `strength=<x>` | effect default | Post effect strength |
@@ -305,7 +309,8 @@ and the Lightmass bake already has the bounce and AO.
 | `post.js` | GTAO / SSR / SSGI pipelines (WebGPU only) |
 | `xr.js` | WebXR: rig on `local-floor`, controllers, hands, pinch, teleport arc, stick walking (capsule walker), snap / smooth turn, comfort vignette, grab and menu input |
 | `grab.js` | Grabbables: matching, pick, drop with a ballistic fall against "solid", reset |
-| `variants.js` | Variant groups, material swaps that keep the lightmap, 3D canvas-button menu |
+| `variants.js` | Variant groups, material swaps that keep the lightmap, 3D canvas-button menu; tabs Options / Tour / Lights |
+| `light_layers.js` + `light_layers_plan.js` | Light switches: loads `scene_c/layers.json`, binds the base + up to K layer lightmaps per material, the switches (shared uniforms), lamp shades and live lamps; `light_layers_plan.js` is the pure part (`?lights=` parsing, K-slot plan, per-node choice, sampler room, instance rows) |
 
 ### Tools (`Tools\three\`)
 
@@ -314,6 +319,7 @@ and the Lightmass bake already has the bounce and AO.
 | `serve.py` | Local server (`--project`, `--port`); sends `Cache-Control: no-store` |
 | `serve_https.py` | The same server over HTTPS on all interfaces, for the Quest Browser without adb (`--project`, `--port`, `--cert`/`--key`); makes a per-PC self-signed certificate (section 2) |
 | `compress.mjs` + `epic_lightmaps.mjs` | glTF-Transform compression that keeps the UE lightmap extension and the lightmap UVs |
+| `extract_layer.mjs <Project> <id> [--png]` / `--finish` | Light layers: a layer export's lightmaps to `scene_c\layers\<id>\lm_<k>.ktx2` (UASTC, mips, like compress) + `scene_c\layers\<id>.json` (per node key); `--finish` writes `scene_c\layers.json` |
 | `inspect_textures.mjs <glb>` | Texture bytes by slot (base colour, normal, lightmap, ...) |
 | `lightmap_audit.mjs <Project>` | Scores the baked lightmaps per lightmapped node and per atlas: waste (allocated texels no triangle uses), black share, noise, clipping, UV islands, seam texels and DXT blockiness. It rasterises each node's lightmap UVs into its atlas region (`coordinateScaleBias`) and decodes the texels like `viewer\lightmap.js` (UE `GetLightMapColorHQ`, directionality 0.6, no normal needed). The thresholds and definitions are in `THRESHOLDS` at the top of the file. Also run by `tm-step.ps1` (steps `bakereport`, `testbake`) |
 | `test_walk.mjs <Project> [collision\|collision_raw] [x,y,z]` | Headless walker test: settle, 16 directions x 8 s, wall-crossing check, teleport |
@@ -327,6 +333,8 @@ and the Lightmass bake already has the bounce and AO.
   in `<Project>\WebShip\reports\`.
 - The bake audit (before the bake) and the test bake: `webship\bake_rules.py`, `bake_rules_scene.py`, `bake_budget.py`,
   `bake_log.py`, `testbake.py`; runners `Tools\editor\tm_audit.py`, `tm_testbake.py`. Plan: [PLAN_BAKE_AUDIT.md](PLAN_BAKE_AUDIT.md).
+- Light layers: `webship\light_layers.py` (groups, light states, `layers.json`), `webship\map_copy.py` (the map copy,
+  shared with the test bake); runner `Tools\editor\tm_layers.py` (env `WEBSHIP_LAYER`).
 
 ## 7. Data contract
 
@@ -354,6 +362,27 @@ statistics (triangles before / after, `left_out`, `tolerance_cm`, `seconds`).
   an entry is only given them when its component is confirmed (node name, entry name, texture, coefficient 0 and
   the atlas rectangle all equal). `compress.mjs` carries them through (`epic_lightmaps.mjs`). Absent = constant
   directionality 0.6. The scene report says "N of M entries carry coefficient 1".
+
+**Light layers** (`tm-step.ps1 -Step bakelayers`, optional; no `scene_c/layers.json` = no switches):
+- Groups: intake.json `"lights": {"groups": {"Kitchen": ["Spot_Kitchen*", "Pendant_*"], ...}}`, fnmatch patterns
+  (case-insensitive) on the lamps' actor labels, the first group a lamp matches wins; lamps in no group stay in the base.
+  Without it: one group per Twinmotion lamp (point / spot / rect light not named `WS_*`) up to 8, else one per label
+  prefix (trailing digits, `_N`, ` (N)` stripped).
+- `scene_c/layers.json`: `{"version": 1, "map", "base": "layers/base.json", "groups": [{"name", "id", "lamps": [labels],
+  "shade_materials": [material names], "layer": "layers/<id>.json" | null}], "merged": [{"id": "_merged_<K>", "k": K,
+  "groups": [names], "layer"}]}`. A merged layer (groups K..n baked together) exists for K = 4 and 8 when there are
+  more groups.
+- `scene_c/layers/<id>.json`: `{"id", "textures": ["<id>/lm_0.ktx2", ...], "nodes": {"<key>": {"t", "uv", "s", "a", "sb",
+  "s1"?, "a1"?, "peak"}}}`: texture index, lightmap UV channel, `lightmapScale`, `lightmapAdd`, `coordinateScaleBias`,
+  coefficient 1's scale / add when the export has them, and an upper bound of the decoded luminance (from s / a: 0 =
+  black on that node). Textures: UE's HQ encoding, as the scene's lightmaps.
+- Node key = the glTF node name, `#k` added for the k-th repeat of a name (node order). `compress.mjs` writes it on each
+  lightmapped node as `extras.wsKey`, and on an instanced node the copies' keys in instance order as
+  `extras.wsInstanceOf`, so the keys survive instancing. A scene compressed before this has no keys: the viewer shows no
+  switches and says to recompress (matching by name order would give repeated names another node's entry). An
+  instanced mesh with more copies than the GPU's texture size has rows stays as baked.
+- The raw layer exports stay in `WebShip\three\layers\<id>\scene.glb` (not published); `layers\layers.json` there is
+  the groups as `light_layers.py` wrote them.
 
 **`variants.json`** (same file as the APK, `<Project>\WebShip\variants.json`):
 
@@ -484,6 +513,36 @@ Budget: per type the catalog's Quest `max_particles` (desktop twice that), share
 40 m half the particles (the instances are ordered so any prefix is spread evenly over the cycle), beyond 80 m asleep
 (not drawn), with a 2 m hysteresis; scene-wide weather never sleeps. The "Quest" flag is the Quest Browser's user
 agent or the native app. WebGLRenderer only (none with `?post=`). `?fx=0` turns them off.
+**Light switches (lighting layers, `light_layers.js`).** Lighting is linear, so the scene lit by sun + sky + lamp groups
+is the sum of separate bakes: a **base** (sun + sky, every lamp group off, the groups' lamp meshes baking no emissive
+light; sun, sky and lamps in no group as the map has them) and one **layer** per group (its lamps alone, every
+directional light off, the sky light at intensity 0, the HDRI dome hidden, Lightmass's environment colour black, only
+that group's lamp meshes baking emissive light). A shade's emissive thus counts once, in its group's layer. Only a
+**Static** lamp is wholly in its layer: a Stationary lamp's layer holds its bounce only, its direct light stays live
+(`lights.json`, `lights.js`) and follows the same switch; `tm_layers.py` logs every grouped lamp's mobility and warns for
+the non-Static ones. The viewer shows `base + Σ wᵢ · layerᵢ`, wᵢ the switch (0 / 1) or the dimmer
+(0 / 50 / 100 %). It is exact, bounce included, because Lightmass is linear in the lights; the sum is in decoded
+irradiance (the lightmaps' own units, the same as the single bake), never in the encoded texels: each layer is decoded
+with its own scale / add (its own LogL range) and only then added (GLSL `layerGLSL` in `lightmap_decode.js`, TSL
+`decodeHQ` in `lightmap_node.js`). All bakes are of one copy of the exported map (`<Map>_Layer`), so the UVs and the
+node keys are the scene's; the base replaces the scene's own lightmap on every node it has (a node missing from the
+base keeps the real bake and gets no layers). Per material: the base plus up to **K** layers (K = 4 on the Quest, 8 on
+the desktop), only those that light the node (`peak`), brightest first, and only as many as the material has texture
+units left: the GPU's `MAX_TEXTURE_IMAGE_UNITS` (16 on most, and on the Quest) minus its own maps (plus three's
+transmission sampler on a transmissive material), the base lightmap, the probe cube, the shadow maps of the live lights
+and of the baked sun, and, on instanced copies, one data texture. The WebGPU path (`?post=`) counts two units per layer
+until measured on an adapter. More groups than K:
+groups K..n share the last slot through the merged bake and switch together ("Other lights" in the menu); without that
+bake they stay off (as in the base) and the console says so. Instanced copies (`compress.mjs` instancing) take every
+layer's entry, the base's too, per copy from a float data texture (row = the copy, three texels per layer: sb, scale,
+add), read in the fragment shader at the instance index; this assumes the copies of one instanced mesh sit in one atlas
+in each layer (they do in the real bake, which `compress.mjs` requires to instance them, and a layer bake is the same
+map at the same lightmap sizes); a layer where they don't is left off that mesh with a warning. The menu (V) has a
+**Lights** page: per switch a toggle and 0 / 50 / 100 %, then All on / All off; `?lights=` sets the start. Each group's
+`shade_materials` (the emissive materials found on its lamps' meshes, best effort) get `emissiveIntensity × w`, and the
+live (Stationary / Movable) lights of `lights.json` whose label is a lamp of a group follow its switch. Not following the
+switches: the reflection probes (captured once, at the start weights) and the probes' irradiance on the meshes without a
+lightmap.
 
 **Adaptive quality (`quality.js`).** Frame times come from the render-loop deltas, as a rolling median / p95 over 1 s
 (gaps over 1 s, e.g. a paused tab, are ignored). The target is the real refresh rate (VR: `session.frameRate`, or the
@@ -505,6 +564,10 @@ textures and geometries.
   scorer on a small fixture glb with known waste, black, noisy and blocky nodes. The bake audit rules have plain-Python tests on
   recorded facts (`Tests\test_bake_rules.py`, `test_bake_rules_scene.py`, `test_bake_budget.py`, `test_bake_uv.py`,
   `test_bake_log.py`, `test_testbake.py`): no Unreal needed.
+- **Light layers:** `tests\light_layers.test.mjs` (extract_layer's mapping on a two-node fixture glb, `?lights=` parsing,
+  the K-slot plan and its merged slot, per-node slot choice, the sampler room, the instance rows, and both shader paths
+  building with layers) and `Tests\test_light_layers.py` (groups, default grouping, base / layer / merged light states
+  on fake lights, `layers.json`): no Unreal, no browser.
 - **Screenshots and interaction (headless Chrome):** puppeteer-core drives Chrome with a real GPU (ANGLE D3D11, or
   `--enable-unsafe-webgpu` for `?post=`). The page exposes `window.__app = { THREE, scene, rig, camera, renderer,
   walker, grab, variants, xr, collider }`. Scripts used so far live in session scratchpads, not in the repo.
@@ -536,4 +599,5 @@ textures and geometries.
 | Grab physics | Ballistic fall + rays, no rotation or bounce, no object-to-object collision |
 | Quest quality pass (90 Hz, foveation, scale defaults) | Needs headset measurements |
 | One-click export | Built: menu + panel (first) → `export-all.ps1`. Not in `webship.ps1 -Target` (separate script) |
+| Light switches | Built (D7): not yet baked and checked on a real scene; probes and unlit meshes don't follow the switches |
 | Publishing | Only scenes you own; see [PUBLISH_THREE_WEBXR.md](PUBLISH_THREE_WEBXR.md) |

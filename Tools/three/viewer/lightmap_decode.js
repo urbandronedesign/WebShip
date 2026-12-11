@@ -47,6 +47,47 @@ export const DECODE_GLSL = /* glsl */`
 		vec3 lightMapIrradiance = lmL * lmDir * lmUVW * PI * lightMapIntensity;
 `;
 
+// ---- lighting layers (D7, light_layers.js) ---------------------------------------------------------------------------
+// The base lightmap (DECODE_GLSL, its texture = the base bake: sun + sky) plus, per bound layer i, the same decode on
+// layer i's texture with ITS scale / add / scale-bias (every bake has its own LogL range), times the switch:
+//   lightMapIrradiance += wsLayerW<i> * decode_i
+// Non-instanced: uniforms wsLayerSB<i> / wsLayerS<i> / wsLayerA<i> (+ wsLayerDS<i> / wsLayerDA<i>, coefficient 1, with dir). Instanced
+// copies: every entry per instance from the data texture wsLayerData (3 texels per layer: sb, scale, add; column 0-2 =
+// the base, which WS_LAYER_INST_GLSL reads into the names DECODE_GLSL uses), row = the instance (vWsInst).
+export const WS_LAYER_INST_GLSL = /* glsl */`
+		int wsInst = int( vWsInst + 0.5 );
+		vec4 uLmScaleBias = texelFetch( wsLayerData, ivec2( 0, wsInst ), 0 );
+		vec4 uLmScale = texelFetch( wsLayerData, ivec2( 1, wsInst ), 0 );
+		vec4 uLmAdd = texelFetch( wsLayerData, ivec2( 2, wsInst ), 0 );
+`;
+export function layerDeclGLSL(n, { inst = false, dir = false } = {}) {
+  let s = inst ? '\nuniform highp sampler2D wsLayerData;\nvarying float vWsInst;' : '';
+  for (let i = 0; i < n; i++) {
+    s += `\nuniform sampler2D wsLayerMap${i};\nuniform float wsLayerW${i};`;
+    if (!inst) s += `\nuniform vec4 wsLayerSB${i};\nuniform vec4 wsLayerS${i};\nuniform vec4 wsLayerA${i};`;
+    if (!inst && dir) s += `\nuniform vec4 wsLayerDS${i};\nuniform vec4 wsLayerDA${i};`;
+  }
+  return s;
+}
+export function layerGLSL(i, { inst = false, dir = false } = {}) {
+  const sb = inst ? `texelFetch( wsLayerData, ivec2( ${3 + 3 * i}, wsInst ), 0 )` : `wsLayerSB${i}`;
+  const sc = inst ? `texelFetch( wsLayerData, ivec2( ${4 + 3 * i}, wsInst ), 0 )` : `wsLayerS${i}`;
+  const ad = inst ? `texelFetch( wsLayerData, ivec2( ${5 + 3 * i}, wsInst ), 0 )` : `wsLayerA${i}`;
+  return /* glsl */`
+		{
+			vec4 lSB = ${sb}, lSc = ${sc}, lAd = ${ad};
+			vec2 lUv = ( vLightMapUv * lSB.xy + lSB.zw ) * vec2( 1.0, 0.5 );
+			vec4 l0 = texture2D( wsLayerMap${i}, lUv );
+			vec4 l1 = texture2D( wsLayerMap${i}, lUv + vec2( 0.0, 0.5 ) );
+			float lLogL = ( l0.w + l1.w * ( 1.0 / 255.0 ) - ( 0.5 / 255.0 ) ) * lSc.w + lAd.w;
+			float lL = max( exp2( lLogL ) - 0.01858136, 0.0 );
+			${dir && !inst ? `vec4 lSH = l1 * wsLayerDS${i} + wsLayerDA${i};
+			float lDir = max( 0.0, dot( lSH, vec4( inverseTransformDirection( normal, viewMatrix ).zyx, 1.0 ) ) );` : 'float lDir = 0.6;'}
+			lightMapIrradiance += wsLayerW${i} * lL * lDir * ( l0.rgb * l0.rgb * lSc.rgb + lAd.rgb ) * PI * lightMapIntensity;
+		}
+`;
+}
+
 // JS twin of DECODE_GLSL for one texel: lm0 / lm1 = the two samples (0..1), lm = the glTF lightmap entry,
 // n = the world normal (glTF frame, unit) or null for the constant. Returns [r, g, b] (three's irradiance).
 export function decodeTexel(lm0, lm1, lm, n = null) {

@@ -26,6 +26,7 @@ import { MeshoptEncoder, MeshoptDecoder } from 'meshoptimizer';
 import sharp from 'sharp';
 import { EpicLightmapTextures } from './epic_lightmaps.mjs';
 import { nearFirst } from './viewer/loading.js';
+import { nodeKeys } from './extract_layer.mjs';
 import { classifyTextures, mipFilter, ktx2Info, CLASSES, POLICY_DEFAULTS } from './texture_policy.mjs';
 
 const args = process.argv.slice(2);
@@ -60,6 +61,15 @@ const io = new NodeIO()
 
 const t0 = Date.now();
 const doc = await io.read(src);
+// lighting layers (extract_layer.mjs, viewer/light_layers.js): every lightmapped node keeps its key in the export (name,
+// "#k" for the k-th repeat) as extras.wsKey, and an instanced node lists its copies' keys (extras.wsInstanceOf, instance
+// order), so the layers' per-node entries still find their node after dedup / instancing
+{
+  const keys = nodeKeys(doc.getRoot().listNodes().map(n => ({ name: n.getName() })));
+  doc.getRoot().listNodes().forEach((n, i) => {
+    if (n.getExtension('EPIC_lightmap_textures')) n.setExtras({ ...n.getExtras(), wsKey: keys[i] });
+  });
+}
 let lmBefore = doc.getRoot().listNodes().filter(n => n.getExtension('EPIC_lightmap_textures')).length;
 // a lightmap texture must be used as a lightmap only (first version read the wrong textures: base colours became
 // "lightmaps" and were encoded as such)
@@ -123,6 +133,7 @@ await doc.transform(dedup());
         .setAttribute('_LM_SCALE', doc.createAccessor().setType('VEC4').setArray(SC).setBuffer(buf))
         .setAttribute('_LM_ADD', doc.createAccessor().setType('VEC4').setArray(AD).setBuffer(buf));
       inst.setExtension('EPIC_lightmap_textures', nodes[0].getExtension('EPIC_lightmap_textures'));
+      inst.setExtras({ wsInstanceOf: nodes.map(nd => nd.getExtras().wsKey) });
       lmInstanced++; lmInstanceNodes += n;
     }
     if (parent) parent.addChild(inst); else for (const sc of root.listScenes()) if (sc.listChildren().includes(nodes[0])) sc.addChild(inst);
@@ -282,7 +293,17 @@ if (!single) {
   const texOrder = [...root.listTextures()].sort((a, b) => Number(isNearTexture(b)) - Number(isNearTexture(a)));
   texOrder.forEach((t, i) => t.setURI(`tex/${i}.${t.getMimeType() === 'image/ktx2' ? 'ktx2' :
     t.getMimeType() === 'image/png' ? 'png' : 'jpg'}`));
+  // the lighting layers (tm-step.ps1 bakelayers) live in scene_c/ too: kept across a re-compress (same map, same keys)
+  const keepLayers = ['layers', 'layers.json'].map(f => path.join(outDir, f)).filter(f => fs.existsSync(f));
+  const stash = path.join(dir, '.scene_c_layers');
+  fs.rmSync(stash, { recursive: true, force: true });
+  if (keepLayers.length) { fs.mkdirSync(stash); for (const f of keepLayers) fs.renameSync(f, path.join(stash, path.basename(f))); }
   fs.rmSync(outDir, { recursive: true, force: true });
+  if (keepLayers.length) {
+    fs.mkdirSync(outDir, { recursive: true });
+    for (const f of keepLayers) fs.renameSync(path.join(stash, path.basename(f)), f);
+    fs.rmSync(stash, { recursive: true, force: true });
+  }
   fs.mkdirSync(path.join(outDir, 'tex'), { recursive: true });
   if (fs.existsSync(path.join(dir, 'scene_c.glb'))) fs.rmSync(path.join(dir, 'scene_c.glb'));   // no stale single file
 }

@@ -18,6 +18,8 @@ import { addMirrors } from './mirrors.js';
 import { addUnbakedLights } from './lights.js';
 import { createGrab } from './grab.js';
 import { createVariants } from './variants.js';
+import { loadLightLayers } from './light_layers.js';
+import { shadowReserve } from './light_layers_plan.js';
 import { createXR } from './xr.js';
 import { createTour } from './tour.js';
 import { createQuality } from './quality.js';
@@ -465,6 +467,8 @@ async function main() {
     const r = await applyEpicLightmaps(sg, makeMat);
     litEntries = r.entries;
     applyMaterialFeatures(sg.scene, { params, headset: NATIVE || /OculusBrowser|Quest/i.test(navigator.userAgent) });   // clearcoat / sheen floors; transmission -> clear glass on a headset
+    // light switches through baked lighting layers (light_layers.js; scene_c/layers.json, absent = none; ?lights=Name:0.5)
+    const layers = await loadLightLayers({ url: 'scene/' + sceneFile.replace(/[^/]*$/, ''), gltf: sg, entries: litEntries, make: makeMat, ktx2, quest: NATIVE || /OculusBrowser|Quest/i.test(navigator.userAgent), param: params.get('lights'), maxTextures: WGPU ? 16 : renderer.capabilities.maxTextures, maxTextureSize: WGPU ? 8192 : renderer.capabilities.maxTextureSize, reserve: shadowReserve(lightData, { bakedSun: params.get('sunshadow') !== '0' }) });
     sg.scene.traverse(o => { if (o.isMesh) o.raycast = () => {}; });   // walking and teleport use the collision
     visual = sg.scene;
     scene.add(visual);
@@ -493,6 +497,7 @@ async function main() {
         if (!WGPU) renderer.shadowMap.type = THREE.PCFShadowMap;
       }
       console.log('unbaked lights', unbaked.added, 'skipped', unbaked.skipped);
+      if (layers) layers.attachLights(unbaked);
     }
     if (unlitSun && !liveSun && params.get('sunshadow') !== '0') addBakedSun(unlitSun);
     loading.finish('lights');
@@ -540,6 +545,7 @@ async function main() {
                    probeFor: () => (probesOn ? pickProbe : () => null) };
     grab = createGrab(ictx, vdata.grabbable);
     variants = createVariants(ictx, vdata, { showUnavailable: DEBUG });
+    if (layers) { variants.setLights(layers); visualInfo += `<br>light switches: ${layers.summary} (V, Lights)`; }
     visualInfo += `<br>${grab.items.length} grabbable (F) · variants: ${variants.summary() || 'none'} (V)`;
   }
 

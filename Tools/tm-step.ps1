@@ -22,6 +22,13 @@
                on disk (the next test bake overwrites them); the lit export goes to WebShip\three\testbake.
                -Step testbake -Compare 1,2 runs no bake: a table of the differences between two runs
                (reports\testbake\compare_1_2.md).
+    bakelayers NOT in "all": light switches for the three.js viewer (webship\light_layers.py, Docs\THREE_VIEWER.md). Bakes
+               a COPY of the exported map (<map>_Layer, from "ship_map" else "map") once per lighting layer: base (sun + sky,
+               the lamp groups off), then each lamp group alone (no sun, black sky), then a merged layer per 4 / 8 groups
+               exceeded; each bake is exported (WebShip\three\layers\<id>) and its lightmaps extracted to
+               WebShip\three\scene_c\layers (Tools\three\extract_layer.mjs), then scene_c\layers.json. Groups: intake.json
+               "lights": {"groups": {...}}, else one per lamp (up to 8), else by label prefix. -Quality as for bake. The
+               real map, its built data and scene_c\scene.gltf are not touched. Run after the export (export-all.ps1).
     audit      bake audit, gate + auto-fix (Tools\editor\tm_audit.py; webship\bake_audit.py, bake_rules.py): applies every
                fix WebShip can make safely to the edit map, saves, re-audits, writes reports\bake_audit.md. Only problems
                the source must fix (Twinmotion / SketchUp / DCC: "Fix in the source") fail the step.
@@ -48,9 +55,9 @@
 #>
 param(
     [Parameter(Mandatory = $true)] [string] $Project,
-    [Parameter(Mandatory = $true)] [ValidateSet("survey", "plan", "optimize", "materials", "impostors", "lighting", "audit", "effects", "bake", "bakereport", "start", "vr", "ship", "testbake", "all")] [string] $Step,
+    [Parameter(Mandatory = $true)] [ValidateSet("survey", "plan", "optimize", "materials", "impostors", "lighting", "audit", "effects", "bake", "bakereport", "start", "vr", "ship", "testbake", "bakelayers", "all")] [string] $Step,
     [ValidateSet("plan", "optimize", "materials", "impostors", "lighting", "audit", "effects", "start", "vr", "ship", "bake", "bakereport")] [string] $From,
-    [ValidateSet("Preview", "Medium", "High", "Production")] [string] $Quality,   # with -Step bake / testbake: overrides intake.json lighting (bake_quality / test_quality) and the mode's default
+    [ValidateSet("Preview", "Medium", "High", "Production")] [string] $Quality,   # with -Step bake / testbake / bakelayers: overrides intake.json lighting (bake_quality / test_quality) and the mode's default
     [string[]] $Compare,                 # with -Step testbake: two run numbers, e.g. 1,2 (no bake, just the comparison)
     [string] $EngineDir = "C:\Program Files\Epic Games\UE_5.9\Engine"
 )
@@ -213,6 +220,83 @@ if ($Step -eq "testbake") {
     $out | ForEach-Object { Write-Host $_ }
     if (-not ($out -match "WEBSHIP_TESTBAKE PASS")) { exit 1 }
     "testbake took {0:N0} min. Compare with another run: tm-step.ps1 -Project `"{1}`" -Step testbake -Compare {2},<other>" -f ((Get-Date) - $tAll).TotalMinutes, $proj, $n
+    exit 0
+}
+
+if ($Step -eq "bakelayers") {
+    # Per layer: copy + light state (tm_layers.py), bake the copy, export it (ws_gltf.py), extract its lightmaps (Node).
+    $proj = Split-Path $uproject
+    $intakeJson = Get-Content (Join-Path $proj "WebShip\intake.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+    $source = if ($intakeJson.ship_map) { $intakeJson.ship_map } else { $intakeJson.map }
+    if (-not $source) { throw 'intake.json has no "map": import the scene first (tm-intake.ps1).' }
+    if (-not (Get-Command node -ErrorAction SilentlyContinue)) { throw "bakelayers needs Node.js (Tools\three\extract_layer.mjs)." }
+    $copyMap = $source + "_Layer"
+    # the bake step's quality rule: -Quality, else "bake_quality", else Medium for "bake": "fast", else Production
+    $quality = if ($Quality) { $Quality } elseif ($intakeJson.lighting.bake_quality) { $intakeJson.lighting.bake_quality } elseif ($intakeJson.lighting.bake -eq "fast") { "Medium" } else { "Production" }
+    $editor = Join-Path $EngineDir "Binaries\Win64\UnrealEditor-Cmd.exe"
+    $scripts = Join-Path $PSScriptRoot "editor"
+    $three = Join-Path $PSScriptRoot "three"
+    $common = @("-unattended", "-nop4", "-nosplash", "-DisablePlugins=Fab")   # same flags as the steps below (Fab: see there)
+    $log = Join-Path $proj "Saved\Logs\$name.log"
+    $layersOut = Join-Path $proj "WebShip\three\layers"
+    $copyBuilt = Join-Path $proj ("Content\" + $copyMap.Substring(6).Replace("/", "\") + "_BuiltData.uasset")
+    $tAll = Get-Date
+    Write-Host "WebShip bakelayers: $name, $copyMap at $quality quality (the real map is not touched; the copy stays on disk)"
+    function Invoke-LayerStep([string] $What, [string[]] $EdArgs, [string] $Pass, [string] $Fail) {
+        Write-Host "== $What ..."
+        $t = Get-Date
+        $prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+        & $editor $uproject @EdArgs @common 2>&1 | Out-Null
+        $code = $LASTEXITCODE
+        $ErrorActionPreference = $prevEap
+        $hit = Select-String -Path $log -Pattern $Pass | Select-Object -Last 1
+        if ((Select-String -Path $log -Pattern $Fail -Quiet) -or -not $hit) {
+            Write-Host "WebShip bakelayers: '$What' failed (no '$Pass' in the log, or a failure line; exit code $code). Log: $log" -ForegroundColor Red
+            Select-String -Path $log -Pattern $Fail | Select-Object -First 3 | ForEach-Object { Write-Host ("  " + ($_.Line -replace '^\[[^\]]*\]\[[^\]]*\]', '')) }
+            exit 1
+        }
+        Write-Host ("   PASS in {0:N0} s: {1}" -f ((Get-Date) - $t).TotalSeconds, ($hit.Line -replace '^\[[^\]]*\]\[[^\]]*\]', ''))
+    }
+    function Invoke-Layer([string] $Id) {
+        $t = Get-Date
+        # 1) the copy, in this layer's light state (headless, no renderer)
+        $env:WEBSHIP_LAYER = $Id
+        try { Invoke-LayerStep "${Id}: copy + light state" @("-run=pythonscript", "-script=$scripts/tm_layers.py", "-nullrhi") "WEBSHIP_LAYERS PASS" "WEBSHIP_LAYERS FAIL" }
+        finally { Remove-Item Env:WEBSHIP_LAYER -ErrorAction SilentlyContinue }
+        # 2) bake the copy: the bake step's command, the copy, the quality above
+        Invoke-LayerStep "${Id}: bake ($quality)" @("-run=resavepackages", "-buildlighting", "-quality=$quality", "-map=$($copyMap.Split('/')[-1])", "-allowcommandletrendering") "Success - " "Failure - |error code: -?[1-9]"
+        # ResavePackages says Success when it finds no map at all (SUITE_1, 2026-12-11): the proof is the built data
+        if (-not (Test-Path $copyBuilt)) { Write-Host "WebShip bakelayers: the $Id bake left no $copyBuilt on disk: nothing was baked." -ForegroundColor Red; exit 1 }
+        # 3) export the copy's lit scene to WebShip\three\layers\<id> (the real scene.glb stays)
+        $env:WEBSHIP_MAP = $copyMap; $env:WEBSHIP_THREE_OUT = Join-Path $layersOut $Id
+        try { Invoke-LayerStep "${Id}: export the lit scene" @("-run=pythonscript", "-script=$scripts/ws_gltf.py", "-AllowCommandletRendering") "WEBSHIP_GLTF PASS" "WEBSHIP_GLTF FAIL" }
+        finally { Remove-Item Env:WEBSHIP_MAP, Env:WEBSHIP_THREE_OUT -ErrorAction SilentlyContinue }
+        # 4) its lightmaps + node mapping into scene_c\layers (UASTC, like compress.mjs)
+        Write-Host "== ${Id}: extract the lightmaps ..."
+        $prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+        $o = @(cmd /c "cd /d `"$three`" && node extract_layer.mjs `"$proj`" $Id 2>&1" | ForEach-Object { "$_" })
+        $ErrorActionPreference = $prevEap
+        $line = $o | Where-Object { $_ -match "WEBSHIP_LAYER_EXTRACT (PASS|FAIL)" } | Select-Object -Last 1
+        if (-not ($line -and $line -match "WEBSHIP_LAYER_EXTRACT PASS")) {
+            Write-Host "WebShip bakelayers: extracting $Id failed: $(if ($line) { $line } else { $o | Select-Object -Last 3 })" -ForegroundColor Red
+            exit 1
+        }
+        Write-Host ("WEBSHIP_BAKELAYER PASS {0} in {1:N0} min: {2}" -f $Id, ((Get-Date) - $t).TotalMinutes, ($line -replace '^.*WEBSHIP_LAYER_EXTRACT PASS\s*', ''))
+    }
+    Invoke-Layer "base"
+    # the base run wrote the groups and the layers to bake (webship\light_layers.py layers_doc)
+    $plan = Get-Content (Join-Path $layersOut "layers.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+    $ids = @($plan.layers | Where-Object { $_ -ne "base" })
+    Write-Host ("WebShip bakelayers: {0} groups ({1}), {2} more bakes" -f @($plan.groups).Count, (@($plan.groups | ForEach-Object { $_.name }) -join ", "), $ids.Count)
+    foreach ($id in $ids) { Invoke-Layer $id }
+    # 5) scene_c\layers.json: what the viewer reads
+    $prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+    $o = @(cmd /c "cd /d `"$three`" && node extract_layer.mjs `"$proj`" --finish 2>&1" | ForEach-Object { "$_" })
+    $ErrorActionPreference = $prevEap
+    $line = $o | Where-Object { $_ -match "WEBSHIP_LAYERS_INDEX (PASS|FAIL)" } | Select-Object -Last 1
+    if ($line) { Write-Host $line } else { Write-Host "WEBSHIP_LAYERS_INDEX FAIL no result line: $($o | Select-Object -Last 3)" }
+    if (-not ($line -and $line -match "WEBSHIP_LAYERS_INDEX PASS")) { exit 1 }
+    "bakelayers: {0} bakes in {1:N0} min. The viewer switches them on the menu's Lights page (V), or ?lights=<group>:0,<group>:0.5" -f (1 + $ids.Count), ((Get-Date) - $tAll).TotalMinutes
     exit 0
 }
 

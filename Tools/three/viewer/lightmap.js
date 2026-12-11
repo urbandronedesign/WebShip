@@ -10,7 +10,9 @@
 // (parallax-corrected) in the probe's box; the environment's diffuse part is dropped (the lightmap has it).
 import * as THREE from 'three';
 import { kelvinToRGB } from './lights.js';
-import { DECODE_GLSL as DECODE, SPEC_OCC_GLSL, SPEC_OCC, specOccUniforms, setSpecOcclusion, hasDirectional, coef1, LM_OPTS } from './lightmap_decode.js';
+import { DECODE_GLSL as DECODE, SPEC_OCC_GLSL, SPEC_OCC, specOccUniforms, setSpecOcclusion, hasDirectional, coef1, LM_OPTS,
+  WS_LAYER_INST_GLSL, layerDeclGLSL, layerGLSL } from './lightmap_decode.js';
+import { layerRoom } from './light_layers_plan.js';
 export { LM_OPTS, setSpecOcclusion };
 
 // box projection: intersect the reflection ray from the shaded point with the probe box, look up the direction
@@ -31,12 +33,14 @@ function patchedChunks() {
   let maps = THREE.ShaderChunk.lights_fragment_maps;
   const sample = /vec4 lightMapTexel = texture2D\( lightMap, vLightMapUv \);\s*vec3 lightMapIrradiance = lightMapTexel\.rgb \* lightMapIntensity;/;
   if (!sample.test(maps)) throw new Error('three.js lights_fragment_maps changed: update lightmap.js');
-  maps = maps.replace(sample, DECODE);
+  maps = maps.replace(sample, '__WS_DECODE__');     // per material: the base decode (+ the lighting layers, light_layers.js)
   maps = maps.replace('iblIrradiance += getIBLIrradiance( geometryNormal );', '');   // lightmap = the indirect light
   // specular occlusion (lightmap_decode.js): the probe radiance is added AFTER the diffuse indirect is known
   const RAD = 'radiance += iblRadiance;';
   if (maps.split(RAD).length !== 2) throw new Error('three.js lights_fragment_maps changed: update lightmap.js');
   maps = maps.replace(RAD, '') + SPEC_OCC_GLSL;
+  const mapsT = maps;
+  maps = mapsT.replace('__WS_DECODE__', DECODE);
   let env = THREE.ShaderChunk.envmap_physical_pars_fragment;
   const line = 'reflectVec = transformDirectionByInverseViewMatrix( reflectVec, viewMatrix );';
   if (env.split(line).length !== 2) throw new Error('three.js envmap_physical_pars_fragment changed: update lightmap.js');
@@ -48,7 +52,7 @@ function patchedChunks() {
   let begin = THREE.ShaderChunk.lights_fragment_begin;
   if (begin.split(dirLine).length !== 2) throw new Error('three.js lights_fragment_begin changed: update lightmap.js');
   begin = begin.replace(dirLine, dirLine + ' && !defined( WS_NO_DIRECT )');
-  return { maps, env, fill, irr, begin };
+  return { maps, mapsT, env, fill, irr, begin };
 }
 let CHUNKS = null;
 
@@ -151,20 +155,45 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null) {
   const c = src.clone();
   const u = { ...SO_UNIFORMS };
   if (isClearGlass(src)) makeClearGlass(c);
-  const inst = !!(tex && lm.instanced);
+  // lighting layers (light_layers.js): lm.wsLayers = { slots: [{ tex, sb, s, a, s1, a1, w }], data } ; data = the
+  // per-instance entries of instanced copies (then the base's too: the attributes below are the real map's bake)
+  const lay = tex && lm.wsLayers ? lm.wsLayers : null;
+  const layInst = !!(lay && lay.data);
+  const inst = !!(tex && lm.instanced && !layInst);
   // instanced copies carry coefficient 0's scale / add per instance only: they keep the constant
-  const dir = !!(tex && !inst && LM_OPTS.directional && hasDirectional(lm));
+  const dir = !!(tex && !inst && !layInst && LM_OPTS.directional && hasDirectional(lm));
+  // as many layers as the material has texture units left (light_layers_plan.js layerRoom; brightest first)
+  const nLay = lay ? Math.min(lay.slots.length, layerRoom(c, { instanced: layInst })) : 0;
+  const slots = lay ? lay.slots.slice(0, nLay) : [];
+  const dirLay = !layInst && LM_OPTS.directional && slots.length > 0 && slots.every(l => l.s1 && l.a1);
+  if (lay && nLay < lay.slots.length) console.warn(`[webship] light layers: ${src.name} binds ${nLay} of ${lay.slots.length} (texture units)`);
   if (tex) {
     c.lightMap = tex;
     c.lightMapIntensity = 1;
   }
-  if (tex && !inst) {
+  if (tex && !inst && !layInst) {
     Object.assign(u, {
       uLmScaleBias: { value: new THREE.Vector4(...lm.coordinateScaleBias) },
       uLmScale: { value: new THREE.Vector4(...lm.lightmapScale) },
       uLmAdd: { value: new THREE.Vector4(...lm.lightmapAdd) },
     });
   }
+  slots.forEach((l, i) => {
+    u[`wsLayerMap${i}`] = { value: l.tex };
+    u[`wsLayerW${i}`] = l.w;                     // shared: light_layers.js setWeight updates every material at once
+    if (layInst) return;
+    u[`wsLayerSB${i}`] = { value: new THREE.Vector4(...l.sb) };
+    u[`wsLayerS${i}`] = { value: new THREE.Vector4(...l.s) };
+    u[`wsLayerA${i}`] = { value: new THREE.Vector4(...l.a) };
+    if (dirLay) {
+      const { scale, add } = coef1({ lightmapScale1: l.s1, lightmapAdd1: l.a1 });
+      u[`wsLayerDS${i}`] = { value: new THREE.Vector4(...scale) };
+      u[`wsLayerDA${i}`] = { value: new THREE.Vector4(...add) };
+    }
+  });
+  if (layInst) u.wsLayerData = { value: lay.data };
+  const mapsChunk = !lay ? CHUNKS.maps : CHUNKS.mapsT.replace('__WS_DECODE__', (layInst ? WS_LAYER_INST_GLSL : '') + DECODE +
+    slots.map((l, i) => layerGLSL(i, { inst: layInst, dir: dirLay })).join(''));
   if (dir) {
     const { scale, add } = coef1(lm);
     Object.assign(u, { uLmScale1: { value: new THREE.Vector4(...scale) }, uLmAdd1: { value: new THREE.Vector4(...add) } });
@@ -195,19 +224,21 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null) {
   c.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, u);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWsPos;' + (inst ? LM_INST_VERT_DECL : ''))
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWsPos;' + (inst ? LM_INST_VERT_DECL : '') +
+        (layInst ? '\nvarying float vWsInst;' : ''))
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWsPos = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;' +
-        (inst ? LM_INST_VERT_MAIN : ''));
+        (inst ? LM_INST_VERT_MAIN : '') + (layInst ? '\nvWsInst = float( gl_InstanceID );' : ''));
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWsPos;\nuniform vec3 uWsSunDir;\nuniform vec3 uWsSun;\nuniform vec3 uWsSky;\nuniform vec3 uWsGround;' + (inst ? LM_INST_FRAG_DECL : LM_DECL) + '\nuniform vec3 uProbeMin;\nuniform vec3 uProbeMax;\nuniform vec3 uProbePos;\nuniform float uWsSoRef;\nuniform float uWsSoK;' + (irr ? '\nuniform vec3 wsSh[ 9 ];' : ''))
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWsPos;\nuniform vec3 uWsSunDir;\nuniform vec3 uWsSun;\nuniform vec3 uWsSky;\nuniform vec3 uWsGround;' + (inst ? LM_INST_FRAG_DECL : layInst ? '' : LM_DECL) +
+        (lay ? layerDeclGLSL(nLay, { inst: layInst, dir: dirLay }) : '') + '\nuniform vec3 uProbeMin;\nuniform vec3 uProbeMax;\nuniform vec3 uProbePos;\nuniform float uWsSoRef;\nuniform float uWsSoK;' + (irr ? '\nuniform vec3 wsSh[ 9 ];' : ''))
       .replace('#include <envmap_physical_pars_fragment>', CHUNKS.env)
       // without a lightmap: the fill above (the probe's diffuse is then dropped: the fill holds the ambient), or,
       // when the bake had no Static sun, the environment's diffuse part as the only ambient light
-      .replace('#include <lights_fragment_maps>', tex ? CHUNKS.maps : irr ? CHUNKS.irr : fill ? CHUNKS.fill : '#include <lights_fragment_maps>')
+      .replace('#include <lights_fragment_maps>', tex ? mapsChunk : irr ? CHUNKS.irr : fill ? CHUNKS.fill : '#include <lights_fragment_maps>')
       .replace('#include <lights_fragment_begin>', noDirect ? CHUNKS.begin : '#include <lights_fragment_begin>');
   };
   c.customProgramCacheKey = () => 'ws-lightmap' + (tex ? (inst ? '-lmi' : '-lm') : '') + (dir ? '-dir' : '') +
-    (probe ? '-box' : '') + (fill ? (irr ? '-irr' : '-fill') + c.defines.WS_WRAP : '') + (noDirect ? '-nd' : '');
+    (lay ? `-L${nLay}${layInst ? 'i' : ''}${dirLay ? 'd' : ''}` : '') + (probe ? '-box' : '') + (fill ? (irr ? '-irr' : '-fill') + c.defines.WS_WRAP : '') + (noDirect ? '-nd' : '');
   materialCache.set(key, c);
   return c;
 }

@@ -97,10 +97,12 @@ def test_density_rule_on_mini():
     rows = bake_budget.rule_density(c)
     got = {r["label"]: (r["action"], r["severity"], r["metrics"]["target_res"]) for r in rows}
     # Far_Shed (recorded class structure, 60 m2 at 64: 8.3/m) under; the walls (30 m2 at 256: 46.7/m, 90 m2 at 512:
-    # 54/m) over; the floor under; the desk inside (no row); Table_07 / Broken_Thing leave the bake (volumetric:
-    # bad UVs), Statue_Volumetric and the instancers are not sized
+    # 54/m) over; the floor under; the desk inside (no row); Table_07 (4 m2 at 128: 64/m, prop 8-20) over: since step 3
+    # its overlap is fixed by regen_uvs and it stays baked; Broken_Thing leaves the bake (volumetric: NaN UVs),
+    # Statue_Volumetric, the instancers and the Stationary step-3 UV components are not sized
     assert got == {"Far_Shed": ("raise_res", "warn", 128), "Wall_A": ("lower_res", "info", 128),
-                   "Wall_B": ("lower_res", "info", 256), "Floor_Coarse": ("raise_res", "warn", 256)}, got
+                   "Wall_B": ("lower_res", "info", 256), "Floor_Coarse": ("raise_res", "warn", 256),
+                   "Table_07": ("lower_res", "info", 32)}, got
     r = next(r for r in rows if r["label"] == "Far_Shed")
     assert r["reason"] == "8 texels/m at 64, structure band 16-40: 128", r["reason"]
     assert (r["rule"], r["category"], r["scope"]) == ("density", "density", "both")
@@ -111,7 +113,7 @@ def test_density_rule_on_mini():
     # the texel total row does not count resized components as kept out
     t = bake_rules.rule_texel_total(c)[0]
     claimed = {r["index"] for rule in bake_rules.RULES if rule is not bake_rules.rule_texel_total
-               for r in rule(c) if r["action"] and r["index"] is not None}
+               for r in rule(c) if r["action"] and r["action"] not in bake_rules.KEEPS_BAKE and r["index"] is not None}
     assert t["metrics"]["texels_saved"] == sum(bake_rules.texels(c.components[i]) for i in claimed)
     assert not {i for i, cf in enumerate(c.components) if cf["label"] in got} & claimed
 
@@ -123,8 +125,8 @@ def test_density_rows_dispatch_with_components():
     calls = []
     mock = {a: (lambda r, a=a: calls.append((a, r["label"], r["metrics"]["target_res"]))) for a in
             ("raise_res", "lower_res")}
-    assert bake_rules.run_actions(rows, mock) == (4, [])
-    assert sorted(calls) == [("lower_res", "Wall_A", 128), ("lower_res", "Wall_B", 256),
+    assert bake_rules.run_actions(rows, mock) == (5, [])
+    assert sorted(calls) == [("lower_res", "Table_07", 32), ("lower_res", "Wall_A", 128), ("lower_res", "Wall_B", 256),
                              ("raise_res", "Far_Shed", 128), ("raise_res", "Floor_Coarse", 256)]
     assert bake_rules.ACTIONS["raise_res"] is bake_rules.ACTIONS["lower_res"] is bake_rules.act_set_res
 
@@ -151,7 +153,7 @@ def test_target_res_fallback_is_the_old_formula():
                                                 OLD_POW2(math.sqrt(area) * DEFAULTS["lightmap_density"])))
         assert bake_budget.target_res(cf, nob) == old, (cf["label"], bake_budget.target_res(cf, nob), old)
         n += 1
-    assert n == len(c.components) == 16
+    assert n == len(c.components) == 23                 # 14 + the 7 step-3 UV components + the floor and the desk
     # with the bands: a banded class follows the density rule, a class without a band keeps the old formula
     by = {cf["label"]: cf for cf in c.components}
     band_cfg = {**CFG, **{k: DEFAULTS[k] for k in ("lightmap_density", "lightmap_min", "lightmap_max")}}

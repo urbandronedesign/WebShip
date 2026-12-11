@@ -21,6 +21,7 @@ lighting.setup() takes its volumetric decisions from here too (apply_safe_for_se
 from __future__ import annotations
 
 import json
+import math
 import os
 import time
 
@@ -34,11 +35,7 @@ except ImportError:                     # pragma: no cover - depends on the inte
 INSTANCER_PREFIX = "BP_WebShipInstances"     # prep's instanced actors (merged rocks, repeated props)
 FOLIAGE_MASTER = "M_WS_Foliage"              # = impostors.FOLIAGE_MASTER (collect() asserts it)
 SEVERITIES = ("fail", "warn", "info")
-# lightmap UV overlap is measured on a fixed 128 x 128 grid, as the old bake_audit did, so reports stay comparable
-# and an audit stays fast: prep.uv_overlap is a pure-Python loop over the covered cells (~1 M per mesh at 1024, minutes
-# on Serre_GRP01). Step 3 brings the engine-faithful rasteriser at the component's real lightmap resolution (and then
-# overlap_max goes from 0.10 to 0.05 in the profiles).
-LEGACY_GRID = 128
+UV_MEASURE = 2     # recorded with each mesh's facts: overlap values of an older measure (the 128-grid one) are dropped
 
 # report groups, in report order (bake_audit.CATEGORY_LABEL is this dict: menu.py labels rows with it)
 CATEGORY_LABEL = {
@@ -49,6 +46,7 @@ CATEGORY_LABEL = {
     "bad_uvs": "Broken lightmap UVs",
     "web_props": "Lightmapped instancers (web export)",
     "outside_volume": "Outside the Lightmass Importance Volume",
+    "uv_layout": "Lightmap UV layout",
     "texels": "Lightmap texel total",
 }
 ACTION_LABEL = {
@@ -56,11 +54,226 @@ ACTION_LABEL = {
     "lower_res": "lower the lightmap resolution", "raise_res": "raise the lightmap resolution",
     "regen_uvs": "regenerate the lightmap UVs", "two_sided_lighting": "two-sided lighting",
     "lod_uv_copy": "copy LOD0's lightmap UVs to the LODs", "fix_mirrored": "fix mirrored instances",
-    "hide_duplicate": "hide the duplicate", None: "information",
+    "hide_duplicate": "hide the duplicate", "set_min_lightmap_res": "pack the lightmap UVs for the resolution used",
+    None: "information",
 }
+# actions that keep a component IN the bake (they change its UVs or resolution): its texels stay counted as baked
+KEEPS_BAKE = {"regen_uvs", "raise_res", "lower_res", "set_min_lightmap_res"}
+
+
+
+# ------------------------------------------------------------------------------------------- lightmap UV geometry
+# Pure functions over plain arrays, so the measures are tested without Unreal (Tests/test_bake_uv.py) and calibrated on
+# real meshes (Tests/fixtures/uv_serre_four.json.gz). A mesh is `uvs`: one (u0, v0, u1, v1, u2, v2) per triangle in
+# its LIGHTMAP channel, and `pos`: one (x0, y0, z0, ..., z2) per triangle in cm (LOD0 render data, what Lightmass is
+# sent). Calibration (Docs/notes/bake-audit-spike-2026-12-11.md, "Calibration"): Lightmass' "overlapping by N %" could
+# NOT be reproduced from the UVs and the resolution: Rock_5 and Rock_5_2 have identical UVs, triangles and resolution
+# and Lightmass reported one at 14.2 % and not the other; texel-footprint measures put an unflagged table at 23-31 %.
+# What every flagged mesh DOES share is a collapsed layout: 1-3 % of the square used, ~1,000 charts shrunk to sub-texel
+# dots on a 2-texel grid. So overlap() measures real overlap (no false alarm) and the collapse is caught by
+# tiny_islands() + utilisation (rule_uv_islands_tiny), which flag all four meshes Lightmass reported.
+UV_GRID = 256                 # utilisation and overlap sampling grid (overlap: max(UV_GRID, res), at most UV_GRID_MAX)
+UV_GRID_MAX = 512             # above: overlap sampled coarser than the texels (real overlap, so still the same answer)
+UV_RANGE_TOL = 1e-4
+UV_KEY = 6                    # decimals of the UV / position keys joining triangles into islands
+UV_COLLAPSED = 0.05           # utilisation under this = a collapsed layout (Serre's four: 0.6-2.7 %; tables 35 %+)
+TINY_SHARE_MAX = 0.4          # share of the surface (m2) in tiny islands over which uv-islands-tiny warns (Serre's four
+                              # at their resolution: 61-100 %; unflagged meshes at theirs: 0-27 %)
+STRETCH_MIN_TRIS = 8          # fewer triangles: no stretch statistic (a quad has nothing to compare)
+STRETCH_CAP = 1e6             # P90 / P10 when P10 is 0 (JSON has no Infinity)
+
+
+def _tri_area2(u0, v0, u1, v1, u2, v2) -> float:
+    return (u1 - u0) * (v2 - v0) - (v1 - v0) * (u2 - u0)
+
+
+def _tri_m2(p) -> float:
+    ux, uy, uz = p[3] - p[0], p[4] - p[1], p[5] - p[2]
+    vx, vy, vz = p[6] - p[0], p[7] - p[1], p[8] - p[2]
+    return 0.5 * ((uy * vz - uz * vy) ** 2 + (uz * vx - ux * vz) ** 2 + (ux * vy - uy * vx) ** 2) ** 0.5 / 1e4
+
+
+def uv_islands(uvs: list, pos: list | None = None) -> list:
+    """Island (chart) id per triangle: triangles joined through a shared edge with the same UVs at both ends (union-find
+    over edge keys rounded to UV_KEY decimals). With `pos`, an edge key also holds the 3D corners, so two charts that
+    a packer stacked on the same UV spot stay two islands (Serre's collapsed layouts stack charts at identical UVs)."""
+    par = list(range(len(uvs)))
+
+    def find(x):
+        while par[x] != x:
+            par[x] = par[par[x]]
+            x = par[x]
+        return x
+    owner: dict = {}
+    for t, q in enumerate(uvs):
+        if pos is None:
+            ks = [(round(q[2 * i], UV_KEY), round(q[2 * i + 1], UV_KEY)) for i in range(3)]
+        else:
+            p = pos[t]
+            ks = [(round(q[2 * i], UV_KEY), round(q[2 * i + 1], UV_KEY), round(p[3 * i], 2), round(p[3 * i + 1], 2),
+                   round(p[3 * i + 2], 2)) for i in range(3)]
+        for i in range(3):
+            a, b = ks[i], ks[(i + 1) % 3]
+            e = (a, b) if a < b else (b, a)
+            o = owner.setdefault(e, t)
+            if o != t:
+                ra, rb = find(o), find(t)
+                if ra != rb:
+                    par[ra] = rb
+    return [find(t) for t in range(len(uvs))]
+
+
+def uv_raster(uvs: list, grid: int) -> tuple:
+    """(covered, overlapped) sample counts on a grid x grid lattice of the 0..1 square, sampled at cell centres.
+    Scanline: per sample row, the triangle's span is cut analytically from its three edges, with a half-open rule in
+    both directions ([x_left, x_right), edges crossing the row in [y_low, y_high)), so a sample on an edge two
+    triangles share belongs to exactly one of them: `overlapped` is real overlap (two charts on one spot, a chart
+    folded over itself), not neighbourhood. Cost O(rows + covered samples) per triangle: a sliver costs its rows, not
+    its bounding box. Raises ValueError / OverflowError on NaN / infinite UVs (the caller records uv_nan)."""
+    hits = bytearray(grid * grid)
+    for q in uvs:
+        ax, ay, bx, by, cx, cy = (x * grid for x in q)
+        d = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+        if d != d or d in (math.inf, -math.inf):
+            raise ValueError("NaN or infinite lightmap UVs")
+        if d == 0:
+            continue
+        # each edge from its lower end (then its left end): two triangles sharing an edge cut it with the same
+        # arithmetic, so the half-open rule gives a sample on it to exactly one of them
+        edges = [(x0, e0, x1, e1) if (e0, x0) <= (e1, x1) else (x1, e1, x0, e0)
+                 for x0, e0, x1, e1 in ((ax, ay, bx, by), (bx, by, cx, cy), (cx, cy, ax, ay))]
+        y0 = max(0, math.ceil(min(ay, by, cy) - 0.5))
+        y1 = min(grid - 1, math.ceil(max(ay, by, cy) - 0.5) - 1)
+        for gy in range(y0, y1 + 1):
+            py = gy + 0.5
+            xs = []
+            for x0, e0, x1, e1 in edges:
+                if e0 <= py < e1:
+                    xs.append(x0 + (py - e0) * (x1 - x0) / (e1 - e0))
+            if len(xs) < 2:
+                continue
+            xl, xr = min(xs), max(xs)
+            g0 = max(0, math.ceil(xl - 0.5))          # first centre >= xl
+            g1 = min(grid - 1, math.ceil(xr - 0.5) - 1)   # last centre < xr
+            row_ = gy * grid
+            for k in range(row_ + g0, row_ + g1 + 1):
+                if hits[k] < 2:
+                    hits[k] += 1
+    covered = grid * grid - hits.count(0)
+    return covered, hits.count(2)
+
+
+def overlap_grid(res: int) -> int:
+    """Sampling grid for overlap(res): UV_GRID (sub-texel up to 256) or the texel grid above, at most UV_GRID_MAX."""
+    return min(UV_GRID_MAX, max(UV_GRID, int(res or 0)))
+
+
+def uv_overlap_share(uvs: list, grid: int) -> float:
+    covered, over = uv_raster(uvs, grid)
+    return over / max(1, covered)
+
+
+def uv_summary(uvs: list, pos: list | None) -> dict:
+    """The res-independent UV facts of one mesh (MeshFacts records them). islands_uv: per island [UV area, m2] (m2
+    None without pos), rounded; tiny_islands(res) reads it. No triangle: every fact None (no "uses 0 %" row)."""
+    keys = ("uv_range_ok", "utilisation", "overlap_256", "islands", "islands_uv", "stretch_p90_p10",
+            "degenerate_share")
+    n = len(uvs)
+    if not n:
+        return dict.fromkeys(keys)
+    out = {"uv_range_ok": all(-UV_RANGE_TOL <= x <= 1 + UV_RANGE_TOL for q in uvs for x in q)}
+    covered, over = uv_raster(uvs, UV_GRID)
+    out["utilisation"] = round(covered / UV_GRID ** 2, 4)
+    out["overlap_256"] = over / max(1, covered)
+    ids = uv_islands(uvs, pos)
+    uv_a: dict = {}
+    m2: dict = {}
+    for t, q in enumerate(uvs):
+        uv_a[ids[t]] = uv_a.get(ids[t], 0.0) + abs(_tri_area2(*q)) / 2
+        if pos is not None:
+            m2[ids[t]] = m2.get(ids[t], 0.0) + _tri_m2(pos[t])
+    out["islands"] = len(uv_a)
+    out["islands_uv"] = [[float(f"{a:.3g}"), float(f"{m2[i]:.3g}") if pos is not None else None]
+                         for i, a in uv_a.items()]
+    out["stretch_p90_p10"] = out["degenerate_share"] = None
+    if pos is not None:
+        m2s = [_tri_m2(p) for p in pos]
+        out["degenerate_share"] = round(sum(1 for a in m2s if a <= 1e-10) / n, 4)
+        ratios = [abs(_tri_area2(*q)) / 2 / a for q, a in zip(uvs, m2s) if a > 1e-10]
+        if len(ratios) >= STRETCH_MIN_TRIS:
+            mean = sum(ratios) / len(ratios)
+            ratios.sort()
+            p10, p90 = ratios[int(0.1 * (len(ratios) - 1))] / mean, ratios[int(0.9 * (len(ratios) - 1))] / mean
+            out["stretch_p90_p10"] = round(min(p90 / p10, STRETCH_CAP), 2) if p10 > 0 else STRETCH_CAP
+    return out
+
+
+def tiny_islands_of(islands_uv: list, res: int, min_texels: float) -> tuple:
+    """(count, m2 share) of islands whose footprint at res (UV area x res^2) is under min_texels^2 texels. The share
+    is of the mesh's surface (UV share when no m2 was recorded). By AREA: a long strip 0.3 texel wide and 40 texels
+    long is not "tiny" here although it bakes from texels its neighbours share too (Serre's collapsed charts are
+    dots, so area is enough for the case that motivated it; a strip test needs the island's width, not recorded)."""
+    lim = (min_texels / float(res)) ** 2
+    tiny = [(a, m) for a, m in islands_uv if a < lim]
+    if all(m is not None for _a, m in islands_uv):
+        tot = sum(m for _a, m in islands_uv)
+        share = sum(m for _a, m in tiny) / tot if tot > 0 else 0.0
+    else:
+        tot = sum(a for a, _m in islands_uv)
+        share = sum(a for a, _m in tiny) / tot if tot > 0 else 0.0
+    return len(tiny), share
+
+
+def read_lightmap_triangles(dm, ch: int) -> tuple:
+    """(uvs, pos) of a DynamicMesh's UV set `ch` (Unreal). Positions and triangle indices come in two bulk calls (as
+    web_trim._lm_points); UVs too when the channel has one UV per vertex (no seams), checked against the per-triangle
+    read on the first triangles, else one get_triangle_u_vs per triangle (~20 k triangles/s, ws_uv_dump on Serre)."""
+    q, lists = unreal.GeometryScript_MeshQueries, unreal.GeometryScript_List
+    tris = lists.convert_triangle_list_to_array(q.get_all_triangle_indices(dm, False)[1])
+    vp = lists.convert_vector_list_to_array(q.get_all_vertex_positions(dm, False)[1])
+    pos = [(vp[t.x].x, vp[t.x].y, vp[t.x].z, vp[t.y].x, vp[t.y].y, vp[t.y].z, vp[t.z].x, vp[t.z].y, vp[t.z].z)
+           for t in tris]
+    uvs = None
+    try:
+        _dm, uv_list, valid, gaps, split = unreal.GeometryScript_UVs.get_mesh_per_vertex_u_vs(dm, ch)
+        if valid and not gaps and not split:
+            vu = lists.convert_uv_list_to_array(uv_list)
+            cand = [(vu[t.x].x, vu[t.x].y, vu[t.y].x, vu[t.y].y, vu[t.z].x, vu[t.z].y) for t in tris]
+            for i in range(min(32, len(tris))):          # check the effect: the bulk read matches the per-triangle one
+                a, b, c, ok = q.get_triangle_u_vs(dm, ch, i)
+                if not ok or max(abs(x - y) for x, y in zip(cand[i], (a.x, a.y, b.x, b.y, c.x, c.y))) > 1e-6:
+                    break
+            else:
+                uvs = cand
+    except Exception:  # noqa: BLE001 - the per-triangle read below is the reference
+        uvs = None
+    if uvs is None:
+        uvs, keep = [], []
+        for i in range(len(tris)):
+            a, b, c, ok = q.get_triangle_u_vs(dm, ch, i)
+            if ok:
+                uvs.append((a.x, a.y, b.x, b.y, c.x, c.y))
+                keep.append(pos[i])
+        pos = keep
+    return uvs, pos
 
 
 # ------------------------------------------------------------------------------------------------------- facts
+
+_SME: list = []
+
+
+def _mesh_subsystem():
+    """StaticMeshEditorSubsystem for READS (cached; its module loaded when a commandlet has not). Writes go through
+    prep._mesh_lib(), which also makes mesh builds synchronous so a re-read sees the rebuilt mesh."""
+    if not _SME or _SME[0] is None:
+        sub = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem)
+        if sub is None:
+            unreal.load_module("StaticMeshEditor")
+            sub = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem)
+        _SME[:] = [sub]
+    return _SME[0]
+
 
 class MeshFacts:
     """What the rules need to know about one static mesh, read lazily (a DynamicMesh copy costs ~0.1-3 s) and once.
@@ -68,14 +281,20 @@ class MeshFacts:
     and the rule that needs it stays quiet."""
 
     FIELDS = ("name", "num_tris", "lods", "lm_channel", "n_uv_sets", "base_res", "surface_m2", "uv_nan", "foliage",
-              "instancer_bp")
+              "instancer_bp", "min_lm_res", "gen_lm_uvs") + ("uv_range_ok", "islands", "islands_uv", "utilisation",
+                                                            "stretch_p90_p10", "degenerate_share")
+    UV_FIELDS = ("uv_range_ok", "islands", "islands_uv", "utilisation", "stretch_p90_p10", "degenerate_share")
 
     def __init__(self, key: str, mesh=None, data: dict | None = None, area_cache: dict | None = None):
         self.key, self.mesh = key, mesh
         d = dict(data or {})
-        self._overlap = {int(k): v for k, v in (d.pop("overlap", None) or {}).items()}
+        ov = d.pop("overlap", None) or {}
+        # an older fixture's overlap is the 128-grid measure: not this one, so it is not replayed (the rule stays quiet)
+        self._overlap = {int(k): v for k, v in ov.items()} if d.pop("uv_v", None) == UV_MEASURE else {}
         self._d = d
         self._dm = None
+        self._uv = None                      # (uvs, pos) of LOD0's lightmap channel, until release()
+        self._ov_grid: dict = {}             # sampling grid -> overlap (several resolutions share a grid)
         self._area_cache = area_cache if area_cache is not None else {}
 
     # -- unreal reads (only when self.mesh is set)
@@ -109,7 +328,19 @@ class MeshFacts:
             from webship import lighting
             return lighting._surface_m2(m, self._area_cache)
         if k == "uv_nan":
-            return False                     # set by overlap() when the UVs hold NaN
+            self._uv_data()                  # sets it when the lightmap UVs hold NaN / infinite values
+            return self._d.get("uv_nan", False)
+        if k in MeshFacts.UV_FIELDS:
+            self._uv_facts()
+            return self._d.get(k)
+        if k in ("min_lm_res", "gen_lm_uvs"):
+            try:                             # a read: not prep._mesh_lib(), which makes mesh builds synchronous
+                s = _mesh_subsystem().get_lod_build_settings(m, 0)
+                self._d["min_lm_res"] = int(s.get_editor_property("min_lightmap_resolution"))
+                self._d["gen_lm_uvs"] = bool(s.get_editor_property("generate_lightmap_u_vs"))
+            except Exception:  # noqa: BLE001 - not readable: the padding rule stays quiet
+                self._d["min_lm_res"] = self._d["gen_lm_uvs"] = None
+            return self._d[k]
         if k == "foliage":
             from webship import impostors
             return any(impostors._root_name(s.get_editor_property("material_interface")) == FOLIAGE_MASTER
@@ -133,28 +364,65 @@ class MeshFacts:
             return self.get(k)
         raise AttributeError(k)
 
+    def _uv_data(self):
+        """(uvs, pos) of LOD0's lightmap channel (see "lightmap UV geometry"), read once from the render-data
+        DynamicMesh; None when unreadable (no channel, NaN / infinite UVs: uv_nan is then set)."""
+        if self._uv is None and self.mesh is not None:
+            self._uv = False
+            dm, ch, n = self._dynamic_mesh(), self.get("lm_channel"), self.get("n_uv_sets")
+            if dm and n is not None and ch is not None and ch < n:
+                uvs, pos = read_lightmap_triangles(dm, ch)
+                if any(x != x or x in (float("inf"), float("-inf")) for q in uvs for x in q):
+                    self._d["uv_nan"] = True
+                else:
+                    self._uv = (uvs, pos)
+            self._d.setdefault("uv_nan", False)
+        return self._uv or None
+
+    def _uv_facts(self) -> None:
+        """Fill the UV_FIELDS (and the 256-grid overlap) from one read of the triangles: None each when unreadable."""
+        if "utilisation" in self._d or self.mesh is None:
+            return
+        data = self._uv_data()
+        summary = uv_summary(*data) if data else {}
+        for k in MeshFacts.UV_FIELDS:
+            self._d[k] = summary.get(k)
+        if data:
+            self._ov_grid[UV_GRID] = summary.get("overlap_256")
+
     def overlap(self, res: int | None = None) -> float | None:
-        """Share of the lightmap UV cells covered twice, on the LEGACY_GRID (res is ignored until step 3, whose
-        rasteriser follows the engine's map check at the component's resolution: texel footprints, Lightmass'
-        padding; that is what reported Serre's 12-33 %). Memoised per grid. None: not measured (no mesh, NaN or
-        infinite UVs, no such channel)."""
-        grid = LEGACY_GRID
-        if grid not in self._overlap:
+        """Share of the covered lightmap UV samples that two triangles claim (uv_raster): real overlap, sampled on
+        overlap_grid(res) (UV_GRID up to res 256, the texel grid above). It does NOT reproduce Lightmass' "overlapping
+        by N %" (see "lightmap UV geometry" and the calibration note): Serre's 12-33 % meshes measure 0.2-0.9 % here,
+        and what Lightmass reported there is caught by tiny_islands() / utilisation. Memoised per res. None: not
+        measured (no mesh, NaN or infinite UVs, no such channel)."""
+        res = int(res or 0)
+        if res not in self._overlap:
             if self.mesh is None:
                 return None
-            from webship import prep
-            ov = None
-            dm, ch, n = self._dynamic_mesh(), self.get("lm_channel"), self.get("n_uv_sets")
-            if dm and n is not None and ch < n:
-                try:
-                    ov = prep.uv_overlap(dm, ch, self.get("num_tris"), grid)
-                except (ValueError, OverflowError):   # int(NaN) / int(inf) in the rasteriser: NaN or inf UVs
-                    self._d["uv_nan"] = True
-            self._overlap[grid] = ov
-        return self._overlap[grid]
+            g = overlap_grid(res)
+            self._uv_facts()                 # every UV fact from the same read, before uv_problem releases it
+            if g not in self._ov_grid:       # one raster per grid: res 16-256 share the 256 one
+                data = self._uv_data()
+                self._ov_grid[g] = uv_overlap_share(data[0], g) if data else None
+            self._overlap[res] = self._ov_grid[g]
+        return self._overlap[res]
+
+    def prime(self, resolutions) -> None:
+        """Measure every resolution this mesh is used at while its triangles are in memory, then release them: a mesh
+        lit at 32 and 512 is read once (uv_problem calls it with the mesh's resolutions in the Ctx)."""
+        for res in resolutions:
+            self.overlap(res)
+        self.release()
+
+    def tiny_islands(self, res: int, min_texels: float) -> tuple | None:
+        """(count, share of the surface) of islands under min_texels x min_texels texels at res; None if unknown."""
+        isl = self.get("islands_uv")
+        return tiny_islands_of(isl, res, min_texels) if isl and res else None
 
     def release(self) -> None:
         self._dm = None
+        self._uv = None
 
     def to_json(self, full: bool = False) -> dict:
         if full and self.mesh is not None:
@@ -162,6 +430,7 @@ class MeshFacts:
                 self.get(k)
         out = {k: v for k, v in self._d.items()}
         out["overlap"] = {str(k): v for k, v in sorted(self._overlap.items())}
+        out["uv_v"] = UV_MEASURE
         return out
 
 
@@ -366,8 +635,9 @@ def _meshless_ism(actor, c) -> dict:
 
 
 def dump(world, path: str, cfg: dict | None = None) -> str:
-    """Record the facts of a level as a JSON fixture (no unreal objects): every mesh's facts read in full and its
-    UV overlap measured at each lightmapped component's resolution, so the rules replay exactly without Unreal."""
+    """Record the facts of a level as a JSON fixture (no unreal objects): every mesh's facts read in full (the UV
+    facts too: one triangle read per mesh, ~20 k triangles/s, so a whole level takes minutes) and its UV overlap
+    measured at each lightmapped component's resolution, so the rules replay exactly without Unreal."""
     ctx = collect(world, cfg, deep=True)
     for cf in ctx.components:
         if _lightmapped(cf) and cf["mf"].mesh is not None:
@@ -451,15 +721,17 @@ def uv_problem(cf: dict, ctx: Ctx) -> tuple | None:
     mf = cf["mf"]
     ch, n = mf.lm_channel, mf.n_uv_sets
     ov = mf.overlap(cf["res"]) if ch is not None and n is not None and ch < n else None
-    # every UV fact of this mesh is now memoised: drop its render-LOD DynamicMesh, so a 600-mesh audit never holds
-    # hundreds of them (Ctx.release() stays as the backstop)
-    mf.release()
+    # measure every resolution the mesh is used at while its triangles are read, then drop them and its render-LOD
+    # DynamicMesh, so a 600-mesh audit never holds hundreds of them (Ctx.release() stays as the backstop)
+    mf.prime(_mesh_res(ctx).get(cf["mesh_key"], ()))
     if ch is not None and n is not None and ch >= n:
         return "uv-channel", f"no lightmap UV channel (index {ch}, {n} channels)", {"lm_channel": ch, "n_uv_sets": n}
     if ov is None and mf.uv_nan:
         return "uv-nan", "NaN lightmap UVs", {}
     if ov is not None and ov > ctx.cfg["overlap_max"]:
-        return "uv-overlap", f"lightmap UVs overlap {ov:.0%}", {"overlap": round(ov, 4), "grid": LEGACY_GRID}
+        return "uv-overlap", f"lightmap UVs overlap {ov:.0%}", {"overlap": round(ov, 4),
+                                                               "grid": overlap_grid(cf["res"]),
+                                                               "limit": ctx.cfg["overlap_max"]}
     return None
 
 
@@ -547,8 +819,10 @@ def rule_bad_uvs(ctx: Ctx) -> list:
     """Broken lightmap UVs: a channel the mesh doesn't have, NaN UVs, or overlap over overlap_max. Checked on plain
     components left in the bake AND on prep's instancers: the old audit `continue`d on instanced components before
     this check and missed Serre_GRP01's Rock_5, Rock_3, Kids_Game_P7Z and Bridge_01 (Lightmass: 12-33 % overlap,
-    2026-12). Plain component -> volumetric lightmap (as before); instanced -> no action (Force volumetric is ignored
-    on instanced components): fix the UVs (regen_uvs, step 3).
+    2026-12; that turned out to be a collapsed layout, which rule_uv_islands_tiny reports, see "lightmap UV geometry").
+    Overlap -> regen_uvs (plain and instanced: it fixes the mesh, so every component using it). No channel / NaN: plain
+    component -> volumetric lightmap (as before), instanced -> no action (Force volumetric is ignored on instanced
+    components).
     Instanced components outside prep's instancers (Twinmotion's ISM / HISM vegetation) get no UV check: rule_vegetation
     makes them Movable, so they have no lightmap. A mesh they share with a plain lightmapped component is checked
     through that component."""
@@ -561,8 +835,263 @@ def rule_bad_uvs(ctx: Ctx) -> list:
         p = uv_problem(cf, ctx)
         if p:
             rule, reason, metrics = p
-            out.append(row(cf, i, rule, "bad_uvs", "warn", "both", reason, None if inst else "volumetric", metrics))
+            act = "regen_uvs" if rule == "uv-overlap" else (None if inst else "volumetric")
+            if rule == "uv-overlap":
+                metrics = dict(metrics, mesh_res=_pack_res(ctx, cf["mesh_key"]) or [cf["res"]])
+            out.append(row(cf, i, rule, "bad_uvs", "warn", "both", reason, act, metrics))
     return out
+
+
+def _uv_kind(cf: dict, ctx: Ctx) -> str | None:
+    """"single" / "inst" for the components the UV rules check (plain baked, not volumetric; prep's lightmapped
+    instancers), else None. Deep audits only."""
+    if not ctx.deep:
+        return None
+    if _baked_single(cf) and volumetric_category(cf, ctx.cfg) is None:
+        return "single"
+    if cf["instanced"] and cf["instancer"] and cf["mobility"] != "movable":
+        return "inst"
+    return None
+
+
+def _mesh_res(ctx: Ctx) -> dict:
+    """mesh_key -> sorted distinct resolutions of the components the UV rules check (cached on the Ctx): uv_problem
+    measures them all in one read of the mesh (MeshFacts.prime); regen_uvs re-measures each (see _pack_res)."""
+    got = getattr(ctx, "_uv_res", None)
+    if got is None:
+        got = {}
+        for cf in ctx.components:
+            if cf["mesh_key"] and cf["res"] and _uv_kind(cf, ctx):
+                got.setdefault(cf["mesh_key"], set()).add(int(cf["res"]))
+        got = {k: sorted(v) for k, v in got.items()}
+        ctx._uv_res = got
+    return got
+
+
+def _uv_checked(cf: dict, ctx: Ctx) -> str | None:
+    """_uv_kind, and quiet when the channel / NaN check already fired."""
+    kind = _uv_kind(cf, ctx)
+    if not kind:
+        return None
+    p = uv_problem(cf, ctx)
+    return None if p and p[0] in ("uv-channel", "uv-nan") else kind
+
+
+def _next_pow2(n: int) -> int:
+    p = 4
+    while p <= n:
+        p *= 2
+    return p
+
+
+def _density_sized(cf: dict, ctx: Ctx) -> bool:
+    """Does bake_budget's density rule size this component's lightmap? Then the UV rules propose no resolution change
+    of their own (two rules moving one lightmap two ways would both run: run_actions dedupes per action)."""
+    from webship import bake_budget
+    return bool(bake_budget._eligible(cf) and bake_budget.class_band(cf, ctx.cfg) and bake_budget._side(cf))
+
+
+def _pack_res(ctx: Ctx, key: str) -> list:
+    """The resolutions regen_uvs packs and re-measures a mesh for: those its components are lit at now, plus the one
+    the density rule will move each to (a table the density rule takes from 128 to 32 must be packed for 32)."""
+    out = set(_mesh_res(ctx).get(key, ()))
+    from webship import bake_budget
+    for cf in ctx.components:
+        if cf["mesh_key"] == key and _uv_kind(cf, ctx) and _density_sized(cf, ctx):
+            out.add(int(bake_budget.band_res(int(cf["res"]), bake_budget._side(cf),
+                                             bake_budget.class_band(cf, ctx.cfg), ctx.cfg)))
+    return sorted(out)
+
+
+# component-level actions: one row per component; every other UV row is one per (mesh, rule)
+COMPONENT_ACTIONS = ("raise_res", "lower_res", "volumetric")
+HARD_UV_RULES = ("uv-overlap", "uv-range", "uv-islands-tiny")   # regen_uvs may turn their rows "fail"
+_SEV_RANK = {"fail": 0, "warn": 1, "info": 2}
+
+
+def _grouped_rows(ctx: Ctx, rule: str, category: str, fire) -> list:
+    """Rows of a per-component UV check, deduplicated: fire(cf, kind) -> (severity, reason, action, metrics) | None.
+    A mesh-level outcome (no action, regen_uvs) is ONE row per mesh, on its first component (Select still works),
+    with the component count, the instances and the resolution range in its metrics (Datasmith scenes place one
+    mesh dozens of times). Component-level actions still need every component: one row each, reason suffixed
+    "(x N components)" so the report reads them as one group."""
+    hits: dict = {}
+    for i, cf in enumerate(ctx.components):
+        kind = _uv_checked(cf, ctx)
+        f = fire(cf, kind) if kind else None
+        if f:
+            hits.setdefault(cf["mesh_key"], []).append((i, cf, f))
+    out = []
+    for key, lst in hits.items():
+        n = len(lst)
+        suffix = f" (x {n} components)" if n > 1 else ""
+        mesh_level = [h for h in lst if h[2][2] not in COMPONENT_ACTIONS]
+        if mesh_level:
+            i, cf, (_sev, reason, act, m) = mesh_level[0]
+            sev = min((h[2][0] for h in mesh_level), key=_SEV_RANK.get)
+            res = [int(h[1]["res"] or 0) for h in mesh_level]
+            m = dict(m, components=len(mesh_level),
+                     instances_total=sum(int(h[1]["instances"] or 0) for h in mesh_level), res_min=min(res), res_max=max(res), mesh_res=_pack_res(ctx, key) or res)
+            out.append(row(cf, i, rule, category, sev, "both", reason + suffix, act, m))
+        for i, cf, (sev, reason, act, m) in lst:
+            if act in COMPONENT_ACTIONS:
+                out.append(row(cf, i, rule, category, sev, "both", reason + suffix, act, m))
+    return out
+
+
+def _tiny_due(cf: dict, ctx: Ctx) -> tuple | None:
+    """(count, share) when its islands under tiny_island_texels^2 hold over TINY_SHARE_MAX of its surface."""
+    t = cf["mf"].tiny_islands(cf["res"], ctx.cfg.get("tiny_island_texels", 2))
+    return t if t is not None and t[1] > TINY_SHARE_MAX else None
+
+
+def rule_uv_range(ctx: Ctx) -> list:
+    """Lightmap UVs outside 0..1 (UV_RANGE_TOL): "Object has wrapping UVs", the texels wrap onto the other side of the
+    map. Warn -> regen_uvs. One row per mesh."""
+    return _grouped_rows(ctx, "uv-range", "bad_uvs", lambda cf, kind: (
+        ("warn", "lightmap UVs outside 0..1 (wrapping)", "regen_uvs", {"limit": 0})
+        if cf["mf"].uv_range_ok is False else None))
+
+
+def rule_uv_islands_tiny(ctx: Ctx) -> list:
+    """Most of the surface in islands smaller than tiny_island_texels x tiny_island_texels texels at the component's
+    resolution: each tiny island bakes from one or two texels shared with its neighbours, so it bleeds or comes out
+    black. THE Serre_GRP01 case Lightmass reported as 12-33 % "overlapping" (Rock_5, Rock_3, Kids_Game_P7Z,
+    Bridge_01, 2026-12): ~1,000 charts each shrunk to a sub-texel dot, 0.6-2.7 % of the map used (a collapsed layout).
+    Collapsed (utilisation under UV_COLLAPSED) -> regen_uvs, one row per mesh: a bigger map does not help (at twice
+    the resolution 47-100 % of their surface is still in tiny islands). Otherwise raise_res one power of two (up to
+    lightmap_max), else volumetric (plain) / nothing (instanced); and nothing on a component the density rule sizes
+    (bake_budget decides its resolution)."""
+    top = int(ctx.cfg.get("lightmap_max") or 1024)
+    k = ctx.cfg.get("tiny_island_texels", 2)
+
+    def fire(cf, kind):
+        t = _tiny_due(cf, ctx)
+        if not t:
+            return None
+        mf = cf["mf"]
+        util = mf.utilisation
+        m = {"tiny_islands": t[0], "islands": mf.islands, "tiny_share": round(t[1], 3), "limit": TINY_SHARE_MAX,
+             "utilisation": util, "tiny_texels": k}
+        why = f"{t[1]:.0%} of the surface in {t[0]:,} of {mf.islands or '?'} UV islands under {k} x {k} texels"
+        if util is not None and util < UV_COLLAPSED:
+            return "warn", f"collapsed lightmap layout: {util:.1%} of the map used, {why}", "regen_uvs", m
+        why = f"{why} at {cf['res']}: they bleed or bake black"
+        if _density_sized(cf, ctx):
+            return "warn", why + " (its lightmap size is the density rule's)", None, m
+        up = _next_pow2(int(cf["res"] or 0))
+        if up <= top:
+            m["target_res"] = up
+            return "warn", why, "raise_res", m
+        return "warn", why, "volumetric" if kind == "single" else None, m
+    return _grouped_rows(ctx, "uv-islands-tiny", "bad_uvs", fire)
+
+
+def _density(cf: dict, res: int) -> float | None:
+    """Lightmap texels per metre actually used: res x sqrt(utilisation) / sqrt(surface in m2 at the component's
+    scale)."""
+    mf = cf["mf"]
+    util, area = mf.utilisation, mf.surface_m2
+    if util is None or not area:
+        return None
+    return res * util ** 0.5 / max(area * (cf.get("scale_area") or 1.0), 1e-6) ** 0.5
+
+
+def rule_uv_utilisation(ctx: Ctx) -> list:
+    """Lightmap UVs using under utilisation_min of the map: the rest is paid for and never lit. Information; lower_res
+    one step when the texel density then stays at or above the bottom of the component's class band
+    (density_texels_per_m), on components the density rule does not size (prep's instancers). Not on components
+    rule_uv_islands_tiny reports (a collapsed layout is that rule's)."""
+    lo_util = ctx.cfg.get("utilisation_min")
+    if lo_util is None:
+        return []
+    bands = ctx.cfg.get("density_texels_per_m") or {}
+
+    def fire(cf, kind):
+        util = cf["mf"].utilisation
+        if util is None or util >= lo_util or _tiny_due(cf, ctx):
+            return None
+        res = int(cf["res"] or 0)
+        m = {"utilisation": util, "limit": lo_util}
+        band = bands.get(cf.get("class") or component_class(cf, ctx.cfg))
+        dens = _density(cf, res // 2) if res >= 8 else None
+        if band and dens is not None and dens >= band[0] and not _density_sized(cf, ctx):
+            m["target_res"], m["density_after"] = res // 2, round(dens, 1)
+            return "info", f"lightmap UVs use {util:.0%} of the map", "lower_res", m
+        return "info", f"lightmap UVs use {util:.0%} of the map", None, m
+    return _grouped_rows(ctx, "uv-utilisation", "uv_layout", fire)
+
+
+def rule_uv_stretch(ctx: Ctx) -> list:
+    """Uneven texel density across the mesh: P90 / P10 of (UV area / 3D area) per triangle over stretch_p90_p10_max:
+    some parts get many texels, others a few. Advisory (no action): uneven density is often deliberate (a floor gets
+    more than its underside) and regenerating for it alone would change good layouts."""
+    lim = ctx.cfg.get("stretch_p90_p10_max")
+    if lim is None:
+        return []
+    return _grouped_rows(ctx, "uv-stretch", "uv_layout", lambda cf, kind: (
+        ("info", f"uneven lightmap texel density (P90 / P10 {cf['mf'].stretch_p90_p10:.1f})", None,
+         {"stretch_p90_p10": cf["mf"].stretch_p90_p10, "limit": lim})
+        if (cf["mf"].stretch_p90_p10 or 0) > lim else None))
+
+
+DEGENERATE_WARN, DEGENERATE_FAIL = 0.001, 0.25
+
+
+def rule_degenerate_tris(ctx: Ctx) -> list:
+    """Zero-area triangles in 3D: they take lightmap texels and bake nothing (xatlas and Lightmass skip them, mostly
+    harmless). Over DEGENERATE_WARN: warn; over DEGENERATE_FAIL: "fail", clean the model in the source (DCC) and
+    re-export. One row per mesh."""
+    def fire(cf, kind):
+        d = cf["mf"].degenerate_share
+        if d is None or d <= DEGENERATE_WARN:
+            return None
+        sev = "fail" if d > DEGENERATE_FAIL else "warn"
+        return (sev, f"{d:.1%} zero-area triangles" + (": clean the model in the source" if sev == "fail" else ""),
+                None, {"degenerate_share": d})
+    return _grouped_rows(ctx, "degenerate-tris", "uv_layout", fire)
+
+
+def _regen_meshes(ctx: Ctx) -> set:
+    return {ctx.components[r["index"]]["mesh_key"]
+            for rule in (rule_bad_uvs, rule_uv_range, rule_uv_islands_tiny) for r in rule(ctx)
+            if r["action"] == "regen_uvs" and r["index"] is not None}
+
+
+def rule_padding(ctx: Ctx) -> list:
+    """Lightmap UVs generated for a finer grid than they are lit with: the mesh's build settings pack charts for
+    min_lightmap_resolution (Datasmith: 64 on every mesh) and a component uses it at less, so the gutters packed
+    for 64 are half a texel at 32 and neighbouring charts share texels. ONE world row for the level (a Datasmith
+    scene has it on most meshes lit at 32), its meshes in metrics; information -> set_min_lightmap_res, one batch,
+    each mesh to its smallest resolution (not under the profile's min_lightmap_resolution). Only meshes whose
+    lightmap UVs the engine generates, and not those regen_uvs rewrites (it turns the generation off)."""
+    smallest: dict = {}
+    for i, cf in enumerate(ctx.components):
+        if cf["mesh_key"] and cf["res"] and _uv_checked(cf, ctx):
+            if cf["mesh_key"] not in smallest or cf["res"] < ctx.components[smallest[cf["mesh_key"]]]["res"]:
+                smallest[cf["mesh_key"]] = i
+    floor = int(ctx.cfg.get("min_lightmap_resolution") or 4)
+    regen = _regen_meshes(ctx) if smallest else set()
+    items, meshes, kinds = [], [], {}
+    for key, i in smallest.items():
+        cf = ctx.components[i]
+        mf = cf["mf"]
+        target = max(int(cf["res"]), floor)
+        if key in regen or mf.gen_lm_uvs is not True or mf.min_lm_res is None or mf.min_lm_res <= target:
+            continue
+        items.append({"mesh": key, "name": cf["mesh_name"], "min_lm_res": mf.min_lm_res, "target_min_res": target})
+        meshes.append(cf.get("_mesh"))
+        kinds[(mf.min_lm_res, target)] = kinds.get((mf.min_lm_res, target), 0) + 1
+    if not items:
+        return []
+    what = ", ".join(f"{n} mesh{'es' if n > 1 else ''} packed for {a} and lit at {b}"
+                     for (a, b), n in sorted(kinds.items()))
+    r = row(None, None, "padding", "uv_layout", "info", "both", f"lightmap UVs packed for a finer grid: {what}",
+            "set_min_lightmap_res", {"meshes": items})
+    r["metrics"].pop("instances"), r["metrics"].pop("res")
+    r["label"] = "(level)"
+    r["meshes"] = [m for m in meshes if m is not None]
+    return [r]
 
 
 def rule_outside_volume(ctx: Ctx) -> list:
@@ -585,22 +1114,35 @@ def rule_texel_total(ctx: Ctx) -> list:
     """One world row: lightmap texels left in the bake vs the profile's texel_budget_m (web / apk). Serre_GRP01's
     fast bake was 65 M texels for 807 MB of _BuiltData (2026-12-09). Information only for now: step 5b adds the
     levers that bring it under budget."""
-    claimed = {r["index"] for rule in RULES if rule is not rule_texel_total for r in rule(ctx) if r["action"] and r["index"] is not None}
+    rows = [r for rule in RULES if rule is not rule_texel_total for r in rule(ctx)]
+    claimed = {r["index"] for r in rows if r["action"] and r["action"] not in KEEPS_BAKE and r["index"] is not None}
+    # a resize (raise_res / lower_res, here or bake_budget's density rows, which carry their component as "slot")
+    # counts at its target: the total is what the bake will hold once the rows are applied
+    target = {}
+    for r in rows:
+        slot = r["index"] if r["index"] is not None else r.get("slot")
+        if r["action"] in ("raise_res", "lower_res") and slot is not None and r["metrics"].get("target_res"):
+            target[slot] = int(r["metrics"]["target_res"])
     kept = sum(texels(cf) for i, cf in enumerate(ctx.components) if _lightmapped(cf) and i not in claimed)
+    after = sum(int(cf["instances"] or 0) * target[i] ** 2 if i in target else texels(cf)
+                for i, cf in enumerate(ctx.components) if _lightmapped(cf) and i not in claimed)
     saved = sum(texels(ctx.components[i]) for i in claimed)
     budget = ctx.cfg.get("texel_budget_m") or {}
-    parts = [f"{t} budget {budget[t]} M{' (over)' if kept / 1e6 > budget[t] else ''}" for t in ("web", "apk")
+    parts = [f"{t} budget {budget[t]} M{' (over)' if after / 1e6 > budget[t] else ''}" for t in ("web", "apk")
              if t in budget]
     r = row(None, None, "texel-total", "texels", "info", "both",
-            f"{kept / 1e6:.1f} M lightmap texels stay baked ({saved / 1e6:.1f} M kept out)"
+            f"{kept / 1e6:.1f} M lightmap texels stay baked"
+            + (f" today, {after / 1e6:.1f} M once the resizes apply" if after != kept else "")
+            + f" ({saved / 1e6:.1f} M kept out)"
             + (": " + ", ".join(parts) if parts else ""), None,
-            {"texels_kept": kept, "texels_saved": saved, "budget_web_m": budget.get("web"),
+            {"texels_kept": kept, "texels_after": after, "texels_saved": saved, "budget_web_m": budget.get("web"),
              "budget_apk_m": budget.get("apk")})
     r["metrics"].pop("instances"), r["metrics"].pop("res")
     return [r]
 
 
-RULES = [rule_vegetation, rule_web_props, rule_foliage, rule_small, rule_detailed, rule_bad_uvs,
+RULES = [rule_vegetation, rule_web_props, rule_foliage, rule_small, rule_detailed, rule_bad_uvs, rule_uv_range,
+         rule_uv_islands_tiny, rule_uv_utilisation, rule_uv_stretch, rule_degenerate_tris, rule_padding,
          rule_outside_volume, rule_texel_total]
 
 
@@ -638,6 +1180,177 @@ def act_set_res(r: dict) -> None:
     _check(c, "overridden_light_map_res", target, r["action"])
 
 
+_REGEN_DONE: dict = {}       # mesh path -> {"after": scores} or {"error": text}, per run_actions(): a mesh is
+                             # regenerated (or fails) once, its other rows read the outcome
+
+
+def _uv_scores(mf: MeshFacts, resolutions, k: float) -> dict:
+    """{res: {rule: value}} for the hard rules (and stretch), read now on mf (lower is better); releases its read."""
+    out = {}
+    for res in resolutions:
+        t = mf.tiny_islands(res, k)
+        out[res] = {"uv-overlap": mf.overlap(res), "uv-islands-tiny": None if t is None else t[1],
+                    "uv-range": None if mf.uv_range_ok is None else (0.0 if mf.uv_range_ok else 1.0),
+                    "uv-stretch": mf.stretch_p90_p10}
+    mf.release()
+    return out
+
+
+def _worst(scores: dict, rule: str):
+    vals = [s[rule] for s in scores.values() if s.get(rule) is not None]
+    return max(vals) if vals else None
+
+
+def _read_source_lod0(mesh):
+    read = unreal.GeometryScriptMeshReadLOD()
+    read.set_editor_property("lod_type", unreal.GeometryScriptLODType.SOURCE_MODEL)
+    read.set_editor_property("lod_index", 0)
+    dm, outcome = unreal.GeometryScript_AssetUtils.copy_mesh_from_static_mesh(
+        mesh, unreal.DynamicMesh(), unreal.GeometryScriptCopyMeshFromAssetOptions(), read)
+    if outcome != unreal.GeometryScriptOutcomePins.SUCCESS:
+        raise RuntimeError(f"cannot read {mesh.get_name()} LOD0 ({outcome})")
+    return dm
+
+
+def _write_lod0(mesh, dm) -> None:
+    """LOD0's source model from dm. bUseSectionMaterials False: the read was SOURCE_MODEL, whose material IDs are
+    already slot indices (True would remap them through the sections and can permute the materials)."""
+    write = unreal.GeometryScriptMeshWriteLOD()
+    write.set_editor_property("lod_index", 0)
+    opts = unreal.GeometryScriptCopyMeshToAssetOptions()
+    opts.set_editor_property("enable_recompute_normals", False)
+    opts.set_editor_property("enable_recompute_tangents", False)
+    _dm, outcome = unreal.GeometryScript_AssetUtils.copy_mesh_to_static_mesh(dm, mesh, opts, write, False)
+    if outcome != unreal.GeometryScriptOutcomePins.SUCCESS:
+        raise RuntimeError(f"cannot write {mesh.get_name()} LOD0 ({outcome})")
+
+
+def _slot_names(mesh) -> list:
+    return [str(m.get_editor_property("material_slot_name")) for m in mesh.get_editor_property("static_materials")]
+
+
+def regen_lightmap_uvs(mesh, res: int):
+    """New lightmap UVs for a StaticMesh asset (Unreal), IN MEMORY: LOD0's source model into a DynamicMesh, xatlas
+    charts into the lightmap channel (created when missing; never UV0, the texture UVs), repacked for a res x res map,
+    the build told not to generate lightmap UVs over them (generate_lightmap_u_vs False, src = dst = that channel,
+    set ONCE, before the write: each set_lod_build_settings rebuilds the mesh), written back to LOD0. Its look does
+    not change: the material slots and the triangle count are checked equal before / after. Other LODs keep their
+    UVs (lod_uv_copy). Nothing is saved here. Returns restore(why): puts the original source mesh, build settings
+    and lightmap index back, then raises RuntimeError(why). Raises (after restoring) when a step did not take."""
+    from webship import prep
+    lib = prep._mesh_lib()                    # writes: synchronous builds, so the re-read sees the rebuilt mesh
+    uvf = unreal.GeometryScript_UVs
+    orig_dm = _read_source_lod0(mesh)
+    orig_build = lib.get_lod_build_settings(mesh, 0)
+    orig_ch = int(mesh.get_editor_property("light_map_coordinate_index"))
+    slots, tris = _slot_names(mesh), mesh.get_num_triangles(0)
+
+    def restore(why: str):
+        try:
+            lib.set_lod_build_settings(mesh, 0, orig_build)
+            _write_lod0(mesh, orig_dm)
+            mesh.set_editor_property("light_map_coordinate_index", orig_ch)
+        except Exception as e:  # noqa: BLE001 - reported with the cause
+            why += f"; RESTORING {mesh.get_path_name()} FAILED ({type(e).__name__}: {e}): reload it without saving"
+        raise RuntimeError(why)
+
+    ch = orig_ch if orig_ch >= 1 else 1
+    dm = _read_source_lod0(mesh)
+    if unreal.GeometryScript_MeshQueries.get_num_uv_sets(dm) <= ch:
+        uvf.set_num_uv_sets(dm, ch + 1)
+    uvf.auto_generate_x_atlas_mesh_u_vs(dm, ch, unreal.GeometryScriptXAtlasOptions())
+    repack = unreal.GeometryScriptRepackUVsOptions()
+    repack.set_editor_property("target_image_width", max(16, int(res or 64)))
+    repack.set_editor_property("optimize_island_rotation", True)
+    uvf.repack_mesh_u_vs(dm, ch, repack)
+    try:
+        s = lib.get_lod_build_settings(mesh, 0)
+        s.set_editor_property("generate_lightmap_u_vs", False)
+        s.set_editor_property("src_lightmap_index", ch)
+        s.set_editor_property("dst_lightmap_index", ch)
+        lib.set_lod_build_settings(mesh, 0, s)
+        _write_lod0(mesh, dm)
+        mesh.set_editor_property("light_map_coordinate_index", ch)
+    except Exception as e:  # noqa: BLE001
+        restore(f"regen_uvs: {type(e).__name__}: {e}")
+    got = lib.get_lod_build_settings(mesh, 0)
+    if got.get_editor_property("generate_lightmap_u_vs") or \
+            mesh.get_editor_property("light_map_coordinate_index") != ch:
+        restore(f"regen_uvs: {mesh.get_name()} still generates its lightmap UVs / uses another channel")
+    if _slot_names(mesh) != slots or mesh.get_num_triangles(0) != tris:
+        restore(f"regen_uvs: {mesh.get_name()} changed its material slots or triangles ({slots} / {tris:,} -> "
+                f"{_slot_names(mesh)} / {mesh.get_num_triangles(0):,})")
+    return restore
+
+
+def act_regen_uvs(r: dict) -> None:
+    """Regenerate the row's mesh's lightmap UVs ONCE per run, packed for the SMALLEST resolution any component uses
+    it at (metrics mesh_res: where footprints collide), then re-measure at every one of those resolutions on the
+    rebuilt mesh. Saved only when the metric the first row fired on got lower; otherwise, or when the save fails
+    (read-only, outside /Game), the original is put back and it raises. Each row then gets its outcome: a hard rule
+    (HARD_UV_RULES) still over its limit at some resolution turns "fail" (fix in the source). A mesh that failed
+    makes its other rows raise the same error without a retry."""
+    mesh, m = r["mesh"], r["metrics"]
+    key = mesh.get_path_name()
+    k = m.get("tiny_texels", 2)
+    done = _REGEN_DONE.get(key)
+    if done is None:
+        resolutions = sorted({int(x) for x in (m.get("mesh_res") or [m.get("res")]) if x})
+        try:
+            before = _uv_scores(MeshFacts(key, mesh), resolutions, k)
+            restore = regen_lightmap_uvs(mesh, resolutions[0])
+            after = _uv_scores(MeshFacts(key, mesh), resolutions, k)
+            b, a = _worst(before, r["rule"]), _worst(after, r["rule"])
+            if a is None or (b is not None and a >= b):
+                restore(f"{r['rule']} is {a} after regenerating (was {b}): original kept")
+            if not unreal.EditorAssetLibrary.save_loaded_asset(mesh, False):
+                restore(f"cannot save {key} (read-only or outside /Game): original kept")
+            done = {"after": after}
+        except Exception as e:  # noqa: BLE001 - recorded: the mesh's other rows skip the retry
+            done = {"error": f"{type(e).__name__}: {e}"}
+        _REGEN_DONE[key] = done
+    if "error" in done:
+        raise RuntimeError(f"regen_uvs on {mesh.get_name()}: {done['error']}")
+    lim = m.get("limit")
+    if r["rule"] in HARD_UV_RULES and lim is not None:
+        over = {res: v[r["rule"]] for res, v in done["after"].items() if v.get(r["rule"]) is not None
+                and v[r["rule"]] > lim}
+        if over:
+            r["severity"] = "fail"
+            at = ", ".join(f"{v:.3g} at {res}" for res, v in sorted(over.items()))
+            r["reason"] += f"; still over after regenerating the lightmap UVs ({at}): fix in the source"
+
+
+def act_set_min_lightmap_res(r: dict) -> None:
+    """The padding row's batch: per mesh, MeshBuildSettings.min_lightmap_resolution = its target on every LOD (the mesh
+    rebuilds and its generated lightmap UVs are packed for that grid), re-read on LOD0, saved once. Every mesh is
+    tried; ONE error lists those that failed."""
+    from webship import prep
+    lib = prep._mesh_lib()
+    want = {it["mesh"]: int(it["target_min_res"]) for it in r["metrics"].get("meshes") or []}
+    failed = []
+    for mesh in r.get("meshes") or []:
+        key = mesh.get_path_name()
+        target = want.get(key)
+        if target is None:
+            continue
+        try:
+            for lod in range(max(1, mesh.get_num_lods())):
+                s = lib.get_lod_build_settings(mesh, lod)
+                s.set_editor_property("min_lightmap_resolution", target)
+                lib.set_lod_build_settings(mesh, lod, s)
+            got = lib.get_lod_build_settings(mesh, 0).get_editor_property("min_lightmap_resolution")
+            if got != target:
+                raise RuntimeError(f"min_lightmap_resolution is still {got}, not {target}")
+            if not unreal.EditorAssetLibrary.save_loaded_asset(mesh, False):
+                raise RuntimeError("cannot save it (read-only or outside /Game)")
+        except Exception as e:  # noqa: BLE001 - collected
+            failed.append(f"{mesh.get_name()}: {e}")
+    if failed:
+        raise RuntimeError(f"set_min_lightmap_res: {len(failed)} of {len(want)} meshes failed: "
+                           + "; ".join(failed[:10]))
+
+
 def _stub(action: str, step: str):
     def fn(r: dict) -> None:
         raise NotImplementedError(f"bake action '{action}' arrives in step {step} of the bake audit plan")
@@ -648,7 +1361,8 @@ def _stub(action: str, step: str):
 
 ACTIONS = {
     "movable": act_movable, "volumetric": act_volumetric, "lower_res": act_set_res, "raise_res": act_set_res,
-    "regen_uvs": _stub("regen_uvs", "3"), "two_sided_lighting": _stub("two_sided_lighting", "5a"),
+    "regen_uvs": act_regen_uvs, "set_min_lightmap_res": act_set_min_lightmap_res,
+    "two_sided_lighting": _stub("two_sided_lighting", "5a"),
     "lod_uv_copy": _stub("lod_uv_copy", "5a"), "fix_mirrored": _stub("fix_mirrored", "5a"),
     "hide_duplicate": _stub("hide_duplicate", "5a"),
 }
@@ -664,6 +1378,7 @@ def run_actions(rows: list, actions: dict | None = None) -> tuple:
     without an implemented action and "fail" rows (fixed in the source, see gate()). Returns (n changed,
     [(label, rule, error)]). No Unreal here: tests pass recording callables as `actions`."""
     actions = actions or ACTIONS
+    _REGEN_DONE.clear()
     done, n, failures = set(), 0, []
     for r in rows:
         if r["severity"] == "fail" or not implemented(r["action"], actions):
@@ -716,7 +1431,8 @@ def apply_safe_for_setup(world) -> tuple:
 # ----------------------------------------------------------------------------------------------------- audit
 
 def gate(rows: list) -> list:
-    """Rows only the source can fix (severity "fail", DCC side). None of the ported rules fail yet."""
+    """Rows only the source can fix (severity "fail", DCC side): mirrored instances (bake_rules_scene), meshes over
+    DEGENERATE_FAIL zero-area triangles, and hard UV rows regen_uvs could not bring under their limit."""
     return [r for r in rows if r["severity"] == "fail"]
 
 
@@ -725,7 +1441,7 @@ def audit(ctx: Ctx) -> dict:
     rows = [r for rule in RULES for r in rule(ctx)]
     order = list(CATEGORY_LABEL)
     rows.sort(key=lambda r: (order.index(r["category"]) if r["category"] in order else len(order), -r["texels"]))
-    acted = {r["index"]: r for r in rows if r["action"] and r["index"] is not None}
+    acted = {r["index"]: r for r in rows if r["action"] and r["action"] not in KEEPS_BAKE and r["index"] is not None}
     saved = sum(r["texels"] for r in acted.values())
     total = next((r for r in rows if r["rule"] == "texel-total"), None)
     kept = total["metrics"]["texels_kept"] if total else 0
@@ -784,7 +1500,8 @@ def write_report(world_name: str, result: dict, path: str) -> str:
         lines.append("- Lights: " + ", ".join(f"{v} {k}" for k, v in sorted(counts.items())))
     cfg = result.get("cfg") or {}
     if cfg:
-        lines.append("- Thresholds: " + ", ".join(f"{k}={cfg[k]}" for k in ("overlap_max", "volumetric_below_m",
+        lines.append("- Thresholds: " + ", ".join(f"{k}={cfg[k]}" for k in ("overlap_max", "tiny_island_texels",
+                     "utilisation_min", "stretch_p90_p10_max", "min_lightmap_resolution", "volumetric_below_m",
                      "detail_tris_m2", "detail_below_m", "detail_min_tris", "texel_budget_m") if k in cfg))
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:

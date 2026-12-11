@@ -105,3 +105,67 @@ FDatasmithStaticMeshImportOptions::FDatasmithStaticMeshImportOptions()
 over all meshes of the scene (area and bbox dims come from the Datasmith mesh element). Build settings (`:671-674`): `bGenerateLightmapUVs` as option unless the file brings its own lightmap UV channel
 (`MeshElement->GetLightmapCoordinateIndex()` has data -> imported lightmap kept, generation off, `:607-614`), `SrcLightmapIndex` = lightmap source UV or first open channel, `DstLightmapIndex` = first open channel, `MinLightmapResolution = Min` (64 default).
 Separate Dataprep helper `UDatasmithStaticMeshBlueprintLibrary::ComputeLightmapResolution` (`DatasmithBlueprintLibrary.cpp:1065-1123`): `floor(UVDensity * IdealRatio)` rounded up to a multiple of 4, min 4 (IdealRatio default 0.2).
+
+## Calibration (step 3, 2026-12-11): section 2's reconstruction does NOT reproduce Lightmass
+Data: `Tools/editor/ws_uv_dump.py` on Serre_GRP01 (LOD0..n render-data triangles of the lightmap channel, 3D corners, build
+settings) for the four meshes Lightmass reported in `Tests/fixtures/lightmass_serre.log` and seven it did not. All 11 have
+`min_lightmap_resolution` 64 and `generate_lightmap_u_vs` on (src = dst channel). Component resolutions are today's; the coordinator
+confirmed at most one component was resized after the bake. Candidates measured on LOD0 at the component resolution (charts = triangles
+joined by an edge with the same UVs AND the same 3D corners; "covered" = denominator of texels touched at all):
+
+| candidate | Kids_Game_P7Z @32 | Rock_3 @64 | Rock_5 @64 | Bridge_01 @64 | BackyardTable @32 (not reported) | Kids_Game_S25 @32 (not reported) |
+| --- | --- | --- | --- | --- | --- | --- |
+| **Lightmass** | **33.3** | **14.5** | **14.2** | **12.5** | < ~1 | < ~1 |
+| legacy: centre sampling, 128 grid, per triangle (old audit) | 0.0 | 0.7 | 0.4 | 0.8 | - | - |
+| texel centres at res, per chart | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 |
+| texel footprint (triangle touches the texel square), per chart, / covered | 8.0 | 0.1 | 0.1 | 0.4 | 25.3 | 7.8 |
+| same, / res x res | 7.5 | 0.0 | 0.0 | 0.2 | 24.3 | 7.4 |
+| same on the padded grid (res - 2 inner + 1-texel border) | 18.5 | 0.1 | 0.1 | 0.5 | 25.6 | 19.7 |
+| footprint grown by 0.5 texel | 99.2 | 9.6 | 17.0 | 11.4 | 85.9 | 95.5 |
+| footprint + 1-texel padding border per chart | 100 | 76.8 | 78.3 | 76.5 | 97.6 | 99.7 |
+| texel centres + 1-texel padding border, / covered-with-border | 34.2 | 15.4 | 2.6 | 28.6 | 64.8 | 20.6 |
+| padded grid, 5 samples per texel (centre + corners), per chart | 33.3 | 0.0 | 0.0 | 0.0 | 23.5 | 8.3 |
+| per triangle instead of per chart (any of the above) | footprint: 100 / 84 / 75 / 99.5 on the four, 95 on the table | | | | | |
+| **kept: real overlap, one owner per sample (half-open scanline), 256 grid (texel grid above 256, at most 512), per triangle** | 0.37 (0.19 on the quantised fixture) | 0.47 | 0.89 | 0.17 | 0.00 | 0.00 |
+
+Best max error over the four: 14.5 points (padded 5-sample: Kids exact, the rocks and the bridge 0). No candidate lands within
++-3 points on all four, and none can, for two measured reasons:
+* **Rock_5 and Rock_5_2 are identical** (same 13,998 triangles, same lightmap UVs, same 3D positions, both lit at 64, both Static,
+  overridden) and Lightmass reported Rock_5 at 14.2 % and Rock_5_2 not at all. Kids_Game_S25 vs Kids_Game_P7Z is nearly the same
+  pair (both at 32, same layout defect, 2.7 % vs 0.8 % of the square used). Whatever decides the percentage is not in (UVs, resolution).
+* **Texel footprints are not what Lightmass counts:** the table (100 normal charts, 40 % of the square, lit at 32) shares texel
+  footprints on 23-31 % of its texels under every footprint candidate, and Lightmass did not report it.
+* LODs do not settle it either: Rock_5's other values (1.9 / 1.6 / 1.1 %) do look like its LOD1-3 mappings (the coordinator's reading),
+  but no candidate gives 14.2 / 1.9 / 1.6 / 1.1 on Rock_5's LOD0-3 (footprint grown 0.5: 17.0 / 24.9 / 14.4 / 0.8), and every candidate
+  rates Kids_Game_P7Z's LOD1 (64 texels, all shared) at 100 % while Lightmass sent one Kids message.
+
+What the four DO share, and the seven do not (except the two twins above): a **collapsed layout**. Each has 800-1,750 charts
+(LOD0) shrunk to sub-texel dots on a grid of 4/124 of the square (2 texels at 64, 1 at 32), using 0.6-2.7 % of the map:
+
+| mesh @res | Lightmass | UV area used (256 grid) | islands | surface in islands under 2x2 texels at res | at 2 x res |
+| --- | --- | --- | --- | --- | --- |
+| Kids_Game_P7Z @32 | 33.3 | 0.008 | 1,751 | 100 % | 100 % |
+| Rock_3 @64 | 14.5 | 0.006 | 1,140 | 100 % | 96 % |
+| Rock_5 @64 | 14.2 | 0.012 | 1,155 | 61 % | 47 % |
+| Bridge_01 @64 | 12.5 | 0.027 | 818 | 100 % | 56 % |
+| Rock_5_2 @64 (identical to Rock_5) | - | 0.012 | 1,155 | 61 % | 47 % |
+| Kids_Game_S25 @32 | - | 0.026 | 773 | 100 % | 82 % |
+| Rock_8 @256 | - | 0.126 | 672 | 4 % | 2 % |
+| BackyardTable21Bench_02_8 @32 | - | 0.399 | 100 | 27 % | 3 % |
+| Wooden_Planks @32 | - | 0.351 | 143 | 11 % | 4 % |
+| Rock_7 @32 / @64 | - | 0.609 | 57 | 3 % | 2 % |
+| Cylinder_1m_2 @32 | - | 0.726 | 6 | 0 % | 0 % |
+
+So bake_rules (step 3) does this, conservatively:
+* `MeshFacts.overlap(res)` = the kept row above (real overlap; flags nothing on these 11 at overlap_max 5 %, so no false alarm);
+  the profiles' overlap_max went to 0.05.
+* `uv-islands-tiny` (warn) fires when over `TINY_SHARE_MAX` = 40 % of the surface is in islands under `tiny_island_texels`^2 texels
+  at the component's resolution (four: 61-100 %; the unflagged normal layouts: 0-27 %); a collapsed layout (`UV_COLLAPSED`: under
+  5 % of the map used) gets `regen_uvs`, because raising the resolution does not help (47-100 % still tiny at twice the resolution).
+  It flags all four meshes Lightmass reported, plus Rock_5_2 and Kids_Game_S25, which carry the same defect (Lightmass' silence
+  on them is the unexplained part).
+* Test data: `Tests/fixtures/uv_serre_four.json.gz` (LOD0 of the four + the table, indexed, UV x 1e5 and 0.1 mm integers, 2.0 MB);
+  `Tests/test_bake_uv.py` pins these decisions.
+* Cost (pure Python, engine interpreter): 0.8 s for Kids_Game_P7Z's 85 k triangles (islands + utilisation + overlap), 0.1 s for a
+  14 k-triangle rock. Serre's deep audit checks 263 meshes / 732 k LOD0 triangles: ~6 s of measures plus the triangle read
+  (ws_uv_dump: 10-30 k triangles/s with get_triangle_u_vs, i.e. 25-75 s), about 1-1.5 min in all (estimate, not timed in Unreal).

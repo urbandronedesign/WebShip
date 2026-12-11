@@ -3,7 +3,7 @@
  "world": "/Game/Maps/Mini",
  "deep": true,
  "purpose": "audit",
- "_comment": "Hand-made bake_rules facts (Tests/test_bake_rules.py): one component per rule, Serre_GRP01-style cases (instanced grass, a lightmapped instancer whose mesh overlaps 14 %, a soda can, a person).",
+ "_comment": "Hand-made bake_rules facts (Tests/test_bake_rules.py): one component per rule, Serre_GRP01-style cases (instanced grass, a lightmapped instancer whose mesh has a collapsed lightmap layout - Rock_5, which Lightmass reported as 14 % overlapping -, a 10 cm can, a person). islands_uv is a short stand-in ([UV area, m2] per island), not a real mesh's list. overlap is keyed by lightmap resolution (uv_v 2). The step-3 UV components are Stationary: bake_budget's density rule (Static only) leaves them alone.",
  "cfg": {},
  "zones": {
   "play": {
@@ -87,7 +87,8 @@
    "uv_nan": false,
    "foliage": true,
    "instancer_bp": false,
-   "overlap": {}
+   "overlap": {},
+   "uv_v": 2
   },
   "/Game/TM/Mini/Bench.Bench": {
    "name": "Bench",
@@ -101,8 +102,27 @@
    "foliage": false,
    "instancer_bp": true,
    "overlap": {
-    "128": 0.01
-   }
+    "64": 0.01
+   },
+   "uv_v": 2,
+   "min_lm_res": 64,
+   "gen_lm_uvs": true,
+   "uv_range_ok": true,
+   "islands": 2,
+   "islands_uv": [
+    [
+     0.3,
+     1.5
+    ],
+    [
+     0.3,
+     1.5
+    ]
+   ],
+   "utilisation": 0.6,
+   "stretch_p90_p10": 1.3,
+   "degenerate_share": 0.0,
+   "is_thin_sheet": false
   },
   "/Game/TM/Mini/Rock_5.Rock_5": {
    "name": "Rock_5",
@@ -116,8 +136,35 @@
    "foliage": false,
    "instancer_bp": true,
    "overlap": {
-    "128": 0.14
-   }
+    "64": 0.009
+   },
+   "uv_v": 2,
+   "min_lm_res": 64,
+   "gen_lm_uvs": true,
+   "uv_range_ok": true,
+   "islands": 4,
+   "islands_uv": [
+    [
+     1e-05,
+     4.0
+    ],
+    [
+     1e-05,
+     4.0
+    ],
+    [
+     1e-05,
+     3.0
+    ],
+    [
+     0.004,
+     1.0
+    ]
+   ],
+   "utilisation": 0.012,
+   "stretch_p90_p10": 1.48,
+   "degenerate_share": 0.0,
+   "is_thin_sheet": false
   },
   "/Game/TM/Mini/Plant_01.Plant_01": {
    "name": "Plant_01",
@@ -132,7 +179,8 @@
    "instancer_bp": false,
    "overlap": {
     "128": 0.83
-   }
+   },
+   "uv_v": 2
   },
   "/Game/TM/Mini/SodaCan.SodaCan": {
    "name": "SodaCan",
@@ -145,7 +193,8 @@
    "uv_nan": false,
    "foliage": false,
    "instancer_bp": false,
-   "overlap": {}
+   "overlap": {},
+   "uv_v": 2
   },
   "/Game/TM/Mini/Person_01.Person_01": {
    "name": "Person_01",
@@ -158,7 +207,8 @@
    "uv_nan": false,
    "foliage": false,
    "instancer_bp": false,
-   "overlap": {}
+   "overlap": {},
+   "uv_v": 2
   },
   "/Game/TM/Mini/Broken.Broken": {
    "name": "Broken",
@@ -171,7 +221,8 @@
    "uv_nan": true,
    "foliage": false,
    "instancer_bp": false,
-   "overlap": {}
+   "overlap": {},
+   "uv_v": 2
   },
   "/Game/TM/Mini/Shed.Shed": {
    "name": "Shed",
@@ -185,8 +236,27 @@
    "foliage": false,
    "instancer_bp": false,
    "overlap": {
-    "128": 0.01
-   }
+    "64": 0.01
+   },
+   "uv_v": 2,
+   "min_lm_res": 64,
+   "gen_lm_uvs": true,
+   "uv_range_ok": true,
+   "islands": 2,
+   "islands_uv": [
+    [
+     0.35,
+     30.0
+    ],
+    [
+     0.35,
+     30.0
+    ]
+   ],
+   "utilisation": 0.7,
+   "stretch_p90_p10": 1.3,
+   "degenerate_share": 0.0,
+   "is_thin_sheet": false
   },
   "/Game/TM/Mini/Table_07.Table_07": {
    "name": "Table_07",
@@ -201,7 +271,30 @@
    "instancer_bp": false,
    "overlap": {
     "128": 0.12
-   }
+   },
+   "uv_v": 2,
+   "min_lm_res": 64,
+   "gen_lm_uvs": true,
+   "uv_range_ok": true,
+   "islands": 3,
+   "islands_uv": [
+    [
+     0.25,
+     1.5
+    ],
+    [
+     0.25,
+     1.5
+    ],
+    [
+     0.1,
+     1.0
+    ]
+   ],
+   "utilisation": 0.55,
+   "stretch_p90_p10": 1.3,
+   "degenerate_share": 0.0,
+   "is_thin_sheet": false
   },
   "/Game/TM/Mini/Wall.Wall": {
    "name": "Wall",
@@ -215,8 +308,23 @@
    "foliage": false,
    "instancer_bp": false,
    "overlap": {
-    "128": 0.0
-   }
+    "256": 0.0
+   },
+   "uv_v": 2,
+   "min_lm_res": 64,
+   "gen_lm_uvs": true,
+   "uv_range_ok": true,
+   "islands": 1,
+   "islands_uv": [
+    [
+     0.9,
+     30.0
+    ]
+   ],
+   "utilisation": 0.9,
+   "stretch_p90_p10": 1.0,
+   "degenerate_share": 0.0,
+   "is_thin_sheet": false
   },
   "/Game/TM/Mini/WallLong.WallLong": {
    "name": "WallLong",
@@ -230,8 +338,23 @@
    "foliage": false,
    "instancer_bp": false,
    "overlap": {
-    "128": 0.0
-   }
+    "512": 0.0
+   },
+   "uv_v": 2,
+   "min_lm_res": 64,
+   "gen_lm_uvs": true,
+   "uv_range_ok": true,
+   "islands": 1,
+   "islands_uv": [
+    [
+     0.9,
+     90.0
+    ]
+   ],
+   "utilisation": 0.9,
+   "stretch_p90_p10": 1.0,
+   "degenerate_share": 0.0,
+   "is_thin_sheet": false
   },
   "/Game/TM/Mini/Chair.Chair": {
    "name": "Chair",
@@ -244,7 +367,8 @@
    "uv_nan": false,
    "foliage": false,
    "instancer_bp": false,
-   "overlap": {}
+   "overlap": {},
+   "uv_v": 2
   },
   "/Game/TM/Mini/Statue.Statue": {
    "name": "Statue",
@@ -257,7 +381,238 @@
    "uv_nan": false,
    "foliage": false,
    "instancer_bp": false,
-   "overlap": {}
+   "overlap": {},
+   "uv_v": 2
+  },
+  "/Game/TM/Mini/Crate.Crate": {
+   "name": "Crate",
+   "num_tris": 400,
+   "lods": 1,
+   "lm_channel": 1,
+   "n_uv_sets": 2,
+   "base_res": 64,
+   "surface_m2": 2.0,
+   "uv_nan": false,
+   "foliage": false,
+   "instancer_bp": false,
+   "min_lm_res": 64,
+   "gen_lm_uvs": true,
+   "uv_range_ok": false,
+   "islands": 2,
+   "islands_uv": [
+    [
+     0.25,
+     1.0
+    ],
+    [
+     0.25,
+     1.0
+    ]
+   ],
+   "utilisation": 0.5,
+   "stretch_p90_p10": 1.3,
+   "degenerate_share": 0.0,
+   "is_thin_sheet": false,
+   "overlap": {
+    "64": 0.0
+   },
+   "uv_v": 2
+  },
+  "/Game/TM/Mini/Fence.Fence": {
+   "name": "Fence",
+   "num_tris": 400,
+   "lods": 1,
+   "lm_channel": 1,
+   "n_uv_sets": 2,
+   "base_res": 32,
+   "surface_m2": 8.0,
+   "uv_nan": false,
+   "foliage": false,
+   "instancer_bp": false,
+   "min_lm_res": 32,
+   "gen_lm_uvs": true,
+   "uv_range_ok": true,
+   "islands": 3,
+   "islands_uv": [
+    [
+     0.001,
+     3.0
+    ],
+    [
+     0.002,
+     3.0
+    ],
+    [
+     0.4,
+     2.0
+    ]
+   ],
+   "utilisation": 0.4,
+   "stretch_p90_p10": 1.3,
+   "degenerate_share": 0.0,
+   "is_thin_sheet": false,
+   "overlap": {
+    "32": 0.0
+   },
+   "uv_v": 2
+  },
+  "/Game/TM/Mini/Bin.Bin": {
+   "name": "Bin",
+   "num_tris": 400,
+   "lods": 1,
+   "lm_channel": 1,
+   "n_uv_sets": 2,
+   "base_res": 256,
+   "surface_m2": 1.0,
+   "uv_nan": false,
+   "foliage": false,
+   "instancer_bp": false,
+   "min_lm_res": 64,
+   "gen_lm_uvs": true,
+   "uv_range_ok": true,
+   "islands": 2,
+   "islands_uv": [
+    [
+     0.1,
+     0.5
+    ],
+    [
+     0.1,
+     0.5
+    ]
+   ],
+   "utilisation": 0.2,
+   "stretch_p90_p10": 1.3,
+   "degenerate_share": 0.0,
+   "is_thin_sheet": false,
+   "overlap": {
+    "256": 0.0
+   },
+   "uv_v": 2
+  },
+  "/Game/TM/Mini/Sign.Sign": {
+   "name": "Sign",
+   "num_tris": 400,
+   "lods": 1,
+   "lm_channel": 1,
+   "n_uv_sets": 2,
+   "base_res": 64,
+   "surface_m2": 2.0,
+   "uv_nan": false,
+   "foliage": false,
+   "instancer_bp": false,
+   "min_lm_res": 64,
+   "gen_lm_uvs": true,
+   "uv_range_ok": true,
+   "islands": 1,
+   "islands_uv": [
+    [
+     0.5,
+     2.0
+    ]
+   ],
+   "utilisation": 0.5,
+   "stretch_p90_p10": 7.5,
+   "degenerate_share": 0.0,
+   "is_thin_sheet": false,
+   "overlap": {
+    "64": 0.0
+   },
+   "uv_v": 2
+  },
+  "/Game/TM/Mini/Tarp.Tarp": {
+   "name": "Tarp",
+   "num_tris": 400,
+   "lods": 1,
+   "lm_channel": 1,
+   "n_uv_sets": 2,
+   "base_res": 64,
+   "surface_m2": 2.0,
+   "uv_nan": false,
+   "foliage": false,
+   "instancer_bp": false,
+   "min_lm_res": 64,
+   "gen_lm_uvs": true,
+   "uv_range_ok": true,
+   "islands": 1,
+   "islands_uv": [
+    [
+     0.5,
+     2.0
+    ]
+   ],
+   "utilisation": 0.5,
+   "stretch_p90_p10": 1.3,
+   "degenerate_share": 0.3,
+   "is_thin_sheet": false,
+   "overlap": {
+    "64": 0.0
+   },
+   "uv_v": 2
+  },
+  "/Game/TM/Mini/Rug.Rug": {
+   "name": "Rug",
+   "num_tris": 400,
+   "lods": 1,
+   "lm_channel": 1,
+   "n_uv_sets": 2,
+   "base_res": 64,
+   "surface_m2": 2.0,
+   "uv_nan": false,
+   "foliage": false,
+   "instancer_bp": false,
+   "min_lm_res": 64,
+   "gen_lm_uvs": true,
+   "uv_range_ok": true,
+   "islands": 1,
+   "islands_uv": [
+    [
+     0.5,
+     2.0
+    ]
+   ],
+   "utilisation": 0.5,
+   "stretch_p90_p10": 1.3,
+   "degenerate_share": 0.02,
+   "is_thin_sheet": false,
+   "overlap": {
+    "64": 0.0
+   },
+   "uv_v": 2
+  },
+  "/Game/TM/Mini/Kids_Game.Kids_Game": {
+   "name": "Kids_Game",
+   "num_tris": 400,
+   "lods": 1,
+   "lm_channel": 1,
+   "n_uv_sets": 2,
+   "base_res": 128,
+   "surface_m2": 12.0,
+   "uv_nan": false,
+   "foliage": false,
+   "instancer_bp": false,
+   "min_lm_res": 64,
+   "gen_lm_uvs": true,
+   "uv_range_ok": true,
+   "islands": 2,
+   "islands_uv": [
+    [
+     0.2,
+     6.0
+    ],
+    [
+     0.25,
+     6.0
+    ]
+   ],
+   "utilisation": 0.45,
+   "stretch_p90_p10": 1.3,
+   "degenerate_share": 0.0,
+   "is_thin_sheet": false,
+   "overlap": {
+    "32": 0.0
+   },
+   "uv_v": 2
   }
  },
  "components": [
@@ -652,6 +1007,202 @@
     "M_WS_Foliage"
    ],
    "foliage": true
+  },
+  {
+   "label": "Crate_Wrapped",
+   "mesh_name": "Crate",
+   "mesh_key": "/Game/TM/Mini/Crate.Crate",
+   "instanced": false,
+   "instancer": false,
+   "instances": 1,
+   "mobility": "stationary",
+   "lightmap_type": "default",
+   "res": 64,
+   "override": true,
+   "size_m": 1.0,
+   "bounds": [
+    -800,
+    -600,
+    50,
+    25.0,
+    25.0,
+    50
+   ],
+   "zone": "play",
+   "scale_area": 1.0,
+   "class": "prop",
+   "materials": [
+    "M_WS_Opaque"
+   ],
+   "foliage": false
+  },
+  {
+   "label": "Fence_Thin",
+   "mesh_name": "Fence",
+   "mesh_key": "/Game/TM/Mini/Fence.Fence",
+   "instanced": false,
+   "instancer": false,
+   "instances": 1,
+   "mobility": "stationary",
+   "lightmap_type": "default",
+   "res": 32,
+   "override": true,
+   "size_m": 4.0,
+   "bounds": [
+    800,
+    600,
+    50,
+    100.0,
+    100.0,
+    50
+   ],
+   "zone": "play",
+   "scale_area": 1.0,
+   "class": "structure",
+   "materials": [
+    "M_WS_Opaque"
+   ],
+   "foliage": false
+  },
+  {
+   "label": "Bin_Sparse",
+   "mesh_name": "Bin",
+   "mesh_key": "/Game/TM/Mini/Bin.Bin",
+   "instanced": false,
+   "instancer": false,
+   "instances": 1,
+   "mobility": "stationary",
+   "lightmap_type": "default",
+   "res": 256,
+   "override": true,
+   "size_m": 0.9,
+   "bounds": [
+    -700,
+    600,
+    50,
+    22.5,
+    22.5,
+    50
+   ],
+   "zone": "play",
+   "scale_area": 1.0,
+   "class": "prop",
+   "materials": [
+    "M_WS_Opaque"
+   ],
+   "foliage": false
+  },
+  {
+   "label": "Sign_Stretched",
+   "mesh_name": "Sign",
+   "mesh_key": "/Game/TM/Mini/Sign.Sign",
+   "instanced": false,
+   "instancer": false,
+   "instances": 1,
+   "mobility": "stationary",
+   "lightmap_type": "default",
+   "res": 64,
+   "override": true,
+   "size_m": 1.5,
+   "bounds": [
+    700,
+    -600,
+    50,
+    37.5,
+    37.5,
+    50
+   ],
+   "zone": "play",
+   "scale_area": 1.0,
+   "class": "prop",
+   "materials": [
+    "M_WS_Opaque"
+   ],
+   "foliage": false
+  },
+  {
+   "label": "Tarp_Torn",
+   "mesh_name": "Tarp",
+   "mesh_key": "/Game/TM/Mini/Tarp.Tarp",
+   "instanced": false,
+   "instancer": false,
+   "instances": 1,
+   "mobility": "stationary",
+   "lightmap_type": "default",
+   "res": 64,
+   "override": true,
+   "size_m": 1.5,
+   "bounds": [
+    0,
+    500,
+    50,
+    37.5,
+    37.5,
+    50
+   ],
+   "zone": "play",
+   "scale_area": 1.0,
+   "class": "prop",
+   "materials": [
+    "M_WS_Opaque"
+   ],
+   "foliage": false
+  },
+  {
+   "label": "Rug_Frayed",
+   "mesh_name": "Rug",
+   "mesh_key": "/Game/TM/Mini/Rug.Rug",
+   "instanced": false,
+   "instancer": false,
+   "instances": 1,
+   "mobility": "stationary",
+   "lightmap_type": "default",
+   "res": 64,
+   "override": true,
+   "size_m": 1.5,
+   "bounds": [
+    0,
+    -500,
+    50,
+    37.5,
+    37.5,
+    50
+   ],
+   "zone": "play",
+   "scale_area": 1.0,
+   "class": "prop",
+   "materials": [
+    "M_WS_Opaque"
+   ],
+   "foliage": false
+  },
+  {
+   "label": "Playground_01",
+   "mesh_name": "Kids_Game",
+   "mesh_key": "/Game/TM/Mini/Kids_Game.Kids_Game",
+   "instanced": false,
+   "instancer": false,
+   "instances": 1,
+   "mobility": "stationary",
+   "lightmap_type": "default",
+   "res": 32,
+   "override": true,
+   "size_m": 4.0,
+   "bounds": [
+    500,
+    0,
+    50,
+    100.0,
+    100.0,
+    50
+   ],
+   "zone": "play",
+   "scale_area": 1.0,
+   "class": "structure",
+   "materials": [
+    "M_WS_Opaque"
+   ],
+   "foliage": false
   }
  ]
 }

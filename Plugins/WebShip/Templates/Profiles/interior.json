@@ -160,7 +160,7 @@
       "web": 24,
       "apk": 16
     },
-    "overlap_max": 0.10,
+    "overlap_max": 0.05,
     "tiny_island_texels": 2,
     "utilisation_min": 0.35,
     "stretch_p90_p10_max": 4.0,

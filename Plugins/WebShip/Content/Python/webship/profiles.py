@@ -31,11 +31,12 @@ def settings_for(profile: dict, overrides: dict | None = None) -> dict:
 
 # Bake audit settings (bake_rules.py). Fallback for a project without a scene profile: today's behaviour. The four
 # keys lighting.DEFAULTS has always held come from there when it can be imported (inside Unreal; the values below are
-# a copy for the plain-Python tests, held equal to lighting.DEFAULTS by Tests/test_bake_rules.py). overlap_max 0.10 is
-# the old bake_audit.MAX_OVERLAP; the profiles keep it until step 3 (then 5 %, with the faithful measure).
+# a copy for the plain-Python tests, held equal to lighting.DEFAULTS by Tests/test_bake_rules.py). overlap_max 0.05:
+# real overlap since step 3 (bake_rules.MeshFacts.overlap; the old bake_audit.MAX_OVERLAP was 0.10 on the 128-grid
+# measure).
 BAKE_FALLBACK = {
     "density_texels_per_m": {"structure": [16, 40], "prop": [8, 20], "mid": [2, 6], "far": [1, 2], "foliage": None},
-    "texel_budget_m": {"web": 24, "apk": 16}, "overlap_max": 0.10, "tiny_island_texels": 2, "utilisation_min": 0.35,
+    "texel_budget_m": {"web": 24, "apk": 16}, "overlap_max": 0.05, "tiny_island_texels": 2, "utilisation_min": 0.35,
     "stretch_p90_p10_max": 4.0, "min_lightmap_resolution": 32, "compress_lightmaps_web": False,
     "volumetric_below_m": 0.6, "detail_tris_m2": 1500.0, "detail_below_m": 3.0, "detail_min_tris": 5000,
     "test_bake": {"quality": "Preview", "black_share_max": 0.03, "noise_max": 0.08},

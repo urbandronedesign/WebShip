@@ -21,7 +21,7 @@
     {"key": "web_texture_cap",    "steps": [2048, 1024],                  "targets": ["web"],   "why": "web textures capped lower"}
   ],
   "bake": {"density_texels_per_m": {"structure": [8, 40], "prop": [4, 16], "mid": [1, 4], "far": [0.5, 1], "foliage": null},
-           "texel_budget_m": {"web": 16, "apk": 12}, "overlap_max": 0.10, "tiny_island_texels": 2, "utilisation_min": 0.35,
+           "texel_budget_m": {"web": 16, "apk": 12}, "overlap_max": 0.05, "tiny_island_texels": 2, "utilisation_min": 0.35,
            "stretch_p90_p10_max": 4.0, "min_lightmap_resolution": 32, "compress_lightmaps_web": false,
            "volumetric_below_m": 0.6, "detail_tris_m2": 1500.0, "detail_below_m": 3.0, "detail_min_tris": 5000,
            "test_bake": {"quality": "Preview", "black_share_max": 0.03, "noise_max": 0.08}}

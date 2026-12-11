@@ -9,12 +9,18 @@ Tools/tm-step.ps1 -Step bake with the editor closed). The keys stay in intake.js
 
 Exposure values are starting points (UE manual exposure bias, EV); the three.js viewer measures its own.
 
+preset_settings(name) is a preset's intake keys (pure); apply_settings(world, settings) puts only its LIGHT on a loaded
+world without writing intake.json or saving: the lighting scenarios' bakes (light_layers.scenario_state, on the
+<Map>_Layer copy).
+
 remove_twinmotion_lighting(): deletes what the Datasmith import brought for lighting (lamps, sun, sky light, fog,
 atmosphere, clouds, post-process volumes): everything not made by WebShip (WS_*). One undo step. A Datasmith
 reimport would bring them back.
 """
 
 from __future__ import annotations
+
+import os
 
 import unreal
 
@@ -95,6 +101,41 @@ def twinmotion_lighting(world=None) -> dict:
     return {"lamps": lamps, "environment": env}
 
 
+def preset_settings(name: str) -> dict:
+    """The intake "lighting" keys a preset sets (its PRESETS entry without the label, + "preset": name). Pure."""
+    if name not in PRESETS:
+        raise ValueError(f"unknown lighting preset {name!r}: one of {', '.join(PRESETS)}")
+    return {**{k: v for k, v in PRESETS[name].items() if k != "label"}, "preset": name}
+
+
+def _hdr_path(hdr):
+    """A preset's file name -> the plugin's Templates/HDRI file (as lighting.setup resolves it); a path stays."""
+    from webship import hdri
+    if hdr and not os.path.isabs(hdr):
+        hdr = os.path.join(os.path.dirname(hdri.__file__), "..", "..", "..", "Templates", "HDRI", hdr)
+    return hdr
+
+
+def apply_settings(world, settings: dict, dome_material: str = "M_WS_HDRISky") -> list[str]:
+    """The LIGHT of a preset on a loaded world, without intake.json and without saving (the lighting scenarios,
+    light_layers.scenario_state, on the <Map>_Layer copy): the HDRI (dome, sky light cubemap, the sun aimed at the HDRI's
+    sun, manual exposure: hdri.apply) and the sun / sky light intensities (lighting._sun_sky), over the project's
+    lighting settings. Not lighting.setup: that also redoes the lightmap sizes, the instancers and the importance volume,
+    which would give the copy another lightmap layout than the layers it is summed with. Twinmotion lamps
+    ("twinmotion_lights") are not touched: in a layer bake the light state decides them. dome_material: the dome's
+    own material asset (a copy must not rebuild the real map's M_WS_HDRISky with its sky). Returns report lines."""
+    from webship import hdri, lighting
+    cfg = {**lighting.settings(), **settings}
+    report = list(hdri.apply(world, hdr_path=_hdr_path(cfg.get("hdri")), exposure_bias=float(cfg.get("hdri_exposure", 2.0)),
+                             portals=bool(cfg.get("portals", False)), dome_material=dome_material, reuse_cube=True))
+    lighting._sun_sky(world, cfg, report)
+    if cfg.get("bake") == "final":       # as lighting.setup does after hdri.apply: the real bake has it, the copy must match
+        lighting._sky_lower_hemisphere(world, cfg, report)
+    # Lightmass world settings (quality, bounces, level scale) are NOT set here on purpose: the copy inherits the real
+    # map's, so every base and every layer is baked like the real one
+    return report
+
+
 def apply_preset(name: str, world=None) -> dict:
     """Write the preset into intake.json "lighting" and re-run the lighting step (one undo step, saves the map)."""
     from webship import lighting
@@ -102,9 +143,7 @@ def apply_preset(name: str, world=None) -> dict:
     world = world or _world()
     data = _intake.load_intake()
     cfg = data.setdefault("lighting", {})
-    cfg.update({k: v for k, v in p.items() if k != "label"})
-    cfg["hdri"] = p["hdri"]
-    cfg["preset"] = name
+    cfg.update(preset_settings(name))
     warn = []
     if p["twinmotion_lights"] == "on" and not twinmotion_lighting(world)["lamps"]:
         warn.append("this preset expects the Twinmotion lamps, but the map has none (removed?): only the night sky "

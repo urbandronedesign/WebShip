@@ -12,7 +12,9 @@ import sharp from 'sharp';
 import { EpicLightmapTextures, EpicLightmap, EPIC_LIGHTMAP_TEXTURES } from '../epic_lightmaps.mjs';
 import { extractLayer, layerMapping, glbJson, nodeKeys, peakOf, finishIndex } from '../extract_layer.mjs';
 import { parseLightsParam, parseWeight, planSlots, slotWeight, nodeSlots, layerRoom, materialSamplers, instanceRows,
-  nodeKeys as viewerKeys, shadowReserve, BLACK, K_QUEST, K_DESKTOP } from '../viewer/light_layers_plan.js';
+  nodeKeys as viewerKeys, shadowReserve, BLACK, K_QUEST, K_DESKTOP, scenarioList, parseSceneParam, scenarioUrls,
+  scenarioLights, baseValues, replaceBaseRows, lightsOn, exposureFactor, lruTouch, scenarioStart, hasStaticSun,
+  refreshProbes } from '../viewer/light_layers_plan.js';
 
 const W = 64, H = 64;
 // two quads in one atlas: "Lamp" lit by the layer (LogL range up to 2^4), "Wall" black (scale 0, LogL at -16)
@@ -222,4 +224,231 @@ test('review fixes: shadow reserve counts the baked sun, transmission takes a un
     assert.equal(await loadLightLayers({ url: 'x/', gltf, entries: [], make: () => null }), null);
     assert.match(said, /recompress with compress\.mjs/);
   } finally { globalThis.fetch = saved; console.warn = warn; }
+});
+
+// ---- lighting scenarios (Phase 2, D2): another base per lighting preset, swapped under the same lamp layers
+
+test('extract_layer copies a scenario bake\'s lights.json + sky.hdr; --finish lists the scenarios', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wsscen-'));
+  try {
+    const three = path.join(dir, 'P', 'WebShip', 'three'), root = path.join(three, 'scene_c', 'layers');
+    for (const id of ['base', 'Kitchen', 'scenario_night', 'scenario_golden_hour']) {
+      fs.mkdirSync(path.join(three, 'layers', id), { recursive: true });
+      await buildGlb(path.join(three, 'layers', id, 'scene.glb'));
+    }
+    // the night bake exported its lights + sky (tm-step.ps1: ws_lights.py with WEBSHIP_THREE_OUT); golden hour's sky
+    // is missing (no dome): lights only
+    fs.writeFileSync(path.join(three, 'layers', 'scenario_night', 'lights.json'), JSON.stringify({ lights: [], sky: { hdri: 'sky.hdr' } }));
+    fs.writeFileSync(path.join(three, 'layers', 'scenario_night', 'sky.hdr'), 'HDR');
+    fs.writeFileSync(path.join(three, 'layers', 'scenario_golden_hour', 'lights.json'), JSON.stringify({ lights: [] }));
+    for (const id of ['base', 'Kitchen', 'scenario_night', 'scenario_golden_hour']) {
+      await extractLayer({ glbPath: path.join(three, 'layers', id, 'scene.glb'), outRoot: root, id, png: true });
+    }
+    assert.equal(fs.readFileSync(path.join(root, 'scenario_night', 'sky.hdr'), 'utf8'), 'HDR');
+    assert.ok(fs.existsSync(path.join(root, 'scenario_night', 'lights.json')));
+    assert.ok(!fs.existsSync(path.join(root, 'Kitchen', 'lights.json')), 'a lamp layer brings no lights');
+    fs.writeFileSync(path.join(three, 'layers', 'layers.json'), JSON.stringify({
+      version: 1, groups: [{ name: 'Kitchen', id: 'Kitchen', lamps: ['Spot_1'], shade_materials: [] }], merged: [],
+      layers: ['base', 'Kitchen'], base_label: 'Day, partly cloudy', base_exposure: 1.5,
+      scenarios: [{ id: 'golden_hour', label: 'Golden hour', layer_id: 'scenario_golden_hour', exposure: 1.5 },
+                  { id: 'night', label: 'Night', layer_id: 'scenario_night', exposure: 3 },
+                  { id: 'overcast', label: 'Overcast', layer_id: 'scenario_overcast' }] }));
+    const { index, missing } = finishIndex(path.join(dir, 'P'));
+    assert.deepEqual(missing, ['scenario_overcast']);
+    assert.equal(index.base_label, 'Day, partly cloudy');
+    assert.equal(index.base_exposure, 1.5);
+    assert.deepEqual(index.scenarios, [
+      { id: 'golden_hour', label: 'Golden hour', layer: 'layers/scenario_golden_hour.json', lights: 'layers/scenario_golden_hour/lights.json', sky: null, exposure: 1.5 },
+      { id: 'night', label: 'Night', layer: 'layers/scenario_night.json', lights: 'layers/scenario_night/lights.json', sky: 'layers/scenario_night/sky.hdr', exposure: 3 }]);
+    const written = JSON.parse(fs.readFileSync(path.join(three, 'scene_c', 'layers.json'), 'utf8'));
+    assert.deepEqual(written.scenarios, index.scenarios);
+    assert.equal(written.layers, undefined);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+const SC_INDEX = { base: 'layers/base.json', base_label: 'Day, partly cloudy', groups: [], scenarios: [
+  { id: 'golden_hour', label: 'Golden hour', layer: 'layers/scenario_golden_hour.json', lights: 'layers/scenario_golden_hour/lights.json', sky: null },
+  { id: 'night', label: 'Night', layer: 'layers/scenario_night.json', lights: null, sky: null },
+  { id: 'broken', label: 'Broken', layer: null }] };
+
+test('scenarios: the list (real bake first), ?scene= parsing', () => {
+  const list = scenarioList(SC_INDEX);
+  assert.deepEqual(list.map(s => [s.id, s.label, s.layer]), [[null, 'Day, partly cloudy', 'layers/base.json'],
+    ['golden_hour', 'Golden hour', 'layers/scenario_golden_hour.json'], ['night', 'Night', 'layers/scenario_night.json']]);
+  assert.equal(scenarioList({ base: 'layers/base.json' })[0].label, 'Day');
+  assert.equal(scenarioList({ base: 'b' }).length, 1, 'no scenarios: the real bake only');
+  assert.deepEqual(parseSceneParam('night', SC_INDEX), { id: 'night' });
+  assert.deepEqual(parseSceneParam('Golden-Hour', SC_INDEX), { id: 'golden_hour' });
+  assert.deepEqual(parseSceneParam('golden hour', SC_INDEX), { id: 'golden_hour' });
+  assert.deepEqual(parseSceneParam('base', SC_INDEX), { id: null });
+  assert.deepEqual(parseSceneParam('Day, partly cloudy', SC_INDEX), { id: null });
+  assert.deepEqual(parseSceneParam('', SC_INDEX), { id: null });
+  assert.deepEqual(parseSceneParam(null, SC_INDEX), { id: null });
+  assert.deepEqual(parseSceneParam('broken', SC_INDEX), { id: null, unknown: 'broken' }, 'a scenario without its layer');
+  assert.deepEqual(parseSceneParam('dusk', SC_INDEX), { id: null, unknown: 'dusk' });
+});
+
+test('scenarios: urls, lights merged from the scenario (its sun, its sky), base values', () => {
+  const url = 'scene/scene_c/';
+  assert.deepEqual(scenarioUrls(url, SC_INDEX.scenarios[0]), { layer: 'scene/scene_c/layers/scenario_golden_hour.json',
+    lights: 'scene/scene_c/layers/scenario_golden_hour/lights.json', root: 'scene/scene_c/layers/scenario_golden_hour/' });
+  assert.deepEqual(scenarioUrls(url, SC_INDEX.scenarios[1]), { layer: 'scene/scene_c/layers/scenario_night.json', lights: null, root: null });
+  const main = { frame: 'f', map: '/Game/M', sky: { hdri: 'sky.hdr', intensity: 1.5 }, lights: [
+    { name: 'WS_Sun', type: 'directional', mobility: 'static', intensity: 3.14, direction: [0, -1, 0] },
+    { name: 'Spot_1', type: 'spot', mobility: 'stationary', intensity: 800 }] };
+  const night = { map: '/Game/M_Layer', sky: { hdri: 'sky.hdr', intensity: 3 }, lights: [
+    { name: 'WS_Sun', type: 'directional', mobility: 'static', intensity: 3.14, affects_world: false, direction: [0.3, -0.2, 0] },
+    { name: 'Spot_1', type: 'spot', mobility: 'stationary', intensity: 800, affects_world: false }] };
+  const m = scenarioLights(main, night);
+  assert.equal(m.frame, 'f'); assert.equal(m.map, '/Game/M');
+  assert.deepEqual(m.sky, night.sky);
+  assert.deepEqual(m.lights.map(l => [l.name, l.intensity]), [['Spot_1', 800], ['WS_Sun', 0]], 'the lamps stay the scene\'s; the sun is off');
+  assert.deepEqual(m.lights[1].direction, [0.3, -0.2, 0]);
+  assert.equal(main.lights[0].intensity, 3.14, 'the scene\'s own lights are not changed');
+  assert.equal(scenarioLights(main, { lights: [] }).sky, null);
+  assert.equal(scenarioLights(main, { lights: [{ ...main.lights[0], intensity: 6, affects_world: true }] }).lights[1].intensity, 6);
+  const v = baseValues({ t: 0, sb: [1, 1, 0, 0], s: [1, 2, 3, 4], a: [0, 0, 0, -8], s1: [2, 2, 2], a1: [-1, -1, -1] });
+  assert.deepEqual([v.sb, v.s, v.a], [[1, 1, 0, 0], [1, 2, 3, 4], [0, 0, 0, -8]]);
+  assert.deepEqual(v.s1, [2, 2, 2, 0]); assert.equal(v.a1[3], 0.282095);
+  const nd = baseValues({ t: 0, sb: [1, 1, 0, 0], s: [1, 1, 1, 1], a: [0, 0, 0, 0] });
+  assert.deepEqual([nd.s1, nd.a1], [[0, 0, 0, 0], [0, 0, 0, 0.6]], 'no coefficient 1: the constant directionality');
+  assert.deepEqual(baseValues(undefined).s, BLACK.s, 'a node not in the bake: black');
+});
+
+test('scenarios: only the base slot of the instance rows is replaced', () => {
+  const keys = ['Chair', 'Chair#1'];
+  const day = { Chair: { t: 0, sb: [1, 1, 0, 0], s: [1, 1, 1, 1], a: [0, 0, 0, 0] }, 'Chair#1': { t: 0, sb: [1, 1, 0.5, 0], s: [1, 1, 1, 1], a: [0, 0, 0, 0] } };
+  const lamp = { Chair: { t: 2, sb: [9, 9, 9, 9], s: [8, 8, 8, 8], a: [7, 7, 7, 7] } };
+  const rows = instanceRows(keys, [day, lamp]);
+  const before = Float32Array.from(rows.data);
+  const night = { Chair: { t: 3, sb: [2, 2, 2, 2], s: [3, 3, 3, 3], a: [4, 4, 4, 4] }, 'Chair#1': { t: 3, sb: [5, 5, 5, 5], s: [6, 6, 6, 6], a: [7, 7, 7, 7] } };
+  assert.equal(replaceBaseRows(rows.data, rows.width, keys, night), 3);
+  const texel = (j, c) => Array.from(rows.data.subarray(((j * rows.width) + c) * 4, ((j * rows.width) + c) * 4 + 4));
+  assert.deepEqual([texel(0, 0), texel(0, 1), texel(0, 2)], [[2, 2, 2, 2], [3, 3, 3, 3], [4, 4, 4, 4]]);
+  assert.deepEqual([texel(1, 0), texel(1, 1), texel(1, 2)], [[5, 5, 5, 5], [6, 6, 6, 6], [7, 7, 7, 7]]);
+  for (let j = 0; j < keys.length; j++) for (let c = 3; c < rows.width; c++) {
+    const i = ((j * rows.width) + c) * 4;
+    assert.deepEqual(Array.from(rows.data.subarray(i, i + 4)), Array.from(before.subarray(i, i + 4)), `lamp slot texel ${j}/${c} untouched`);
+  }
+  // copies spread over two atlases of the new base: nothing written, -1
+  const spread = { Chair: { ...night.Chair, t: 0 }, 'Chair#1': night['Chair#1'] };
+  const snap = Float32Array.from(rows.data);
+  assert.equal(replaceBaseRows(rows.data, rows.width, keys, spread), -1);
+  assert.deepEqual(Array.from(rows.data), Array.from(snap));
+  // a copy missing from the new base: black there
+  assert.equal(replaceBaseRows(rows.data, rows.width, keys, { Chair: night.Chair }), 3);
+  assert.deepEqual(texel(1, 2), BLACK.a);
+});
+
+test('scenarios: the base holder is shared by the materials (WebGL uniforms + lightMap, TSL nodes), so a swap needs no remake', async () => {
+  const THREE = await import('three');
+  const { makeMaterial } = await import('../viewer/lightmap.js');
+  const { makeNodeMaterial } = await import('../viewer/lightmap_node.js');
+  const v4 = a => ({ value: new THREE.Vector4(...a) });
+  const day = new THREE.Texture(), night = new THREE.Texture();
+  const base = { tex: { value: day }, sb: v4([1, 1, 0, 0]), s: v4([1, 1, 1, 1]), a: v4([0, 0, 0, 0]), s1: v4([2, 2, 2, 0]), a1: v4([-1, -1, -1, 0.28]) };
+  const lm = { texture: { index: -1, texCoord: 1 }, coordinateScaleBias: [1, 1, 0, 0], lightmapScale: [1, 1, 1, 1], lightmapAdd: [0, 0, 0, 0],
+               lightmapScale1: [2, 2, 2], lightmapAdd1: [-1, -1, -1],
+               wsLayers: { slots: [{ tex: new THREE.Texture(), sb: [1, 1, 0, 0], s: [1, 1, 1, 1], a: [0, 0, 0, 0], w: { value: 1 } }], base } };
+  const m1 = makeMaterial(new THREE.MeshStandardMaterial(), day, lm, 'S/a', null);
+  const m2 = makeMaterial(new THREE.MeshStandardMaterial(), day, lm, 'S/b', { index: 0, envMap: null, box: new THREE.Box3(), position: new THREE.Vector3() });
+  const sh = { uniforms: {}, vertexShader: THREE.ShaderLib.physical.vertexShader, fragmentShader: THREE.ShaderLib.physical.fragmentShader };
+  m1.onBeforeCompile(sh);
+  assert.equal(sh.uniforms.uLmScale, base.s, 'the holder object itself');
+  assert.equal(sh.uniforms.uLmScale1, base.s1);
+  base.tex.value = night;
+  assert.equal(m1.lightMap, night); assert.equal(m2.lightMap, night, 'every material made from the entry follows');
+  const n = makeNodeMaterial(new THREE.MeshStandardMaterial(), day, lm, 'S/n', null);
+  assert.equal(n.lmTexNode.value, night);
+  assert.deepEqual([...base.texNodes], [n.lmTexNode]);
+  n.dispose();
+  assert.equal(base.texNodes.size, 0, 'a disposed material leaves the holder');
+  assert.equal(n.lmScale.value, base.s.value, 'the TSL uniform reads the shared Vector4');
+  assert.ok(n.setupLightMap({}));
+});
+
+test('scenarios: exposure 2^(EV to - EV from), lights off in the bake, missing affects_world = on', () => {
+  assert.equal(exposureFactor(1.5, 3), 2 ** 1.5);
+  assert.equal(exposureFactor(3, 1.5), 2 ** -1.5);
+  assert.equal(exposureFactor(1.5, 1.5), 1);
+  assert.equal(exposureFactor(null, 3), 1, 'unknown: unchanged');
+  assert.equal(exposureFactor(1.5, undefined), 1);
+  let e = 0.8;                                        // day -> night -> day returns to the same exposure
+  e *= exposureFactor(1.5, 3); e *= exposureFactor(3, 1.5);
+  assert.ok(Math.abs(e - 0.8) < 1e-12);
+  assert.equal(scenarioList({ base: 'b', base_exposure: 1.5 })[0].exposure, 1.5);
+  assert.equal(scenarioList({ base: 'b' })[0].exposure, null);
+  const old = { lights: [{ name: 'Sun', type: 'directional', intensity: 3 }, { name: 'Spot', type: 'spot', intensity: 9, affects_world: true }] };
+  assert.deepEqual(lightsOn(old), old, 'an export without affects_world: every light on');
+  const night = lightsOn({ lights: [{ name: 'Sun', type: 'directional', intensity: 3, affects_world: false },
+    { name: 'Lamp_1', type: 'point', intensity: 800, affects_world: false }] });
+  assert.equal(night.lights[0].intensity, 0, 'a sun off in the bake: 0');
+  assert.equal(night.lights[1].intensity, 800, 'a lamp off in the bake keeps its intensity: the switches multiply it');
+  assert.equal(lightsOn(null), null);
+  assert.ok(hasStaticSun([{ type: 'directional', mobility: 'static', intensity: 6 }]));
+  assert.ok(!hasStaticSun([{ type: 'directional', mobility: 'static', intensity: 6, affects_world: false }]));
+  assert.ok(!hasStaticSun([{ type: 'directional', mobility: 'stationary', intensity: 6 }]));
+  assert.ok(!hasStaticSun([{ type: 'point', mobility: 'static', intensity: 6 }]) && !hasStaticSun(undefined));
+});
+
+test('scenarios: Quest keeps 2 scenario lightmap sets, the least recently used other one goes', () => {
+  let r = lruTouch([], 'night', 2);
+  assert.deepEqual(r, { lru: ['night'], evict: [] });
+  r = lruTouch(r.lru, null, 2);                       // the real bake is never counted
+  assert.deepEqual(r, { lru: ['night'], evict: [] });
+  r = lruTouch(r.lru, 'golden_hour', 2);
+  assert.deepEqual(r, { lru: ['golden_hour', 'night'], evict: [] });
+  r = lruTouch(r.lru, 'night', 2);                    // back to night: golden hour is now the older one
+  assert.deepEqual(r, { lru: ['night', 'golden_hour'], evict: [] });
+  r = lruTouch(r.lru, 'overcast', 2);
+  assert.deepEqual(r, { lru: ['overcast', 'night'], evict: ['golden_hour'] });
+  assert.deepEqual(lruTouch(['a', 'b', 'c'], 'd', Infinity).evict, [], 'desktop keeps all');
+  assert.deepEqual(lruTouch(['a', 'b', 'c'], 'd', 1), { lru: ['d'], evict: ['c', 'b', 'a'] });
+});
+
+test('scenarios: load-time ?scene= measures on the real bake, then one switch captures the probes once', async () => {
+  // a fake viewer following main.js: load (probes captured unless deferred), measure the exposure, then finish()
+  async function load(sceneId) {
+    const log = [], v = { exposure: 1, current: null, captured: false, captures: 0 };
+    const EV = { null: 1.5, night: 3 };
+    const capture = () => { v.captures++; v.captured = true; log.push(`capture:${v.current}`); };
+    const start = scenarioStart(sceneId);
+    if (!start.deferProbes) capture();                                   // the load's probe block
+    v.exposure = 0.8; log.push(`measure:${v.current}`);                  // measureExposure on the start view
+    await start.finish({ switchTo: async id => {                         // setScenario -> applyScenarioLights
+      const from = v.current; v.current = id; log.push(`switch:${id}`);
+      if (!v.captured) capture(); else { v.captures++; log.push(`recapture:${id}`); }
+      v.exposure *= exposureFactor(EV[from], EV[id]);
+    } });
+    return { v, log };
+  }
+  const night = await load('night');
+  assert.deepEqual(night.log, ['measure:null', 'switch:night', 'capture:night'], 'measured on the real bake, probes once');
+  assert.equal(night.v.captures, 1);
+  assert.ok(Math.abs(night.v.exposure - 0.8 * 2 ** 1.5) < 1e-12);
+  const day = await load(null);
+  assert.deepEqual(day.log, ['capture:null', 'measure:null'], 'no ?scene=: the load as before, no switch');
+  assert.equal(day.v.exposure, 0.8);
+});
+
+test('scenarios: the probe refresh clears the old probe light before the capture', async () => {
+  const log = [], sh = { v: 1 };                       // a fill mesh's SH, lit by the previous scenario's probes
+  await refreshProbes({
+    clearIrradiance: () => { sh.v = 0; log.push('clear'); },
+    recapture: async () => log.push(`capture sees fill ${sh.v}`),
+    probeSH: async () => log.push('sh'),
+    reevaluate: () => { sh.v = 0.1; log.push('reevaluate'); },
+  });
+  assert.deepEqual(log, ['clear', 'capture sees fill 0', 'sh', 'reevaluate']);
+  assert.equal(sh.v, 0.1);
+});
+
+test('scenarios: lightsOn keeps every lamp switchable (attachLights reads its intensity as the base)', async () => {
+  const { loadLightLayers } = await import('../viewer/light_layers.js');
+  assert.equal(typeof loadLightLayers, 'function');
+  const data = lightsOn({ lights: [{ name: 'Spot_1', type: 'spot', intensity: 500, affects_world: false }] });
+  // attachLights records base = the light's intensity as lights.js made it from these data, then light = base * w
+  const base = data.lights[0].intensity;
+  assert.equal(base * 1, 500, 'switched on, the lamp gives its authored light');
+  assert.equal(base * 0, 0);
 });

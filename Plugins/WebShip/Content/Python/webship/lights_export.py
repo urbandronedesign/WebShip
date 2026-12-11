@@ -65,6 +65,9 @@ def export(world, out_dir: str | None = None) -> dict:
             e["color"] = [round((c.r / 255.0) ** 2.2, 4), round((c.g / 255.0) ** 2.2, 4), round((c.b / 255.0) ** 2.2, 4)]
             e["intensity"] = comp.get_editor_property("intensity")
             e["cast_shadows"] = bool(comp.get_editor_property("cast_shadows"))
+            # a preset's night switches WebShip's sun off with affects_world and keeps its intensity (lighting._sun_sky):
+            # the viewer reads this to leave such a light out (lighting scenarios, light_layers_plan.js scenarioLights)
+            e["affects_world"] = bool(comp.get_editor_property("affects_world"))
             try:
                 e["use_temperature"] = bool(comp.get_editor_property("use_temperature"))
                 e["temperature"] = comp.get_editor_property("temperature")

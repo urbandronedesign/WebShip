@@ -6,8 +6,9 @@
 // The lightmap of each slot is kept: only the surface changes (like UE swapping a material on a static mesh).
 // The panel is built in 3D (works the same on the desktop and in the headset) from canvas-texture buttons.
 // A second page, "Tour" (the stops of tour.js as buttons + Previous / Next), is added by setTour(), a third, "Lights"
-// (light_layers.js: per switch a toggle + 0 / 50 / 100 %, then All on / All off), by setLights(); a tab row above each
-// page switches between them when there is more than one.
+// (light_layers.js: per switch a toggle + 0 / 50 / 100 %, then All on / All off), by setLights(), a fourth, "Scenes"
+// (light_layers.js lighting scenarios: one button per scenario, the real bake first), by setScenes(); a tab row above
+// each page switches between them when there is more than one.
 import * as THREE from 'three';
 
 // GAP / ROW - BTN_H >= 12 mm between buttons (Meta hands UI: minimum spacing between adjacent targets)
@@ -122,9 +123,15 @@ export function createVariants(ctx, data, opts = {}) {
   lightsPanel.visible = false;
   const lightButtons = [];
   let lights = null, lightsH = 0;
-  const TAB_TEXT = { options: 'Options', tour: 'Tour', lights: 'Lights' };
-  const pages = () => [model.length && 'options', tour && 'tour', lights && 'lights'].filter(Boolean);
-  const PAGE = () => ({ options: [panel, buttons, H], tour: [tourPanel, tourButtons, tourH], lights: [lightsPanel, lightButtons, lightsH] });
+  const scenesPanel = new THREE.Group();
+  scenesPanel.name = 'WS_ScenesMenu';
+  scenesPanel.visible = false;
+  const sceneButtons = [];
+  let scenes = null, scenesH = 0, pendingScene;            // pendingScene: the scenario being switched to (undefined: none)
+  const TAB_TEXT = { options: 'Options', tour: 'Tour', lights: 'Lights', scenes: 'Scenes' };
+  const pages = () => [model.length && 'options', tour && 'tour', lights && 'lights', scenes && 'scenes'].filter(Boolean);
+  const PAGE = () => ({ options: [panel, buttons, H], tour: [tourPanel, tourButtons, tourH], lights: [lightsPanel, lightButtons, lightsH],
+                        scenes: [scenesPanel, sceneButtons, scenesH] });
   const hovered = new Map();                           // pointer id → button
 
   function addButton(parent, list, x, yTop, w, data) {
@@ -162,10 +169,16 @@ export function createVariants(ctx, data, opts = {}) {
   function redraw() {
     if (tour && tour.index >= 0) tourOffset = Math.floor(tour.index / SLOTS) * SLOTS;
     const hov = new Set(hovered.values());
-    for (const b of buttons.concat(tourButtons, lightButtons)) {
+    for (const b of buttons.concat(tourButtons, lightButtons, sceneButtons)) {
       const u = b.userData;
       let text, selected = false, disabled = false;
       if (u.tab) { text = TAB_TEXT[u.tab]; selected = page === u.tab; }
+      else if (u.scene !== undefined) {
+        const s = scenes.scenarios[u.scene];
+        text = s.label + (pendingScene === s.id ? ' …' : '');
+        selected = scenes.scenario() === s.id;
+        disabled = pendingScene !== undefined && pendingScene !== s.id;
+      }
       else if (u.si != null) {
         const w = lights.weight(u.si);
         if (u.act === 'toggle') { text = lights.slots[u.si].name; selected = w > 0; }
@@ -182,7 +195,7 @@ export function createVariants(ctx, data, opts = {}) {
         disabled = !o.original && !o.material;
         text = o.name + (disabled ? ' (n/a)' : ''); selected = g.selected === u.oi;
       }
-      const state = `${text}|${selected}|${hov.has(b)}`;
+      const state = `${text}|${selected}|${hov.has(b)}|${disabled}`;
       if (u.state === state) continue;
       u.state = state;
       if (b.material.map) b.material.map.dispose();
@@ -245,6 +258,39 @@ export function createVariants(ctx, data, opts = {}) {
     sync();
   }
 
+  // ---- Scenes page: light_layers.js lighting scenarios through setScenes() (one button per scenario, two per row; the
+  // real bake first). A switch takes a moment (the probes are captured again): its button shows "…" until it is done,
+  // the others are greyed and don't respond meanwhile.
+  function setScenes(l) {
+    if (scenes || !l || !l.scenarios || l.scenarios.length < 2) return;
+    scenes = l;
+    const n = l.scenarios.length, rows = Math.ceil(n / 2);
+    scenesH = PAD * 2 + TITLE_H + rows * ROW;
+    const bgS = new THREE.Mesh(new THREE.PlaneGeometry(W, scenesH),
+      new THREE.MeshBasicMaterial({ color: 0x15171a, transparent: true, opacity: 0.88, toneMapped: false }));
+    bgS.position.y = -scenesH / 2; bgS.renderOrder = 10;
+    scenesPanel.add(bgS);
+    const tt = new THREE.Mesh(new THREE.PlaneGeometry(W - 2 * PAD, TITLE_H),
+      new THREE.MeshBasicMaterial({ map: label('Lighting', W - 2 * PAD, TITLE_H, { title: true }), transparent: true, toneMapped: false }));
+    tt.position.set(0, -PAD - TITLE_H / 2, 0.001); tt.renderOrder = 11;
+    scenesPanel.add(tt);
+    const h = half();
+    for (let i = 0; i < n; i++) addButton(scenesPanel, sceneButtons, h.x(i % 2), -PAD - TITLE_H - Math.floor(i / 2) * ROW, h.w, { scene: i });
+    ctx.scene.add(scenesPanel);
+    rebuildTabs();
+    l.onChange(() => redraw());
+    redraw();
+    sync();
+  }
+  function pickScene(i) {
+    const s = scenes.scenarios[i];
+    if (!s || pendingScene !== undefined || scenes.scenario() === s.id) return false;
+    pendingScene = s.id; redraw();
+    scenes.setScenario(s.id).catch(e => console.warn('[webship] lighting scenario failed', e))
+      .finally(() => { pendingScene = undefined; redraw(); });
+    return true;
+  }
+
   const sync = () => { const P = PAGE(); for (const k in P) P[k][0].visible = isOpen && page === k; };
   const active = () => PAGE()[page][1].filter(b => b.visible);
   function showPage(p) {
@@ -270,7 +316,7 @@ export function createVariants(ctx, data, opts = {}) {
     p.updateMatrixWorld(true);
   }
   return {
-    model, select, panel, setTour, setLights,
+    model, select, panel, setTour, setLights, setScenes,
     visible: () => isOpen,
     toggle(camera, open = !isOpen) {
       isOpen = open; sync();
@@ -293,6 +339,7 @@ export function createVariants(ctx, data, opts = {}) {
       if (u.tab) { showPage(u.tab); return true; }
       if (u.si != null) { if (u.act === 'toggle') lights.toggle(u.si); else lights.set(u.si, u.act); return true; }
       if (u.allLights != null) { lights.all(u.allLights); return true; }
+      if (u.scene !== undefined) return pickScene(u.scene);
       if (u.slot != null) { const i = tourOffset + u.slot; if (tour && tour.stops[i]) { tour.goTo(i); return true; } return false; }
       if (u.nav) { if (u.nav === 'prev') tour.prev(); else tour.next(); return true; }
       return select(u.gi, u.oi);

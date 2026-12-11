@@ -26,7 +26,9 @@ Unreal project (baked map)
   └─ ws_tour.py ──────► tour.json                        cameras + PlayerStart as tour stops (optional)
 compress.mjs: scene.glb ─► scene_c/scene.gltf            KTX2 textures + meshopt geometry, in files < 100 MB
 tm-step.ps1 -Step bakelayers ─► scene_c/layers.json      light switches: one bake per lamp group on a map copy, their
-                              + scene_c/layers/<id>/*    lightmaps (extract_layer.mjs); optional, after the export
+                              + scene_c/layers/<id>/*    lightmaps (extract_layer.mjs); optional, after the export;
+                                                         + one base per lighting scenario (scenario_<preset>, its
+                                                         lights.json + sky.hdr): day / golden hour / night (opt-in)
 <Project>\WebShip\variants.json                          grabbables + variant groups (shared with the APK)
             │
             ▼
@@ -70,7 +72,7 @@ The step-by-step commands (without the script) are in [PUBLISH_THREE_WEBXR.md](P
 | Effects | `Tools\tm-step.ps1 -Step effects` (`Tools\editor\tm_effects.py`) | `-nullrhi` | Not an exporter here: the Twinmotion intake step writes `<Project>\WebShip\effects.json` (particle + sound anchors); `export-all.ps1` copies it next to `lights.json` when the `lights` step runs. The viewer draws it (`particles.js`); no file = no effects. |
 | Lightmap denoise | `node Tools\three\denoise_lightmaps.mjs <Project>` (`npm run denoise -- <Project>`) | `--strength 1` `--no-dilate` `--radius 8` `--dry` `--glb f` `--restore`; measuring: `--no-guard`, `--guard-seam 1` (default; 0.6 = also keep seam-dominated entries), `--islands` \| `--no-islands` (default) | Step `denoise` of `export-all.ps1`, between `gltf` and `audit` (so the score is the denoised atlas). node finds `oidnDenoise.exe` (`$env:WEBSHIP_OIDN`, which must exist if set; else the newest `%LOCALAPPDATA%\WebShip\oidn-*\bin`; else PATH); without it the step only dilates the charts. intake.json `"web"` `denoise` `false`: no denoising, and a `scene.glb` an earlier run denoised is put back to the export (`--restore`). Keeps the export as `scene_raw.glb` (a re-run starts again from it, same bytes) and rewrites `scene.glb`; prints the noise per atlas before / after, the entries kept as baked by the guard, and `WEBSHIP_DENOISE PASS/FAIL` (the PASS line carries `kept N entries`). A FAIL marks the step, the next ones still run. Serre_GRP01 (4 atlases, 1-2k): about 6 s |
 | Lightmap audit | `node Tools\three\lightmap_audit.mjs <Project>` | `--glb f` `--out f` `--report f` `--worst 20` | Step `audit` of `export-all.ps1`, after `gltf`: reads the **uncompressed** `scene.glb` (not `scene_c`: compression re-encodes the lightmaps). Writes `lightmap_audit.json` and `WebShip\reports\bake_quality.md`; prints `WEBSHIP_LMAUDIT PASS/FAIL`. A FAIL marks the step but the next ones still run. How to read it: USER_GUIDE section 6.3 |
-| Light layers | `Tools\tm-step.ps1 -Project <dir> -Step bakelayers [-Quality Preview\|Medium\|High\|Production]` | not in `-Step all` | Light switches (section 8): per layer a copy + light state (`tm_layers.py`), a bake of `<Map>_Layer`, an export to `WebShip\three\layers\<id>` and `node extract_layer.mjs <Project> <id>`, then `extract_layer.mjs <Project> --finish` writes `scene_c\layers.json`. One `WEBSHIP_BAKELAYER PASS <id>` line per bake. 1 + groups (+ merged) bakes: at Production, plan the time. `compress.mjs` keeps `scene_c\layers` across a re-compress |
+| Light layers | `Tools\tm-step.ps1 -Project <dir> -Step bakelayers [-Quality Preview\|Medium\|High\|Production]` | not in `-Step all` | Light switches (section 8): per layer a copy + light state (`tm_layers.py`), a bake of `<Map>_Layer`, an export to `WebShip\three\layers\<id>` and `node extract_layer.mjs <Project> <id>`, then `extract_layer.mjs <Project> --finish` writes `scene_c\layers.json`. One `WEBSHIP_BAKELAYER PASS <id>` line per bake. 1 + groups (+ merged) bakes, + 1 per lighting scenario (`scenario_<id>`, section 8): at Production, plan the time. `compress.mjs` keeps `scene_c\layers` across a re-compress |
 | Compression | `node Tools\three\compress.mjs <Project>` | `--cap 2048 --normal-cap 1024 --color etc1s\|uastc --no-ktx --no-meshopt --out f` | Needs KTX-Software 4.4.2 at `%LOCALAPPDATA%\WebShip\KTX-Software-4.4.2`. Vol3: 141.6 → 65.3 MB, 34 s. |
 
 `WEBSHIP_MAP` (environment) picks the map; the default is the project's `GameDefaultMap`.
@@ -293,6 +295,7 @@ Combine with `&`, e.g. `?xrscale=0.8&mirrors=0`.
 | `lights=0` | on | No unbaked lights |
 | `glass=real\|clear` | `clear` in a headset, `real` on the desktop | Materials with `KHR_materials_transmission`: `real` keeps three's transmission pass, `clear` replaces it by the clear-glass look (opacity + Fresnel, no full-screen pass) |
 | `lights=<group>:<w>,...` | every group 1 | Light switches (with `scene_c/layers.json`): initial weight 0..1 (or `50%`) per lamp group, by name or id; `all:<w>` sets every group. Entries without `:` are ignored, so `lights=0` keeps its meaning above |
+| `scene=<id>` | the real bake | Lighting scenario to start in (with `scene_c/layers.json` "scenarios"): a preset id (`golden_hour`, `night`) or its label (`Golden hour`); `base` or the real bake's label = the real bake. Unknown: the real bake, and the console lists the scenarios |
 | `shadow=<px>` | 4096 | Sun shadow map size |
 | `post=gtao,ssr,ssgi` | none | Switch to WebGPURenderer with those effects (desktop only; no VR) |
 | `strength=<x>` | effect default | Post effect strength |
@@ -350,7 +353,7 @@ and the Lightmass bake already has the bounce and AO.
 | `xr.js` | WebXR: rig on `local-floor`, controllers, hands, pinch, teleport arc, stick walking (capsule walker), snap / smooth turn, comfort vignette, grab and menu input |
 | `grab.js` | Grabbables: matching, pick, drop with a ballistic fall against "solid", reset |
 | `variants.js` | Variant groups, material swaps that keep the lightmap, 3D canvas-button menu; tabs Options / Tour / Lights |
-| `light_layers.js` + `light_layers_plan.js` | Light switches: loads `scene_c/layers.json`, binds the base + up to K layer lightmaps per material, the switches (shared uniforms), lamp shades and live lamps; `light_layers_plan.js` is the pure part (`?lights=` parsing, K-slot plan, per-node choice, sampler room, instance rows) |
+| `light_layers.js` + `light_layers_plan.js` | Light switches: loads `scene_c/layers.json`, binds the base + up to K layer lightmaps per material, the switches (shared uniforms), lamp shades and live lamps; lighting scenarios (`setScenario`: swaps the base under the same layers, `initialScenario` for `?scene=`); `light_layers_plan.js` is the pure part (`?lights=` / `?scene=` parsing, K-slot plan, per-node choice, sampler room, instance rows, a scenario's lights and base slot) |
 
 ### Tools (`Tools\three\`)
 
@@ -374,8 +377,10 @@ and the Lightmass bake already has the bounce and AO.
   in `<Project>\WebShip\reports\`.
 - The bake audit (before the bake) and the test bake: `webship\bake_rules.py`, `bake_rules_scene.py`, `bake_budget.py`,
   `bake_log.py`, `testbake.py`; runners `Tools\editor\tm_audit.py`, `tm_testbake.py`. Plan: [PLAN_BAKE_AUDIT.md](PLAN_BAKE_AUDIT.md).
-- Light layers: `webship\light_layers.py` (groups, light states, `layers.json`), `webship\map_copy.py` (the map copy,
-  shared with the test bake); runner `Tools\editor\tm_layers.py` (env `WEBSHIP_LAYER`).
+- Light layers: `webship\light_layers.py` (groups, light states, `layers.json`, lighting scenarios `scenario_state`),
+  `webship\map_copy.py` (the map copy, shared with the test bake), `webship\lighting_presets.py` (`preset_settings`,
+  `apply_settings`: a preset's light on the copy without intake.json); runner `Tools\editor\tm_layers.py` (env
+  `WEBSHIP_LAYER`, `WEBSHIP_SCENARIO`); `Tools\editor\ws_lights.py` takes `WEBSHIP_THREE_OUT` for a scenario's lights.
 
 ## 7. Data contract
 
@@ -424,6 +429,18 @@ statistics (triangles before / after, `left_out`, `tolerance_cm`, `seconds`).
   instanced mesh with more copies than the GPU's texture size has rows stays as baked.
 - The raw layer exports stay in `WebShip\three\layers\<id>\scene.glb` (not published); `layers\layers.json` there is
   the groups as `light_layers.py` wrote them.
+- Lighting scenarios (opt-in): intake.json `"lighting": {"scenarios": ["golden_hour", "night"]}` (ids of
+  `lighting_presets.PRESETS`; not a list, or an unknown id, fails the base run before any bake; the preset the real map is lit with,
+  `"lighting" "preset"`, is dropped: it is the real base). `layers\layers.json` then carries `"base_label"` (the real
+  bake's preset label, else "Day"), `"base_exposure"` (its preset's `hdri_exposure`, else intake `"hdri_exposure"`, else
+  2.0, `lighting.setup`'s default) and `"scenarios": [{"id", "label", "layer_id": "scenario_<id>", "exposure"}]`; `scene_c/layers.json` carries
+  `"base_label"`, `"base_exposure"` and `"scenarios": [{"id", "label", "layer": "layers/scenario_<id>.json", "lights":
+  "layers/scenario_<id>/lights.json" | null, "sky": "layers/scenario_<id>/sky.hdr" | null, "exposure": EV | null}]`
+  (paths relative to scene_c, only the scenarios extracted). A scenario's `lights.json` is `lights_export.py`'s format for that bake (its sun, sky
+  intensity, `sky.hdri` relative to its own folder); every light carries `"affects_world"` (a night preset turns the
+  sun off that way and keeps its intensity). No `scenarios` key = no Scenes page. The scenario's light-state step runs
+  with `-nullrhi` like the other layer steps (it imports an HDRI cube and compiles the dome material); if it fails there,
+  drop `-nullrhi` for that step only (`Invoke-Layer`'s step 1 when `$Scenario` is set).
 
 **`variants.json`** (same file as the APK, `<Project>\WebShip\variants.json`):
 
@@ -585,6 +602,44 @@ live (Stationary / Movable) lights of `lights.json` whose label is a lamp of a g
 switches: the reflection probes (captured once, at the start weights) and the probes' irradiance on the meshes without a
 lightmap.
 
+**Lighting scenarios (day / golden hour / night, `setScenario`).** The lamp layers don't depend on the sky (no sun, black
+sky in a layer bake), so a scenario is just another base: `bakelayers` bakes the base once more per scenario of
+intake.json `"lighting" "scenarios"`, on the same `<Map>_Layer` copy with that preset's HDRI, sun (aimed at the HDRI's
+sun, intensity, colour temperature), sky light and exposure (`light_layers.scenario_state`: `lighting_presets.apply_settings`
+on the copy, nothing written to intake.json, the dome on its own material `M_WS_HDRISky_<id>`, an already imported HDRI
+cube reused; then the base state). Not `lighting.setup`: the lightmap sizes and instancers stay as the copy has them, so
+every base shares the layers' layout. Each scenario adds one bake (`scenario_<id>`) plus its `lights.json` + `sky.hdr`
+(`ws_lights.py` with `WEBSHIP_THREE_OUT`), no lamp bakes. The menu's **Scenes** page has one button per scenario, the
+real bake first; `?scene=` sets the start: the load is the real bake's (its exposure measured on it like every load,
+its probes not captured yet), then one switch to the scenario at the end of the load captures the probes once and
+scales the exposure by 2^(EV scenario − EV real). A switch
+replaces only the base slot: per node the base texture and its scale / add / scale-bias (+ coefficient 1), held in one
+object every material made from the node shares (WebGL uniforms and `lightMap`, TSL uniforms and texture nodes), and
+for instanced copies the first three texels of each data-texture row; the lamp layers keep their slots and weights, so
+nothing is re-made or recompiled. Night is nothing special: a dark base, the lamps make the light. Then, from the
+scenario's `lights.json` (the lamps stay the scene's own, its directional lights and sky replace the scene's): the
+background HDRI and the fallback environment, the baked sun of the meshes without a lightmap (direction, colour,
+intensity; its shadow map re-rendered once; 0 when the scenario has none), the live directional lights; the reflection
+probes are captured again into their own render targets (same cost as at load: per probe 6 scene renders at the probe
+size + 6 at 32 px + one PMREM, then the probes' SH and every lightmap-less mesh's irradiance), the unlit fill is
+measured again and the sky key redone. The exposure is not measured again (that would bring a night to middle grey):
+it is multiplied by 2^(EV new − EV old), the two bakes' preset exposure bias (`exposure` / `base_exposure`), as UE's
+manual exposure differs between the presets; unknown on either side = unchanged, `?exposure=` pins it, and a switch
+made in VR applies its factor when the session ends. Before the probes are captured again, the meshes without a
+lightmap drop the old probes' light (their SH zeroed), so the new probes don't see day-lit plants at night. Each
+scenario's sky and its filtered environment are decoded once and kept, so switching back neither reloads nor
+re-filters them. The console logs the switch time and the probes' share of it. A scenario's lightmaps are loaded on
+first use and kept on the desktop; on the Quest at most 2 scenarios' sets stay resident (the real bake's always does):
+entering a third releases the least recently used other one (logged), which reloads from the browser cache on return.
+A scenario's unbaked (Stationary / Movable) sun is updated live (direction, colour, intensity) but never gets a runtime
+shadow of its own, and lamps in no group stay as the map has them in every scenario. A directional light switched off
+in its bake (`"affects_world": false` in `lights.json`) is read as intensity 0; a lamp keeps its authored intensity
+(the Lights switches multiply it); an export without the key has every light on. The meshes without a lightmap get
+their sun from shader paths fixed when their materials compile: when the real bake has no Static sun (a night real
+bake) and a scenario has one, the viewer reads the scenarios' `lights.json` before the materials are built and sets the
+fill and the shadowed baked-sun light up at 0, so a sunny scenario still reaches them. WebGPU (`?post=`) has no such
+path: scenario suns do not reach the unlit meshes there.
+
 **Adaptive quality (`quality.js`).** Frame times come from the render-loop deltas, as a rolling median / p95 over 1 s
 (gaps over 1 s, e.g. a paused tab, are ignored). The target is the real refresh rate (VR: `session.frameRate`, or the
 `?hz=` rate once granted; desktop: 60). Over target by 10 % for 1 s, quality drops one step (at most one per second);
@@ -607,8 +662,11 @@ textures and geometries.
   `test_bake_log.py`, `test_testbake.py`): no Unreal needed.
 - **Light layers:** `tests\light_layers.test.mjs` (extract_layer's mapping on a two-node fixture glb, `?lights=` parsing,
   the K-slot plan and its merged slot, per-node slot choice, the sampler room, the instance rows, and both shader paths
-  building with layers) and `Tests\test_light_layers.py` (groups, default grouping, base / layer / merged light states
-  on fake lights, `layers.json`): no Unreal, no browser.
+  building with layers; the lighting scenarios: `--finish`'s `scenarios` from synthetic folders, the scenario list,
+  `?scene=`, the lights a scenario brings, the base slot of the instance rows, the shared base holder in both shader
+  paths) and `Tests\test_light_layers.py` (groups, default grouping, base / layer / merged light states on fake lights,
+  `layers.json`, scenario ids against the presets and the `scenarios` entries) + `Tests\test_lighting_presets.py`
+  (`preset_settings` = the data `apply_preset` writes): no Unreal, no browser.
 - **Screenshots and interaction (headless Chrome):** puppeteer-core drives Chrome with a real GPU (ANGLE D3D11, or
   `--enable-unsafe-webgpu` for `?post=`). The page exposes `window.__app = { THREE, scene, rig, camera, renderer,
   walker, grab, variants, xr, collider }`. Scripts used so far live in session scratchpads, not in the repo.

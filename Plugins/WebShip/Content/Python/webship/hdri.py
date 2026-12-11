@@ -40,8 +40,15 @@ def _actors(world, cls):
     return list(unreal.GameplayStatics.get_all_actors_of_class(world, cls))
 
 
-def import_cube(hdr_path: Path, report: list):
+def import_cube(hdr_path: Path, report: list, reuse: bool = False):
+    """reuse: an existing cube of that name is used as is (the lighting scenarios, light_layers.scenario_state: a
+    re-import would touch the asset the real map's sky light is built from)."""
     name = "HDRI_" + hdr_path.stem.replace("-", "_")
+    if reuse and unreal.EditorAssetLibrary.does_asset_exist(f"{LIGHTING_DIR}/{name}"):
+        cube = unreal.load_asset(f"{LIGHTING_DIR}/{name}")
+        if isinstance(cube, unreal.TextureCube):
+            _log(report, f"cubemap {cube.get_path_name()} (already imported)")
+            return cube
     task = unreal.AssetImportTask()
     for k, v in (("filename", str(hdr_path)), ("destination_path", LIGHTING_DIR), ("destination_name", name),
                  ("automated", True), ("replace_existing", True), ("save", True)):
@@ -54,12 +61,14 @@ def import_cube(hdr_path: Path, report: list):
     return cube
 
 
-def build_dome_material(cube, report: list):
+def build_dome_material(cube, report: list, name: str = "M_WS_HDRISky"):
+    """name: another asset for a map copy with another sky (the lighting scenarios): the cube is the material's default
+    texture, so rebuilding the shared M_WS_HDRISky would change the real map's dome too."""
     mel = unreal.MaterialEditingLibrary
-    path = f"{LIGHTING_DIR}/M_WS_HDRISky"
+    path = f"{LIGHTING_DIR}/{name}"
     mat = unreal.load_asset(path) if unreal.EditorAssetLibrary.does_asset_exist(path) else None
     if mat is None:
-        mat = unreal.AssetToolsHelpers.get_asset_tools().create_asset("M_WS_HDRISky", LIGHTING_DIR, unreal.Material,
+        mat = unreal.AssetToolsHelpers.get_asset_tools().create_asset(name, LIGHTING_DIR, unreal.Material,
                                                                       unreal.MaterialFactoryNew())
     else:
         mel.delete_all_material_expressions(mat)
@@ -283,7 +292,7 @@ SITE_M = 150.0                    # a "house" box wider than this is a site (Ser
 
 
 def apply(world=None, hdr_path: str | Path | None = None, exposure_bias: float = 2.0,
-          portals: bool | None = None) -> list:
+          portals: bool | None = None, dome_material: str = "M_WS_HDRISky", reuse_cube: bool = False) -> list:
     """portals: OPT-IN (intake lighting "portals": true; None and False place none). The automatic ones were wrong on
     SUITE_1 (Docs/HANDOFF.md: the owner deleted them by hand), and a bad portal costs a bake. When on, a site box
     wider than SITE_M still gets none: wall_openings rasterizes each side of the box at 10 cm, which a 1.8 km site
@@ -293,8 +302,8 @@ def apply(world=None, hdr_path: str | Path | None = None, exposure_bias: float =
         Path(__file__).resolve().parents[3] / "Templates" / "HDRI" / "kloofendal_48d_partly_cloudy_puresky_2k.hdr"
     report: list = []
     sun_info = json.loads(hdr.with_suffix(".json").read_text(encoding="utf-8"))
-    cube = import_cube(hdr, report)
-    mat = build_dome_material(cube, report)
+    cube = import_cube(hdr, report, reuse=reuse_cube)
+    mat = build_dome_material(cube, report, dome_material)
     eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
     hlo, hhi = _house_box(world)
     centre = unreal.Vector(*[(hlo[i] + hhi[i]) / 2 for i in range(3)])

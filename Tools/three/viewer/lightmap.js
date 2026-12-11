@@ -186,12 +186,16 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null) {
   const slots = lay ? lay.slots.slice(0, nLay) : [];
   const dirLay = !layInst && LM_OPTS.directional && slots.length > 0 && slots.every(l => l.s1 && l.a1);
   if (lay && nLay < lay.slots.length) console.warn(`[webship] light layers: ${src.name} binds ${nLay} of ${lay.slots.length} (texture units)`);
+  // lighting scenarios (light_layers.js setScenario): lay.base holds the base's texture and values, shared by every
+  // material made from this entry, so another base swaps in without re-making or recompiling one
+  const lb = lay && lay.base;
   if (tex) {
-    c.lightMap = tex;
+    if (lb) Object.defineProperty(c, 'lightMap', { get: () => lb.tex.value, set() {}, configurable: true, enumerable: true });
+    else c.lightMap = tex;
     c.lightMapIntensity = 1;
   }
   if (tex && !inst && !layInst) {
-    Object.assign(u, {
+    Object.assign(u, lb && lb.sb ? { uLmScaleBias: lb.sb, uLmScale: lb.s, uLmAdd: lb.a } : {
       uLmScaleBias: { value: new THREE.Vector4(...lm.coordinateScaleBias) },
       uLmScale: { value: new THREE.Vector4(...lm.lightmapScale) },
       uLmAdd: { value: new THREE.Vector4(...lm.lightmapAdd) },
@@ -215,7 +219,8 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null) {
     slots.map((l, i) => layerGLSL(i, { inst: layInst, dir: dirLay })).join(''));
   if (dir && !inst) {
     const { scale, add } = coef1(lm);
-    Object.assign(u, { uLmScale1: { value: new THREE.Vector4(...scale) }, uLmAdd1: { value: new THREE.Vector4(...add) } });
+    Object.assign(u, lb && lb.s1 ? { uLmScale1: lb.s1, uLmAdd1: lb.a1 }
+      : { uLmScale1: { value: new THREE.Vector4(...scale) }, uLmAdd1: { value: new THREE.Vector4(...add) } });
     c.defines = Object.assign({}, c.defines, { WS_DIR_LM: '' });
   }
   if (instDir) c.defines = Object.assign({}, c.defines, { WS_DIR_LM: '' });

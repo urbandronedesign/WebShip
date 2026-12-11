@@ -5,6 +5,9 @@
 //   nodeSlots         per node, only the layers that light it (peak > 0), the brightest first, within the sampler room
 //   materialSamplers  texture units a lightmapped material already uses (three caps a material at the GPU's
 //                     MAX_TEXTURE_IMAGE_UNITS, 16 on most GPUs and on the Quest)
+//   scenario*         lighting scenarios (Phase 2, D2): which base the layers are summed with (the list, ?scene=, the
+//                     paths, the lights a scenario brings, the base slot of the instance rows)
+import { DIRECTIONALITY_OFF, coef1 } from './lightmap_decode.js';
 
 export const K_QUEST = 4, K_DESKTOP = 8;
 export const PEAK_MIN = 1e-4;            // extract_layer.mjs peak: below this a layer is black on the node
@@ -121,4 +124,121 @@ export function shadowReserve(lightData, { bakedSun = true } = {}) {
   const sun = bakedSun && lights.some(l => l.type === 'directional' && String(l.mobility || '').toLowerCase().includes('static') &&
     l.intensity > 0) ? 1 : 0;
   return live + sun;
+}
+
+// ---- lighting scenarios (Phase 2, D2; light_layers.js setScenario) --------------------------------------------------
+// A scenario is another BASE (the same map copy, the base state, lit by another lighting preset: light_layers.py
+// scenario_state), so swapping it replaces exactly the base slot: per node the base lightmap's texture and its scale /
+// add / scale-bias (+ coefficient 1), for instanced copies the first 3 texels of each row; the lamp layers' slots and
+// weights stay. index.scenarios = [{ id, label, layer, lights, sky }] (extract_layer.mjs --finish, paths relative to
+// scene_c); the real bake is index.base with the scene's own lights.json.
+
+// the Scenes page: the real bake first (id null), then the scenarios that were extracted
+export function scenarioList(index) {
+  const real = { id: null, label: (index && index.base_label) || 'Day', layer: index && index.base, lights: null, sky: null,
+                 exposure: index && index.base_exposure != null ? index.base_exposure : null };
+  return [real, ...((index && index.scenarios) || []).filter(s => s && s.id && s.layer)];
+}
+
+// ?scene=<id | label | base>: { id } (null = the real bake) or { id: null, unknown: the text } when nothing matches.
+// Ids first (golden_hour), then labels ("Golden hour"; spaces, "-" and "_" alike, any case); "base" and the real bake's
+// label name the real bake.
+export function parseSceneParam(str, index) {
+  const norm = v => String(v || '').trim().toLowerCase().replace(/[\s_-]+/g, '_');
+  const q = norm(str);
+  if (!q) return { id: null };
+  const list = scenarioList(index);
+  const hit = list.find(s => s.id && norm(s.id) === q) || list.find(s => norm(s.label) === q);
+  if (hit) return { id: hit.id };
+  if (q === 'base') return { id: null };
+  return { id: null, unknown: String(str) };
+}
+
+// absolute urls of a scenario's files (url = the scene_c folder, ending with "/"): its layer json, its lights.json (null:
+// the scene's own) and the folder its lights.json names the sky in (lights.json "sky.hdri" is relative to it)
+export function scenarioUrls(url, s) {
+  const lights = s && s.lights ? url + s.lights : null;
+  return { layer: s && s.layer ? url + s.layer : null, lights, root: lights ? lights.replace(/[^/]*$/, '') : null };
+}
+
+// The lights.json the viewer uses under a scenario: the scene's own (the lamps, as lights.js and the lamp switches
+// attached them) with the scenario's directional lights (its sun: another direction, colour, intensity; hdri.py aims
+// every directional light at the HDRI's sun) and its sky. A light switched off in that bake (affects_world false: a
+// night preset keeps the sun's intensity and turns it off) gets intensity 0. No sky in the scenario: sky null.
+export function scenarioLights(main, scen) {
+  const lights = ((main && main.lights) || []).filter(l => l.type !== 'directional')
+    .concat(((scen && scen.lights) || []).filter(l => l.type === 'directional'));
+  return lightsOn({ ...(main || {}), lights, sky: (scen && scen.sky) || null });
+}
+
+// lights.json with a directional light switched off in its bake (affects_world false: the sun a night preset turns off,
+// keeping its intensity) at intensity 0, so neither the unlit sun nor a live sun adds it. Lamps keep their authored
+// intensity even when off (a fast bake's lamps_off): the Lights switches multiply it (light_layers.js attachLights).
+// A missing key (exports before the field) = on: the lights as they were.
+export function lightsOn(data) {
+  if (!data || !Array.isArray(data.lights)) return data;
+  return { ...data, lights: data.lights.map(l => (l && l.type === 'directional' && l.affects_world === false
+    ? { ...l, intensity: 0 } : l)) };
+}
+
+// a Static directional light that is on (lightmap.js setUnlitSun's sun): main.js sets up the unlit meshes' sun at load
+// when any scenario has one and the real bake has none (their materials fix it when they compile)
+export function hasStaticSun(lights) {
+  return (lights || []).some(l => l && l.type === 'directional' && String(l.mobility || '').toLowerCase().includes('static') &&
+    l.intensity > 0 && l.affects_world !== false);
+}
+
+// After a switch the probes are captured again: the meshes without a lightmap still wear the previous scenario's probe
+// light (per-mesh SH), so it is cleared first, else the new probes would see day-lit plants at night. Then the
+// capture, the probes' SH and every mesh's irradiance from them.
+export async function refreshProbes({ clearIrradiance, recapture, probeSH, reevaluate }) {
+  clearIrradiance();
+  await recapture();
+  await probeSH();
+  reevaluate();
+}
+
+// The load-time ?scene=<id> (main.js): the load is the real bake's - its probes wait (deferProbes) and the exposure is
+// measured on it like every load - then finish() makes the one switch to the scenario: the switch captures the probes
+// (once: for the scenario) and scales the exposure by 2^(EV scenario - EV real). id null: nothing waits, no switch.
+export function scenarioStart(id) {
+  return { id, deferProbes: id != null, async finish({ switchTo }) { if (id != null) await switchTo(id); } };
+}
+
+// the exposure factor of a switch: UE's manual exposure bias of each bake's preset (EV, hdri_exposure), so the viewer's
+// exposure x 2^(to - from): a night stays as dark (or as bright) as UE showed it. Unknown on either side: 1.
+export function exposureFactor(fromEV, toEV) {
+  return Number.isFinite(fromEV) && Number.isFinite(toEV) ? 2 ** (toEV - fromEV) : 1;
+}
+
+// Quest: at most `max` scenarios' lightmaps resident. lru = scenario ids, most recent first (the real bake, null, is
+// never counted: the scene needs it). Entering `id` puts it first; returns { lru, evict: the ids to drop, oldest first,
+// never `id` }. max Infinity (desktop): nothing is evicted.
+export function lruTouch(lru, id, max) {
+  const next = id === null ? [...lru] : [id, ...lru.filter(x => x !== id)];
+  const evict = next.length > max ? next.slice(max).filter(x => x !== id).reverse() : [];
+  return { lru: next.filter(x => !evict.includes(x)), evict };
+}
+
+// a node's base values from a layer entry (extract_layer.mjs: s, a, sb, s1?, a1?): the 4-vectors the shaders read.
+// Coefficient 1 is always given (dir): a material compiled with the directional term keeps it, so an entry without it
+// gets UE's constant Directionality (scale 0, add.w = 0.6), which decodes as the non-directional lightmap.
+export function baseValues(e) {
+  const b = e || BLACK;
+  const dir = b.s1 && b.a1 ? coef1({ lightmapScale1: b.s1, lightmapAdd1: b.a1 })
+    : { scale: [0, 0, 0, 0], add: [0, 0, 0, DIRECTIONALITY_OFF] };
+  return { sb: b.sb, s: b.s, a: b.a, s1: dir.scale, a1: dir.add };
+}
+
+// An instanced mesh's rows (instanceRows' layout) with the base slot - texels 0..2 of each row - rewritten from another
+// base's entries; the layer slots are not touched. Returns the texture index of the new base (its copies in one atlas),
+// or -1 and nothing written when they are spread over several atlases (the mesh keeps its current base then).
+export function replaceBaseRows(data, width, keys, nodes) {
+  const ts = new Set(keys.map(k => nodes[k]).filter(Boolean).map(e => e.t));
+  if (ts.size !== 1) return -1;
+  keys.forEach((k, j) => {
+    const e = nodes[k] || BLACK;
+    [e.sb, e.s, e.a].forEach((v, c) => data.set(v, ((j * width) + c) * 4));
+  });
+  return [...ts][0];
 }

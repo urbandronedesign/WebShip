@@ -134,8 +134,14 @@ export function attachIrradiance(entries, field, make, { moveMin = 0.2 } = {}) {
     mesh.onBeforeRender = function (...args) { update(mesh); if (prev) prev.apply(this, args); };
     update(mesh);
   }
-  active = { refresh: () => meshes.forEach(update), meshes: state };
+  // every watched mesh evaluated again: the probes' SH changed (a lighting scenario re-captured them, light_layers.js)
+  active = { refresh: () => meshes.forEach(update), reevaluate: () => state.forEach((st, mesh) => evaluate(mesh, st.sh)),
+             clear: () => state.forEach(st => st.sh.zero()), meshes: state };
   return active;
 }
 // after a bulk re-assignment (reflections.js useProbes): swap now rather than one frame later
 export function refreshIrradiance() { if (active) active.refresh(); }
+// after the probes were re-captured and probeSH ran again (the field reads each probe's p.sh when asked)
+export function reevaluateIrradiance() { if (active) active.reevaluate(); }
+// before a re-capture (lighting scenarios): no mesh keeps the old probes' light, so the new probes don't see it
+export function clearIrradiance() { if (active) active.clear(); }

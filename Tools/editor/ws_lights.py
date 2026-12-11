@@ -1,6 +1,8 @@
 """Lights for three.js: <Project>/WebShip/three/lights.json (what the lightmaps do not hold: Stationary/Movable direct).
 Open editor: py "E:/UE5Projects/WebShip/Tools/editor/ws_lights.py". Headless: -run=pythonscript ... -nullrhi
-(map = env WEBSHIP_MAP, else intake.json "map", else GameDefaultMap). Read-only.
+(map = env WEBSHIP_MAP, else intake.json "map", else GameDefaultMap; output folder = env WEBSHIP_THREE_OUT, else
+<Project>/WebShip/three: tm-step.ps1 bakelayers writes a lighting scenario's lights.json + sky.hdr next to its export).
+Read-only.
 """
 import importlib
 import os
@@ -30,7 +32,7 @@ try:
         world = vr.load_map(_map_to_load())
     else:
         world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
-    r = lights_export.export(world)
+    r = lights_export.export(world, os.environ.get("WEBSHIP_THREE_OUT") or None)
     unreal.log(f"WEBSHIP_LIGHTS PASS {r['count']} lights {r['by_type']}: {r['path']}")
 except Exception as e:
     unreal.log_error(f"WEBSHIP_LIGHTS FAIL {e!r}")

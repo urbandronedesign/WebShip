@@ -50,7 +50,41 @@ export function captureProbes(renderer, scene, probes, { WGPU = null, size = 256
       ic.update(renderer, scene);
       p.irrRT = ir;
     }
-    if (pmrem) p.envMap = pmrem.fromCubemap(rt.texture).texture;
+    if (pmrem) { p.envRT = pmrem.fromCubemap(rt.texture); p.envMap = p.envRT.texture; }
+  }
+  if (pmrem) pmrem.dispose();
+  scene.environment = env;
+  hidden.forEach((o, i) => { o.visible = wasVisible[i]; });
+}
+
+// Lighting scenarios (light_layers.js setScenario): the captured probes rendered again under the new light, into their
+// own render targets (the cube, its PMREM), so the materials keep their envMap / cube and nothing is re-made. The
+// caller takes the probes off the materials first (useProbes off), as at load: no probe sees itself. Costs what the
+// capture at load cost: per probe 6 renders of the scene at the probe size + 6 at irrSize (for probes.js probeSH, which
+// the caller runs next) + one PMREM pass. WebGPU: the material's pmremTexture re-filters on needsPMREMUpdate.
+export function recaptureProbes(renderer, scene, probes, { WGPU = null, irrSize = 32, hidden = [] } = {}) {
+  const wasVisible = hidden.map(o => o.visible);
+  hidden.forEach(o => { o.visible = false; });
+  const env = scene.environment;
+  scene.environment = null;
+  const pmrem = WGPU ? null : new THREE.PMREMGenerator(renderer);
+  for (const p of probes) {
+    if (!p.cubeRT) continue;
+    const cam = new THREE.CubeCamera(0.02, 100, p.cubeRT);
+    cam.position.copy(p.position);
+    cam.update(renderer, scene);
+    if (irrSize > 0 && irrSize < p.cubeRT.width) {
+      if (p.irrRT) p.irrRT.dispose();
+      const ir = WGPU
+        ? new WGPU.CubeRenderTarget(irrSize, { type: THREE.HalfFloatType })
+        : new THREE.WebGLCubeRenderTarget(irrSize, { type: THREE.HalfFloatType });
+      const ic = new THREE.CubeCamera(0.02, 100, ir);
+      ic.position.copy(p.position);
+      ic.update(renderer, scene);
+      p.irrRT = ir;
+    }
+    if (pmrem && p.envRT) pmrem.fromCubemap(p.cubeRT.texture, p.envRT);
+    else if (WGPU) p.cubeRT.texture.needsPMREMUpdate = true;
   }
   if (pmrem) pmrem.dispose();
   scene.environment = env;

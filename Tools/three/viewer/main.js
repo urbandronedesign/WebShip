@@ -11,15 +11,15 @@ import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { createWalker, teleportTarget, HEIGHT, WALK, RUN } from './physics.js';
-import { applyEpicLightmaps, makeMaterial, setUnlitSun, setUnlitFill, setSpecOcclusion, LM_OPTS } from './lightmap.js';
-import { loadProbes, captureProbes, useProbes, probePicker, autoProbes, probeSizeFor } from './reflections.js';
-import { probeSH, createIrradianceField, attachIrradiance } from './probes.js';
+import { applyEpicLightmaps, makeMaterial, setUnlitSun, setUnlitFill, setSpecOcclusion, LM_OPTS, FILL } from './lightmap.js';
+import { loadProbes, captureProbes, recaptureProbes, useProbes, probePicker, autoProbes, probeSizeFor } from './reflections.js';
+import { probeSH, createIrradianceField, attachIrradiance, reevaluateIrradiance, clearIrradiance } from './probes.js';
 import { addMirrors } from './mirrors.js';
-import { addUnbakedLights } from './lights.js';
+import { addUnbakedLights, kelvinToRGB } from './lights.js';
 import { createGrab } from './grab.js';
 import { createVariants } from './variants.js';
-import { loadLightLayers } from './light_layers.js';
-import { shadowReserve } from './light_layers_plan.js';
+import { loadLightLayers, initialScenario, scenarioSuns } from './light_layers.js';
+import { shadowReserve, scenarioLights, lightsOn, exposureFactor, scenarioStart, refreshProbes } from './light_layers_plan.js';
 import { createXR } from './xr.js';
 import { createTour } from './tour.js';
 import { createQuality } from './quality.js';
@@ -108,6 +108,11 @@ let marker = null, visual = null, visualInfo = '', view = 'collision', fx = null
 let makeMat = null, litEntries = [], probes = [], probesOn = false, mirrors = [], unbaked = null;
 let grab = null, variants = null, xr = null, deskHeld = null, pickProbe = () => null;
 let tour = null;                                  // tour.js: the camera stops of tour.json (no file = null)
+let start = scenarioStart(null), lightLayers = null;   // the load-time ?scene= switch (light_layers_plan.js)
+// lighting scenarios (applyScenarioLights): the scene's own lights.json, the baked sun light, the PMREM generator
+let mainLights = null, bakedSun = null, pm = null, irrOn = false, probesCaptured = false;
+let pendingExposure = 1;             // a switch in VR: its exposure factor, applied when the session ends
+const skyCache = new Map();          // scenario id (null = the real bake) -> { tex, env }: decoded once, kept
 const deskHolder = new THREE.Object3D();          // desktop: a held object keeps its offset to the camera
 camera.add(deskHolder);
 
@@ -292,10 +297,14 @@ function measureExposure() {
 // its cubemap with no rotation and its sun was aimed at the HDRI's sun pixel (hdri.py), so turning the background
 // about Y until that pixel sits towards the baked sun reproduces the dome. three's lookup: u = atan(z, x)/2pi + .5,
 // v (from the bottom) = asin(y)/pi + .5; backgroundRotation turns the sky by +yaw (the lookup uses its inverse).
-async function loadSky(data) {
-  const sky = data.sky;
-  const tex = await new HDRLoader().loadAsync('scene/' + sky.hdri);
+async function loadSky(data, root = 'scene/') {
+  const tex = await new HDRLoader().loadAsync(root + data.sky.hdri);   // root: a lighting scenario's folder
   tex.mapping = THREE.EquirectangularReflectionMapping;
+  return orientSky(tex, data);
+}
+// the background / environment turned to the data's sun and at its sky intensity (again for a cached sky)
+function orientSky(tex, data) {
+  const sky = data.sky;
   const sun = (data.lights || []).find(l => l.type === 'directional');
   let uv = sky.sun_uv;                                   // [u, v from the top]
   if (!uv) {                                             // no hdri_sun.py metadata: the brightest pixel
@@ -348,10 +357,13 @@ function skyKey() {
 // opaque casts (cut-out leaves included); glass doesn't. Only the unlit meshes receive; lightmapped materials skip
 // directional lights (WS_NO_DIRECT). The scene is static: the shadow map is rendered once (autoUpdate off), so it
 // costs one texture lookup per pixel of those meshes, also on Quest. ?shadow=<px> sets its size (default 4096).
-function addBakedSun(sun) {
+function sceneSphere() {
   const b = info.bounds_gltf;
   const box = new THREE.Box3(new THREE.Vector3(...b.min), new THREE.Vector3(...b.max));
-  const centre = box.getCenter(new THREE.Vector3()), radius = box.getSize(new THREE.Vector3()).length() / 2;
+  return { centre: box.getCenter(new THREE.Vector3()), radius: box.getSize(new THREE.Vector3()).length() / 2 };
+}
+function addBakedSun(sun) {
+  const { centre, radius } = sceneSphere();
   const light = new THREE.DirectionalLight(sun.color, sun.intensity);
   light.name = 'WS_BakedSun_unlit';
   light.position.copy(centre).addScaledVector(sun.toSun, radius * 2);
@@ -379,6 +391,121 @@ function addBakedSun(sun) {
   renderer.shadowMap.needsUpdate = true;
   console.log(`[webship] baked sun for unlit meshes: ${sun.intensity} lux, shadow ${size}px over ${(2 * radius).toFixed(0)} m, ` +
               `${casters} casters, ${receivers} receivers`);
+  return light;
+}
+
+// a scenario switched in VR: its exposure factor once back on the desktop
+if (renderer.xr) renderer.xr.addEventListener('sessionend', () => {
+  if (pendingExposure === 1) return;
+  renderer.toneMappingExposure *= pendingExposure;
+  console.log(`[webship] exposure x${pendingExposure.toFixed(2)} (scenario switched in VR) -> ${renderer.toneMappingExposure.toFixed(2)}`);
+  pendingExposure = 1;
+  setSpecOcclusion({ strength: params.get('specocc') === null ? 1 : Number(params.get('specocc')),
+                     exposure: renderer.toneMappingExposure });
+});
+
+// the reflection probes' first capture (at load, or at the load-time ?scene= switch), then their irradiance on the
+// meshes without a lightmap. Planar mirrors are shown as their plain surface meanwhile (no mirror inside a cube map).
+async function captureAllProbes() {
+  hud.textContent = `Capturing ${probes.length} reflection probes…`;
+  withoutMirrors(() => captureProbes(renderer, scene, probes, { WGPU,
+    size: probeSizeFor({ param: params.get('probesize'), vr: NATIVE || /OculusBrowser|Quest/i.test(navigator.userAgent) }),
+    hidden: [collider, walkable, viewLights] }));
+  probesCaptured = true;
+  useProbes(litEntries, probes, makeMat, true);
+  probesOn = true;
+  pickProbe = probePicker(probes);
+  // the meshes without a lightmap: the probes' SH at each mesh for the sun / sky fill (probes.js); ?irr=0: the fill
+  if (params.get('irr') !== '0') {
+    await probeSH(renderer, probes);
+    const irr = attachIrradiance(litEntries, createIrradianceField(probes, { collider }), makeMat);
+    irrOn = true;
+    console.log(`[webship] probe irradiance: ${probes.length} probes, ${irr.meshes.size} meshes`);
+  }
+}
+function withoutMirrors(fn) {
+  const was = mirrors.map(m => [m.obj.visible, m.hidden.visible]);
+  mirrors.forEach(m => { m.obj.visible = false; m.hidden.visible = true; });
+  try { return fn(); } finally { mirrors.forEach((m, i) => { [m.obj.visible, m.hidden.visible] = was[i]; }); }
+}
+
+// Lighting scenarios (light_layers.js setScenario, the menu's Scenes page): after the base swap, what the load did
+// from lights.json, again from the scenario's (scen null = the scene's own, the real bake): the sky (background +
+// fallback environment, cached per scenario), the baked sun of the unlit meshes and the live directional lights, then
+// the reflection probes and their irradiance re-captured (they hold the old light; costs what the capture at load
+// cost), the unlit fill measured again and the exposure scaled by 2^(EV to - EV from) (?exposure= pins it). The lamp
+// layers keep their weights.
+async function applyScenarioLights(scen, root, to, from) {
+  const data = scen ? scenarioLights(mainLights, scen) : mainLights;
+  root = scen ? root : 'scene/';
+  if (!data) return;
+  const t0 = performance.now();
+  let skyNew = false;
+  if (data.sky && skyTex && params.get('sky') !== '0') {
+    try {
+      // one decoded sky + environment per scenario, kept: switching back neither reloads nor re-filters it
+      let c = skyCache.get(to.id);
+      if (c) orientSky(c.tex, data);
+      else { const tex = await loadSky(data, root); c = { tex, env: pm.fromEquirectangular(tex).texture }; skyCache.set(to.id, c); }
+      skyTex = c.tex; envMap = c.env; skyNew = true;
+      setView(view);                                     // background + environment of the lit view
+    } catch (err) { console.warn('scenario sky.hdr not loaded', err); }
+  }
+  // the baked (Static) sun for the meshes without a lightmap, as at load (none in the scenario: off)
+  if (!WGPU && params.get('fill') !== '0') {
+    const shadowed = !!bakedSun || FILL.shadowedSun === true;
+    const sun = setUnlitSun(data.lights, { shadowed });
+    if (!sun) FILL.uWsSun.value.setRGB(0, 0, 0);
+    if (bakedSun) {
+      const { centre, radius } = sceneSphere();
+      if (sun) { bakedSun.color.copy(sun.color); bakedSun.position.copy(centre).addScaledVector(sun.toSun, radius * 2); }
+      bakedSun.intensity = sun ? sun.intensity : 0;
+    }
+  }
+  // the live (Stationary / Movable) directional lights: aimed, tinted and dimmed like the scenario's (lights.js)
+  if (unbaked && unbaked.group) {
+    const { centre, radius } = sceneSphere();
+    unbaked.group.traverse(o => {
+      const l = o.isDirectionalLight && data.lights.find(x => x.type === 'directional' && x.name === o.name);
+      if (!l) return;
+      o.color.setRGB(...(l.color || [1, 1, 1]));
+      if (l.use_temperature && l.temperature) o.color.multiply(kelvinToRGB(l.temperature));
+      o.intensity = l.intensity;
+      o.position.copy(centre).addScaledVector(new THREE.Vector3(...l.direction), -radius * 2);
+    });
+  }
+  renderer.shadowMap.needsUpdate = true;               // the baked sun's map is rendered once (autoUpdate off)
+  const tProbes = performance.now();
+  if (probes.length && !probesCaptured) await captureAllProbes();   // the load-time ?scene= switch: the first capture
+  else if (probes.some(p => p.cubeRT)) {
+    await refreshProbes({
+      clearIrradiance: () => { if (irrOn) clearIrradiance(); },     // the unlit meshes lose the old probes' light first
+      recapture: () => {
+        useProbes(litEntries, probes, makeMat, false); // as at load: no probe sees its own old reflection
+        withoutMirrors(() => recaptureProbes(renderer, scene, probes, { WGPU, hidden: [collider, walkable, viewLights] }));
+        useProbes(litEntries, probes, makeMat, probesOn);
+      },
+      probeSH: () => (irrOn ? probeSH(renderer, probes) : null),
+      reevaluate: () => { if (irrOn) reevaluateIrradiance(); },
+    });
+  }
+  const msProbes = performance.now() - tProbes;
+  if (!WGPU && FILL.on) await measureFill();
+  // not measured again (that would bring a night to middle grey): scaled by the two bakes' exposure bias, as UE's
+  // manual exposure differs between the presets; ?exposure= pins it; in VR it waits for the session's end
+  if (!params.get('exposure')) {
+    const k = exposureFactor(from && from.exposure, to && to.exposure);
+    if (renderer.xr.isPresenting) pendingExposure *= k;
+    else {
+      renderer.toneMappingExposure *= k;
+      console.log(`[webship] exposure x${k.toFixed(2)} -> ${renderer.toneMappingExposure.toFixed(2)}`);
+    }
+  }
+  setSpecOcclusion({ strength: params.get('specocc') === null ? 1 : Number(params.get('specocc')),
+                     exposure: renderer.toneMappingExposure });
+  if (skyNew && params.get('skykey') !== '0') skyKey();   // loadSky reset the background intensity
+  console.log(`[webship] scenario lights: ${(performance.now() - t0).toFixed(0)} ms, of which ${probes.length} probes ` +
+              `re-captured in ${msProbes.toFixed(0)} ms`);
 }
 
 async function measureFill() {
@@ -456,29 +583,43 @@ async function main() {
     // the baked sun for the meshes without a lightmap (lightmap.js FILL): set before their materials are made
     loading.begin('lights');
     const lr = await fetch('scene/lights.json');
-    const lightData = lr.ok ? await lr.json() : null;
+    mainLights = lr.ok ? lightsOn(await lr.json()) : null;   // a light off in the bake (affects_world false): 0
+    // ?scene=<id>: a lighting scenario from the start (light_layers.js). The load is the real bake's, exposure measured
+    // on it like every load; one switch at the end of the load (probes captured once, for the scenario; exposure x
+    // 2^(EV scenario - EV real))
+    const scen = await initialScenario('scene/' + sceneFile.replace(/[^/]*$/, ''), params.get('scene'));
+    const lightData = mainLights;
     // shadowed (default): the baked sun as a real light with a static shadow map, for the unlit meshes only; not when
     // the map has an unbaked (Stationary / Movable) directional light, which must light the lightmapped meshes too
     const liveSun = lightData && (lightData.lights || []).some(l => l.type === 'directional' &&
       !String(l.mobility || '').toLowerCase().includes('static'));
     const unlitSun = !WGPU && params.get('fill') !== '0' && lightData &&
       setUnlitSun(lightData.lights, { shadowed: !liveSun && params.get('sunshadow') !== '0' });
+    // a scenario with a Static sun while the real bake has none (a night real bake): the unlit meshes' fill and the
+    // shadowed baked-sun light are set up now, at 0, because their materials fix both when they compile; the switch
+    // then aims and lights it. (WebGPU, ?post=: no fill path, scenario suns don't reach the unlit meshes.)
+    const scenarioSun = !WGPU && params.get('fill') !== '0' && !unlitSun &&
+      await scenarioSuns('scene/' + sceneFile.replace(/[^/]*$/, ''));
+    const sunShadowed = !liveSun && params.get('sunshadow') !== '0';
+    if (scenarioSun) { FILL.on = true; FILL.shadowedSun = sunShadowed; }
     LM_OPTS.directional = params.get('dirlm') !== '0';   // ?dirlm=0: UE's constant Directionality 0.6 (A/B)
     const r = await applyEpicLightmaps(sg, makeMat);
     litEntries = r.entries;
     applyMaterialFeatures(sg.scene, { params, headset: NATIVE || /OculusBrowser|Quest/i.test(navigator.userAgent) });   // clearcoat / sheen floors; transmission -> clear glass on a headset
     // light switches through baked lighting layers (light_layers.js; scene_c/layers.json, absent = none; ?lights=Name:0.5)
-    const layers = await loadLightLayers({ url: 'scene/' + sceneFile.replace(/[^/]*$/, ''), gltf: sg, entries: litEntries, make: makeMat, ktx2, quest: NATIVE || /OculusBrowser|Quest/i.test(navigator.userAgent), param: params.get('lights'), maxTextures: WGPU ? 16 : renderer.capabilities.maxTextures, maxTextureSize: WGPU ? 8192 : renderer.capabilities.maxTextureSize, reserve: shadowReserve(lightData, { bakedSun: params.get('sunshadow') !== '0' }) });
+    const layers = await loadLightLayers({ url: 'scene/' + sceneFile.replace(/[^/]*$/, ''), gltf: sg, entries: litEntries, make: makeMat, ktx2, quest: NATIVE || /OculusBrowser|Quest/i.test(navigator.userAgent), param: params.get('lights'), maxTextures: WGPU ? 16 : renderer.capabilities.maxTextures, maxTextureSize: WGPU ? 8192 : renderer.capabilities.maxTextureSize, reserve: shadowReserve(lightData, { bakedSun: params.get('sunshadow') !== '0' }) + (scenarioSun && sunShadowed ? 1 : 0) });
+    start = scenarioStart(layers && scen ? scen.id : null);
     sg.scene.traverse(o => { if (o.isMesh) o.raycast = () => {}; });   // walking and teleport use the collision
     visual = sg.scene;
     scene.add(visual);
-    const pm = new (WGPU ? WGPU.PMREMGenerator : THREE.PMREMGenerator)(renderer);
+    pm = new (WGPU ? WGPU.PMREMGenerator : THREE.PMREMGenerator)(renderer);
     envMap = pm.fromScene(new RoomEnvironment(), 0.04).texture;     // fallback when there are no probes (P)
     // the real sky (before the probe capture, so the probes and the glass reflect it too)
     if (lightData && lightData.sky && params.get('sky') !== '0') {
       try {
         skyTex = await loadSky(lightData);
         envMap = pm.fromEquirectangular(skyTex).texture;              // the fallback environment is the sky too
+        if (layers) skyCache.set(null, { tex: skyTex, env: envMap });
         visual.traverse(o => { if (/^WS_HDRISky/.test(o.name)) o.visible = false; });   // the flat-colour dome
         scene.background = skyTex;
       } catch (err) { console.warn('sky.hdr not loaded', err); }
@@ -499,7 +640,8 @@ async function main() {
       console.log('unbaked lights', unbaked.added, 'skipped', unbaked.skipped);
       if (layers) layers.attachLights(unbaked);
     }
-    if (unlitSun && !liveSun && params.get('sunshadow') !== '0') addBakedSun(unlitSun);
+    if (unlitSun && !liveSun && params.get('sunshadow') !== '0') bakedSun = addBakedSun(unlitSun);
+    else if (scenarioSun && sunShadowed) bakedSun = addBakedSun({ color: new THREE.Color(1, 1, 1), intensity: 0, toSun: new THREE.Vector3(0, 1, 0) });
     loading.finish('lights');
 
     // local reflection probes from UE's reflection captures (Tools/editor/ws_probes.py)
@@ -517,24 +659,12 @@ async function main() {
         probes.push(...auto);
         console.log(`[webship] probes: ${probes.length - auto.length} from UE + ${auto.length} automatic`);
       }
-      if (probes.length) {
-        hud.textContent = `Capturing ${probes.length} reflection probes…`;
-        captureProbes(renderer, scene, probes, { WGPU, size: probeSizeFor({ param: params.get('probesize'), vr: NATIVE || /OculusBrowser|Quest/i.test(navigator.userAgent) }),
-                                                  hidden: [collider, walkable, viewLights] });
-        useProbes(litEntries, probes, makeMat, true);
-        probesOn = true;
-        pickProbe = probePicker(probes);
-        // the meshes without a lightmap: the probes' SH at each mesh for the sun / sky fill (probes.js); ?irr=0: the fill
-        if (params.get('irr') !== '0') {
-          await probeSH(renderer, probes);
-          const irr = attachIrradiance(litEntries, createIrradianceField(probes, { collider }), makeMat);
-          console.log(`[webship] probe irradiance: ${probes.length} probes, ${irr.meshes.size} meshes`);
-        }
-      }
+      // ?scene=<id>: the probes wait for the switch to the scenario at the end of the load (captured once, for it)
+      if (probes.length && !start.deferProbes) await captureAllProbes();
       // planar mirrors at UE's PlanarReflection actors (after the probe capture: no mirror inside the cube maps)
       if (params.get('mirrors') !== '0') mirrors = await addMirrors(scene, visual, probeData.planar, WGPU);
     }
-    if (unlitSun) await measureFill();
+    if (unlitSun || scenarioSun) await measureFill();
     loading.finish('probes');
     if (params.get('exposure')) renderer.toneMappingExposure = Number(params.get('exposure'));
 
@@ -546,6 +676,8 @@ async function main() {
     grab = createGrab(ictx, vdata.grabbable);
     variants = createVariants(ictx, vdata, { showUnavailable: DEBUG });
     if (layers) { variants.setLights(layers); visualInfo += `<br>light switches: ${layers.summary} (V, Lights)`; }
+    if (layers && layers.scenarios.length > 1) { layers.setEnvironment(applyScenarioLights); variants.setScenes(layers); }
+    lightLayers = layers;
     visualInfo += `<br>${grab.items.length} grabbable (F) · variants: ${variants.summary() || 'none'} (V)`;
   }
 
@@ -630,6 +762,11 @@ async function main() {
   setSpecOcclusion({ strength: params.get('specocc') === null ? 1 : Number(params.get('specocc')),
                      exposure: renderer.toneMappingExposure });
   if (skyTex && params.get('skykey') !== '0') skyKey();
+  // ?scene=: now (exposure measured on the real bake above) the one switch to the scenario
+  await start.finish({ switchTo: id => lightLayers.setScenario(id) }).catch(async e => {
+    console.warn('[webship] ?scene= switch failed: the real bake stays', e);
+    if (probes.length && !probesCaptured) await captureAllProbes();
+  });
   if (NATIVE && xr) {
     // the app is VR only: offer the session at launch (the host grants it, xr.autoEnter), and quit when it ends
     const init = { optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking', 'layers'] };

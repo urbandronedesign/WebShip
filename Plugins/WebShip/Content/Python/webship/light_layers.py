@@ -18,8 +18,14 @@ Groups: intake.json "lights": {"groups": {"Kitchen": ["Spot_Kitchen*", "Pendant_
 actor labels, the first group a lamp matches wins), else default_groups(): one group per Twinmotion lamp up to 8,
 else grouped by label prefix (trailing digits, "_N", " (N)" stripped).
 
-The pure part (groups, state plan, layer plan, layers.json) needs no Unreal: the tests run it with the engine's python.
-Run by tm-step.ps1 -Step bakelayers through Tools/editor/tm_layers.py.
+Lighting SCENARIOS (Phase 2, D2; opt-in): the lamp layers don't depend on the sky (no sun, black sky in a layer bake),
+so a scenario is just another BASE: intake.json "lighting": {"scenarios": ["golden_hour", "night"]} (lighting_presets
+PRESETS ids) bakes the base once more per scenario, on the same copy with that preset's sky, sun and exposure
+(scenario_state: lighting_presets.apply_settings, then the base state), and the viewer swaps which base it sums with the
+same lamp layers (light_layers.js setScenario). Night = a dark base + the lamps on. No extra lamp bakes.
+
+The pure part (groups, state plan, layer plan, scenarios, layers.json) needs no Unreal: the tests run it with the
+engine's python. Run by tm-step.ps1 -Step bakelayers through Tools/editor/tm_layers.py.
 """
 
 from __future__ import annotations
@@ -39,6 +45,8 @@ QUEST_K, DESKTOP_K = 4, 8            # layer textures a material binds (viewer l
 LAMP_TYPES = ("PointLight", "SpotLight", "RectLight")
 SUFFIX = "_Layer"
 BASE = "base"
+SCENARIO_PREFIX = "scenario_"        # a scenario's layer id: scenario_<preset id> (a folder under layers/)
+BASE_LABEL = "Day"                   # the real bake's name in the viewer when intake "lighting" names no preset
 FRAME = "glTF node names; lightmaps in UE's HQ encoding, the same UVs as scene_c (the same map)"
 
 
@@ -138,10 +146,73 @@ def plan_state(lights: list[dict], groups: dict[str, list[str]], on) -> dict[str
     return out
 
 
+def _presets() -> dict:
+    from webship.lighting_presets import PRESETS
+    return PRESETS
+
+
+def scenario_ids(intake: dict | None, presets: dict | None = None) -> list[str]:
+    """intake "lighting": {"scenarios": [preset ids]} -> the scenario bakes, in the intake's order, duplicates dropped,
+    and the preset the real map is lit with ("lighting" "preset") dropped too: that one is the real base already.
+    Absent / empty = no scenarios. Not a list, or an id that is not a lighting preset: ValueError (before any bake)."""
+    presets = _presets() if presets is None else presets
+    cfg = (intake or {}).get("lighting") or {}
+    raw = cfg.get("scenarios") or []
+    if not isinstance(raw, (list, tuple)):
+        raise ValueError(f'intake lighting scenarios must be a list of preset ids, e.g. ["golden_hour", "night"], '
+                         f"not {raw!r}")
+    raw = [str(i) for i in raw]
+    unknown = [i for i in raw if i not in presets]
+    if unknown:
+        raise ValueError(f"intake lighting scenarios: unknown preset(s) {', '.join(unknown)}; presets: {', '.join(presets)}")
+    out: list[str] = []
+    for i in raw:
+        if i != cfg.get("preset") and i not in out:
+            out.append(i)
+    return out
+
+
+def scenario_layer(preset_id: str) -> str:
+    return SCENARIO_PREFIX + preset_id
+
+
+def _short(label: str) -> str:
+    return label.split(" (")[0]
+
+
+def scenarios_doc(ids: list[str], presets: dict | None = None) -> list[dict]:
+    """[{"id": preset id, "label": its short label, "layer_id": "scenario_<id>", "exposure": the preset's exposure
+    bias (EV, hdri_exposure)}] for layers.json. The viewer scales its exposure by 2^(EV new - EV old) on a switch:
+    a night stays a night (UE's manual exposure, not eye adaptation)."""
+    presets = _presets() if presets is None else presets
+    return [{"id": i, "label": _short(presets[i]["label"]), "layer_id": scenario_layer(i),
+             "exposure": presets[i].get("hdri_exposure")} for i in ids]
+
+
+def base_exposure(intake: dict | None, presets: dict | None = None) -> float:
+    """The real bake's exposure bias (EV): its preset's hdri_exposure, else intake "lighting" "hdri_exposure", else 2.0
+    (lighting.setup's default for hdri.apply)."""
+    presets = _presets() if presets is None else presets
+    cfg = (intake or {}).get("lighting") or {}
+    if cfg.get("preset") in presets:
+        return presets[cfg["preset"]].get("hdri_exposure")
+    v = cfg.get("hdri_exposure")
+    return float(v) if isinstance(v, (int, float)) else 2.0
+
+
+def base_label(intake: dict | None, presets: dict | None = None) -> str:
+    """The real bake's name in the viewer's Scenes page: its preset's short label, else "Day"."""
+    presets = _presets() if presets is None else presets
+    p = ((intake or {}).get("lighting") or {}).get("preset")
+    return _short(presets[p]["label"]) if p in presets else BASE_LABEL
+
+
 def layers_doc(groups: dict[str, list[str]], shade_materials: dict[str, list[str]] | None = None,
-               source_map: str = "") -> dict:
+               source_map: str = "", scenarios: list[dict] | None = None, base_name: str = BASE_LABEL,
+               base_ev: float | None = None) -> dict:
     """The groups' description (written by tm_layers.py at the base bake; extract_layer.mjs --finish adds the
-    per-layer files and writes scene_c/layers.json from it)."""
+    per-layer files and writes scene_c/layers.json from it). scenarios: scenarios_doc(...) (tm-step.ps1 bakes one
+    base per entry after the group layers); base_name: base_label(...); base_ev: base_exposure(...)."""
     shade_materials = shade_materials or {}
     plan = layer_plan(groups)
     ids = {p["groups"][0]: p["id"] for p in plan if p["id"] != BASE and not p.get("merged_for")}
@@ -149,7 +220,8 @@ def layers_doc(groups: dict[str, list[str]], shade_materials: dict[str, list[str
             "groups": [{"name": n, "id": ids[n], "lamps": ls, "shade_materials": sorted(set(shade_materials.get(n, [])))}
                        for n, ls in groups.items()],
             "merged": [{"id": p["id"], "k": p["merged_for"], "groups": p["groups"]} for p in plan if p.get("merged_for")],
-            "layers": [p["id"] for p in plan]}
+            "layers": [p["id"] for p in plan],
+            "base_label": base_name, "base_exposure": base_ev, "scenarios": list(scenarios or [])}
 
 
 def emissive_rule(groups: dict[str, list[str]], on) -> dict:
@@ -354,3 +426,17 @@ def set_state(world, group_on, groups_: dict[str, list[str]] | None = None) -> l
         ws.set_editor_property("lightmass_settings", ls)
         report.append("Lightmass environment black")
     return report
+
+
+def scenario_state(world, preset_id: str, groups_: dict[str, list[str]] | None = None) -> list[str]:
+    """A lighting scenario's base on the loaded world, which must be the COPY: the preset's sky, sun and exposure
+    (lighting_presets.apply_settings: nothing written to intake.json, the map not saved here, the dome on its own
+    material M_WS_HDRISky_<id>), then the base state (set_state(world, None): every lamp group off and its shades
+    baking no light). Returns report lines."""
+    from webship import lighting_presets
+    path = world.get_path_name().split(".")[0]
+    if not path.endswith(SUFFIX):
+        raise RuntimeError(f"scenario_state works on the {SUFFIX} copy only, not {path}")
+    report = lighting_presets.apply_settings(world, lighting_presets.preset_settings(preset_id),
+                                             dome_material=f"M_WS_HDRISky_{slug(preset_id)}")
+    return [f"scenario {preset_id}"] + report + set_state(world, None, groups_)

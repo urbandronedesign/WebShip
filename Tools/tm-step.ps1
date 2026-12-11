@@ -27,7 +27,10 @@
                the lamp groups off), then each lamp group alone (no sun, black sky), then a merged layer per 4 / 8 groups
                exceeded; each bake is exported (WebShip\three\layers\<id>) and its lightmaps extracted to
                WebShip\three\scene_c\layers (Tools\three\extract_layer.mjs), then scene_c\layers.json. Groups: intake.json
-               "lights": {"groups": {...}}, else one per lamp (up to 8), else by label prefix. -Quality as for bake. The
+               "lights": {"groups": {...}}, else one per lamp (up to 8), else by label prefix. Lighting scenarios (opt-in):
+               intake.json "lighting": {"scenarios": ["golden_hour", "night"]} (lighting preset ids) bakes the base once
+               more per scenario, lit by that preset (WebShip\three\layers\scenario_<id>, with its lights.json + sky.hdr),
+               which the viewer swaps for the base (menu Scenes, ?scene=<id>). -Quality as for bake. The
                real map, its built data and scene_c\scene.gltf are not touched. Run after the export (export-all.ps1).
     audit      bake audit, gate + auto-fix (Tools\editor\tm_audit.py; webship\bake_audit.py, bake_rules.py): applies every
                fix WebShip can make safely to the edit map, saves, re-audits, writes reports\bake_audit.md. Only problems
@@ -257,19 +260,26 @@ if ($Step -eq "bakelayers") {
         }
         Write-Host ("   PASS in {0:N0} s: {1}" -f ((Get-Date) - $t).TotalSeconds, ($hit.Line -replace '^\[[^\]]*\]\[[^\]]*\]', ''))
     }
-    function Invoke-Layer([string] $Id) {
+    # $Scenario (a lighting preset id): the base again, lit by that preset (tm_layers.py WEBSHIP_SCENARIO), as layer $Id
+    function Invoke-Layer([string] $Id, [string] $Scenario = "") {
         $t = Get-Date
         # 1) the copy, in this layer's light state (headless, no renderer)
-        $env:WEBSHIP_LAYER = $Id
+        $env:WEBSHIP_LAYER = if ($Scenario) { "base" } else { $Id }
+        if ($Scenario) { $env:WEBSHIP_SCENARIO = $Scenario }
         try { Invoke-LayerStep "${Id}: copy + light state" @("-run=pythonscript", "-script=$scripts/tm_layers.py", "-nullrhi") "WEBSHIP_LAYERS PASS" "WEBSHIP_LAYERS FAIL" }
-        finally { Remove-Item Env:WEBSHIP_LAYER -ErrorAction SilentlyContinue }
+        finally { Remove-Item Env:WEBSHIP_LAYER, Env:WEBSHIP_SCENARIO -ErrorAction SilentlyContinue }
         # 2) bake the copy: the bake step's command, the copy, the quality above
         Invoke-LayerStep "${Id}: bake ($quality)" @("-run=resavepackages", "-buildlighting", "-quality=$quality", "-map=$($copyMap.Split('/')[-1])", "-allowcommandletrendering") "Success - " "Failure - |error code: -?[1-9]"
         # ResavePackages says Success when it finds no map at all (SUITE_1, 2026-12-11): the proof is the built data
         if (-not (Test-Path $copyBuilt)) { Write-Host "WebShip bakelayers: the $Id bake left no $copyBuilt on disk: nothing was baked." -ForegroundColor Red; exit 1 }
         # 3) export the copy's lit scene to WebShip\three\layers\<id> (the real scene.glb stays)
         $env:WEBSHIP_MAP = $copyMap; $env:WEBSHIP_THREE_OUT = Join-Path $layersOut $Id
-        try { Invoke-LayerStep "${Id}: export the lit scene" @("-run=pythonscript", "-script=$scripts/ws_gltf.py", "-AllowCommandletRendering") "WEBSHIP_GLTF PASS" "WEBSHIP_GLTF FAIL" }
+        try {
+            Invoke-LayerStep "${Id}: export the lit scene" @("-run=pythonscript", "-script=$scripts/ws_gltf.py", "-AllowCommandletRendering") "WEBSHIP_GLTF PASS" "WEBSHIP_GLTF FAIL"
+            # a scenario's sky and sun differ from the real map's: its lights.json + sky.hdr next to its export
+            # (extract_layer.mjs copies them into scene_c\layers\<id>\; the viewer's background and unbaked sun)
+            if ($Scenario) { Invoke-LayerStep "${Id}: lights + sky" @("-run=pythonscript", "-script=$scripts/ws_lights.py", "-nullrhi") "WEBSHIP_LIGHTS PASS" "WEBSHIP_LIGHTS FAIL" }
+        }
         finally { Remove-Item Env:WEBSHIP_MAP, Env:WEBSHIP_THREE_OUT -ErrorAction SilentlyContinue }
         # 4) its lightmaps + node mapping into scene_c\layers (UASTC, like compress.mjs)
         Write-Host "== ${Id}: extract the lightmaps ..."
@@ -289,6 +299,10 @@ if ($Step -eq "bakelayers") {
     $ids = @($plan.layers | Where-Object { $_ -ne "base" })
     Write-Host ("WebShip bakelayers: {0} groups ({1}), {2} more bakes" -f @($plan.groups).Count, (@($plan.groups | ForEach-Object { $_.name }) -join ", "), $ids.Count)
     foreach ($id in $ids) { Invoke-Layer $id }
+    # lighting scenarios (intake "lighting" "scenarios", checked by the base run): one more base bake each
+    $scen = @($plan.scenarios | Where-Object { $_ })
+    if ($scen.Count) { Write-Host ("WebShip bakelayers: {0} lighting scenarios ({1})" -f $scen.Count, (@($scen | ForEach-Object { $_.id }) -join ", ")) }
+    foreach ($sc in $scen) { Invoke-Layer $sc.layer_id $sc.id }
     # 5) scene_c\layers.json: what the viewer reads
     $prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
     $o = @(cmd /c "cd /d `"$three`" && node extract_layer.mjs `"$proj`" --finish 2>&1" | ForEach-Object { "$_" })
@@ -296,7 +310,8 @@ if ($Step -eq "bakelayers") {
     $line = $o | Where-Object { $_ -match "WEBSHIP_LAYERS_INDEX (PASS|FAIL)" } | Select-Object -Last 1
     if ($line) { Write-Host $line } else { Write-Host "WEBSHIP_LAYERS_INDEX FAIL no result line: $($o | Select-Object -Last 3)" }
     if (-not ($line -and $line -match "WEBSHIP_LAYERS_INDEX PASS")) { exit 1 }
-    "bakelayers: {0} bakes in {1:N0} min. The viewer switches them on the menu's Lights page (V), or ?lights=<group>:0,<group>:0.5" -f (1 + $ids.Count), ((Get-Date) - $tAll).TotalMinutes
+    "bakelayers: {0} bakes in {1:N0} min. The viewer switches them on the menu's Lights page (V), or ?lights=<group>:0,<group>:0.5" -f (1 + $ids.Count + $scen.Count), ((Get-Date) - $tAll).TotalMinutes
+    if ($scen.Count) { "Lighting scenarios: the menu's Scenes page, or ?scene=<id> ({0})" -f (@($scen | ForEach-Object { $_.id }) -join ", ") }
     exit 0
 }
 

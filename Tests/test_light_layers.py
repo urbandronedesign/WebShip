@@ -131,6 +131,58 @@ def test_layers_json():
         shutil.rmtree(tmp)
 
 
+def _presets():
+    """The real lighting_presets.PRESETS: lighting_presets / intake import unreal at module level, so a stub (light_layers
+    itself was imported above without one: its unreal stays None)."""
+    from unittest import mock
+    sys.modules.setdefault("unreal", mock.MagicMock())
+    from webship.lighting_presets import PRESETS
+    return PRESETS
+
+
+def test_scenario_ids_validated_against_presets():
+    presets = _presets()
+    assert {"day", "golden_hour", "night"} <= set(presets)
+    assert ll.scenario_ids({}) == [] and ll.scenario_ids({"lighting": {}}) == []          # absent = no scenarios
+    for bad in ("night", {"night": 1}, 3):              # not a list: the intended message, not a crash
+        try:
+            ll.scenario_ids({"lighting": {"scenarios": bad}})
+        except ValueError as e:
+            assert "list of preset ids" in str(e), e
+        else:
+            raise AssertionError(f"scenarios {bad!r} must raise")
+    # intake order, duplicates dropped, the real map's own preset dropped (it is the real base already)
+    intake = {"lighting": {"preset": "day", "scenarios": ["golden_hour", "night", "night", "day"]}}
+    assert ll.scenario_ids(intake) == ["golden_hour", "night"]
+    try:
+        ll.scenario_ids({"lighting": {"scenarios": ["night", "sunset"]}})
+    except ValueError as e:
+        assert "sunset" in str(e) and "golden_hour" in str(e), e
+    else:
+        raise AssertionError("an unknown preset id must raise")
+
+
+def test_scenarios_in_layers_json():
+    _presets()
+    sc = ll.scenarios_doc(["golden_hour", "night"])
+    presets = _presets()
+    assert sc == [{"id": "golden_hour", "label": "Golden hour", "layer_id": "scenario_golden_hour",
+                   "exposure": presets["golden_hour"]["hdri_exposure"]},
+                  {"id": "night", "label": "Night", "layer_id": "scenario_night",
+                   "exposure": presets["night"]["hdri_exposure"]}], sc
+    assert ll.base_exposure({"lighting": {"preset": "day", "hdri_exposure": 9}}) == presets["day"]["hdri_exposure"]
+    assert ll.base_exposure({"lighting": {"hdri_exposure": 2.5}}) == 2.5
+    assert ll.base_exposure({}) == 2.0                  # lighting.setup's default
+    assert ll.base_label({"lighting": {"preset": "overcast"}}) == "Overcast"
+    assert ll.base_label({}) == ll.BASE_LABEL == "Day"
+    day = {"lighting": {"preset": "day"}}
+    doc = ll.layers_doc(GROUPS, {}, "/Game/Maps/House", sc, ll.base_label(day), ll.base_exposure(day))
+    assert doc["scenarios"] == sc and doc["base_label"] == "Day, partly cloudy"
+    assert doc["base_exposure"] == presets["day"]["hdri_exposure"]
+    assert doc["layers"] == ["base", "Kitchen", "Living"]         # scenarios are bakes of their own, not group layers
+    assert ll.layers_doc(GROUPS)["scenarios"] == []
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in sorted(globals().items()):

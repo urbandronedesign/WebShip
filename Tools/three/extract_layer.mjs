@@ -5,9 +5,13 @@
 //     writes <Project>/WebShip/three/scene_c/layers/<id>/lm_<k>.ktx2  (UASTC, mips, no RDO: like compress.mjs's lightmaps;
 //            --png keeps the exported PNGs instead, when KTX-Software is missing: heavier, still exact)
 //            <Project>/WebShip/three/scene_c/layers/<id>.json         { id, textures: [file], nodes: { key: entry } }
+//            + a lighting scenario's lights.json / sky.hdr (ws_lights.py next to its export) into layers/<id>/ as they are
 //   node Tools/three/extract_layer.mjs <Project> --finish
 //     writes <Project>/WebShip/three/scene_c/layers.json from layers/layers.json (the groups, light_layers.py) + the
-//            layer files present; prints WEBSHIP_LAYERS_INDEX PASS|FAIL.
+//            layer files present; prints WEBSHIP_LAYERS_INDEX PASS|FAIL. Lighting scenarios (Phase 2, D2: one more base
+//            per lighting preset, layer id scenario_<preset>): "scenarios": [{ id, label, layer, lights, sky, exposure }],
+//            paths relative to scene_c like "base" (lights / sky null when that bake's lights.json / sky.hdr is missing),
+//            exposure = the preset's EV (null: unknown), "base_exposure" the real bake's.
 // Node entry: t = texture index, uv = lightmap UV channel, s / a = lightmapScale / lightmapAdd, sb = coordinateScaleBias,
 // s1 / a1 = coefficient 1's scale / add when the export has them (lightmapScale1 / lightmapAdd1), peak = an upper bound of
 // the decoded luminance (from s / a alone: no texel read), so the viewer skips the layers that are black on a node.
@@ -19,6 +23,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const LOG_BLACK_POINT = 0.01858136;           // lightmap_decode.js
+const LIGHT_FILES = ['lights.json', 'sky.hdr'];  // lights_export.py's files, beside a scenario's export
 
 // the JSON chunk of a .glb (the mapping needs no image decode)
 export function glbJson(buf) {
@@ -118,6 +123,11 @@ export async function extractLayer({ glbPath, outRoot, id, png = false, project 
     fs.writeFileSync(path.join(dir, f), b);
     return `${id}/${f}`;
   });
+  // a scenario's sky and sun (the viewer swaps its background and unbaked sun with the base): copied as they are
+  for (const f of LIGHT_FILES) {
+    const src = path.join(path.dirname(glbPath), f);
+    if (fs.existsSync(src)) fs.copyFileSync(src, path.join(dir, f));
+  }
   const out = { id, textures, nodes };
   fs.writeFileSync(path.join(outRoot, `${id}.json`), JSON.stringify(out) + '\n');
   return out;
@@ -129,11 +139,16 @@ export function finishIndex(project) {
   const groups = JSON.parse(fs.readFileSync(path.join(three, 'layers', 'layers.json'), 'utf8'));
   const root = path.join(three, 'scene_c', 'layers');
   const have = id => fs.existsSync(path.join(root, `${id}.json`));
-  const missing = (groups.layers || []).filter(id => !have(id));
+  const scen = groups.scenarios || [];
+  const missing = [...(groups.layers || []), ...scen.map(s => s.layer_id)].filter(id => !have(id));
   if (!have('base')) throw new Error('no base layer extracted (scene_c/layers/base.json)');
+  const file = (id, f) => fs.existsSync(path.join(root, id, f)) ? `layers/${id}/${f}` : null;
   const index = { ...groups, base: 'layers/base.json',
     groups: groups.groups.map(g => ({ ...g, layer: have(g.id) ? `layers/${g.id}.json` : null })),
-    merged: (groups.merged || []).filter(m => have(m.id)).map(m => ({ ...m, layer: `layers/${m.id}.json` })) };
+    merged: (groups.merged || []).filter(m => have(m.id)).map(m => ({ ...m, layer: `layers/${m.id}.json` })),
+    scenarios: scen.filter(s => have(s.layer_id)).map(s => ({ id: s.id, label: s.label, layer: `layers/${s.layer_id}.json`,
+      lights: file(s.layer_id, 'lights.json'), sky: file(s.layer_id, 'sky.hdr'), exposure: s.exposure ?? null })),
+    base_exposure: groups.base_exposure ?? null };
   delete index.layers;
   fs.writeFileSync(path.join(three, 'scene_c', 'layers.json'), JSON.stringify(index, null, 2) + '\n');
   return { index, missing };
@@ -146,7 +161,8 @@ async function main(argv) {
     if (id === '--finish') {
       const { index, missing } = finishIndex(project);
       const n = index.groups.filter(g => g.layer).length;
-      console.log(`WEBSHIP_LAYERS_INDEX PASS ${n} of ${index.groups.length} groups, ${index.merged.length} merged layers` +
+      console.log(`WEBSHIP_LAYERS_INDEX PASS ${n} of ${index.groups.length} groups, ${index.merged.length} merged layers, ` +
+        `${index.scenarios.length} lighting scenarios` +
         (missing.length ? `; not baked: ${missing.join(', ')}` : '') + `: ${path.join(project, 'WebShip', 'three', 'scene_c', 'layers.json')}`);
       return 0;
     }

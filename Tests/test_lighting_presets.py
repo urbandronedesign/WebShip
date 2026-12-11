@@ -77,6 +77,43 @@ def test_set_bake_mode_writes_the_key():
             raise AssertionError("an unknown mode must raise")
 
 
+def test_preset_settings_keeps_apply_presets_data():
+    """apply_preset's intake keys come from preset_settings now (the lighting scenarios use it without intake): the
+    same data the old apply_preset wrote, i.e. the preset without its label + "hdri" + "preset"."""
+    sys.modules["unreal"] = mock.MagicMock()
+    sys.path.insert(0, str(PY))
+    from webship import intake, lighting_presets
+    # one literal snapshot, so the check doesn't only compare the code to itself
+    assert lighting_presets.preset_settings("golden_hour") == {
+        "hdri": "qwantani_sunset_puresky_2k.hdr", "hdri_exposure": 1.5, "sun_intensity": 6.0, "sun_temperature": 3200.0,
+        "sky_intensity": 1.0, "twinmotion_lights": "off", "preset": "golden_hour"}
+    for name, p in lighting_presets.PRESETS.items():
+        old = {k: v for k, v in p.items() if k != "label"}
+        old["hdri"] = p["hdri"]
+        old["preset"] = name
+        assert lighting_presets.preset_settings(name) == old, name
+    try:
+        lighting_presets.preset_settings("sunset")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("an unknown preset must raise")
+    # apply_preset still writes them into intake.json "lighting" (and keeps the other keys), then runs lighting.setup
+    tmp = Path(tempfile.mkdtemp()) / "intake.json"
+    tmp.write_text(json.dumps({"map": "M", "lighting": {"bake": "final", "hdri": "x.hdr"}}), encoding="utf-8")
+    fake = mock.MagicMock()
+    fake.setup.return_value = {"kind": "interior"}
+    with mock.patch.object(intake, "intake_path", lambda: str(tmp)), \
+            mock.patch.dict(sys.modules, {"webship.lighting": fake}), \
+            mock.patch.object(lighting_presets, "twinmotion_lighting", lambda w: {"lamps": [1]}):
+        import webship
+        with mock.patch.object(webship, "lighting", fake, create=True):
+            r = lighting_presets.apply_preset("golden_hour", world=object())
+    cfg = json.loads(tmp.read_text(encoding="utf-8"))["lighting"]
+    assert cfg == {"bake": "final", **lighting_presets.preset_settings("golden_hour")}, cfg
+    assert fake.setup.called and r["preset"] == lighting_presets.PRESETS["golden_hour"]["label"] and r["warnings"] == []
+
+
 if __name__ == "__main__":
     n = 0
     for name, fn in sorted(globals().items()):

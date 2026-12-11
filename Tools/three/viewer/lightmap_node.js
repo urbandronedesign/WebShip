@@ -81,16 +81,25 @@ export class LightmappedMaterial extends MeshStandardNodeMaterial {
     }
     if (lmTexture) {
       this.lmChannel = lm.texture.texCoord || 0;
+      // lighting scenarios (light_layers.js setScenario): the base's texture node and values come from lay.base, whose
+      // Vector4s are changed in place and whose texture nodes get the new atlas (texNodes)
+      const lb = lay && lay.base;
+      if (lb) {
+        const node = this.lmTexNode = texture(lb.tex.value);
+        (lb.texNodes = lb.texNodes || new Set()).add(node);
+        this.addEventListener('dispose', () => lb.texNodes.delete(node));   // a disposed material's node: not kept
+      }
+      const own = (v, h) => uniform(h ? h.value : new Vector4(...v));
       // instanced lightmapped copies / merged meshes (compress.mjs): the entry is per instance / per vertex (lightmap.js
       // renames the attributes)
       const f = lm.wsLayerFetch;                        // layered instanced copies: the base from the data texture too
-      this.lmScaleBias = f ? f(0) : lm.instanced ? attribute('wsLmSB', 'vec4') : uniform(new Vector4(...lm.coordinateScaleBias));
-      this.lmScale = f ? f(1) : lm.instanced ? attribute('wsLmScale', 'vec4') : uniform(new Vector4(...lm.lightmapScale));
-      this.lmAdd = f ? f(2) : lm.instanced ? attribute('wsLmAdd', 'vec4') : uniform(new Vector4(...lm.lightmapAdd));
+      this.lmScaleBias = f ? f(0) : lm.instanced ? attribute('wsLmSB', 'vec4') : own(lm.coordinateScaleBias, lb && lb.sb);
+      this.lmScale = f ? f(1) : lm.instanced ? attribute('wsLmScale', 'vec4') : own(lm.lightmapScale, lb && lb.s);
+      this.lmAdd = f ? f(2) : lm.instanced ? attribute('wsLmAdd', 'vec4') : own(lm.lightmapAdd, lb && lb.a);
       if (!f && !lm.instanced && LM_OPTS.directional && hasDirectional(lm)) {
         const { scale, add } = coef1(lm);
-        this.lmScale1 = uniform(new Vector4(...scale));
-        this.lmAdd1 = uniform(new Vector4(...add));
+        this.lmScale1 = own(scale, lb && lb.s1);
+        this.lmAdd1 = own(add, lb && lb.a1);
       }
       // merged meshes (merge_static.mjs): coefficient 1's scale / add per vertex when the sources had it
       if (lm.instanced && lm.attrDirectional && LM_OPTS.directional) {
@@ -123,8 +132,9 @@ export class LightmappedMaterial extends MeshStandardNodeMaterial {
 
   // one HQ lightmap decode (the base, or a lighting layer with its own scale / add / scale-bias)
   decodeHQ(tex, sb, sc, ad, s1, a1) {
-    // one texture node per atlas, sampled twice (coefficient 0, then 1) through one UV node
-    const t = texture(tex);
+    // one texture node per atlas, sampled twice (coefficient 0, then 1) through one UV node (a node given: the base's,
+    // swapped by a lighting scenario)
+    const t = tex && tex.isNode ? tex : texture(tex);
     const uv0 = uv(this.lmChannel).mul(sb.xy).add(sb.zw).mul(vec2(1, 0.5)).toVar();
     const lm0 = t.sample(uv0);
     const lm1 = t.sample(uv0.add(vec2(0, 0.5)));
@@ -137,7 +147,7 @@ export class LightmappedMaterial extends MeshStandardNodeMaterial {
   }
 
   decodeLightMap() {
-    let irr = this.decodeHQ(this.lmTexture, this.lmScaleBias, this.lmScale, this.lmAdd, this.lmScale1, this.lmAdd1);
+    let irr = this.decodeHQ(this.lmTexNode || this.lmTexture, this.lmScaleBias, this.lmScale, this.lmAdd, this.lmScale1, this.lmAdd1);
     // the lighting layers, each decoded on its own, times its switch (light_layers.js)
     for (const l of this.lmLayers || []) irr = irr.add(this.decodeHQ(l.tex, l.sb, l.sc, l.ad, l.s1, l.a1).mul(l.w));
     return irr;

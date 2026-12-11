@@ -10,7 +10,7 @@
 // (parallax-corrected) in the probe's box; the environment's diffuse part is dropped (the lightmap has it).
 import * as THREE from 'three';
 import { kelvinToRGB } from './lights.js';
-import { applyWind, noWindFor } from './wind.js';
+import { applyWind, noWindFor, isFoliage } from './wind.js';
 import { DECODE_GLSL as DECODE, SPEC_OCC_GLSL, SPEC_OCC, specOccUniforms, setSpecOcclusion, hasDirectional, coef1, LM_OPTS,
   WS_LAYER_INST_GLSL, layerDeclGLSL, layerGLSL } from './lightmap_decode.js';
 import { layerRoom } from './light_layers_plan.js';
@@ -53,7 +53,18 @@ function patchedChunks() {
   let begin = THREE.ShaderChunk.lights_fragment_begin;
   if (begin.split(dirLine).length !== 2) throw new Error('three.js lights_fragment_begin changed: update lightmap.js');
   begin = begin.replace(dirLine, dirLine + ' && !defined( WS_NO_DIRECT )');
-  return { maps, mapsT, env, fill, irr, begin };
+  // foliage (WS_TRANSLUCENT): the directional lights' light through the leaf, after the loop's own RE_Direct (only the
+  // first RE_Direct after dirLine: the directional loop). directLight.color already carries the shadow.
+  const [head, tail] = begin.split(dirLine);
+  const re = 'RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );';
+  if (!tail.includes(re)) throw new Error('three.js lights_fragment_begin changed: update lightmap.js');
+  begin = head + dirLine + tail.replace(re, re + LEAF_GLSL);
+  // ... and its shadow lookup offset toward the sun on both faces (see LEAF_SHADOW_GLSL)
+  let shadowVert = THREE.ShaderChunk.shadowmap_vertex;
+  const nLine = 'vec3 shadowWorldNormal = transformNormalByInverseViewMatrix( transformedNormal, viewMatrix );';
+  if (shadowVert.split(nLine).length !== 2) throw new Error('three.js shadowmap_vertex changed: update lightmap.js');
+  shadowVert = shadowVert.replace(nLine, nLine + LEAF_SHADOW_GLSL);
+  return { maps, mapsT, env, fill, irr, begin, shadowVert };
 }
 let CHUNKS = null;
 
@@ -114,6 +125,38 @@ const IRR_GLSL = /* glsl */`
 		irradiance += uWsSun * ( max( nd, 0.0 ) + WS_WRAP * max( -nd, 0.0 ) )
 			+ max( shGetIrradianceAt( wsN, wsSh ), vec3( 0.0 ) );
 	}
+`;
+
+// Foliage under the shadowed baked sun (FILL.shadowedSun: a real DirectionalLight with a shadow map, main.js
+// addBakedSun). Two things UE's two-sided foliage does that three's plain lit material does not:
+// - LEAF_GLSL: light through the leaf. A card turned away from the sun got nothing from it (only the probes' SH,
+//   mostly sky: grey-blue); UE's foliage transmits the sun, tinted by the leaf (TWOSIDED_FOLIAGE: SubsurfaceColor,
+//   here the albedo), which is what makes back-lit fronds glow warm under a low sun. WS_WRAP of it, as the unshadowed
+//   fill's sun already had (FILL_GLSL), with the same shadow as the lit side.
+// - LEAF_SHADOW_GLSL: three offsets the shadow lookup along the VERTEX normal (shadowNormalBias, 3 cm here), which a
+//   double-sided card never flips. On every card whose front faces away from the sun that pushed the lookup 3 cm behind
+//   the leaf itself, so the leaf shadowed itself, lit side included: no sun at all, wherever it stood. Turned toward
+//   the sun, the offset lands in front of the leaf on both faces.
+//   Measured together (Serre_GRP01, a view toward the low sun): the non-palm foliage went from hue 108 / saturation
+//   0.09 (grey-green) to hue 58 / 0.18 (warm), Docs/VEGETATION.md.
+const LEAF_GLSL = /* glsl */`
+		#ifdef WS_TRANSLUCENT
+		reflectedLight.directDiffuse += directLight.color * ( WS_WRAP * saturate( - dot( geometryNormal, directLight.direction ) ) ) *
+			BRDF_Lambert( material.diffuseColor );
+		#endif
+`;
+// LEAF_SPEC (LM_OPTS.leafSpec, 0.25; ?leafspec=<k>): a STOPGAP for the missing canopy occlusion of the probe reflection.
+// A leaf (roughness 0.5-0.6, F0 0.04) reflects the probe, and a greenhouse probe is mostly sky: about 3x the light the
+// leaf's own diffuse gets, so the sky's reflection outweighed the leaf's colour (Serre_GRP01 palms: saturation 0.61 in
+// the texture, 0.20 on screen, 0.57 with no probe reflection; a white / cyan veil). UE scales its captures by the
+// pixel's volumetric lightmap over the capture's average brightness (ReflectionEnvironmentShared.ush
+// ComputeMixingWeight, rough surfaces), and the volumetric lightmap is dark inside a canopy. The probes' SH here is
+// interpolated from the same probes, so that ratio would be ~1: nothing to scale by until the plants get an occluded
+// irradiance (Docs/VEGETATION.md, plan). 0.25 measured: palm view foliage saturation 0.23 -> 0.40 (UE 0.67).
+const LEAF_SHADOW_GLSL = /* glsl */`
+	#ifdef WS_TRANSLUCENT
+		shadowWorldNormal *= dot( shadowWorldNormal, uWsSunDir ) < 0.0 ? - 1.0 : 1.0;
+	#endif
 `;
 
 // Clear glass: UE's translucent glass exports as a white BLEND material at 10-25 % opacity with ior 1 (no
@@ -245,6 +288,11 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null) {
     // leaves: some sun through the back of the card (UE's two-sided foliage); props: none
     c.defines = Object.assign({}, c.defines, { WS_WRAP: c.alphaTest > 0 || c.side === THREE.DoubleSide ? '0.35' : '0.0' });
   }
+  // foliage under the shadowed baked sun: light through the leaf + the shadow lookup on the sun's side (LEAF_GLSL)
+  const leaf = fill && FILL.shadowedSun && LM_OPTS.leafLight && isFoliage(src) && c.defines.WS_WRAP !== '0.0';
+  if (leaf) c.defines.WS_TRANSLUCENT = '';
+  // foliage without a lightmap: the probe reflection at LEAF_SPEC (envMapIntensity: a uniform, no new program)
+  if (fill && probe && isFoliage(src)) c.envMapIntensity = LM_OPTS.leafSpec;
   const noDirect = !!(tex && FILL.shadowedSun);   // the live sun is for the unlit meshes; this one has it baked
   if (noDirect) c.defines = Object.assign({}, c.defines, { WS_NO_DIRECT: '' });
   // the shared lightmap-less copy: probes.js swaps it per mesh for one with irr once the probes' SH exist
@@ -252,10 +300,11 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null) {
   c.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, u);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWsPos;' + (inst ? LM_INST_VERT_DECL : '') + (instDir ? LM_INST_DIR_VERT_DECL : '') +
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWsPos;' + (leaf ? '\nuniform vec3 uWsSunDir;' : '') + (inst ? LM_INST_VERT_DECL : '') + (instDir ? LM_INST_DIR_VERT_DECL : '') +
         (layInst ? '\nvarying float vWsInst;' : ''))
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWsPos = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;' +
-        (inst ? LM_INST_VERT_MAIN : '') + (instDir ? LM_INST_DIR_VERT_MAIN : '') + (layInst ? '\nvWsInst = float( gl_InstanceID );' : ''));
+        (inst ? LM_INST_VERT_MAIN : '') + (instDir ? LM_INST_DIR_VERT_MAIN : '') + (layInst ? '\nvWsInst = float( gl_InstanceID );' : ''))
+      .replace('#include <shadowmap_vertex>', leaf ? CHUNKS.shadowVert : '#include <shadowmap_vertex>');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWsPos;\nuniform vec3 uWsSunDir;\nuniform vec3 uWsSun;\nuniform vec3 uWsSky;\nuniform vec3 uWsGround;' + (inst ? LM_INST_FRAG_DECL + (instDir ? LM_INST_DIR_FRAG_DECL : '') : layInst ? '' : LM_DECL) +
         (lay ? layerDeclGLSL(nLay, { inst: layInst, dir: dirLay }) : '') + '\nuniform vec3 uProbeMin;\nuniform vec3 uProbeMax;\nuniform vec3 uProbePos;\nuniform float uWsSoRef;\nuniform float uWsSoK;' + (irr ? '\nuniform vec3 wsSh[ 9 ];' : ''))
@@ -263,10 +312,11 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null) {
       // without a lightmap: the fill above (the probe's diffuse is then dropped: the fill holds the ambient), or,
       // when the bake had no Static sun, the environment's diffuse part as the only ambient light
       .replace('#include <lights_fragment_maps>', tex ? mapsChunk : irr ? CHUNKS.irr : fill ? CHUNKS.fill : '#include <lights_fragment_maps>')
-      .replace('#include <lights_fragment_begin>', noDirect ? CHUNKS.begin : '#include <lights_fragment_begin>');
+      .replace('#include <lights_fragment_begin>', noDirect || leaf ? CHUNKS.begin : '#include <lights_fragment_begin>');
   };
   c.customProgramCacheKey = () => 'ws-lightmap' + (tex ? (inst ? '-lmi' : '-lm') : '') + (dir ? '-dir' : '') +
-    (lay ? `-L${nLay}${layInst ? 'i' : ''}${dirLay ? 'd' : ''}` : '') + (probe ? '-box' : '') + (fill ? (irr ? '-irr' : '-fill') + c.defines.WS_WRAP : '') + (noDirect ? '-nd' : '');
+    (lay ? `-L${nLay}${layInst ? 'i' : ''}${dirLay ? 'd' : ''}` : '') + (probe ? '-box' : '') + (fill ? (irr ? '-irr' : '-fill') + c.defines.WS_WRAP : '') + (noDirect ? '-nd' : '') +
+    (leaf ? '-leaf' : '');
   applyWind(c, src);   // foliage sway (wind.js): chains the onBeforeCompile and the cache key above
   if (glassHook && (c.userData.wsGlass || c.transmission > 0)) glassHook(c);   // glass.js: the chosen tint survives a rebuild
   materialCache.set(key, c);

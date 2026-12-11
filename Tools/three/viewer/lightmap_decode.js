@@ -18,7 +18,9 @@ export const DIRECTIONALITY_OFF = 0.6;       // LightmapCommon.ush, !USE_LM_DIRE
 export const SH_DC = 0.282095;               // LightMapAdd[1].w (the SH band-0 basis)
 
 // directional: the real directional term where the export has it (main.js ?dirlm=0: the constant, for A/B)
-export const LM_OPTS = { directional: true };
+// leafLight: the baked sun through and onto both sides of foliage (lightmap.js WS_TRANSLUCENT; ?leaflight=0 off);
+// leafSpec: the probe reflection's strength on foliage without a lightmap (lightmap.js LEAF_SPEC; ?leafspec=<k>)
+export const LM_OPTS = { directional: true, leafLight: true, leafSpec: 0.25 };
 
 export const hasDirectional = lm => !!(lm && Array.isArray(lm.lightmapScale1) && Array.isArray(lm.lightmapAdd1));
 
@@ -146,3 +148,4 @@ export const SPEC_OCC_GLSL = /* glsl */`
 	}
 #endif
 `;
+

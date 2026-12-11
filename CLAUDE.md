@@ -37,6 +37,7 @@ WebShip/
 │                 UE_TO_WEBXR.md (end-to-end path), UI.md (editor UI), THREE_VIEWER.md + PLAN_THREE_APP.md (three.js / WebXR
 │                 viewer), PUBLISH_THREE_WEBXR.md, PLAN_BAKE_AUDIT.md (bake audit v2: rules, measured loop)
 │                 TWINMOTION_FIDELITY.md (what the Datasmith route loses vs Twinmotion, the .tm format, recovery plan)
+│                 VEGETATION.md (foliage colour / quality in the viewer: measurements, fixes, ranked plan)
 ├─ Plugins/WebShip/
 │  ├─ Content/Python/init_unreal.py, webship/*.py   editor Python: menu.py (WebShip menu), panel.py (panel logic),
 │  │              panel_spec.py (panel layout as data) + panel_build.py (generates Content/EUW_WebShip and

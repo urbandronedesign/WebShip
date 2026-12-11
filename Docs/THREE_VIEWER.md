@@ -351,6 +351,8 @@ Combine with `&`, e.g. `?xrscale=0.8&mirrors=0`.
 | `irr=0` | on | The meshes without a lightmap keep the one sun / sky fill measured at the start point (default: each gets the reflection probes' irradiance at its own position, see 8) |
 | `dirlm=0` | on | UE's constant lightmap Directionality 0.6 instead of the directional term (A/B; the directional term needs coefficient 1's scale / add in the export, see 8) |
 | `sunshadow=0` | on | The baked sun lights the meshes without a lightmap unshadowed (default: a real light with a static shadow map, for those meshes only; lightmapped materials skip directional lights) |
+| `leaflight=0` | on | Foliage under the shadowed baked sun: no light through the leaf and three's own shadow offset (a double-sided leaf whose front faces away from the sun then shadows itself); see [VEGETATION.md](VEGETATION.md) |
+| `leafspec=<k>` | 0.25 | Strength of the probe reflection on foliage without a lightmap (1 = three's full reflection: a sky-white veil in a greenhouse); a stopgap for the missing canopy occlusion, see [VEGETATION.md](VEGETATION.md) |
 | `shadow=<px>` | 4096 | Shadow map size (baked sun for unlit meshes, unbaked lights) |
 | `sky=0` | on | No HDRI background (`sky.hdr` from lights.json `"sky"`) |
 | `skykey=0` | on | The sky at the interior's exposure (default: the background alone dimmed until the HDRI's median sits at 0.6 after exposure; never brightened) |
@@ -816,7 +818,7 @@ textures and geometries.
 | Vol3 exports | `scene.glb` / `lights.json` predate the full bake (sun now Static): re-export with the editor closed |
 | Variant materials unused in the map | Show "(n/a)": needs the material-library export |
 | Rect lights | Not added by `lights.js` (Vol3's are all Static, so baked) |
-| Plants | Two-sided foliage exported as default lit: too dark |
+| Plants | Colour and quality: measured, partly fixed, ranked plan in [VEGETATION.md](VEGETATION.md) (lost leaf opacity, canopy occlusion, impostors not exported) |
 | Grab physics | Ballistic fall + rays, no rotation or bounce, no object-to-object collision |
 | Quest quality pass (90 Hz, foveation, scale defaults) | Needs headset measurements |
 | One-click export | Built: menu + panel (first) → `export-all.ps1`. Not in `webship.ps1 -Target` (separate script) |

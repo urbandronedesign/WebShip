@@ -58,6 +58,14 @@ export function foliageOf(mat) {
   return null;
 }
 
+// foliage for the LIGHTING (lightmap.js: leaf translucency), whatever the sway: a merged mesh's wind-free copy
+// (wsWind false) is still a plant
+export function isFoliage(mat) {
+  if (!mat) return false;
+  const w = mat.userData && mat.userData.wsWind;
+  return w === false || w === true || (!!w && typeof w === 'object') || /^MI_Imp_/.test(mat.name || '');
+}
+
 // merge_static.mjs puts extras.wsSources on a merged mesh (GLTFLoader: the mesh's or its group's userData). Such a mesh has
 // one origin for many plants (a cell's corner, or the world's), so a height above it means nothing: it must not sway.
 export function isMergedMesh(mesh) {

@@ -666,6 +666,8 @@ async function main() {
     const sunShadowed = !liveSun && params.get('sunshadow') !== '0';
     if (scenarioSun) { FILL.on = true; FILL.shadowedSun = sunShadowed; }
     LM_OPTS.directional = params.get('dirlm') !== '0';   // ?dirlm=0: UE's constant Directionality 0.6 (A/B)
+    LM_OPTS.leafLight = params.get('leaflight') !== '0';   // ?leaflight=0: no sun through leaves, three's shadow offset
+    if (params.get('leafspec') !== null && Number(params.get('leafspec')) >= 0) LM_OPTS.leafSpec = Number(params.get('leafspec'));   // ?leafspec=1: three's full probe reflection on foliage
     const r = await applyEpicLightmaps(sg, makeMat);
     litEntries = r.entries;
     applyMaterialFeatures(sg.scene, { params, headset: NATIVE || /OculusBrowser|Quest/i.test(navigator.userAgent) });   // clearcoat / sheen floors; transmission -> clear glass on a headset

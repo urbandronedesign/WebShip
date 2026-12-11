@@ -24,7 +24,7 @@ If a page opens in the headset as a flat window with no ENTER VR, check first th
 ```
 Unreal map (baked)                         <Project>\WebShip\three\
   ├─ collision  ──►  collision.glb/.json      walk, teleport, start point
-  ├─ lit scene  ──►  scene.glb ──compress──►  scene_c/ (KTX2 + meshopt; every file < 100 MB, site < 1 GB)
+  ├─ lit scene  ──►  scene.glb ──compress──►  scene_c/ (KTX2 + meshopt; every file < 100 MB, site < 1 GB; opt-in scene_c_hd/ for desktops)
   ├─ probes     ──►  probes.json              reflections, mirrors
   └─ lights     ──►  lights.json              lights not baked into the lightmaps
 <Project>\WebShip\variants.json               grabbable objects + variant menu (optional)

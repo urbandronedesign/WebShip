@@ -102,6 +102,11 @@ glTF exporter sees. The collision export and `compress.mjs` read the same block:
 | `cull_small_m` | 0.35 | Distance cull (`compress.mjs`, `--cull-small-m` wins): a static node whose world bounds are under this (largest side, metres) is a small prop and gets `extras.wsCullDistance` |
 | `cull_distance_m` | 12 | (`--cull-distance-m` wins; 0 or not a number = no cull) The distance past which a small prop is not drawn, times its size class: tiny (under a third of `cull_small_m`) x0.5, small (under two thirds) x0.75, the rest x1 |
 | `wind` | `{"amplitude_m": 0.03, "speed": 1.0}` | Foliage wind sway (`webship\gltf_scene.py` `tag_foliage`, at export; `viewer/wind.js`): `amplitude_m` is the largest sway in metres at 1 m above a plant's base and higher, `speed` scales the time; `amplitude_m` 0 = no tag, no sway. A Quest caps it at 0.02 m |
+| `tiers` | false | `true` (or `compress.mjs --tiers`; `--no-tiers` wins): also write `scene_c_hd/`, the desktop tier (see "Quality tiers and web budgets" below) |
+| `texture_cap_hd` | 2048 | Largest colour-map side of the HD tier (`--cap-hd` wins) |
+| `normal_cap_hd` | 1024 | Largest normal-map side of the HD tier, near and far (`--normal-cap-hd` wins). 1024, not 2048: a desktop at 1080p-1440p sees little from 2048 normals on archviz surfaces, and on Serre_GRP01 they were 410 MB of a 685 MB HD tier (site 859 of 1024 MB) against 152 MB / 438 MB / 613 MB at 1024. Raise it for a project that wants it and has the room |
+| `near_colour_mb_hd` | 400 | Budget of the HD tier's UASTC colour set, near AND far (`--near-colour-mb-hd` wins); the rest falls back to ETC1S, near meshes first |
+| `budgets` | the profile's | Overrides of the profile's web budgets (`download_mb`, `draw_calls`, `mpix`), one item or all |
 | `collision_tolerance_cm` | 1 | Collision simplification tolerance (env `WEBSHIP_COLLISION_TOLERANCE_CM` wins) |
 | `denoise` | true | `false`: no denoising or dilation (the lightmaps go out as baked; a `scene.glb` denoised by an earlier export is restored from `scene_raw.glb`) |
 | `denoise_strength` | 1 | Blend of the denoised lightmap with the baked one (0..1; `--strength` of `denoise_lightmaps.mjs`) |
@@ -124,6 +129,27 @@ Also:
   anisotropy on colour and normal maps. `compress.mjs` prints the count and MB per class and stores them in
   `scene_c.json` (`textureClasses`); `inspect_textures.mjs` shows the codec (ETC1S / UASTC), supercompression and mip
   count of each texture. UASTC normals ignore RDO (ktx does not apply it to normal maps).
+- **Quality tiers and web budgets** (`compress.mjs`, `web_tiers.mjs`; E2). One document, two outputs. `scene_c/` is the **Quest
+  tier** and what every export has: colour cap `texture_cap` (1024 on a Quest project), ETC1S far colour, UASTC near colour within
+  `near_colour_mb`. With `"tiers": true`, the same run also writes `scene_c_hd/`, the **desktop tier**: colour cap `texture_cap_hd`,
+  UASTC for near *and* far colour within `near_colour_mb_hd`, normal maps `normal_cap_hd` (1024; Serre_GRP01: HD tier 438 MB of which 89 MB shared, site 613 MB). The two tiers share what they share:
+  the geometry is the same bytes, so `scene_c_hd/scene.gltf` points at `../scene_c/scene_<n>.bin`, and so does every texture
+  both tiers encode identically (lightmaps always; a colour map smaller than both caps). A texture is encoded once per distinct
+  (class, codec, size) setting, not once per tier, so the extra time is the colour maps that really change. The side files (light layers,
+  probes, lights, collision, tour, effects, particles) are not copied: the viewer reads them from `scene_c/` and `scene/` whichever
+  tier it loaded. The viewer finds the tier through `tiers.hd.dir` in the published `scene_c/manifest.json` (`scene_c.json` is
+  not published), and picks it on a desktop GPU: not a headset, not a phone or tablet (user agent or a coarse pointer), not a
+  software renderer (SwiftShader, llvmpipe). `?tier=quest|hd` overrides, and the choice is logged once (`[webship] tier hd: a desktop
+  GPU`). `scene_c.json` `"tiers"` holds both tiers' caps, sizes (`MB`, `ownMB`, `sharedMB`), colour Mpix and draw calls. Without
+  `tiers` a stale `scene_c_hd/` is deleted at the next compress. The site publishes `scene_c_hd/` with `scene_c/`.
+  **Web budgets:** each profile (`Templates\Profiles\<profile>.json`, `"web": {"budgets": {...}}`) lists `download_mb`, `draw_calls` and
+  `mpix` for the Quest tier: interior 250 / 900 / 120, exterior and large_site 350 / 1200 / 160, product 150 / 400 / 60. They are
+  **starting points, not measured limits**; tune them per project with intake `"web": {"budgets": {...}}`. Downloaded MB =
+  `scene_c/` without the light layers (loaded on demand) plus collision, probes, lights and the sky; draw calls = primitives of
+  the final mesh nodes (an instanced node is one); Mpix = the colour maps' pixels after the cap. `compress.mjs` checks them
+  after the write like the GitHub limits, but an item over its budget only prints a `WARN budgets over` line and records
+  `scene_c.json` `budgets: {item: {limit, value, over}}`; the step still passes and `export-all.ps1` shows the verdicts. The
+  GitHub limits keep their exit 3. No profile in `intake.json` (or an unknown one): interior's numbers.
 - **Lightmap denoising** (`denoise_lightmaps.mjs`, before compression): each atlas's covered texels (every
   lightmapped node's lightmap UVs rasterised, as the audit does) are decoded to linear colour (`lightmap_codec.mjs`:
   UE's HQ decode with the directionality left out). Each lightmap entry's charts are put in a tile of their own and
@@ -313,6 +339,7 @@ Combine with `&`, e.g. `?xrscale=0.8&mirrors=0`.
 | --- | --- | --- |
 | `file=<name>` | `scene_c/scene.gltf`, then `scene_c.glb`, then `scene.glb` | Lit scene file to load from `/scene/` |
 | `raw=1` | | Load the uncompressed `scene.glb` |
+| `tier=quest\|hd` | by device | Quality tier (an export made with `"tiers": true`): `hd` loads `scene_c_hd/`, `quest` loads `scene_c/`. Default: `hd` on a desktop GPU, `quest` on a headset, a phone or tablet, or a software renderer. Ignored without an HD tier |
 | `view=scene\|collision` | `scene` when there is one | Start view |
 | `exposure=<x>` | auto | Tone-mapping exposure. Default: measured once at the start view (log average of the middle 80 % of the linear luminance, set to 0.18; clamped 0.25-64), like UE's eye adaptation |
 | `autoexposure=0` | on | Exposure 1.0 instead of the measured one |
@@ -409,6 +436,7 @@ and the Lightmass bake already has the bounce and AO.
 | `serve.py` | Local server (`--project`, `--port`); sends `Cache-Control: no-store` |
 | `serve_https.py` | The same server over HTTPS on all interfaces, for the Quest Browser without adb (`--project`, `--port`, `--cert`/`--key`); makes a per-PC self-signed certificate (section 2) |
 | `cull_small.mjs` | Distance-cull policy of `compress.mjs`: size class and `extras.wsCullDistance` per small static node, and the nodes it leaves alone |
+| `web_tiers.mjs` | Quality tiers (`compress.mjs`): the encoding key that decides which textures the two tiers share, the file sharing (`../scene_c/` URIs) and the per-profile budget check |
 | `compress.mjs` + `epic_lightmaps.mjs` | glTF-Transform compression that keeps the UE lightmap extension and the lightmap UVs |
 | `extract_layer.mjs <Project> <id> [--png]` / `--finish` | Light layers: a layer export's lightmaps to `scene_c\layers\<id>\lm_<k>.ktx2` (UASTC, mips, like compress) + `scene_c\layers\<id>.json` (per node key); `--finish` writes `scene_c\layers.json` |
 | `inspect_textures.mjs <glb>` | Texture bytes by slot (base colour, normal, lightmap, ...) |
@@ -736,6 +764,9 @@ textures and geometries.
   `test_bake_log.py`, `test_testbake.py`): no Unreal needed.
 - **Glass presets, photo, pose:** `tests\glass_photo.test.mjs` (pose encode / decode / share link, preset application on a
   material-like object, the presets file against the built-in list, the photo file name + sizes + tone map): no browser.
+- **Quality tiers and budgets:** `tests\tiers.test.mjs` (the tier choice by user agent / GPU / `?tier=`, the budget check and the
+  four profiles' numbers, the texture-sharing key, the progress keys of the HD manifest, and two small `compress.mjs --no-ktx` runs:
+  the two-tier output with its shared `.bin`, and an over-budget WARN that still exits 0).
 - **Light layers:** `tests\light_layers.test.mjs` (extract_layer's mapping on a two-node fixture glb, `?lights=` parsing,
   the K-slot plan and its merged slot, per-node slot choice, the sampler room, the instance rows, and both shader paths
   building with layers; the lighting scenarios: `--finish`'s `scenarios` from synthetic folders, the scenario list,

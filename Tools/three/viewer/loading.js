@@ -32,7 +32,10 @@ export function stepForUrl(url) {
 }
 
 // A key that is the same for the manifest entry and the fetched URL: the path below scene/.
-export const fileKey = url => String(url).split('?')[0].replace(/^(.*\/)?scene\//, '').replace(/^\.\//, '');
+// "a/b/../c" -> "a/c": the desktop tier's scene.gltf names the files it shares with scene_c/ as ../scene_c/..., and three's loader
+// hands the URL on as it concatenated it
+export const collapseDots = p => { let q = String(p), r; while ((r = q.replace(/[^/]+\/\.\.\//, '')) !== q) q = r; return q; };
+export const fileKey = url => collapseDots(String(url).split('?')[0].replace(/^(.*\/)?scene\//, '').replace(/^\.\//, ''));
 
 // Bytes per step. A step's total is the sum of what is expected (manifest, Content-Length) and it grows when more
 // arrives than was expected; a step without bytes (probe capture, lights) counts as `weight` virtual bytes, done or not.
@@ -77,12 +80,13 @@ export function createProgress(defs = STEPS) {
   return api;
 }
 
-// manifest of compress.mjs (scene_c/manifest.json) -> expected bytes per file
-export function applyManifest(progress, m) {
+// manifest of compress.mjs (scene_c/manifest.json, or scene_c_hd/manifest.json: `dir`) -> expected bytes per file. The HD
+// tier's entries for files it shares with scene_c/ read '../scene_c/scene_0.bin': the same key the fetch gets.
+export function applyManifest(progress, m, dir = 'scene_c') {
   if (!m) return;
-  if (m.gltf) progress.expect('scene', 'scene_c/' + m.gltf.file, m.gltf.bytes);
-  for (const p of m.parts || []) progress.expect('scene', 'scene_c/' + p.file, p.bytes);
-  for (const t of m.textures || []) progress.expect('textures', 'scene_c/' + t.file, t.bytes);
+  if (m.gltf) progress.expect('scene', collapseDots(`${dir}/${m.gltf.file}`), m.gltf.bytes);
+  for (const p of m.parts || []) progress.expect('scene', collapseDots(`${dir}/${p.file}`), p.bytes);
+  for (const t of m.textures || []) progress.expect('textures', collapseDots(`${dir}/${t.file}`), t.bytes);
 }
 
 export const fmtMB = b => (b / 1048576).toFixed(b >= 10 * 1048576 ? 0 : 1);
@@ -363,8 +367,9 @@ export function createLoading(opts = {}) {
     setTitle(t) { if (t && !titleEl.textContent) titleEl.textContent = t; },
     // scene_c/manifest.json (compress.mjs): the totals up front; absent for an older export
     async loadManifest(sceneFile) {
-      if (!/^scene_c\//.test(sceneFile)) return;
-      try { const r = await fetch('scene/scene_c/manifest.json'); if (r.ok) applyManifest(progress, await r.json()); } catch { /* optional */ }
+      const m = /^(scene_c(?:_hd)?)\//.exec(sceneFile);
+      if (!m) return;
+      try { const r = await fetch(`scene/${m[1]}/manifest.json`); if (r.ok) applyManifest(progress, await r.json(), m[1]); } catch { /* optional */ }
     },
     // fallback when no byte was counted for the scene: the glTF loader's own progress event (the .gltf file only)
     gltfProgress(ev) {

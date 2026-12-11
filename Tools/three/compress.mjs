@@ -17,6 +17,11 @@
 // Draw calls: 4+ copies of a mesh -> GPU instancing; then static nodes per material + lightmap texture + grid cell ->
 // one merged mesh (merge_static.mjs; "web" merge_cell_m, --merge-cell-m, 0 = off). Small static props get extras.wsCullDistance
 // (cull_small.mjs; "web" cull_small_m, cull_distance_m, 0 = off) for viewer/lod.js.
+// Quality tiers (opt-in: intake "web" tiers: true, or --tiers; web_tiers.mjs): a second output scene_c_hd/ for the desktop from the
+// same run and document: colour cap texture_cap_hd (2048), UASTC for near AND far colour within near_colour_mb_hd (400), normal
+// maps normal_cap_hd (1024). Geometry and every texture encoded the same in both tiers exist once, in scene_c/ (the HD
+// scene.gltf points at them); layers / probes / lights / collision stay in scene_c/ and the viewer reads them there.
+// The Quest output is checked against the profile's web budgets (download MB, draw calls, Mpix): a WARN, never a failure.
 // Needs KTX-Software 4.3+ (ktx.exe): %LOCALAPPDATA%\WebShip\KTX-Software-4.4.2\bin, else on PATH.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -34,6 +39,7 @@ import { classifyTextures, mipFilter, ktx2Info, CLASSES, POLICY_DEFAULTS } from 
 import { planMerge, applyMerge, variantsNamesOf, MERGE_DEFAULTS } from './merge_static.mjs';
 import { applyCull, CULL_DEFAULTS } from './cull_small.mjs';
 import { autoCell, AUTO_CELL } from './viewer/reflections.js';
+import { TIER_DEFAULTS, BUDGET_ITEMS, encodingKey, budgetsFor, checkBudgets, shareFiles } from './web_tiers.mjs';
 
 const args = process.argv.slice(2);
 const project = args[0];
@@ -47,6 +53,7 @@ const intakeZones = (() => { try { return JSON.parse(fs.readFileSync(path.join(a
 const webCfg = { ...intakeWeb, normal_cap: normalCap };
 const numOr = (v, d) => (v === undefined || v === null || v === '' ? d : Number(v));
 const colorMode = opt('color', 'etc1s');
+const intakeAll = (() => { try { return JSON.parse(fs.readFileSync(path.join(args[0], 'WebShip', 'intake.json'), 'utf8')); } catch { return {}; } })();
 if (!project) { console.error('usage: node compress.mjs <Project> [--cap 2048] [--color etc1s|uastc]'); process.exit(2); }
 
 const ktxBin = path.join(process.env.LOCALAPPDATA || '', 'WebShip', 'KTX-Software-4.4.2', 'bin');
@@ -54,7 +61,11 @@ if (fs.existsSync(path.join(ktxBin, 'ktx.exe'))) process.env.PATH = ktxBin + pat
 
 const dir = path.join(project, 'WebShip', 'three');
 const single = args.includes('--glb');
-const outDir = path.join(dir, 'scene_c');
+const outDir = path.join(dir, 'scene_c'), hdDir = path.join(dir, 'scene_c_hd');
+const tiers = !single && (args.includes('--tiers') || intakeWeb.tiers === true) && !args.includes('--no-tiers');
+const hdCaps = { colour: Number(opt('cap-hd', numOr(intakeWeb.texture_cap_hd, TIER_DEFAULTS.texture_cap_hd))),
+  normal: Number(opt('normal-cap-hd', numOr(intakeWeb.normal_cap_hd, TIER_DEFAULTS.normal_cap_hd))),
+  nearColourMB: Number(opt('near-colour-mb-hd', numOr(intakeWeb.near_colour_mb_hd, TIER_DEFAULTS.near_colour_mb_hd))) };
 const src = path.join(dir, 'scene.glb'), dst = single ? path.join(dir, opt('out', 'scene_c.glb')) : path.join(outDir, 'scene.gltf');
 const MB = 2 ** 20;
 const fileLimit = Number(opt('file-limit-mb', intakeWeb.file_limit_mb || 100)) * MB;
@@ -278,27 +289,40 @@ console.log(`near colour UASTC: ~${policy.nearUastcMB.toFixed(0)} MB estimated (
 const filter = mipFilter(webCfg.mip_filter);
 const rdoLambda = numOr(webCfg.uastc_rdo, POLICY_DEFAULTS.uastc_rdo), etc1sQ = numOr(webCfg.etc1s_quality, POLICY_DEFAULTS.etc1s_quality);
 const TAG = '__ws_';
-const tagged = new Map();   // texture -> class key
-if (doKtx) [...policy].forEach(([t, p], i) => {
-  const ext = t.getMimeType() === 'image/png' ? 'png' : 'jpg';
-  const key = `${p.cls}.${p.mode}`;
-  t.setURI(`${TAG}${key.replace('.', '_')}_${i}.${ext}`);
-  tagged.set(t, key);
-});
-const steps = [];
-if (doKtx) {
+// texture -> class key; every texture of the policy gets a tagged URI, except a `reuse`d one (tiers: already encoded by the
+// other tier, kept as it is: its URI matches no pattern and toktx skips KTX2 anyway)
+const tagPolicy = pol => {
+  const tg = new Map();
+  if (doKtx) [...pol].forEach(([t, p], i) => {
+    const ext = t.getMimeType() === 'image/png' ? 'png' : t.getMimeType() === 'image/ktx2' ? 'ktx2' : 'jpg';
+    const key = `${p.cls}.${p.mode}`;
+    t.setURI(p.reuse ? `reused_${i}.${ext}` : `${TAG}${key.replace('.', '_')}_${i}.${ext}`);
+    tg.set(t, key);
+  });
+  return tg;
+};
+const ktxSteps = (pol, colourCap) => {
+  const sizeCap = [colourCap, colourCap];
   const common = { encoder: sharp, mipmaps: true, filter };
   const uastc = (cls, extra) => toktx({ ...common, mode: Mode.UASTC, level: 2, zstd: 18, pattern: new RegExp(`^${TAG}${cls}_uastc_`), ...extra });
-  const sizeOf = cls => { const c = [...policy.values()].find(p => p.cls === cls); return c && c.cap ? [c.cap, c.cap] : sizeCap; };
-  steps.push(
+  const sizeOf = cls => { const c = [...pol.values()].find(p => p.cls === cls); return c && c.cap ? [c.cap, c.cap] : sizeCap; };
+  return [
     uastc('lightmap', { rdo: false }),
     uastc('normal_near', { rdo: true, rdoLambda: 1, resize: sizeOf('normal_near') }),
     uastc('normal_far', { rdo: true, rdoLambda: 1, resize: sizeOf('normal_far') }),
     uastc('colour_pinned', { rdo: true, rdoLambda, resize: sizeCap }),
     uastc('colour_near', { rdo: true, rdoLambda, resize: sizeCap }),
     uastc('colour_far', { rdo: true, rdoLambda, resize: sizeCap }),
-    toktx({ ...common, mode: Mode.ETC1S, quality: etc1sQ, compression: 2, resize: sizeCap, pattern: new RegExp(`^${TAG}colour_(near|far)_etc1s_`) }));
-}
+    toktx({ ...common, mode: Mode.ETC1S, quality: etc1sQ, compression: 2, resize: sizeCap, pattern: new RegExp(`^${TAG}colour_(near|far)_etc1s_`) })];
+};
+// tiers: what each texture is before any encoding, to restore it for the second tier, and its encoding key under the Quest policy
+const originals = new Map();
+if (tiers) for (const t of doc.getRoot().listTextures()) originals.set(t, { image: t.getImage(), mime: t.getMimeType(), size: t.getSize() });
+const questKeys = new Map();
+if (tiers) for (const [t, p] of policy) questKeys.set(t, encodingKey(p, originals.get(t).size, cap));
+const tagged = tagPolicy(policy);
+const steps = [];
+if (doKtx) steps.push(...ktxSteps(policy, cap));
 // quantizeGeneric 16: the merged meshes' per-vertex lightmap entries (_LM_*, merge_static.mjs) inside [-1, 1] are
 // quantized as generic attributes (12 bits by default: coordinateScaleBias off by a texel of a 4096 atlas)
 if (doMeshopt) steps.push(meshopt({ encoder: MeshoptEncoder, level: 'medium', quantizePosition: 16, quantizeTexcoord: 16, quantizeGeneric: 16 }));
@@ -313,19 +337,34 @@ doc.setLogger(docLogger);
 if (quiet.n) console.log(`quantize: ${quiet.n} per-vertex lightmap attributes outside [-1, 1] kept as float (merged meshes)`);
 
 // per-class report: count and MB after compression, plus mips and codec read back from the KTX2 headers
-const classes = {};
-for (const [t, p] of policy) {
-  const key = tagged.get(t) || p.cls, c = classes[key] = classes[key] || { count: 0, MB: 0, codec: new Set(), mips: [] };
-  c.count++; c.MB += t.getImage().byteLength / 1e6;
-  if (t.getMimeType() === 'image/ktx2') { const k = ktx2Info(t.getImage()); c.codec.add(`${k.codec}/${k.scheme}`); c.mips.push(k.levels); }
-}
-const textureClasses = Object.fromEntries(Object.entries(classes).sort().map(([k, c]) => [k, { label: CLASSES[k.split('.')[0]], count: c.count,
-  MB: +c.MB.toFixed(2), codec: [...c.codec].join(' '), minMipLevels: c.mips.length ? Math.min(...c.mips) : null }]));
-const flat = [...policy].filter(([t]) => t.getMimeType() === 'image/ktx2' && ktx2Info(t.getImage()).levels < 2);
-const noMips = flat.filter(([t]) => Math.min(...t.getSize()) > 4).map(([t]) => t.getName() || t.getURI());
-for (const [k, c] of Object.entries(textureClasses)) console.log(`  ${c.label.padEnd(22)} ${k.split('.')[1] || ''}`.padEnd(32) +
-  `${String(c.count).padStart(4)}  ${c.MB.toFixed(1).padStart(7)} MB  ${c.codec}  mips >= ${c.minMipLevels}`);
-if (noMips.length) console.warn(`WARNING: ${noMips.length} KTX2 textures without mip levels: ${noMips.slice(0, 5).join(', ')}`);
+const classReport = (pol, tg, label = '') => {
+  const classes = {};
+  for (const [t, p] of pol) {
+    const key = tg.get(t) || p.cls, c = classes[key] = classes[key] || { count: 0, MB: 0, codec: new Set(), mips: [] };
+    c.count++; c.MB += t.getImage().byteLength / 1e6;
+    if (t.getMimeType() === 'image/ktx2') { const k = ktx2Info(t.getImage()); c.codec.add(`${k.codec}/${k.scheme}`); c.mips.push(k.levels); }
+  }
+  const textureClasses = Object.fromEntries(Object.entries(classes).sort().map(([k, c]) => [k, { label: CLASSES[k.split('.')[0]], count: c.count,
+    MB: +c.MB.toFixed(2), codec: [...c.codec].join(' '), minMipLevels: c.mips.length ? Math.min(...c.mips) : null }]));
+  const flat = [...pol].filter(([t]) => t.getMimeType() === 'image/ktx2' && ktx2Info(t.getImage()).levels < 2);
+  const noMips = flat.filter(([t]) => Math.min(...t.getSize()) > 4).map(([t]) => t.getName() || t.getURI());
+  for (const [k, c] of Object.entries(textureClasses)) console.log(`${label}  ${c.label.padEnd(22)} ${k.split('.')[1] || ''}`.padEnd(32 + label.length) +
+    `${String(c.count).padStart(4)}  ${c.MB.toFixed(1).padStart(7)} MB  ${c.codec}  mips >= ${c.minMipLevels}`);
+  if (noMips.length) console.warn(`WARNING: ${label}${noMips.length} KTX2 textures without mip levels: ${noMips.slice(0, 5).join(', ')}`);
+  return { textureClasses, noMips };
+};
+const { textureClasses, noMips } = classReport(policy, tagged);
+// tiers: keep the Quest encoding of every texture for the HD pass (a texture the HD policy encodes the same is not encoded again)
+const questEncoded = new Map();
+if (tiers) for (const t of doc.getRoot().listTextures()) questEncoded.set(t, { image: t.getImage(), mime: t.getMimeType() });
+// colour pixels after the cap, for the Mpix budget (lightmaps and normal maps are not colour; read back from the KTX2 header)
+const colourMpix = pol => [...pol].filter(([, p]) => /^colour/.test(p.cls)).reduce((m, [t]) => {
+  const [w, h] = t.getMimeType() === 'image/ktx2' ? (k => [k.width, k.height])(ktx2Info(t.getImage())) : (t.getSize() || [0, 0]);
+  return m + w * h / 1e6;
+}, 0);
+const questMpix = colourMpix(policy), questTextureMB = sizes() / 1e6;
+// draw calls of the final document, as merge_static.mjs counts them (primitives of the mesh nodes; an instanced node is one)
+const questDrawCalls = doc.getRoot().listNodes().reduce((n, nd) => n + (nd.getMesh() ? nd.getMesh().listPrimitives().length : 0), 0);
 
 const lmAfter = doc.getRoot().listNodes().filter(n => n.getExtension('EPIC_lightmap_textures')).length;
 const notKtx = !doKtx ? [] : doc.getRoot().listTextures().filter(t => t.getMimeType() !== 'image/ktx2').map(t => t.getName() || t.getURI());
@@ -401,48 +440,106 @@ if (!single) {
 await io.write(dst, doc);
 
 // manifest: what the viewer expects to download (progress by bytes) and what is near the start point
-// (scene_c.json "manifest"; also scene_c/manifest.json, the copy that gets published)
-let manifest = null;
-if (!single) {
-  const size = f => fs.statSync(path.join(outDir, f)).size;
-  const NEAR_M = Number(opt('near-m', intakeWeb.near_radius_m || 20));
+// (scene_c.json "manifest"; also <tier dir>/manifest.json, the copy that gets published). `shared` (the HD tier): files that
+// live in scene_c/ and are named by their relative path from the tier's folder ('../scene_c/scene_0.bin').
+const NEAR_M = Number(opt('near-m', intakeWeb.near_radius_m || 20));
+const makeManifest = (tierDir, texNear, shared = {}) => {
+  const where = f => shared[f] ? path.join(tierDir, shared[f]) : path.join(tierDir, f);
+  const size = f => fs.statSync(where(f)).size, name = f => shared[f] || f;
   const { partNearest = [], meshBytes = [] } = globalThis.__split || {};
   const parts = fs.readdirSync(outDir).filter(f => /^scene_\d+\.bin$/.test(f)).sort((a, b) => parseInt(a.slice(6)) - parseInt(b.slice(6)))
-    .map((file, i) => ({ file, bytes: size(file), nearest_m: partNearest[i] ?? null }));
-  const textures = fs.readdirSync(path.join(outDir, 'tex')).sort((a, b) => parseInt(a) - parseInt(b))
-    .map(f => ({ file: 'tex/' + f, bytes: size('tex/' + f) }));
-  const texList = [...doc.getRoot().listTextures()];
-  texList.forEach(t => { const e = textures.find(x => x.file === t.getURI()); if (e) e.near = isNearTexture(t); });
+    .map((file, i) => ({ file: name(file), bytes: size(file), nearest_m: partNearest[i] ?? null }));
+  const texFiles = [...doc.getRoot().listTextures()].map(t => t.getURI()).filter(Boolean);
+  const textures = texFiles.sort((a, b) => parseInt(a.slice(4)) - parseInt(b.slice(4))).map(f => ({ file: name(f), bytes: size(f) }));
+  [...doc.getRoot().listTextures()].forEach(t => { const e = textures.find(x => x.file === name(t.getURI())); if (e) e.near = texNear(t); });
   const sum = (a, f = x => x.bytes) => a.reduce((s, x) => s + f(x), 0);
   const geoTotal = sum(meshBytes), geoNear = sum(meshBytes.filter(m => m.nearest_m !== null && m.nearest_m <= NEAR_M));
-  const texTotal = sum(textures), texNear = sum(textures.filter(t => t.near));
-  manifest = { gltf: { file: 'scene.gltf', bytes: size('scene.gltf') }, parts, textures,
+  const texTotal = sum(textures), texNear_ = sum(textures.filter(t => t.near));
+  return { gltf: { file: 'scene.gltf', bytes: fs.statSync(path.join(tierDir, 'scene.gltf')).size }, parts, textures,
     near: { radius_m: NEAR_M, start: startPoint, geometry_fraction: geoTotal ? +(geoNear / geoTotal).toFixed(3) : null,
-            texture_fraction: texTotal ? +(texNear / texTotal).toFixed(3) : null } };
+            texture_fraction: texTotal ? +(texNear_ / texTotal).toFixed(3) : null } };
+};
+const logManifest = (m, label = '') => console.log(`${label}manifest: ${m.parts.length} parts, ${m.textures.length} textures; near (${m.near.radius_m} m of the start): geometry ` +
+  `${m.near.geometry_fraction === null ? 'n/a' : (100 * m.near.geometry_fraction).toFixed(0) + '%'} (uncompressed), ` +
+  `textures ${m.near.texture_fraction === null ? 'n/a' : (100 * m.near.texture_fraction).toFixed(0) + '%'} of the bytes`);
+let manifest = null;
+if (!single) {
+  manifest = makeManifest(outDir, isNearTexture);
   fs.writeFileSync(path.join(outDir, 'manifest.json'), JSON.stringify(manifest) + '\n');
-  console.log(`manifest: ${parts.length} parts, ${textures.length} textures; near (${NEAR_M} m of the start): geometry ` +
-    `${manifest.near.geometry_fraction === null ? 'n/a' : (100 * manifest.near.geometry_fraction).toFixed(0) + '%'} (uncompressed), ` +
-    `textures ${manifest.near.texture_fraction === null ? 'n/a' : (100 * manifest.near.texture_fraction).toFixed(0) + '%'} of the bytes`);
+  logManifest(manifest);
+}
+
+// ---- the desktop tier (scene_c_hd/): the same document, textures encoded again under the HD caps. Needs the Quest output written
+// first (its files are what the HD tier shares); everything the Quest pass did to the document (merge, quantization, the buffer
+// split) stays, so the geometry is the same bytes and shareFiles() keeps one copy.
+fs.rmSync(hdDir, { recursive: true, force: true });                        // a stale tier of an earlier run never outlives its opt-in
+let hdRecord = null, hdManifest = null;
+if (tiers) {
+  const th = Date.now();
+  for (const [t, o] of originals) t.setImage(o.image).setMimeType(o.mime);   // the sources again (a texture toktx failed on is one already)
+  const webHd = { ...webCfg, normal_cap: hdCaps.normal, normal_cap_near: hdCaps.normal, near_colour_mb: hdCaps.nearColourMB };
+  const policyHd = classifyTextures(doc, intakeZones, webHd, { colorFar: 'uastc', cap: hdCaps.colour, budgetAll: true });
+  let reused = 0;
+  for (const [t, p] of policyHd) {
+    const q = questEncoded.get(t);
+    // encoded the same under the Quest policy (lightmaps; a colour map under both caps): the Quest bytes, not another toktx run
+    if (doKtx && q && q.mime === 'image/ktx2' && encodingKey(p, originals.get(t).size, hdCaps.colour) === questKeys.get(t)) { t.setImage(q.image).setMimeType(q.mime); p.reuse = true; reused++; }
+  }
+  const taggedHd = tagPolicy(policyHd);
+  console.log(`HD tier: colour cap ${hdCaps.colour}, normals ${hdCaps.normal}, UASTC colour ~${policyHd.nearUastcMB.toFixed(0)} MB estimated (near_colour_mb_hd ${hdCaps.nearColourMB}); ` +
+    `${policyHd.demoted.length} textures demoted to ETC1S; ${reused} of ${policyHd.size} textures reuse the Quest encoding`);
+  if (doKtx) await doc.transform(...ktxSteps(policyHd, hdCaps.colour));
+  const { textureClasses: hdClasses } = classReport(policyHd, taggedHd, 'HD ');
+  const isNearHd = t => { const p = policyHd.get(t); return !p || !/_far$/.test(p.cls); };
+  [...doc.getRoot().listTextures()].sort((a, b) => Number(isNearHd(b)) - Number(isNearHd(a))).forEach((t, i) =>
+    t.setURI(`tex/${i}.${t.getMimeType() === 'image/ktx2' ? 'ktx2' : t.getMimeType() === 'image/png' ? 'png' : 'jpg'}`));
+  fs.mkdirSync(path.join(hdDir, 'tex'), { recursive: true });
+  await io.write(path.join(hdDir, 'scene.gltf'), doc);
+  const own = fs.readdirSync(hdDir, { recursive: true }).filter(f => fs.statSync(path.join(hdDir, f)).isFile())
+    .reduce((n, f) => n + fs.statSync(path.join(hdDir, f)).size, 0);
+  const { shared, sharedBytes } = shareFiles(outDir, hdDir);
+  hdManifest = makeManifest(hdDir, isNearHd, shared);
+  fs.writeFileSync(path.join(hdDir, 'manifest.json'), JSON.stringify(hdManifest) + '\n');
+  logManifest(hdManifest, 'HD ');
+  hdRecord = { dir: 'scene_c_hd', cap: hdCaps.colour, normalCap: hdCaps.normal, nearColourMB: hdCaps.nearColourMB, colorFar: 'uastc',
+    textureClasses: hdClasses, reusedTextures: reused, nearColourDemoted: policyHd.demoted.length, nearColourUastcMB: +policyHd.nearUastcMB.toFixed(1),
+    colourMpix: +colourMpix(policyHd).toFixed(1), sharedFiles: Object.keys(shared).length, sharedMB: +(sharedBytes / MB).toFixed(1),
+    ownMB: +((own - sharedBytes) / MB).toFixed(1), seconds: Math.round((Date.now() - th) / 1000) };
+  // the Quest viewer finds the tier by this key of the published manifest (scene_c.json is not published)
+  manifest.tiers = { hd: { dir: 'scene_c_hd' } };
+  fs.writeFileSync(path.join(outDir, 'manifest.json'), JSON.stringify(manifest) + '\n');
 }
 
 // GitHub Pages limits on what make_site publishes
 const walk = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(path.join(d, e.name))
   : [{ path: path.join(d, e.name), size: fs.statSync(path.join(d, e.name)).size }]);
 const sceneFiles = single ? [{ path: dst, size: fs.statSync(dst).size }] : walk(outDir);
-const published = [...sceneFiles,
-  ...['collision.glb', 'collision.json', 'probes.json', 'lights.json', 'sky.hdr', 'variants.json'].map(f => path.join(dir, f))
-    .filter(f => fs.existsSync(f)).map(f => ({ path: f, size: fs.statSync(f).size })),
+const hdFiles = tiers ? walk(hdDir) : [];                       // what the HD tier holds of its own (the rest is scene_c/'s)
+const dataFiles = ['collision.glb', 'collision.json', 'probes.json', 'lights.json', 'sky.hdr', 'variants.json'].map(f => path.join(dir, f))
+  .filter(f => fs.existsSync(f)).map(f => ({ path: f, size: fs.statSync(f).size }));
+const published = [...sceneFiles, ...hdFiles,
+  ...dataFiles,
   ...walk(path.join(path.dirname(fileURLToPath(import.meta.url)), 'viewer'))];
 const sceneBytes = sceneFiles.reduce((s, f) => s + f.size, 0), siteBytes = published.reduce((s, f) => s + f.size, 0);
 const biggest = published.reduce((m, f) => (f.size > m.size ? f : m), { size: 0 });
 const over = published.filter(f => f.size > fileLimit);
 const limits = { fileLimitMB: fileLimit / MB, siteLimitMB: siteLimit / MB, files: sceneFiles.length,
   biggestFile: path.relative(dir, biggest.path), biggestMB: +(biggest.size / MB).toFixed(1), siteMB: +(siteBytes / MB).toFixed(1) };
+// web budgets of the profile (Quest tier): download = scene_c/ without the light layers (loaded on demand) + the data files the
+// first load reads; draw calls; colour Mpix after the cap. A WARN, never a failure.
+const budgets = (() => {
+  const { limits: lim, from } = budgetsFor(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'Plugins', 'WebShip', 'Templates', 'Profiles'), intakeAll);
+  const dl = [...sceneFiles.filter(f => !/^layers([\\/]|\.json$)/.test(path.relative(outDir, f.path))), ...dataFiles].reduce((n, f) => n + f.size, 0);
+  const c = checkBudgets(lim, { download_mb: +(dl / MB).toFixed(1), draw_calls: questDrawCalls, mpix: +questMpix.toFixed(1) });
+  return { profile: intakeAll.profile || null, from, ...c };
+})();
 const out = {
   src: fs.statSync(src).size, dst: sceneBytes, limits, seconds: Math.round((Date.now() - t0) / 1000),
   texturesBefore: before.textures, textureMBBefore: +(before.textureBytes / 1e6).toFixed(1),
-  texturesAfter: doc.getRoot().listTextures().length, textureMBAfter: +(sizes() / 1e6).toFixed(1),
-  lightmappedNodes: lmAfter, notKtx2: notKtx, cap, colorMode, textureClasses, nearColourDemoted: policy.demoted.length, nearColourUastcMB: +policy.nearUastcMB.toFixed(1), texturesWithoutMips: noMips.length, instancedMeshes: instanced, instancedNodes: instanceNodes, lightmappedInstanced: globalThis.__lmInstanced, merge: mergeRecord, cull: cullRecord, manifest,
+  texturesAfter: doc.getRoot().listTextures().length, textureMBAfter: +questTextureMB.toFixed(1),
+  lightmappedNodes: lmAfter, notKtx2: notKtx, cap, colorMode, textureClasses, nearColourDemoted: policy.demoted.length, nearColourUastcMB: +policy.nearUastcMB.toFixed(1), texturesWithoutMips: noMips.length, instancedMeshes: instanced, instancedNodes: instanceNodes, lightmappedInstanced: globalThis.__lmInstanced, merge: mergeRecord, cull: cullRecord, manifest, budgets: budgets.items, budgetsFrom: budgets.from,
+  tiers: tiers ? { quest: { dir: 'scene_c', cap, colorMode, MB: +(sceneBytes / MB).toFixed(1), textureMB: +questTextureMB.toFixed(1), colourMpix: +questMpix.toFixed(1), drawCalls: questDrawCalls },
+    hd: { ...hdRecord, MB: +(hdRecord.ownMB + hdRecord.sharedMB).toFixed(1) } } : null,
 };
 fs.writeFileSync(path.join(dir, 'scene_c.json'), JSON.stringify(out, null, 2) + '\n');
 console.log(`${(out.src / 1e6).toFixed(1)} MB -> ${(out.dst / 1e6).toFixed(1)} MB in ${out.seconds} s; textures ` +
@@ -450,6 +547,13 @@ console.log(`${(out.src / 1e6).toFixed(1)} MB -> ${(out.dst / 1e6).toFixed(1)} M
   `not KTX2: ${notKtx.length ? notKtx.join(', ') : 'none'}`);
 console.log(`GitHub Pages: ${limits.files} scene files, biggest ${limits.biggestFile} ${limits.biggestMB} MB ` +
   `(limit ${limits.fileLimitMB}), site ${limits.siteMB} MB (limit ${limits.siteLimitMB})`);
+if (tiers) console.log(`tiers: Quest ${(sceneBytes / MB).toFixed(1)} MB (colour cap ${cap}), HD ${out.tiers.hd.MB} MB (colour cap ${hdCaps.colour}; ${out.tiers.hd.ownMB} MB of its own, ` +
+  `${out.tiers.hd.sharedMB} MB shared with scene_c/ in ${out.tiers.hd.sharedFiles} files), ${hdRecord.seconds} s for the HD tier`);
+{
+  const b = budgets.items, f = k => `${k} ${b[k].value}/${b[k].limit}${b[k].over ? ' OVER' : ''}`;
+  console.log(`budgets (${budgets.from}): ${BUDGET_ITEMS.map(f).join(', ')}`);
+  if (budgets.warnings.length) console.warn(`WARN budgets over (Quest tier): ${budgets.warnings.join('; ')}`);
+}
 if (over.length || siteBytes > siteLimit) {
   if (over.length) console.error(`OVER THE FILE LIMIT (${limits.fileLimitMB} MB): ` +
     over.map(f => `${path.relative(dir, f.path)} ${(f.size / MB).toFixed(0)} MB`).join(', ') +

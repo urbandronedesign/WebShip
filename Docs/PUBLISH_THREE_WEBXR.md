@@ -85,6 +85,7 @@ foreach ($f in "collision.glb", "collision.json", "probes.json", "lights.json", 
   if (Test-Path "$src\$f") { Copy-Item "$src\$f" "$Site\scene\" -Force }
 }
 Copy-Item "$src\scene_c" "$Site\scene\" -Recurse -Force
+if (Test-Path "$src\scene_c_hd") { Copy-Item "$src\scene_c_hd" "$Site\scene\" -Recurse -Force }   # the desktop tier (intake web tiers: true); it points at scene_c\ files, so both go
 if (Test-Path "$Proj\WebShip\variants.json") { Copy-Item "$Proj\WebShip\variants.json" "$Site\scene\" -Force }
 New-Item -ItemType File -Force "$Site\.nojekyll" | Out-Null   # serve the files as they are (no Jekyll)
 ```
@@ -94,7 +95,7 @@ New-Item -ItemType File -Force "$Site\.nojekyll" | Out-Null   # serve the files 
 | `scene_c\` (compressed: `scene.gltf`, `scene_<n>.bin`, `tex\`) | `scene.glb` (uncompressed, ~500 MB) |
 | `collision.glb` | `collision_raw.glb` (a test reference) |
 
-The viewer loads `scene_c/scene.gltf`, else an older single `scene_c.glb`, else `scene.glb`.
+The viewer loads `scene_c/scene.gltf` (on a desktop GPU `scene_c_hd/scene.gltf` when the export has that tier), else an older single `scene_c.glb`, else `scene.glb`.
 
 **Hard limits, enforced by the export** (`compress.mjs` exits with code 3 and names the culprit; `three.py site`
 refuses too):

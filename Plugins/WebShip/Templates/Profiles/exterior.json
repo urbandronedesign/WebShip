@@ -7,6 +7,9 @@
     "quest": {"triangles": 1000000, "draw_calls": 400, "texture_mpix": 250.0},
     "web":   {"triangles": 2500000, "draw_calls": 1500, "texture_mpix": 300.0}
   },
+  "web": {
+    "budgets": {"download_mb": 350, "draw_calls": 1200, "mpix": 160}
+  },
   "prep": {"far_max_tris": 10000, "mid_max_tris": 60000, "veg_cull_start_m": 120.0, "veg_cull_end_m": 200.0,
            "quest_veg_cull_m": 80.0, "quest_min_lod_tris": 10000, "quest_texture_cap": 2048, "web_texture_cap": 2048},
   "levers": [

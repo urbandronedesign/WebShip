@@ -241,6 +241,11 @@ foreach ($s in $steps) {
                 elseif ($code -eq 3) { "over the GitHub Pages limits: " + ((Select-String -Path $log -Pattern '^OVER ' | ForEach-Object { $_.Line }) -join " | ") }
                 else { "exit code ${code}: " + ((Get-Content $log -Tail 3) -join " | ") }
         if ($ok -and $pages) { $text += "; " + $pages.Matches[0].Groups[1].Value }
+        # quality tiers (intake web tiers: true) and the profile's web budgets: reported, never a failure (compress.mjs only WARNs)
+        $tiers = (Select-String -Path $log -Pattern '^tiers: (.*)$' | Select-Object -Last 1)
+        $bud = (Select-String -Path $log -Pattern '^budgets \((.*)$' | Select-Object -Last 1)
+        if ($ok -and $tiers) { $text += "; tiers: " + $tiers.Matches[0].Groups[1].Value }
+        if ($ok -and $bud) { $text += "; budgets (" + $bud.Matches[0].Groups[1].Value }
         Write-Host ("   {0} in {1} s: {2}" -f $(if ($ok) { "PASS" } else { "FAIL" }), $secs, $text)
         $report.steps["compress"] = [ordered]@{ ok = [bool]$ok; seconds = $secs; result = $text; log = $log }
         if (-not $ok) { $failed += "compress" }

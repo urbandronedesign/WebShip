@@ -111,7 +111,7 @@ function materialsOf(texture) {
 
 // -> Map<Texture, { cls, mode: 'uastc' | 'etc1s', cap: number | null, rdo: boolean, reason }>
 // zonesBox: intake "zones" (or its playBox()); webCfg: intake "web" merged over POLICY_DEFAULTS by the caller or here.
-// opts.colorFar: 'etc1s' | 'uastc' (compress.mjs --color).
+// opts.colorFar: 'etc1s' | 'uastc' (compress.mjs --color). opts.budgetAll: the far UASTC colour maps count in near_colour_mb.
 export function classifyTextures(doc, zonesBox, webCfg = {}, opts = {}) {
   const cfg = { ...POLICY_DEFAULTS, ...webCfg };
   const box = zonesBox && zonesBox.play ? playBox(zonesBox) : zonesBox || null;
@@ -148,12 +148,15 @@ export function classifyTextures(doc, zonesBox, webCfg = {}, opts = {}) {
     } else if (pinned) out.set(t, { cls: 'colour_pinned', mode: 'uastc', cap: null, rdo: true, reason: 'pinned', users, bytes: estBytes(t) });
     else if (near && cfg.uastc_near) out.set(t, { cls: 'colour_near', mode: 'uastc', cap: null, rdo: true, reason: 'near', users, bytes: estBytes(t) });
     else out.set(t, { cls: near ? 'colour_near' : 'colour_far', mode: opts.colorFar === 'uastc' ? 'uastc' : 'etc1s',
-      cap: null, rdo: true, reason: near ? 'near (uastc_near off)' : 'far' });
+      cap: null, rdo: true, reason: near ? 'near (uastc_near off)' : 'far', users, bytes: estBytes(t) });
   }
   // budget of the near UASTC colour set: pinned first, then the textures most near meshes draw, then the biggest
   const budget = Number(cfg.near_colour_mb) * 1e6;
   let used = 0;
-  const near = [...out].filter(([, p]) => p.cls === 'colour_pinned' || (p.cls === 'colour_near' && p.mode === 'uastc'))
+  // opts.budgetAll (the desktop tier, compress.mjs tiers): the far colour maps that are UASTC count in the budget too; they rank
+  // last (no near mesh draws them), so the near ones keep their UASTC first
+  const near = [...out].filter(([, p]) => p.cls === 'colour_pinned' || (p.cls === 'colour_near' && p.mode === 'uastc') ||
+      (opts.budgetAll && p.cls === 'colour_far' && p.mode === 'uastc'))
     .sort((a, b) => (b[1].cls === 'colour_pinned') - (a[1].cls === 'colour_pinned') || b[1].users - a[1].users || b[1].bytes - a[1].bytes);
   out.demoted = [];
   for (const [t, p] of near) {

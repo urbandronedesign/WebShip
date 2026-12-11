@@ -28,6 +28,20 @@ export function xrScaleFor(ua = '') {
   return 0.9;
 }
 
+// Which scene tier to load (compress.mjs tiers: scene_c/ = Quest caps, scene_c_hd/ = desktop caps). The HD tier is for a desktop
+// GPU: not a headset (Quest UA, or the native WS_NATIVE wrapper), not a phone / tablet (UA, or a coarse primary pointer), not a
+// software renderer (SwiftShader, llvmpipe: a headless CI browser, a VM). `query` is ?tier=quest|hd; hd without an exported HD
+// tier falls back to quest. -> { tier: 'quest' | 'hd', why } (why is logged once by the viewer)
+export function chooseTier({ ua = '', gpu = '', query = null, hasHd = false, native = false, coarse = false } = {}) {
+  const q = query === 'quest' || query === 'hd' ? query : null;
+  if (!hasHd) return { tier: 'quest', why: q === 'hd' ? '?tier=hd, but this export has no HD tier' : 'this export has no HD tier' };
+  if (q) return { tier: q, why: `?tier=${q}` };
+  if (native || /OculusBrowser|Quest|\bVR\b/i.test(ua)) return { tier: 'quest', why: 'a headset' };
+  if (/Android|iPhone|iPad|iPod|Mobile/i.test(ua) || coarse) return { tier: 'quest', why: 'a mobile device' };
+  if (/SwiftShader|llvmpipe|software|basic render/i.test(gpu)) return { tier: 'quest', why: `a software renderer (${gpu})` };
+  return { tier: 'hd', why: 'a desktop GPU' };
+}
+
 // One knob `value` moving between `lo` and `hi`; `step` > 0 means "cheaper" (VR foveation up) or `step` < 0
 // (desktop pixel ratio down): `dir` = +1/-1 applied to value when the frame is too slow.
 //   lower (cheaper) : median > period * 1.1 for `lowerAfter` ms

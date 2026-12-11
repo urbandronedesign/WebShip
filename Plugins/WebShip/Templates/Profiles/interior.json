@@ -18,6 +18,9 @@
       "texture_mpix": 300.0
     }
   },
+  "web": {
+    "budgets": {"download_mb": 250, "draw_calls": 900, "mpix": 120}
+  },
   "prep": {
     "far_max_tris": 10000,
     "mid_max_tris": 30000,

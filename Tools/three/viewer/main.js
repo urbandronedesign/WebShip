@@ -25,7 +25,7 @@ import { shadowReserve, scenarioLights, lightsOn, exposureFactor, scenarioStart,
 import { installLod, shadowState } from './lod.js';
 import { createXR } from './xr.js';
 import { createTour } from './tour.js';
-import { createQuality } from './quality.js';
+import { createQuality, chooseTier } from './quality.js';
 import { createLoading } from './loading.js';
 import { createParticles } from './particles.js';
 import { applyMaterialFeatures } from './material_features.js';
@@ -581,7 +581,21 @@ async function main() {
   for (const f of params.get('file') ? [params.get('file')] : params.get('raw') ? ['scene.glb'] : ['scene_c/scene.gltf', 'scene_c.glb', 'scene.glb']) {
     if ((await fetch('scene/' + f, { method: 'HEAD' })).ok) { sceneFile = f; break; }
   }
+  // quality tiers (compress.mjs tiers): scene_c/ holds the Quest tier and, when the export has one, says so in its manifest
+  // (`tiers.hd.dir`); a desktop GPU loads scene_c_hd/ instead (?tier=quest|hd overrides). Everything beside the scene (layers,
+  // scenarios, probes, lights, collision) stays in scene_c/ / scene/: `sideUrl` below, not the gltf's own folder.
+  if (sceneFile === 'scene_c/scene.gltf' && !params.get('file')) {
+    let hd = null;
+    try { const r = await fetch('scene/scene_c/manifest.json'); if (r.ok) hd = ((await r.json()).tiers || {}).hd || null; if (hd && !/^[\w-]+$/.test(hd.dir || '')) hd = null; } catch { /* optional */ }
+    let gpu = '';
+    try { const gl = renderer.getContext && renderer.getContext(), x = gl && gl.getExtension && gl.getExtension('WEBGL_debug_renderer_info'); gpu = x ? gl.getParameter(x.UNMASKED_RENDERER_WEBGL) : ''; } catch { /* WebGPU: no WebGL context */ }
+    const t = chooseTier({ ua: navigator.userAgent, gpu, query: params.get('tier'), hasHd: !!(hd && hd.dir), native: NATIVE,
+      coarse: typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches });
+    console.log(`[webship] tier ${t.tier}: ${t.why}`);
+    if (t.tier === 'hd') { sceneFile = `${hd.dir}/scene.gltf`; }
+  }
   if (sceneFile) {
+    const sideUrl = /^scene_c(_hd)?\//.test(sceneFile) ? 'scene/scene_c/' : 'scene/' + sceneFile.replace(/[^/]*$/, '');
     hud.textContent = 'Loading the lit scene…';
     await loading.loadManifest(sceneFile);               // scene_c/manifest.json: the byte totals up front
     loading.begin('scene');
@@ -612,7 +626,7 @@ async function main() {
     // ?scene=<id>: a lighting scenario from the start (light_layers.js). The load is the real bake's, exposure measured
     // on it like every load; one switch at the end of the load (probes captured once, for the scenario; exposure x
     // 2^(EV scenario - EV real))
-    const scen = await initialScenario('scene/' + sceneFile.replace(/[^/]*$/, ''), params.get('scene'));
+    const scen = await initialScenario(sideUrl, params.get('scene'));
     const lightData = mainLights;
     // shadowed (default): the baked sun as a real light with a static shadow map, for the unlit meshes only; not when
     // the map has an unbaked (Stationary / Movable) directional light, which must light the lightmapped meshes too
@@ -624,7 +638,7 @@ async function main() {
     // shadowed baked-sun light are set up now, at 0, because their materials fix both when they compile; the switch
     // then aims and lights it. (WebGPU, ?post=: no fill path, scenario suns don't reach the unlit meshes.)
     const scenarioSun = !WGPU && params.get('fill') !== '0' && !unlitSun &&
-      await scenarioSuns('scene/' + sceneFile.replace(/[^/]*$/, ''));
+      await scenarioSuns(sideUrl);
     const sunShadowed = !liveSun && params.get('sunshadow') !== '0';
     if (scenarioSun) { FILL.on = true; FILL.shadowedSun = sunShadowed; }
     LM_OPTS.directional = params.get('dirlm') !== '0';   // ?dirlm=0: UE's constant Directionality 0.6 (A/B)
@@ -632,7 +646,7 @@ async function main() {
     litEntries = r.entries;
     applyMaterialFeatures(sg.scene, { params, headset: NATIVE || /OculusBrowser|Quest/i.test(navigator.userAgent) });   // clearcoat / sheen floors; transmission -> clear glass on a headset
     // light switches through baked lighting layers (light_layers.js; scene_c/layers.json, absent = none; ?lights=Name:0.5)
-    const layers = await loadLightLayers({ url: 'scene/' + sceneFile.replace(/[^/]*$/, ''), gltf: sg, entries: litEntries, make: makeMat, ktx2, quest: NATIVE || /OculusBrowser|Quest/i.test(navigator.userAgent), param: params.get('lights'), maxTextures: WGPU ? 16 : renderer.capabilities.maxTextures, maxTextureSize: WGPU ? 8192 : renderer.capabilities.maxTextureSize, reserve: shadowReserve(lightData, { bakedSun: params.get('sunshadow') !== '0' }) + (scenarioSun && sunShadowed ? 1 : 0) });
+    const layers = await loadLightLayers({ url: sideUrl, gltf: sg, entries: litEntries, make: makeMat, ktx2, quest: NATIVE || /OculusBrowser|Quest/i.test(navigator.userAgent), param: params.get('lights'), maxTextures: WGPU ? 16 : renderer.capabilities.maxTextures, maxTextureSize: WGPU ? 8192 : renderer.capabilities.maxTextureSize, reserve: shadowReserve(lightData, { bakedSun: params.get('sunshadow') !== '0' }) + (scenarioSun && sunShadowed ? 1 : 0) });
     start = scenarioStart(layers && scen ? scen.id : null);
     sg.scene.traverse(o => { if (o.isMesh) o.raycast = () => {}; });   // walking and teleport use the collision
     visual = sg.scene;

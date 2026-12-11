@@ -9,8 +9,10 @@ never actions); a mesh regen_uvs cannot lay out goes volumetric instead (bake_ru
 3. a quick re-audit, so the report shows what REMAINS, with the fallback rows of step 2 carried into it
 (bake_rules.with_carried: a re-audit cannot see them)  4. save the map, record intake "steps"."audit"
 5. log WEBSHIP_AUDIT PASS / FAIL by bake_rules.audit_outcome: FAIL only on "fail" rows (DCC-side problems, Fix in
-the source) or a real action error, the owner's rule being that only they stop the run (Serre_GRP01 2026-12-11
-stopped on three meshes the volumetric lightmap handles). Any exception is a FAIL with the traceback on one line.
+the source: "N source-side problems", among them the meshes regen_uvs could not fix, carried from step 2 because the
+re-audit sees them as plain warns) or a real action error ("N fixes applied, then: ...", N from ApplyError.applied),
+the owner's rule being that only they stop the run (Serre_GRP01 2026-12-11 stopped on three meshes the volumetric
+lightmap handles). Any exception is a FAIL with the traceback on one line.
 """
 
 import time
@@ -29,7 +31,9 @@ try:
         applied = bake_rules.apply_safe(world, first["rows"], "WebShip: bake audit fixes")
     except Exception as e:  # noqa: BLE001 - the others were applied: still save and report, then FAIL below
         apply_error = str(e)
-    # apply_safe raised: its count is lost, the rows still say what ran (fallbacks are part of it either way)
+        # dispatch's ApplyError carries the changes that WERE made (the FAIL line said "0 fixes applied" before)
+        applied = int(getattr(e, "applied", 0) or 0)
+    # fallbacks are part of `applied` either way; the rows say which ran
     fallbacks = bake_rules.fallback_count(first["rows"])
     # audited again IN FULL (a quick pass skips the lightmap-UV read, so UV findings would vanish from the report and
     # from the gate); it rewrites bake_audit.md, so the report is the POST-fix one. Nothing applied: the first one is.

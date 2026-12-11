@@ -921,8 +921,10 @@ def _target(i: int, cf: dict, kind: str) -> dict:
 
 def _regen_extras(ctx: Ctx) -> dict:
     """Metrics every regen_uvs row carries: lightmap_max, the biggest map the density target ever gives (act_regen_uvs
-    goes volumetric without trying when the mesh is too dense even there)."""
-    return {"lightmap_max": int(ctx.cfg.get("lightmap_max") or 1024)}
+    goes volumetric without trying when the mesh is too dense even there), and overlap_max (a generated layout over
+    it is rejected, whatever rule fired: _generate_lightmap_uvs)."""
+    return {"lightmap_max": int(ctx.cfg.get("lightmap_max") or 1024),
+            "overlap_max": ctx.cfg.get("overlap_max", OVERLAP_MAX_DEFAULT)}
 
 
 def _grouped_rows(ctx: Ctx, rule: str, category: str, fire) -> list:
@@ -1286,8 +1288,44 @@ def regen_pack_res(tris: int, resolutions: list) -> tuple:
 
 
 class UVCollapsed(RuntimeError):
-    """Every generator tried left the layout collapsed at the packing resolution (or the mesh is too dense for any
-    map lightmap_max allows, act_regen_uvs' pre-check): nothing was written."""
+    """Every generator tried left the layout collapsed (or overlapping over overlap_max) at the packing resolution
+    (or the mesh is too dense for any map lightmap_max allows, act_regen_uvs' pre-check): nothing was written."""
+
+
+class UVNotFixed(RuntimeError):
+    """Regenerating could not fix the mesh and the original is in place (a source-side problem by the plan, not an
+    action error): the generators give back the layout the mesh already has, the engine did not apply the written
+    UVs (the render data re-read does not show them), or the hard rule's metric did not get lower."""
+
+
+# overlap_max without a profile (profiles.py's fallback): a generated layout over it is rejected like a collapsed one
+OVERLAP_MAX_DEFAULT = 0.05
+
+
+def _uvs_on(dm, ch: int) -> list | None:
+    """dm's UV set ch, per triangle, rounded (an exact layout comparison); None when dm has no such set (Unreal)."""
+    if dm is None or unreal.GeometryScript_MeshQueries.get_num_uv_sets(dm) <= ch:
+        return None
+    return [tuple(round(x, 6) for x in t) for t in read_lightmap_triangles(dm, ch)[0]]
+
+
+def _render_layout(mesh, ch: int) -> dict | None:
+    """{islands, utilisation} of LOD0's RENDER DATA on channel ch (what the bake reads; Unreal), None if unreadable."""
+    mf = MeshFacts(mesh.get_path_name(), mesh)
+    dm = mf._dynamic_mesh()
+    if not dm or unreal.GeometryScript_MeshQueries.get_num_uv_sets(dm) <= ch:
+        return None
+    s = uv_summary(*read_lightmap_triangles(dm, ch))
+    mf.release()
+    return {"islands": s["islands"], "utilisation": s["utilisation"]}
+
+
+def same_layout(a: dict | None, b: dict | None) -> bool:
+    """Two {islands, utilisation} reads of one layout: the same island count and utilisation within 0.01 (the render
+    data re-orders vertices, so it is compared by these, not UV by UV)."""
+    if not a or not b or a.get("islands") is None or a.get("utilisation") is None:
+        return False
+    return a["islands"] == b.get("islands") and abs(a["utilisation"] - (b.get("utilisation") or 0.0)) <= 0.01
 
 
 # The write drops degenerate triangles: Serre_GRP01's Kids_Game_S25 came back with 68,654 of its 68,672 (18 fewer,
@@ -1319,13 +1357,28 @@ def _uv_tries_text(info: dict) -> str:
     return out
 
 
-def _generate_lightmap_uvs(dm, ch: int, res: int, tris: int, min_texels: float, info: dict) -> None:
+def _overlapped(info: dict) -> bool:
+    """Was a try rejected for its overlap (not its tiny islands)? Then the fallback's reason says "overlapping"."""
+    return any(t.get("rejected") == "overlap" for t in info.get("tried") or [])
+
+
+def _generate_lightmap_uvs(dm, ch: int, res: int, tris: int, min_texels: float, info: dict,
+                           overlap_max: float | None = OVERLAP_MAX_DEFAULT) -> None:
     """New UVs into dm's channel ch (Unreal, in memory: the asset is not touched), packed for res x res, MEASURED
-    before anything is written: islands and their tiny share at res (tiny_islands_of, min_texels). Tries the
-    generator uv_generator() picks; still collapsed (tiny share over TINY_SHARE_MAX) -> PatchBuilder at
-    patch_count(res) (xatlas' fallback) and once more at half that (not under PATCH_RETRY_MIN). Each try is appended
-    to info["tried"] ({generator, patches, islands, tiny_share}); info["generator"] / ["patches"] are the one kept.
-    All collapsed -> UVCollapsed."""
+    before anything is written: islands and their tiny share at res (tiny_islands_of, min_texels) AND their real
+    overlap at res (uv_overlap_share on overlap_grid(res)). Tries the generator uv_generator() picks; a try still
+    collapsed (tiny share over TINY_SHARE_MAX) or overlapping (over overlap_max) is rejected -> PatchBuilder at
+    patch_count(res) (xatlas' fallback) and once more at half that (not under PATCH_RETRY_MIN); when a PatchBuilder
+    try was rejected for its OVERLAP, xatlas last (its charts never overlap; it cuts more of them).
+    Why the overlap gate (2026-12-11, Serre_GRP01): PatchBuilder's exponential-map charts fold over themselves on
+    thin / twisted shapes, and with merging raised (PATCH_MERGE_*) more so: Bridge_01 at 128 came out of PatchBuilder
+    256 with 10.4 % real overlap (xatlas: 0 %, 8 % tiny), Triangle_Net_01 at 64 with 74 % (xatlas 0 %, 7 % tiny),
+    Rope_3D_Model_01 at 32 with 53 % (xatlas 100 % tiny). An earlier run measured only the tiny share, so it SAVED
+    those layouts (the fired rule, uv-islands-tiny, did improve); the next audit fired uv-overlap on them and the
+    deterministic PatchBuilder gave back the very same layout ("0.1039 after regenerating (was 0.1039)").
+    Each try is appended to info["tried"] ({generator, patches, islands, tiny_share, overlap[, rejected]});
+    info["generator"] / ["patches"] are the one kept, info["generated"] its {islands, utilisation} (regen_lightmap_uvs
+    checks the render data against it). All rejected -> UVCollapsed."""
     uvf = unreal.GeometryScript_UVs
     gen, n = uv_generator(tris, res)
     n = n or patch_count(res)
@@ -1335,7 +1388,10 @@ def _generate_lightmap_uvs(dm, ch: int, res: int, tris: int, min_texels: float, 
     repack = unreal.GeometryScriptRepackUVsOptions()
     repack.set_editor_property("target_image_width", max(16, int(res or 64)))
     repack.set_editor_property("optimize_island_rotation", True)
-    for g, count in plan:
+    i = 0
+    while i < len(plan):
+        g, count = plan[i]
+        i += 1
         if g == "xatlas":
             uvf.auto_generate_x_atlas_mesh_u_vs(dm, ch, unreal.GeometryScriptXAtlasOptions())
         else:
@@ -1347,6 +1403,7 @@ def _generate_lightmap_uvs(dm, ch: int, res: int, tris: int, min_texels: float, 
             # joins two patches whose joined distortion is under MergingThresh and whose normals deviate under
             # the angle (tried at 1/8, 1/4, 1/2 then all of it): both raised so patches merge aggressively; a
             # 64 px map has no texels to spare for low-distortion charts. ExpMapOptions keep their defaults.
+            # (The defaults 1.5 / 45 do not cure the overlap: Bridge_01 PatchBuilder 256 at them, 10.0 %.)
             o = unreal.GeometryScriptPatchBuilderOptions()
             o.set_editor_property("initial_patch_count", int(count))
             o.set_editor_property("min_patch_size", max(2, int(tris) // (4 * int(count))))
@@ -1361,26 +1418,43 @@ def _generate_lightmap_uvs(dm, ch: int, res: int, tris: int, min_texels: float, 
         uvs, pos = read_lightmap_triangles(dm, ch)
         s = uv_summary(uvs, pos)
         cnt, share = tiny_islands_of(s["islands_uv"] or [], res, min_texels)
-        info["tried"].append({"generator": g, "patches": count, "islands": s["islands"],
-                              "tiny_share": round(share, 3)})
-        if share <= TINY_SHARE_MAX:
+        ov = uv_overlap_share(uvs, overlap_grid(res)) if uvs else 0.0
+        t = {"generator": g, "patches": count, "islands": s["islands"], "tiny_share": round(share, 3),
+             "overlap": round(ov, 4)}
+        info["tried"].append(t)
+        if share > TINY_SHARE_MAX:
+            t["rejected"] = "tiny"
+        elif overlap_max is not None and ov > overlap_max:
+            t["rejected"] = "overlap"
+            if ("xatlas", None) not in plan:
+                plan.append(("xatlas", None))
+        else:
             info["generator"], info["patches"] = g, count
+            info["generated"] = {"islands": s["islands"], "utilisation": s["utilisation"]}
             return
-    raise UVCollapsed(f"still collapsed at {res} ({_uv_tries_text(info)}: "
-                      f"{info['tried'][-1]['tiny_share']:.0%} of the surface in tiny islands): fix in the source")
+    last = info["tried"][-1]
+    what = (f"{last['tiny_share']:.0%} of the surface in tiny islands" if last.get("rejected") == "tiny" else
+            f"{last['overlap']:.0%} overlap, over {overlap_max:.0%}")
+    raise UVCollapsed(f"still collapsed{' or overlapping' if _overlapped(info) else ''} at {res} "
+                      f"({_uv_tries_text(info)}: {what}): fix in the source")
 
 
-def regen_lightmap_uvs(mesh, res: int, min_texels: float = 2, info: dict | None = None):
+def regen_lightmap_uvs(mesh, res: int, min_texels: float = 2, info: dict | None = None,
+                       overlap_max: float | None = OVERLAP_MAX_DEFAULT):
     """New lightmap UVs for a StaticMesh asset (Unreal), IN MEMORY: LOD0's source model into a DynamicMesh, charts
     into the lightmap channel (created when missing; never UV0, the texture UVs) by xatlas or PatchBuilder, repacked
-    for a res x res map and measured there before anything is written (_generate_lightmap_uvs: still collapsed ->
-    UVCollapsed, the asset untouched; `info` gets the tries, generator and patch count), the build told not to
-    generate lightmap UVs over them (generate_lightmap_u_vs False, src = dst = that channel,
-    set ONCE, before the write: each set_lod_build_settings rebuilds the mesh), written back to LOD0. Its look does
-    not change: write_check (material slots equal, at most TRI_DROP_MAX of the triangles dropped by the write: the
-    degenerate ones; info["dropped_tris"] gets the count). Other LODs keep their
-    UVs (lod_uv_copy). Nothing is saved here. Returns restore(why): puts the original source mesh, build settings
-    and lightmap index back, then raises RuntimeError(why). Raises (after restoring) when a step did not take."""
+    for a res x res map and measured there before anything is written (_generate_lightmap_uvs: still collapsed or
+    overlapping over overlap_max -> UVCollapsed, the asset untouched; `info` gets the tries, generator and patch
+    count). The SAME layout the mesh already has (the generators are deterministic: an earlier run's own output comes
+    back bit for bit) -> UVNotFixed, nothing written. Else the build is told not to generate lightmap UVs over them
+    (generate_lightmap_u_vs False, src = dst = that channel, set ONCE, before the write: each set_lod_build_settings
+    rebuilds the mesh), written back to LOD0, and the effect checked, not the call: the RENDER DATA (what the bake
+    reads) is re-read and must show the generated layout (same_layout), else restored + UVNotFixed ("the engine did
+    not apply"). Its look does not change: write_check (material slots equal, at most TRI_DROP_MAX of the triangles
+    dropped by the write: the degenerate ones; info["dropped_tris"] gets the count). Other LODs keep their
+    UVs (lod_uv_copy). Nothing is saved here. Returns restore(why, exc=RuntimeError): puts the original source mesh,
+    build settings and lightmap index back, then raises exc(why) (RuntimeError when the restore itself failed).
+    Raises (after restoring) when a step did not take."""
     from webship import prep
     info = info if info is not None else {}
     lib = prep._mesh_lib()                    # writes: synchronous builds, so the re-read sees the rebuilt mesh
@@ -1390,20 +1464,24 @@ def regen_lightmap_uvs(mesh, res: int, min_texels: float = 2, info: dict | None 
     orig_ch = int(mesh.get_editor_property("light_map_coordinate_index"))
     slots, tris = _slot_names(mesh), mesh.get_num_triangles(0)
 
-    def restore(why: str):
+    def restore(why: str, exc=RuntimeError):
         try:
             lib.set_lod_build_settings(mesh, 0, orig_build)
             _write_lod0(mesh, orig_dm)
             mesh.set_editor_property("light_map_coordinate_index", orig_ch)
         except Exception as e:  # noqa: BLE001 - reported with the cause
             why += f"; RESTORING {mesh.get_path_name()} FAILED ({type(e).__name__}: {e}): reload it without saving"
-        raise RuntimeError(why)
+            exc = RuntimeError                # not a source-side outcome any more: the asset is in an unknown state
+        raise exc(why)
 
     ch = orig_ch if orig_ch >= 1 else 1
     dm = _read_source_lod0(mesh)
     if unreal.GeometryScript_MeshQueries.get_num_uv_sets(dm) <= ch:
         uvf.set_num_uv_sets(dm, ch + 1)
-    _generate_lightmap_uvs(dm, ch, res, tris, min_texels, info)
+    _generate_lightmap_uvs(dm, ch, res, tris, min_texels, info, overlap_max)
+    if ch == orig_ch and _uvs_on(dm, ch) == _uvs_on(orig_dm, ch):
+        raise UVNotFixed(f"regenerating gives the layout {mesh.get_name()} already has ({_uv_tries_text(info)}): "
+                         "nothing to write")
     try:
         s = lib.get_lod_build_settings(mesh, 0)
         s.set_editor_property("generate_lightmap_u_vs", False)
@@ -1422,18 +1500,47 @@ def regen_lightmap_uvs(mesh, res: int, min_texels: float = 2, info: dict | None 
     dropped, bad = write_check(slots, tris, slots_after, tris_after)
     if bad:
         restore(f"regen_uvs: {mesh.get_name()} {bad} ({slots} / {tris:,} -> {slots_after} / {tris_after:,})")
+    rendered, want = _render_layout(mesh, ch), info.get("generated")
+    info["rendered"] = rendered
+    if not same_layout(rendered, want):
+        restore(f"the engine did not apply the written lightmap UVs to {mesh.get_name()} (render data channel {ch}: "
+                f"{rendered}, written {want})", UVNotFixed)
     info["dropped_tris"] = dropped
     return restore
+
+
+def _regressed(before: dict, after: dict, limits: dict) -> list:
+    """Hard rules (HARD_UV_RULES) the regen pushed OVER their limit at some resolution while making them worse there:
+    [(rule, res, before, after)]. The fired rule improving is not enough: Serre_GRP01's Bridge_01 was saved with
+    10.4 % overlap because its tiny share improved (see _generate_lightmap_uvs)."""
+    out = []
+    for res, a in after.items():
+        b = before.get(res) or {}
+        for rule, lim in limits.items():
+            va, vb = a.get(rule), b.get(rule)
+            if lim is None or va is None or va <= lim:
+                continue
+            if vb is None or va > vb:
+                out.append((rule, res, vb, va))
+    return out
 
 
 def act_regen_uvs(r: dict) -> None:
     """Regenerate the row's mesh's lightmap UVs ONCE per run, packed for the SMALLEST resolution any component uses
     it at (metrics mesh_res: where footprints collide; the largest when the mesh has too many triangles for the
     smallest, regen_pack_res), then re-measure at every one of those resolutions on the rebuilt mesh. Saved only
-    when the metric the first row fired on got lower; otherwise, or when the save fails (read-only, outside /Game),
-    the original is put back and it raises. Each row then gets its outcome: the generator and patch count in its
+    when the metric the first row fired on got lower AND no hard rule went over its limit by it (_regressed: overlap
+    at metrics overlap_max, tiny share at TINY_SHARE_MAX, range); otherwise, or when the save fails (read-only,
+    outside /Game), the original is put back. Each row then gets its outcome: the generator and patch count in its
     metrics ("generator", "patches", "uv_tries", "pack_res", "dropped_tris") and reason; a hard rule (HARD_UV_RULES)
     still over its limit at some resolution turns "fail" (fix in the source).
+    Not fixed (UVNotFixed: no lower metric, the generators give back the layout the mesh has, or the engine did not
+    apply the write) is NOT an action error either: by the plan it is a DCC-side problem (the hard UV rule stays over
+    its limit and WebShip could not fix it). The original is in place, every row of the mesh keeps its metric and
+    turns "fail" with "...: fix in the source" and r["not_fixed"] (run_actions counts no fix, carried_rows keeps it
+    for the post-fix report, the gate lists it under "Fix in the source", tm_audit FAILs on it). Serre_GRP01
+    2026-12-11 stopped with "3 of 9 bake changes failed" on exactly this (Bridge_01, Triangle_Net_01,
+    Rope_3D_Model_01: identical before and after, see _generate_lightmap_uvs).
     Every generator leaving the layout collapsed (UVCollapsed: nothing written) is NOT a stop (the owner's rule,
     Docs/PLAN_BAKE_AUDIT.md: only what the source must fix stops the run): Serre_GRP01's Kids_Game_P7Z (85,717
     triangles at 64, 46 % tiny after PatchBuilder 64 then 32) and Group_2_2 (100 % tiny at 32) have no lightmap layout
@@ -1442,13 +1549,14 @@ def act_regen_uvs(r: dict) -> None:
     -> warn without action; "fail" + raise only for a row that covers no component. Pre-check: more triangles than
     lightmap_max^2 / PATCH_TRI_TEXELS (even PATCH_MIN patches sub-texel on the biggest map the density target gives)
     -> the same fallback without generating anything. A mesh that failed makes its other rows take the same outcome
-    without a retry."""
+    without a retry. Only a real failure raises (cannot save, a step that did not take, a restore that failed)."""
     mesh, m = r["mesh"], r["metrics"]
     key = mesh.get_path_name()
     k = m.get("tiny_texels", 2)
     done = _REGEN_DONE.get(key)
     if done is None:
         resolutions = sorted({int(x) for x in (m.get("mesh_res") or [m.get("res")]) if x})
+        ov_max = m.get("overlap_max", m.get("limit") if r["rule"] == "uv-overlap" else OVERLAP_MAX_DEFAULT)
         info: dict = {}
         try:
             tris = int(mesh.get_num_triangles(0))
@@ -1460,17 +1568,25 @@ def act_regen_uvs(r: dict) -> None:
             pack, raised = regen_pack_res(tris, resolutions)
             info.update(pack_res=pack, tris=tris, raised_from=resolutions[0] if raised else None)
             before = _uv_scores(MeshFacts(key, mesh), resolutions, k)
-            restore = regen_lightmap_uvs(mesh, pack, k, info)
+            restore = regen_lightmap_uvs(mesh, pack, k, info, overlap_max=ov_max)
             after = _uv_scores(MeshFacts(key, mesh), resolutions, k)
             b, a = _worst(before, r["rule"]), _worst(after, r["rule"])
             if a is None or (b is not None and a >= b):
-                restore(f"{r['rule']} is {a} after regenerating (was {b}; {_uv_tries_text(info)}): original kept")
+                restore(f"{r['rule']} is {a} after regenerating (was {b}; {_uv_tries_text(info)}): no lower, "
+                        "original kept", UVNotFixed)
+            worse = _regressed(before, after, {"uv-overlap": ov_max, "uv-islands-tiny": TINY_SHARE_MAX,
+                                               "uv-range": 0.0})
+            if worse:
+                restore("regenerating would push " + ", ".join(
+                    f"{rule} to {va:.3g} at {res} (was {vb if vb is None else round(vb, 3)})"
+                    for rule, res, vb, va in worse) + f" ({_uv_tries_text(info)}): original kept", UVNotFixed)
             if not unreal.EditorAssetLibrary.save_loaded_asset(mesh, False):
                 restore(f"cannot save {key} (read-only or outside /Game): original kept")
             done = {"after": after}
         except Exception as e:  # noqa: BLE001 - recorded: the mesh's other rows skip the retry
             info.pop("dropped_tris", None)    # the write was undone (no improvement / cannot save): nothing dropped
-            done = {"error": f"{type(e).__name__}: {e}", "collapsed": isinstance(e, UVCollapsed)}
+            done = {"error": f"{type(e).__name__}: {e}", "why": str(e), "collapsed": isinstance(e, UVCollapsed),
+                    "not_fixed": isinstance(e, UVNotFixed)}
         done["info"] = info
         _REGEN_DONE[key] = done
     info = done["info"]
@@ -1479,12 +1595,17 @@ def act_regen_uvs(r: dict) -> None:
     if "dropped_tris" in info:
         m["dropped_tris"] = info["dropped_tris"]
     if "error" in done:
+        if done.get("not_fixed"):
+            r["severity"], r["not_fixed"] = "fail", True
+            r["reason"] += f"; regenerating the lightmap UVs did not fix it ({done['why']}): fix in the source"
+            return
         if done["collapsed"] and r["rule"] in HARD_UV_RULES:
             if _collapse_fallback(r, info):
                 return
             r["severity"] = "fail"
-            r["reason"] += (f"; regenerating the lightmap UVs left them collapsed ({_uv_tries_text(info)}): "
-                            "fix in the source")
+            r["reason"] += (f"; regenerating the lightmap UVs left them "
+                            f"{'collapsed or overlapping' if _overlapped(info) else 'collapsed'} "
+                            f"({_uv_tries_text(info)}): fix in the source")
         raise RuntimeError(f"regen_uvs on {mesh.get_name()}: {done['error']}")
     r["reason"] += f"; lightmap UVs regenerated ({_uv_tries_text(info)})"
     if info.get("dropped_tris"):
@@ -1513,7 +1634,8 @@ def _collapse_fallback(r: dict, info: dict) -> bool:
         r["fallback_why"] = (f"{info.get('tris', 0):,} triangles: their charts cannot fit a lightmap even at {top} "
                              f"x {top} (lightmap_max), not regenerated")
     else:
-        r["fallback_why"] = (f"regenerating the lightmap UVs left them collapsed ({_uv_tries_text(info)}): their "
+        state = "collapsed or overlapping" if _overlapped(info) else "collapsed"
+        r["fallback_why"] = (f"regenerating the lightmap UVs left them {state} ({_uv_tries_text(info)}): their "
                              f"charts cannot fit a lightmap at {info.get('pack_res')}")
     r["severity"] = "warn"
     r["fallback"] = "volumetric" if any(t["kind"] == "single" for t in targets) else "none"
@@ -1609,8 +1731,10 @@ def run_actions(rows: list, actions: dict | None = None) -> tuple:
     without an implemented action and "fail" rows (fixed in the source, see gate()). An action may hand its row a
     fallback instead of failing (act_regen_uvs on a collapsed mesh: r["fallback"]): its fallback_rows() run their own
     action right away (volumetric, deduped like any row; fallback_applied True on those that ran), are APPENDED to
-    `rows` (the report shows them: carried_rows) and are no failure. Returns (n changed, fallbacks included;
-    [(label, rule, error)]). No Unreal here: tests pass recording callables as `actions`."""
+    `rows` (the report shows them: carried_rows) and are no failure. An action may also turn its row "fail" without
+    raising (act_regen_uvs could not fix the mesh: r["not_fixed"], a source-side problem): no change, no failure.
+    Returns (n changed, fallbacks included; [(label, rule, error)]). No Unreal here: tests pass recording callables
+    as `actions`."""
     actions = actions or ACTIONS
     _REGEN_DONE.clear()
     done, ok, credited, n, failures, extra = set(), set(), set(), 0, [], []
@@ -1625,6 +1749,8 @@ def run_actions(rows: list, actions: dict | None = None) -> tuple:
             actions[r["action"]](r)
         except Exception as e:  # noqa: BLE001 - collected, reported once at the end
             failures.append((r["label"], r["rule"], f"{type(e).__name__}: {e}"))
+            continue
+        if r.get("not_fixed"):          # nothing changed: the gate lists it (Fix in the source)
             continue
         if not r.get("fallback"):
             ok.add(key)
@@ -1661,18 +1787,28 @@ def describe_failures(failures: list, limit: int = 10) -> str:
     return out + (f"; ... and {len(failures) - limit} more" if len(failures) > limit else "")
 
 
+class ApplyError(RuntimeError):
+    """dispatch()'s one error for the rows that could not be changed; .applied = the changes that WERE made (fallbacks
+    included), which tm_audit reports (it used to say "0 fixes applied" whatever ran)."""
+
+    def __init__(self, msg: str, applied: int = 0):
+        super().__init__(msg)
+        self.applied = applied
+
+
 def dispatch(rows: list, actions: dict | None = None) -> int:
-    """run_actions(), then ONE RuntimeError listing every row that couldn't be changed (after the others were)."""
+    """run_actions(), then ONE ApplyError (a RuntimeError, .applied = n) listing every row that couldn't be changed
+    (after the others were)."""
     n, failures = run_actions(rows, actions)
     if failures:
-        raise RuntimeError(f"{len(failures)} of {n + len(failures)} bake changes failed ({n} applied): "
-                           + describe_failures(failures))
+        raise ApplyError(f"{len(failures)} of {n + len(failures)} bake changes failed ({n} applied): "
+                         + describe_failures(failures), n)
     return n
 
 
 def apply_safe(world, rows: list, transaction_name: str | None = "WebShip: apply bake audit") -> int:
-    """dispatch() in one undo step (transaction_name None: inside the caller's transaction). Raises on failures
-    (the menu's Apply shows it)."""
+    """dispatch() in one undo step (transaction_name None: inside the caller's transaction). Raises ApplyError on
+    failures, its .applied the count of changes that were made (the menu's Apply shows it, tm_audit reports it)."""
     if transaction_name is None:
         return dispatch(rows)
     with unreal.ScopedEditorTransaction(transaction_name):
@@ -1693,7 +1829,8 @@ def apply_safe_for_setup(world) -> tuple:
 
 def gate(rows: list) -> list:
     """Rows only the source can fix (severity "fail", DCC side): mirrored instances (bake_rules_scene), meshes over
-    DEGENERATE_FAIL zero-area triangles, and hard UV rows regen_uvs could not bring under their limit."""
+    DEGENERATE_FAIL zero-area triangles, and hard UV rows regen_uvs could not bring under their limit or could not fix
+    at all (not_fixed: no lower metric, the same layout back, the write not applied; the original kept)."""
     return [r for r in rows if r["severity"] == "fail"]
 
 
@@ -1704,11 +1841,13 @@ def fallback_count(rows: list) -> int:
 
 def carried_rows(first_rows: list) -> list:
     """Rows of an APPLIED pass a re-audit cannot reproduce, so a post-fix report keeps them: the fallback rows (once
-    Force volumetric their components leave the UV rules; an instancer's says why it was left). Not the rows
+    Force volumetric their components leave the UV rules; an instancer's says why it was left), and the rows
+    act_regen_uvs could not fix (not_fixed: the mesh is unchanged, so the re-audit fires on it again as a plain
+    "warn" with regen_uvs; the carried "fail" replaces it, so the gate and tm_audit see it). Not the rows
     act_regen_uvs turned "fail" after a SAVED regen (still over at some resolution): the re-audit measures the saved
     mesh at the resolution each component now has (the density rule may have moved it to the one packed for), which
     is the truer answer, and it is the re-audit's gate that decides."""
-    return [r for r in first_rows if r.get("fallback")]
+    return [r for r in first_rows if r.get("fallback") or r.get("not_fixed")]
 
 
 def _same_target(a: dict, b: dict) -> bool:

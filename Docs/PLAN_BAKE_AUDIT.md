@@ -73,6 +73,10 @@ when the numbers are right.
   1,750 charts shrunk to sub-texel dots, using 0.6 to 2.7 % of the map. `uv-islands-tiny` and the utilisation test
   catch all four, and `regen_uvs` (xatlas) repairs them. A bigger lightmap does not help: at twice the resolution
   47 to 100 % of their surface is still in tiny islands.
+- **A regenerated layout is measured on overlap too.** PatchBuilder (the generator for dense meshes) folds its charts
+  on thin or twisted shapes: Bridge_01 came out with 10 % real overlap, Triangle_Net_01 74 %, Rope_3D_Model_01 53 %,
+  where xatlas gives 0 %. A layout over `overlap_max` is rejected like a collapsed one, xatlas is tried last, and a
+  mesh regen_uvs cannot improve keeps its original and is listed under "Fix in the source" (no action error).
 - **The glTF exporter reads lightmaps back DXT-compressed.** `GLTFDelayedTextureLightMapTask` draws the in-game
   texture into a render target and reads that back. So `compress_lightmaps` on in the world bakes 4 x 4 blocks into
   the web lightmaps (Serre's 1024 atlases scored blockiness 1.59 and 1.41; 1.0 is clean). The audit turns it off.

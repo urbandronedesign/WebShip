@@ -219,3 +219,49 @@ only what the source must fix stops the run, so:
   even when only an instancer fell back (nothing applied), and a re-audit row on the same (rule, component) is
   dropped (a fallen-back instancer stays lightmapped, so the re-audit fires on it again). A component another row
   already made volumetric in the same run still counts as a fallback (once). Not yet run in Unreal.
+
+## "Identical before and after" is PatchBuilder's own overlap (2026-12-11, after 3c)
+
+`tm-step audit` failed on Bridge_01 (uv-overlap "0.1039 after regenerating (was 0.1039; PatchBuilder 256 patches, packed
+for 128): original kept"), Triangle_Net_01 (0.736, PatchBuilder 64) and Rope_3D_Model_01 (0.528, PatchBuilder 16). The
+suspicion was a write that never reached the render data. It is not (diagnostic on copies, worktree code):
+* Bridge_01 is not Nanite, LOD0 reduction 100 %, 4 LODs, build settings already `generate_lightmap_u_vs` False and
+  src = dst = 1; Rock_5 the same (channel 3). Source model, render data, max available and hi-res read the same layout
+  (102 islands, utilisation 0.3956, overlap 0.104), before and after the regen.
+* The DynamicMesh `_generate_lightmap_uvs` produced, BEFORE any write, is already identical to the asset's layout
+  (same UV hash). Started from an xatlas layout instead, PatchBuilder 256 (3.0 / 90) gives back the same hash: the
+  generator is deterministic and the mesh already carries its output. Bridge_01, Triangle_Net_01, Rope_3D_Model_01
+  and Rock_5 were all saved at 14:03 today by an earlier audit run.
+* That run fired on uv-islands-tiny (Bridge_01 at 64 in the recorded fixture: 818 islands, 100 % tiny, real overlap
+  0.17 %) and kept PatchBuilder's layout because the tiny share improved; nothing measured its overlap. The next audit
+  fired uv-overlap on PatchBuilder's own folds, regenerated the same layout, and "no improvement" restored it.
+* PatchBuilder overlaps at every setting tried: Bridge_01 at 128, 256 patches 10.4 % (defaults 1.5 / 45: 10.0 %),
+  128 patches 15 %, 64 patches 81 %; Triangle_Net_01 at 64, 74-85 %; Rope_3D_Model_01 at 32, 53-64 %. xatlas: 0 % on
+  all three, tiny 8 % / 7 % / 100 %.
+
+So:
+* `_generate_lightmap_uvs` measures each try's real overlap at the packing resolution and rejects one over
+  `overlap_max` (metrics `overlap_max` on every regen row, `OVERLAP_MAX_DEFAULT` 0.05 without one); a PatchBuilder try
+  rejected for overlap adds xatlas as the last try. All rejected -> `UVCollapsed` ("collapsed or overlapping"), the
+  volumetric fallback as before. Each try in `uv_tries` carries `overlap` and `rejected`.
+* `regen_lightmap_uvs` checks the effect: the generated layout equal to the one the mesh has -> `UVNotFixed`, nothing
+  written; after the write the RENDER DATA is re-read and must show the generated islands / utilisation
+  (`same_layout`), else restored + `UVNotFixed` ("the engine did not apply the written lightmap UVs").
+* `act_regen_uvs`: no lower metric, or another hard rule pushed over its limit by the regen (`_regressed`, the
+  mistake that saved Bridge_01's 10 %), restores with `UVNotFixed`. Not fixed is not an action error: every row of the
+  mesh keeps its metric, turns "fail" ("...: fix in the source", `not_fixed`), counts no fix; `carried_rows` keeps them
+  over the re-audit's plain warn, so the gate lists them and tm_audit FAILs with "N source-side problems".
+* `dispatch` raises `ApplyError` with `.applied`; tm_audit's FAIL line reads it (it said "0 fixes applied" while 6 had
+  been).
+
+Gate on copies (worktree code, regen then save, measured again in a NEW process after a reload from disk):
+
+| Copy | Before | After (and reloaded) |
+| --- | --- | --- |
+| Bridge_01 @128 | overlap 0.104, util 0.396, 102 islands, stretch 9.32 | xatlas (PatchBuilder 256 / 128 rejected: 10.4 / 15.1 %): overlap 0, util 0.331, 969 islands, tiny 8 %, stretch 1.44 |
+| Triangle_Net_01 @64 | overlap 0.736, util 0.175, 64 islands, stretch 34 | xatlas (PatchBuilder 64 / 32 rejected: 74 / 81 %): overlap 0, util 0.106, 103 islands, tiny 7 %, stretch 7.96 |
+| Rope_3D_Model_01 @32 | overlap 0.528, util 0.191, 18 islands | `UVCollapsed`, nothing written (PatchBuilder 53 / 59 % overlap, xatlas 100 % tiny): the volumetric fallback |
+
+The render data re-read matched the generated layout on both written copies (969 / 0.3309, 103 / 0.1064). Serre's
+three real assets still carry the 14:03 PatchBuilder layouts; the next audit with this code replaces Bridge_01's and
+Triangle_Net_01's and sends Rope_3D_Model_01 to the volumetric lightmap. Not yet seen: a bake of the xatlas layouts.

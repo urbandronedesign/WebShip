@@ -179,9 +179,9 @@ def _regen_harness(before, after, saved=True, regen=None):
     scores = iter([before, after])
     orig = (bake_rules._uv_scores, bake_rules.regen_lightmap_uvs, bake_rules.MeshFacts, bake_rules.unreal)
 
-    def restore(why):
+    def restore(why, exc=RuntimeError):
         log.append(("restore", why))
-        raise RuntimeError(why)
+        raise exc(why)
 
     class FakeUnreal:
         class EditorAssetLibrary:
@@ -191,7 +191,7 @@ def _regen_harness(before, after, saved=True, regen=None):
                 return saved
 
     bake_rules._uv_scores = lambda mf, resolutions, k: (log.append(("measure", list(resolutions))), next(scores))[1]
-    def fake_regen(mesh, res, k=2, info=None):
+    def fake_regen(mesh, res, k=2, info=None, overlap_max=None):
         log.append(("regen", res))
         if regen:
             regen(res, info)
@@ -227,16 +227,15 @@ def test_regen_saves_only_an_improvement():
         assert r2["severity"] == "warn", r2
     finally:
         undo()
-    # not lower -> restored, not saved; the mesh's other rows raise the same error without a retry
+    # not lower -> restored, not saved, NO error: every row of the mesh "fail" (fix in the source), no retry
     log, undo = _regen_harness({64: s(0.2, 0.9)}, {64: s(0.3, 0.9)})
     try:
         bake_rules._REGEN_DONE.clear()
         for rule in ("uv-overlap", "uv-islands-tiny"):
-            try:
-                bake_rules.act_regen_uvs(_uvrow(rule, mesh, [64], 0.05))
-                raise AssertionError("no error")
-            except RuntimeError as e:
-                assert "original kept" in str(e), e
+            r = _uvrow(rule, mesh, [64], 0.05)
+            bake_rules.act_regen_uvs(r)
+            assert r["severity"] == "fail" and r["not_fixed"], r
+            assert "original kept" in r["reason"] and r["reason"].endswith(": fix in the source"), r["reason"]
         assert [x[0] for x in log] == ["measure", "regen", "measure", "restore"], log
     finally:
         undo()
@@ -329,7 +328,9 @@ def test_regen_patchbuilder_for_a_dense_mesh():
         assert o["auto_pack"] is True and o["respect_input_groups"] is False, o
         assert o["packing_options"]["target_image_width"] == 64 and log[1] == ("repack", 64), log
         assert (info["generator"], info["patches"]) == ("patchbuilder", 64), info
-        assert info["tried"] == [{"generator": "patchbuilder", "patches": 64, "islands": 1, "tiny_share": 0.0}], info
+        assert info["tried"] == [{"generator": "patchbuilder", "patches": 64, "islands": 1, "tiny_share": 0.0,
+                                  "overlap": 0.0}], info
+        assert info["generated"] == {"islands": 1, "utilisation": 1.0}, info
     finally:
         undo()
     # still collapsed -> once more at half the count; kept
@@ -339,7 +340,8 @@ def test_regen_patchbuilder_for_a_dense_mesh():
         bake_rules._generate_lightmap_uvs(None, 1, 64, 13998, 2, info)
         assert [x[2]["initial_patch_count"] for x in log if x[0] == "patchbuilder"] == [64, 32], log
         assert (info["generator"], info["patches"]) == ("patchbuilder", 32), info
-        assert info["tried"][0] == {"generator": "patchbuilder", "patches": 64, "islands": 50, "tiny_share": 1.0}
+        assert info["tried"][0] == {"generator": "patchbuilder", "patches": 64, "islands": 50, "tiny_share": 1.0,
+                                    "overlap": 0.0, "rejected": "tiny"}
     finally:
         undo()
     # collapsed twice -> UVCollapsed naming both tries; nothing else tried (6 patches at 16: retry at 4, not 3)
@@ -544,9 +546,13 @@ def test_write_check_tolerates_dropped_degenerates():
         bake_rules._REGEN_DONE.clear()
 
 
-def _write_harness(before, after):
+GENERATED = {"islands": 969, "utilisation": 0.3309}
+
+
+def _write_harness(before, after, applied=True, same_uvs=False):
     """regen_lightmap_uvs itself with Unreal faked: the write leaves `after` triangles; a restore writes the original
-    back. Returns (mesh, writes, undo)."""
+    back; the render data re-read shows the generated layout when `applied`, else the old one (the engine ignored
+    the write); `same_uvs`: the generators give back the layout the mesh has. Returns (mesh, writes, undo)."""
     import sys as _sys
     import types
     writes = []
@@ -596,7 +602,7 @@ def _write_harness(before, after):
                 return 4
 
     orig = (bake_rules.unreal, bake_rules._read_source_lod0, bake_rules._write_lod0, bake_rules._generate_lightmap_uvs,
-            bake_rules._slot_names, _sys.modules.get("webship.prep"))
+            bake_rules._slot_names, _sys.modules.get("webship.prep"), bake_rules._uvs_on, bake_rules._render_layout)
     prep = types.ModuleType("webship.prep")
     prep._mesh_lib = lambda: Lib
     _sys.modules["webship.prep"] = prep
@@ -604,12 +610,17 @@ def _write_harness(before, after):
     reads = iter(["orig", "copy"])                      # the original kept for restore(), then the one rewritten
     bake_rules._read_source_lod0 = lambda m: next(reads)
     bake_rules._write_lod0 = lambda m, dm: writes.append("new" if dm == "copy" else "orig")
-    bake_rules._generate_lightmap_uvs = lambda dm, ch, res, tris, k, info: info.update(generator="xatlas")
+    bake_rules._generate_lightmap_uvs = lambda dm, ch, res, tris, k, info, ov=None: info.update(
+        generator="xatlas", generated=dict(GENERATED))
     bake_rules._slot_names = lambda m: list(m.slots)
+    bake_rules._uvs_on = lambda dm, ch: [same_uvs] if same_uvs else [dm]   # "orig" / "copy": different layouts
+    # what the render data shows after a write: the generated layout, unless the engine ignored the write
+    bake_rules._render_layout = lambda m, ch: (dict(GENERATED) if writes and writes[-1] == "new" and applied
+                                               else {"islands": 102, "utilisation": 0.3956})
 
     def undo():
         (bake_rules.unreal, bake_rules._read_source_lod0, bake_rules._write_lod0, bake_rules._generate_lightmap_uvs,
-         bake_rules._slot_names, p) = orig
+         bake_rules._slot_names, p, bake_rules._uvs_on, bake_rules._render_layout) = orig
         if p is None:
             _sys.modules.pop("webship.prep", None)
         else:
@@ -639,6 +650,148 @@ def test_regen_write_keeps_a_small_drop_and_restores_a_big_one():
         assert "dropped_tris" not in info
     finally:
         undo()
+
+
+_OVER = ([(0.0, 0.0, 1.0, 0.0, 1.0, 1.0), (0.0, 0.0, 1.0, 0.0, 1.0, 1.0)],
+         [(0, 0, 0, 100, 0, 0, 100, 100, 0), (500, 0, 0, 600, 0, 0, 600, 100, 0)])   # two charts on one spot: 100 %
+
+
+def test_regen_rejects_an_overlapping_layout():
+    """Serre_GRP01 2026-12-11: PatchBuilder folds its charts on thin / twisted meshes (Bridge_01 10.4 % real overlap
+    at 128, Triangle_Net_01 74 % at 64), and the old generator measured only the tiny share, so it kept (and a run
+    saved) them. Now a try over overlap_max is rejected too, and xatlas (no overlap) is tried last."""
+    log, undo = _gen_harness([_OVER, _OVER, _QUAD])
+    try:
+        info = {}
+        bake_rules._generate_lightmap_uvs(None, 1, 64, 13998, 2, info, 0.05)
+        assert [x[0] for x in log if x[0] != "repack"] == ["patchbuilder", "patchbuilder", "xatlas"], log
+        assert [t.get("rejected") for t in info["tried"]] == ["overlap", "overlap", None], info
+        assert info["tried"][0]["overlap"] == 1.0 and (info["generator"], info["patches"]) == ("xatlas", None), info
+    finally:
+        undo()
+    # xatlas collapsed too -> UVCollapsed, "collapsed or overlapping", and the fallback reason says so
+    log, undo = _gen_harness([_OVER, _OVER, _dots()])
+    try:
+        info = {}
+        try:
+            bake_rules._generate_lightmap_uvs(None, 1, 32, 24536, 2, info, 0.05)
+            raise AssertionError("no error")
+        except bake_rules.UVCollapsed as e:
+            assert "still collapsed or overlapping at 32" in str(e) and "then xatlas" in str(e), e
+        assert "generator" not in info and bake_rules._overlapped(info)
+        r, _ = _fallback_row("uv-overlap", _FakeMesh("Rope", tris=24536), ["single"], res_list=(32,))
+        info["pack_res"] = 32
+        assert bake_rules._collapse_fallback(r, info) and "left them collapsed or overlapping" in r["fallback_why"]
+    finally:
+        undo()
+    # no limit given: the first layout is kept, as before
+    log, undo = _gen_harness([_OVER])
+    try:
+        info = {}
+        bake_rules._generate_lightmap_uvs(None, 1, 64, 13998, 2, info, None)
+        assert info["generator"] == "patchbuilder" and len(info["tried"]) == 1, info
+    finally:
+        undo()
+
+
+def test_regen_write_not_applied_or_unchanged():
+    """Check the effect, not the call: the render data (what the bake reads) is re-read after the write and must
+    show the generated layout, else restored + UVNotFixed; the generators giving back the layout the mesh already
+    has (deterministic: an earlier run's own output) -> UVNotFixed before anything is written."""
+    mesh, writes, undo = _write_harness(36030, 36030)
+    try:
+        info = {}
+        bake_rules.regen_lightmap_uvs(mesh, 128, 2, info)
+        assert writes == ["new"] and info["rendered"] == GENERATED, (writes, info)
+    finally:
+        undo()
+    mesh, writes, undo = _write_harness(36030, 36030, applied=False)
+    try:
+        try:
+            bake_rules.regen_lightmap_uvs(mesh, 128, 2, {})
+            raise AssertionError("no error")
+        except bake_rules.UVNotFixed as e:
+            assert "the engine did not apply the written lightmap UVs" in str(e), e
+        assert writes == ["new", "orig"] and mesh.build.props["generate_lightmap_u_vs"], writes   # restored
+    finally:
+        undo()
+    mesh, writes, undo = _write_harness(36030, 36030, same_uvs=True)
+    try:
+        try:
+            bake_rules.regen_lightmap_uvs(mesh, 128, 2, {})
+            raise AssertionError("no error")
+        except bake_rules.UVNotFixed as e:
+            assert "already has" in str(e) and "nothing to write" in str(e), e
+        assert writes == [], writes
+    finally:
+        undo()
+    assert bake_rules.same_layout({"islands": 3, "utilisation": 0.40}, {"islands": 3, "utilisation": 0.405})
+    assert not bake_rules.same_layout({"islands": 3, "utilisation": 0.40}, {"islands": 4, "utilisation": 0.40})
+    assert not bake_rules.same_layout(None, {"islands": 3, "utilisation": 0.40})
+
+
+def test_regen_not_fixed_is_a_source_side_fail():
+    """Serre_GRP01 tm-step audit 2026-12-11: "3 of 9 bake changes failed" on Bridge_01 / Triangle_Net_01 /
+    Rope_3D_Model_01, "uv-overlap is 0.1039 after regenerating (was 0.1039): original kept". Not an action error: the
+    rows keep their metric and turn "fail" (fix in the source), every row of the mesh alike, no fix counted, no
+    failure; the post-fix report carries them over the re-audit's plain warn, and tm_audit FAILs with "N source-side
+    problems" naming them."""
+    mesh = _FakeMesh("Bridge_01", tris=36030)
+    log, undo = _regen_harness({128: _S(0.104, 0.0)}, {128: _S(0.104, 0.0)})
+    try:
+        bake_rules._REGEN_DONE.clear()
+        r1, _ = _fallback_row("uv-overlap", mesh, ["single"], res_list=(128,))
+        r2, _ = _fallback_row("uv-islands-tiny", mesh, ["single"], res_list=(128,))
+        r2["component"] = _Comp("other")
+        rows = [r1, r2]
+        n, failures = bake_rules.run_actions(rows, {"regen_uvs": bake_rules.act_regen_uvs,
+                                                    "volumetric": lambda x: None})
+        assert (n, failures, len(rows)) == (0, [], 2), (n, failures, rows)
+        assert [x[0] for x in log] == ["measure", "regen", "measure", "restore"], log    # one try for the mesh
+        for r in rows:
+            assert r["severity"] == "fail" and r["not_fixed"] and r["action"] == "regen_uvs", r
+            assert "uv-overlap is 0.104 after regenerating (was 0.104" in r["reason"], r["reason"]
+            assert r["reason"].endswith(": fix in the source") and not r.get("fallback"), r["reason"]
+        assert bake_rules.gate(rows) == rows and bake_rules.fallback_count(rows) == 0
+        # the re-audit sees the unchanged mesh as a plain warn with regen_uvs: the carried "fail" replaces it
+        again = dict(r1, severity="warn", reason="overlap", not_fixed=False)
+        res = {"rows": [again], "by_severity": {"warn": 1}, "fails": []}
+        merged = bake_rules.with_carried(res, rows)
+        assert [x["severity"] for x in merged["rows"]] == ["fail", "fail"] and len(merged["fails"]) == 2, merged
+        ok, line = bake_rules.audit_outcome(0, 0, None, merged, "r.md")
+        assert not ok and line.startswith("WEBSHIP_AUDIT FAIL 2 source-side problems (Fix in the source): Kid_0"), line
+    finally:
+        undo()
+        bake_rules._REGEN_DONE.clear()
+    # the fired rule improved but another hard rule went over its limit (the run that saved Bridge_01 with 10 %
+    # overlap for a better tiny share): restored, not fixed
+    log, undo = _regen_harness({128: _S(0.01, 0.9)}, {128: _S(0.104, 0.0)})
+    try:
+        bake_rules._REGEN_DONE.clear()
+        r, _ = _fallback_row("uv-islands-tiny", mesh, ["single"], res_list=(128,))
+        r["metrics"]["overlap_max"] = 0.05
+        bake_rules.act_regen_uvs(r)
+        assert r["severity"] == "fail" and "would push uv-overlap to 0.104 at 128 (was 0.01)" in r["reason"], r
+        assert ("save", "Bridge_01") not in log and log[-1][0] == "restore", log
+    finally:
+        undo()
+        bake_rules._REGEN_DONE.clear()
+
+
+def test_apply_error_carries_the_applied_count():
+    """tm_audit said "0 fixes applied, then: 3 of 9 bake changes failed (6 applied)": dispatch's ApplyError carries
+    the count, tm_audit reads it."""
+    def boom(r):
+        raise RuntimeError("no")
+    rows = [bake_rules.row({"label": f"L{n}", "mesh_name": "M", "instances": 1, "res": 64, "_component": _Comp(n)}, n,
+                           "small", "small", "info", "both", "", "volumetric" if n else "movable") for n in range(3)]
+    try:
+        bake_rules.dispatch(rows, {"volumetric": lambda r: None, "movable": boom})
+        raise AssertionError("no error")
+    except bake_rules.ApplyError as e:
+        assert e.applied == 2 and isinstance(e, RuntimeError) and "1 of 3 bake changes failed (2 applied)" in str(e)
+    src = (Path(__file__).resolve().parent.parent / "Tools" / "editor" / "tm_audit.py").read_text(encoding="utf-8")
+    assert 'applied = int(getattr(e, "applied", 0) or 0)' in src
 
 
 def test_regen_collapsed_instancer_only_stays_warn():

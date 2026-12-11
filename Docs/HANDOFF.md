@@ -85,6 +85,11 @@ Production bake 7 min 53 s, 1070 meshes, 24 atlases, `_BuiltData` 85.6 MB agains
   charts as overlap where ours does not. Next step (3e, not started): a tiny share over 50 % at the baked resolution must
   act (regenerate at a higher packing resolution, else the volumetric fallback), and `bakereport` should assert zero
   overlap warnings as the plan says instead of only counting them.
+- **Second full run, after 3e + 3f (2026-12-11 evening, audit 68 fixes = LOD lightmap-UV copies, Production bake 7 min 46 s,
+  `_BuiltData` 85.0 MB):** warnings 22 -> 17; Rock_5 gone; Cabinet_028 21.7 -> 12.9 % (two mapping lines instead of nine);
+  DishCabinet01Washer 32.3 -> 24.7 %; Kitchen_Trolley_MHP 8.0 % unchanged; new small ones Wooden_monkey_bars_1 6.0 %,
+  Adobe_Props_16 3.7 %, Rock_8 1.2 %. The bake report's oracle line lists them. The engine's measure cannot be matched
+  (3e), so what is left is LOD0 layouts the engine itself generated; the next lever is a source re-export, not the audit.
 
 ## 2026-12-11: Phase 3, UI-3: the headset menu as UMG (untested on a device, not compiled)
 

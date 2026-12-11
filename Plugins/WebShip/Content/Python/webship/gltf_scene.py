@@ -53,7 +53,10 @@ def read_glb_json(path: str) -> dict:
 
 def export(world, out_dir: str | None = None, name: str = "scene") -> dict:
     t0 = time.time()
-    out_dir = out_dir or os.path.join(_intake._project_dir(), "WebShip", "three")
+    # env WEBSHIP_THREE_OUT: another output folder (the test bake exports its copy of the map to WebShip/three/testbake,
+    # so the real scene.glb and its reports stay untouched; webship.testbake). Unset = unchanged.
+    env_out = os.environ.get("WEBSHIP_THREE_OUT")
+    out_dir = out_dir or env_out or os.path.join(_intake._project_dir(), "WebShip", "three")
     os.makedirs(out_dir, exist_ok=True)
     path = os.path.join(out_dir, f"{name}.glb")
     if os.path.exists(path):
@@ -98,5 +101,5 @@ def export(world, out_dir: str | None = None, name: str = "scene") -> dict:
              f"- Exporter: {len(errors)} errors, {len(warnings)} warnings", f"- {info['seconds']} s"]
     lines += [f"- web trim: {t}" for t in trimmed]
     lines += [f"  - {w}" for w in info["first_warnings"]]
-    _intake.write_report(name, "\n".join(lines) + "\n")
+    _intake.write_report(name + ("_testbake" if env_out else ""), "\n".join(lines) + "\n")
     return info

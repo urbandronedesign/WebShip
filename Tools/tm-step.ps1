@@ -14,6 +14,14 @@
     bake       interiors only: Lightmass bake, CPU, Production (30+ min)
     bakereport reads the bake's editor log (no editor): result, Lightmass time, lightmap atlases, meshes whose lightmap
                UVs overlap -> reports\bake_report.md + intake.json "bake_last"                  (webship\bake_log.py)
+               also scores the lightmaps (Node, Tools\three\lightmap_audit.mjs) when the three.js export (export-all.ps1)
+               is newer than the bake; otherwise it says so and skips.
+    testbake   NOT in "all": a Preview-quality bake of a COPY of the map (<map>_TestBake; intake.json "lighting":
+               "test_quality" overrides), exported and scored, kept as numbered run <n> in reports\testbake\<n>.json/.md
+               (webship\testbake.py). The real map and its built data are never touched. The copy and its _BuiltData stay
+               on disk (the next test bake overwrites them); the lit export goes to WebShip\three\testbake.
+               -Step testbake -Compare 1,2 runs no bake: a table of the differences between two runs
+               (reports\testbake\compare_1_2.md).
     start      start point below the camera in intake.json "start_camera" + default map      (webship\start.py)
     vr         VR game mode, variant set, NavMesh bounds over the play zone                   (webship\vr.py)
     ship       <map>_Ship = optimized copy of the edit map (instancing, merging) for builds + bake (webship\ship.py);
@@ -33,8 +41,9 @@
 #>
 param(
     [Parameter(Mandatory = $true)] [string] $Project,
-    [Parameter(Mandatory = $true)] [ValidateSet("survey", "plan", "optimize", "materials", "impostors", "lighting", "bake", "bakereport", "start", "vr", "ship", "all")] [string] $Step,
+    [Parameter(Mandatory = $true)] [ValidateSet("survey", "plan", "optimize", "materials", "impostors", "lighting", "bake", "bakereport", "start", "vr", "ship", "testbake", "all")] [string] $Step,
     [ValidateSet("plan", "optimize", "materials", "impostors", "lighting", "start", "vr", "ship", "bake", "bakereport")] [string] $From,
+    [string[]] $Compare,                 # with -Step testbake: two run numbers, e.g. 1,2 (no bake, just the comparison)
     [string] $EngineDir = "C:\Program Files\Epic Games\UE_5.9\Engine"
 )
 $ErrorActionPreference = "Stop"
@@ -51,10 +60,25 @@ $uproject = if ($Project -like "*.uproject") { (Resolve-Path $Project).Path } el
 if (-not $uproject) { throw "No .uproject in $Project" }
 $name = [IO.Path]::GetFileNameWithoutExtension($uproject)
 $open = Get-CimInstance Win32_Process -Filter "Name='UnrealEditor.exe'" | Where-Object { $_.CommandLine -like "*$name.uproject*" }
-if ($open) { throw "The $name editor is open: close it first (headless steps write the map and assets)." }
+if ($open -and -not $Compare) { throw "The $name editor is open: close it first (headless steps write the map and assets)." }
 # another headless step on the same project (a stopped run's UnrealEditor-Cmd can outlive its PowerShell: SUITE_1)
 $busy = Get-CimInstance Win32_Process -Filter "Name='UnrealEditor-Cmd.exe'" | Where-Object { $_.CommandLine -like "*$name.uproject*" }
-if ($busy) { throw "Another headless step is still running on $name (UnrealEditor-Cmd pid $($busy.ProcessId -join ', '))." }
+if ($busy -and -not $Compare) { throw "Another headless step is still running on $name (UnrealEditor-Cmd pid $($busy.ProcessId -join ', '))." }
+
+# The lightmap scorer (Node): prints its WEBSHIP_LMAUDIT line. Node missing = a plain message, not a failure, unless
+# the caller needs the score ($Needed). Returns $true when it passed.
+function Invoke-Scorer([string] $ExtraArgs = "", [switch] $Needed) {
+    if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
+        Write-Host "WebShip: Node.js is not installed, so the lightmaps were not scored (the scorer is Tools\three\lightmap_audit.mjs)."
+        return (-not $Needed) }
+    $three = Join-Path $PSScriptRoot "three"
+    $prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+    $o = @(cmd /c "cd /d `"$three`" && node lightmap_audit.mjs `"$(Split-Path $uproject)`" $ExtraArgs 2>&1" | ForEach-Object { "$_" })
+    $ErrorActionPreference = $prevEap
+    $line = $o | Where-Object { $_ -match "WEBSHIP_LMAUDIT (PASS|FAIL)" } | Select-Object -Last 1
+    if ($line) { Write-Host $line } else { Write-Host "WEBSHIP_LMAUDIT FAIL no result line: $($o | Select-Object -Last 3)" }
+    return [bool]($line -and $line -match "WEBSHIP_LMAUDIT PASS")
+}
 
 if ($Step -eq "all") {
     # Each step runs as its own tm-step.ps1 call (same checks, same log scan, same exit code), so "all" can't drift
@@ -101,6 +125,83 @@ if ($Step -eq "bakereport") {
     $ErrorActionPreference = "Stop"
     $out | ForEach-Object { Write-Host $_ }
     if (-not ($out -match "WEBSHIP_BAKEREPORT PASS")) { exit 1 }
+    # Score the lightmaps when the three.js export is of THIS bake: scene.glb newer than the map's _BuiltData (the
+    # scorer reads the exported lit scene, so a stale export would score an older bake). A FAIL here fails the step.
+    $glb = Join-Path (Split-Path $uproject) "WebShip\three\scene.glb"
+    $built = if ($map -and $map.StartsWith("/Game/")) { Join-Path (Split-Path $uproject) ("Content\" + $map.Substring(6).Replace("/", "\") + "_BuiltData.uasset") }
+    if ((Test-Path $glb) -and $built -and (Test-Path $built) -and ((Get-Item $glb).LastWriteTime -gt (Get-Item $built).LastWriteTime)) {
+        if (-not (Invoke-Scorer)) { exit 1 }
+    } else {
+        Write-Host "WebShip: the lightmap scoring needs a fresh three.js export of this bake (Tools\three\export-all.ps1, step gltf then audit); skipped."
+    }
+    exit 0
+}
+
+if ($Step -eq "testbake") {
+    $py = Join-Path $EngineDir "Binaries\ThirdParty\Python3\Win64\python.exe"
+    if (-not (Test-Path -LiteralPath $py)) { throw "Engine Python not found: $py" }
+    $tb = Join-Path $PSScriptRoot "..\Plugins\WebShip\Content\Python\webship\testbake.py"
+    $proj = Split-Path $uproject
+    $ErrorActionPreference = "Continue"      # a native command: PS 5.1 would turn its stderr into a terminating error
+    if ($Compare) {
+        $ab = @(($Compare -join ",") -split "[,\s]+" | Where-Object { $_ })
+        if ($ab.Count -ne 2) { throw "-Compare takes two run numbers, for example -Compare 1,2" }
+        $out = @(& $py $tb compare $proj $ab[0] $ab[1] 2>&1 | ForEach-Object { "$_" })
+        $out | ForEach-Object { Write-Host $_ }
+        if (-not ($out -match "WEBSHIP_TESTBAKE_COMPARE PASS")) { exit 1 }
+        exit 0
+    }
+    $ErrorActionPreference = "Stop"
+    $intakeJson = Get-Content (Join-Path $proj "WebShip\intake.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+    if (-not $intakeJson.map) { throw 'intake.json has no "map": import the scene first (tm-intake.ps1).' }
+    $copyMap = $intakeJson.map + "_TestBake"
+    $quality = if ($intakeJson.lighting.test_quality) { $intakeJson.lighting.test_quality } else { "Preview" }
+    $editor = Join-Path $EngineDir "Binaries\Win64\UnrealEditor-Cmd.exe"
+    $scripts = Join-Path $PSScriptRoot "editor"
+    $common = @("-unattended", "-nop4", "-nosplash", "-DisablePlugins=Fab")   # same flags as the steps below (Fab: see there)
+    $log = Join-Path $proj "Saved\Logs\$name.log"
+    $tbOut = Join-Path $proj "WebShip\three\testbake"
+    $repDir = Join-Path $proj "WebShip\reports\testbake"
+    $nums = @(Get-ChildItem $repDir -Filter "*.json" -ErrorAction SilentlyContinue | Where-Object { $_.BaseName -match "^\d+$" } | ForEach-Object { [int]$_.BaseName })
+    $n = 1 + ($nums | Measure-Object -Maximum).Maximum    # same rule as testbake.next_run (1 + the highest run)
+    New-Item -ItemType Directory -Force $repDir, $tbOut | Out-Null
+    $tAll = Get-Date
+    Write-Host "WebShip testbake: $name, run $n, $copyMap at $quality quality (the real map is not touched; the copy stays on disk)"
+    # One editor session; the PASS / FAIL line in its log decides, as in the single steps below.
+    function Invoke-TestBakeStep([string] $What, [string[]] $EdArgs, [string] $Pass, [string] $Fail) {
+        Write-Host "== $What ..."
+        $t = Get-Date
+        $prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+        & $editor $uproject @EdArgs @common 2>&1 | Out-Null
+        $code = $LASTEXITCODE
+        $ErrorActionPreference = $prevEap
+        $hit = Select-String -Path $log -Pattern $Pass | Select-Object -Last 1
+        if ((Select-String -Path $log -Pattern $Fail -Quiet) -or -not $hit) {
+            Write-Host "WebShip testbake: '$What' failed (no '$Pass' in the log, or a failure line; exit code $code). Log: $log" -ForegroundColor Red
+            Select-String -Path $log -Pattern $Fail | Select-Object -First 3 | ForEach-Object { Write-Host ("  " + ($_.Line -replace '^\[[^\]]*\]\[[^\]]*\]', '')) }
+            exit 1
+        }
+        Write-Host ("   PASS in {0:N0} s: {1}" -f ((Get-Date) - $t).TotalSeconds, ($hit.Line -replace '^\[[^\]]*\]\[[^\]]*\]', ''))
+    }
+    # 1) the copy (headless, no renderer)
+    Invoke-TestBakeStep "copy the map" @("-run=pythonscript", "-script=$scripts/tm_testbake.py", "-nullrhi") "WEBSHIP_TESTBAKE_COPY PASS" "WEBSHIP_TESTBAKE_COPY FAIL"
+    # 2) bake the copy: the bake step's command, other map and quality
+    Invoke-TestBakeStep "bake the copy ($quality)" @("-run=resavepackages", "-buildlighting", "-quality=$quality", "-map=$($copyMap.Split('/')[-1])", "-allowcommandletrendering") "Success - " "Failure - |error code: -?[1-9]"
+    # 3) export the copy's lit scene to WebShip\three\testbake (the real scene.glb stays)
+    $env:WEBSHIP_MAP = $copyMap; $env:WEBSHIP_THREE_OUT = $tbOut
+    try { Invoke-TestBakeStep "export the lit scene" @("-run=pythonscript", "-script=$scripts/ws_gltf.py", "-AllowCommandletRendering") "WEBSHIP_GLTF PASS" "WEBSHIP_GLTF FAIL" }
+    finally { Remove-Item Env:WEBSHIP_MAP, Env:WEBSHIP_THREE_OUT -ErrorAction SilentlyContinue }
+    # 4) score it
+    Write-Host "== score the lightmaps ..."
+    $scoreArgs = "--glb `"$(Join-Path $tbOut 'scene.glb')`" --out `"$(Join-Path $tbOut 'lightmap_audit.json')`" --report `"$(Join-Path $repDir "${n}_quality.md")`""
+    if (-not (Invoke-Scorer $scoreArgs -Needed)) { Write-Host "WebShip testbake: the scorer failed (see above)." -ForegroundColor Red; exit 1 }
+    # 5) the run record (bake log + scorer JSON)
+    $ErrorActionPreference = "Continue"
+    $out = @(& $py $tb finish $proj $copyMap --n $n --quality $quality 2>&1 | ForEach-Object { "$_" })
+    $ErrorActionPreference = "Stop"
+    $out | ForEach-Object { Write-Host $_ }
+    if (-not ($out -match "WEBSHIP_TESTBAKE PASS")) { exit 1 }
+    "testbake took {0:N0} min. Compare with another run: tm-step.ps1 -Project `"{1}`" -Step testbake -Compare {2},<other>" -f ((Get-Date) - $tAll).TotalMinutes, $proj, $n
     exit 0
 }
 

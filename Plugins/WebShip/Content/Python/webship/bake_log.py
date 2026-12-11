@@ -238,6 +238,22 @@ def parse(text: str, map_name: str | None = None) -> dict:
     return out
 
 
+def find_run(project_dir: str, map_name: str) -> tuple[dict, str] | None:
+    """(parse(text), log path) for the newest log whose LAST bake run was asked for -map=<map_name>, else None.
+    report() takes the newest log with ANY bake; the test bake (webship.testbake) needs its own copy's run even when a
+    later session baked another map: Serre_GRP01, 2026-12-11: the ship-map bake and the _TestBake bake share one project
+    log folder, each editor session rotating the one before to a -backup- file."""
+    for path in find_bake_logs(project_dir):
+        with open(path, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+        cmds = [m.group(1) for m in re.finditer(r"-buildlighting.*?-map=(\S+)", text)]
+        if cmds and cmds[-1] == map_name:
+            p = parse(text, map_name)
+            if p["bake_found"]:
+                return p, path
+    return None
+
+
 def built_data_size(project_dir: str, map_path: str) -> int | None:
     """Bytes of Content/<map folder>/<Map>_BuiltData.uasset (map_path "/Game/Maps/X" or the "..._BuiltData" package):
     the baked lighting asset that ships with the map (Serre_GRP01, 2026-12-10: 59.8 MB)."""

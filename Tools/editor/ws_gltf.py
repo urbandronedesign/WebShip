@@ -4,6 +4,7 @@ In the open editor (current map): Output Log > Cmd > py "E:/UE5Projects/WebShip/
 Headless (needs rendering, no -nullrhi):
   UnrealEditor-Cmd <uproject> -run=pythonscript -script="<this file>" -unattended -AllowCommandletRendering -stdout
   map = env WEBSHIP_MAP, else intake.json "map", else the project's GameDefaultMap.
+  output folder = env WEBSHIP_THREE_OUT, else <Project>/WebShip/three (the test bake sets both: tm-step.ps1 testbake).
 The map must be baked (Build > Lighting) for lightmaps to be exported.
 """
 import importlib

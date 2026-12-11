@@ -3,8 +3,9 @@
   WebShip three.js / WebXR: export a map for the three.js viewer, preview it in a browser or on the Quest.
 
 .DESCRIPTION
-  Export = the four read-only exporters headless (collision, lit scene with lightmaps, probes, lights), then the
-  GPU compression (compress.mjs). Files go to <Project>\WebShip\three\; a summary to export.json + ExportReport.txt
+  Export = the four read-only exporters headless (collision, lit scene with lightmaps, probes, lights), the
+  lightmap scorer (audit: lightmap_audit.mjs, a measurement of the lit scene: WebShip\three\lightmap_audit.json and
+  reports\bake_quality.md; a FAIL there does not stop the steps after it), then the GPU compression (compress.mjs). Files go to <Project>\WebShip\three\; a summary to export.json + ExportReport.txt
   there. The exporters read the map from disk: save it first. Works with the project's editor open (read-only).
 
   Map: -Map, else intake.json "ship_map", else intake.json "map", else the project's GameDefaultMap.
@@ -21,7 +22,7 @@
 param(
     [Parameter(Mandatory = $true)] [string] $Project,
     [string] $Map,
-    [string[]] $Only,                    # collision, gltf, probes, lights, compress (default: all)
+    [string[]] $Only,                    # collision, gltf, audit, probes, lights, compress (default: all)
     [switch] $Serve,                     # after the export: serve and open the browser
     [switch] $ServeOnly,                 # no export: serve the last one
     [switch] $Quest,                     # with -Serve / -ServeOnly: adb reverse so the Quest Browser opens localhost
@@ -131,7 +132,7 @@ function Start-Viewer {
 if ($ServeOnly) { Start-Viewer; exit 0 }
 
 # ---------------------------------------------------------------------------------------------- export
-$AllSteps = @("collision", "gltf", "probes", "lights", "compress")
+$AllSteps = @("collision", "gltf", "audit", "probes", "lights", "compress")
 $steps = $AllSteps
 if ($Only) { $steps = $Only | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim().ToLower() } | Where-Object { $_ } }
 $bad = @($steps | Where-Object { $_ -notin $AllSteps })   # check the step names before anything else (F16)
@@ -166,6 +167,26 @@ foreach ($s in $steps) {
         $report.steps[$s] = $r
         if (-not $r.ok) { $failed += $s; if ($s -in "collision", "gltf") { break } }
     }
+    elseif ($s -eq "audit") {
+        # a measurement of the bake as exported (compress.mjs re-encodes the lightmaps, so this reads scene.glb, not scene_c).
+        # A FAIL marks the step failed but the next steps still run: the scene is exportable whatever the score says.
+        if (-not (Test-Path (Join-Path $Out "scene.glb"))) { Write-Host "== audit: no scene.glb, skipped"; continue }
+        $log = Join-Path $LogDir ("three-audit-{0:yyyyMMdd-HHmmss}.log" -f (Get-Date))
+        Write-Host ""
+        Write-Host "== audit  (log: $log)"
+        $t0 = Get-Date
+        Push-Location $ThreeTools
+        cmd /c "node lightmap_audit.mjs `"$ProjectDir`" > `"$log`" 2>&1"
+        $code = $LASTEXITCODE
+        Pop-Location
+        $secs = [int]((Get-Date) - $t0).TotalSeconds
+        $line = Select-String -Path $log -Pattern "WEBSHIP_LMAUDIT (PASS|FAIL)" | Select-Object -Last 1
+        $ok = ($code -eq 0) -and $line -and ($line.Line -match "WEBSHIP_LMAUDIT PASS")
+        $text = if ($line) { ($line.Line -replace "^.*?WEBSHIP_LMAUDIT (PASS|FAIL) ", '') } else { "exit code ${code}: " + ((Get-Content $log -Tail 3) -join " | ") }
+        Write-Host ("   {0} in {1} s: {2}" -f $(if ($ok) { "PASS" } else { "FAIL" }), $secs, $text)
+        $report.steps["audit"] = [ordered]@{ ok = [bool]$ok; seconds = $secs; result = $text; log = $log }
+        if (-not $ok) { $failed += "audit" }
+    }
     elseif ($s -eq "compress") {
         if (-not (Test-Path (Join-Path $Out "scene.glb"))) { Write-Host "== compress: no scene.glb, skipped"; continue }
         $log = Join-Path $LogDir ("three-compress-{0:yyyyMMdd-HHmmss}.log" -f (Get-Date))
@@ -191,7 +212,7 @@ foreach ($s in $steps) {
         $report.steps["compress"] = [ordered]@{ ok = [bool]$ok; seconds = $secs; result = $text; log = $log }
         if (-not $ok) { $failed += "compress" }
     }
-    else { throw "Unknown step '$s' (collision, gltf, probes, lights, compress)" }
+    else { throw "Unknown step '$s' (collision, gltf, audit, probes, lights, compress)" }
 }
 
 $report.finished = (Get-Date).ToString("s")

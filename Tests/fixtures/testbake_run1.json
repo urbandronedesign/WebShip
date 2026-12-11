@@ -1,0 +1,68 @@
+{
+  "n": 1,
+  "time": "2026-12-11 09:12",
+  "map": "/Game/Maps/Serre_GRP01_TestBake",
+  "quality": "Preview",
+  "lightmass_seconds": 340,
+  "built_data_bytes": 62699086,
+  "atlases": 4,
+  "uv_warning_count": 4,
+  "worst_overlap": 33.3,
+  "lightmap_audit": {
+    "lightmapped": 1087,
+    "audited": 1087,
+    "medians": {
+      "waste": 0.503,
+      "blackShare": 0.00895,
+      "noise": 0.001,
+      "clipShare": 0,
+      "islands": 3,
+      "edgeShare": 0.12,
+      "blockiness": 1.0,
+      "islandsPer1kTris": 40
+    },
+    "totals": {
+      "triangles": 812340,
+      "covered": 4170112,
+      "allocated": 8388608
+    },
+    "waste_overall": 0.503,
+    "atlases": [
+      {
+        "texture": "HQ_Lightmap0_1",
+        "size": "2048x2048",
+        "coveredShare": 0.497,
+        "allocatedShare": 0.99,
+        "blockiness": 1.0
+      },
+      {
+        "texture": "HQ_Lightmap0_2",
+        "size": "2048x2048",
+        "coveredShare": 0.497,
+        "allocatedShare": 0.99,
+        "blockiness": 1.0
+      },
+      {
+        "texture": "HQ_Lightmap0_3",
+        "size": "2048x2048",
+        "coveredShare": 0.497,
+        "allocatedShare": 0.99,
+        "blockiness": 1.0
+      },
+      {
+        "texture": "HQ_Lightmap0_4",
+        "size": "2048x2048",
+        "coveredShare": 0.497,
+        "allocatedShare": 0.99,
+        "blockiness": 1.0
+      }
+    ]
+  },
+  "lighting": {
+    "bake": "quality",
+    "test_quality": "Preview",
+    "lightmap_res": 64,
+    "compress": "on"
+  },
+  "log": "Serre_GRP01.log"
+}

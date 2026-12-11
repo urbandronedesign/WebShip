@@ -18,6 +18,7 @@ from __future__ import annotations
 import unreal
 
 from webship import intake as _intake
+from webship import style as _style
 from webship import zones as _zones
 
 FOLDER = "/Game/WebShip"
@@ -131,8 +132,8 @@ def _finish(_delta):
         data.setdefault("steps", {})["horizon"] = {"texture": cube.get_path_name(), "radius_m": radius}
         _intake.save_intake(data)
         unreal.log(f"WebShip horizon: {cube.get_path_name()} on {LABEL} (radius {radius} m, Quest only)")
-        unreal.EditorDialog.show_message("WebShip: Quest horizon", f"Captured {cube.get_name()} and placed {LABEL} "
-                                         f"(radius {radius} m). It's drawn on Quest only.", unreal.AppMsgType.OK)
+        _style.notify(f"Quest horizon\nCaptured {cube.get_name()} and placed {LABEL} "
+                      f"(radius {radius} m). It's drawn on Quest only.", "success", 6.0)
     except Exception as e:  # noqa: BLE001 - shown to the user
         unreal.log_error(f"WebShip horizon: {e!r}")
         unreal.EditorDialog.show_message("WebShip: Quest horizon", f"Failed: {e}", unreal.AppMsgType.OK)

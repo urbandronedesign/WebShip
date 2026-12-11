@@ -10,22 +10,43 @@ from __future__ import annotations
 import html
 import re
 
-CSS = """
+try:
+    from webship import style as _style
+except ImportError:      # run as a script (preview)
+    import style as _style
+
+# Colours come from the editor's active theme (style.color_hex; the engine's Dark defaults when the module is absent),
+# so the guide matches the panel around it. Type: the editor's font (Roboto), Normal = 10 pt, and the Starship heading
+# sizes of StarshipCoreStyle.cpp (HeadingSmall 21, HeadingExtraSmall 15, Large 14 -> 12 for h3).
+_CSS_TEMPLATE = """
 :root { color-scheme: dark; }
-body { background:#1a1a1a; color:#d6d6d6; font:14px/1.55 "Segoe UI", Roboto, sans-serif; margin:0; padding:18px 26px 40px; }
-h1 { font-size:22px; color:#fff; margin:0 0 12px; }
-h2 { font-size:17px; color:#fff; margin:26px 0 8px; padding-bottom:4px; border-bottom:1px solid #333; }
-h3 { font-size:15px; color:#fff; margin:18px 0 6px; }
+body { background:@Background; color:@Foreground; font:10pt/1.55 Roboto, "Segoe UI", sans-serif; margin:0; padding:18px 26px 40px; }
+h1 { font-size:21pt; color:@ForegroundHover; margin:0 0 12px; }
+h2 { font-size:15pt; color:@ForegroundHover; margin:26px 0 8px; padding-bottom:4px; border-bottom:1px solid @Header; }
+h3 { font-size:12pt; color:@ForegroundHover; margin:18px 0 6px; }
 p, li { max-width:900px; }
-a { color:#4ea1ff; }
-code { background:#2a2a2a; color:#e8c27a; padding:1px 5px; border-radius:3px; font:12.5px Consolas, monospace; }
-pre { background:#111; border:1px solid #333; border-radius:4px; padding:10px 12px; overflow-x:auto; max-width:900px; }
-pre code { background:none; color:#cfcfcf; padding:0; }
+a { color:@AccentBlue; }
+code { background:@Input; color:@Foreground; padding:1px 5px; border-radius:3px; font:9pt Consolas, monospace; }
+pre { background:@Input; border:1px solid @Header; border-radius:4px; padding:10px 12px; overflow-x:auto; max-width:900px; }
+pre code { background:none; color:@Foreground; padding:0; }
 table { border-collapse:collapse; margin:8px 0 14px; max-width:960px; }
-th, td { border:1px solid #3a3a3a; padding:5px 9px; text-align:left; vertical-align:top; }
-th { background:#262626; color:#fff; }
-strong { color:#fff; }
+th, td { border:1px solid @Header; padding:5px 9px; text-align:left; vertical-align:top; }
+th { background:@Header; color:@ForegroundHover; }
+strong { color:@ForegroundHover; }
+nav.toc { background:@Panel; border:1px solid @Header; border-radius:4px; padding:8px 14px; margin:0 0 18px; max-width:900px; }
+nav.toc b { color:@ForegroundHover; }
+nav.toc ul { margin:6px 0 0; padding-left:18px; columns:2; }
+nav.toc li { margin:2px 0; }
 """
+_CSS_COLORS = ("Background", "Panel", "Header", "Foreground", "ForegroundHover", "AccentBlue", "Input")
+
+
+def css() -> str:
+    """The page CSS with the theme's colours filled in (read when the page is built, so a theme change shows up)."""
+    out = _CSS_TEMPLATE
+    for name in sorted(_CSS_COLORS, key=len, reverse=True):      # ForegroundHover before Foreground
+        out = out.replace("@" + name, _style.color_hex(name))
+    return out
 
 
 def _inline(text: str) -> str:
@@ -161,7 +182,7 @@ def markdown_to_html(md: str, title: str = "WebShip guide") -> str:
         nav = f"<nav class='toc'><b>Contents</b><ul>{links}</ul></nav>"
         body = body.replace("</h1>", "</h1>" + nav, 1) if "</h1>" in body else nav + body
     return (f"<!doctype html><html><head><meta charset='utf-8'><title>{html.escape(title)}</title>"
-            f"<style>{CSS}</style></head><body>{body}</body></html>")
+            f"<style>{css()}</style></head><body>{body}</body></html>")
 
 
 if __name__ == "__main__":   # preview: python guide_html.py USER_GUIDE.md out.html

@@ -6,6 +6,7 @@ headless), so the editor stays usable and the build log stays visible.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import subprocess
@@ -14,6 +15,7 @@ import unreal
 
 from webship import config as _config
 from webship import doctor as _doctor
+from webship import style as _style
 from webship import three as _three
 from webship import vr as _vr
 
@@ -44,13 +46,49 @@ def webship_root() -> str:
     return root
 
 
-def _say(title: str, text: str, kind=unreal.AppMsgType.OK):
-    unreal.log(f"WebShip: {title}\n{text}")
-    return unreal.EditorDialog.show_message(f"WebShip: {title}", text, kind)
+TITLE_PREFIX = "WebShip: "
+TOAST_MAX = 420        # characters of a toast; the full text always goes to the Output Log
+
+
+def _title(title: str) -> str:
+    """The ONE place a dialog title gets its "WebShip: " prefix: call sites pass the bare topic ("Bake audit")."""
+    t = title.strip()
+    if t.lower().startswith("webship:"):
+        t = t[len("webship:"):].strip()
+    return TITLE_PREFIX + t
+
+
+def _toast_seconds(kind: str, text: str) -> float:
+    """Long enough to read: ~18 characters a second, at least 4 s (8 s for a warning), at most 20."""
+    floor = 4.0 if kind in ("info", "success") else 8.0
+    return min(20.0, max(floor, len(text) / 18.0))
+
+
+def _say(kind: str, title: str, text: str, modal: bool = False) -> None:
+    """Tell the user something. kind: "info" | "success" | "warning" | "error".
+    Errors, and results the user has to read and act on (modal=True: a command to paste, a restart to do), are modal
+    dialogs; everything else is a toast that doesn't block the editor. The full text is always logged."""
+    unreal.log(f"{_title(title)}\n{text}")
+    if kind == "error" or modal:
+        unreal.EditorDialog.show_message(_title(title), text, unreal.AppMsgType.OK)
+        return
+    body = text if len(text) <= TOAST_MAX else text[:TOAST_MAX].rstrip() + "... (full text in the Output Log)"
+    _style.notify(f"{title.strip()}\n{body}", kind, _toast_seconds(kind, body))
 
 
 def _ask(title: str, text: str) -> bool:
-    return _say(title, text, unreal.AppMsgType.YES_NO) == unreal.AppReturnType.YES
+    unreal.log(f"{_title(title)}\n{text}")
+    return unreal.EditorDialog.show_message(_title(title), text, unreal.AppMsgType.YES_NO) == unreal.AppReturnType.YES
+
+
+@contextlib.contextmanager
+def _progress(label: str, steps: int = 1, can_cancel: bool = False):
+    """A ScopedSlowTask around a blocking menu action: the editor shows a progress bar instead of looking frozen.
+    The body calls task.enter_progress_frame(1, "what it does now") once per step. can_cancel only where the work can
+    stop between steps without leaving the map half changed; none of the actions here can, so it is False."""
+    with unreal.ScopedSlowTask(steps, f"WebShip: {label}...") as task:
+        task.make_dialog(can_cancel)
+        yield task
 
 
 def _guard(fn):
@@ -59,7 +97,7 @@ def _guard(fn):
         try:
             return fn(*args, **kwargs)
         except Exception as e:  # noqa: BLE001 - shown to the user
-            _say("error", f"{fn.__name__} failed:\n\n{e}")
+            _say("error", "Error", f"{fn.__name__} failed:\n\n{e}")
     run.__name__ = fn.__name__
     run.__doc__ = fn.__doc__
     return run
@@ -172,7 +210,7 @@ def three_export():
 def _need_export() -> bool:
     if _three.status(_project_dir())["exported"]:
         return True
-    _say("three.js", "Nothing exported yet for this project: use WebShip > Export for three.js / WebXR first.")
+    _say("warning", "three.js", "Nothing exported yet for this project: use WebShip > Export for three.js / WebXR first.")
     return False
 
 
@@ -203,10 +241,13 @@ def three_site():
             "Only publish scenes you have the rights to: everything in the site can be downloaded "
             "(marketplace packs can't go on a public site). Nothing is uploaded. Continue?")):
         return
-    r = _three.make_site(_project_dir())
+    with _progress("preparing the web site folder", 2) as task:
+        task.enter_progress_frame(1, "Copying the viewer and the export")
+        r = _three.make_site(_project_dir())
+        task.enter_progress_frame(1, "Checking GitHub's size limits")
     head = "Ready." if r["ok"] else "Made, but NOT publishable as is:\n- " + "\n- ".join(r["problems"])
-    _say("Prepare web site folder", f"{head}\n\n{r['site']}\n{r['mb']:.0f} MB, scene: {', '.join(r['files'])}\n\n"
-         "To publish: Docs/PUBLISH_THREE_WEBXR.md section 5 (one public repo per scene).")
+    _say("success" if r["ok"] else "warning", "Prepare web site folder", f"{head}\n\n{r['site']}\n{r['mb']:.0f} MB, scene: {', '.join(r['files'])}\n\n"
+         "To publish: Docs/PUBLISH_THREE_WEBXR.md section 5 (one public repo per scene).", modal=not r["ok"])
     os.startfile(r["site"])  # noqa: S606
 
 
@@ -235,10 +276,10 @@ def variants_undo():
     from webship import variants_edit as ve
     path = _vr.variants_path(_project_dir())
     if ve.undo_last(path):
-        _say("Grab and variants", "Last change undone (variants.json restored). Doing it again redoes it.\n\n"
+        _say("success", "Grab and variants", "Last change undone (variants.json restored). Doing it again redoes it.\n\n"
              "Reload the three.js preview to see it.")
     else:
-        _say("Grab and variants", "Nothing to undo yet.")
+        _say("info", "Grab and variants", "Nothing to undo yet.")
 
 
 @_guard
@@ -247,7 +288,7 @@ def grab_add_selected():
     from webship import variants_edit as ve
     objs = ve.selected_objects()
     if not objs:
-        _say("Grabbable", "Select the objects to pick up in the viewport (static meshes) first.")
+        _say("warning", "Grabbable", "Select the objects to pick up in the viewport (static meshes) first.")
         return
     spec, path = _spec_for_edit()
     if spec is None:
@@ -256,7 +297,7 @@ def grab_add_selected():
     ve.save_spec(path, spec)
     names = ", ".join(o["label"] for o in objs[:8]) + (" ..." if len(objs) > 8 else "")
     body = ("Added: " + ", ".join(added)) if added else "Already grabbable: nothing to add."
-    _say("Grabbable", f"{len(objs)} selected ({names}).\n\n{body}\n\n"
+    _say("success", "Grabbable", f"{len(objs)} selected ({names}).\n\n{body}\n\n"
          f"{len(spec['grabbable'])} patterns in variants.json.\n\n{_NEXT}")
 
 
@@ -266,7 +307,7 @@ def grab_remove_selected():
     from webship import variants_edit as ve
     objs = ve.selected_objects()
     if not objs:
-        _say("Grabbable", "Select the objects in the viewport first.")
+        _say("warning", "Grabbable", "Select the objects in the viewport first.")
         return
     spec, path = _spec_for_edit()
     if spec is None:
@@ -277,7 +318,7 @@ def grab_remove_selected():
     if kept:
         text += ("\n\nStill grabbable through these wildcard patterns (they also cover other objects; edit them in "
                  "Edit variants.json): " + ", ".join(kept))
-    _say("Grabbable", f"{text}\n\n{_NEXT}")
+    _say("success", "Grabbable", f"{text}\n\n{_NEXT}")
 
 
 @_guard
@@ -288,16 +329,16 @@ def variant_add_from_selection():
     from webship import variants_edit as ve
     objs, picked = ve.selected_objects(), ve.selected_materials()
     if not objs or not picked:
-        _say("Variant group", "Select:\n1. in the viewport, the object whose surface switches (e.g. the floor);\n"
+        _say("warning", "Variant group", "Select:\n1. in the viewport, the object whose surface switches (e.g. the floor);\n"
                               "2. in the Content Browser, the materials to offer (Ctrl+click several).\n\n"
                               "If the object has several materials, also select the one to swap in the Content Browser.")
         return
     target, options, problem = ve.pick_target(objs, picked)
     if problem:
-        _say("Variant group", problem)
+        _say("warning", "Variant group", problem)
         return
     if not options:
-        _say("Variant group", f"Swaps {ve.short_name(target)}: select at least one other material in the Content "
+        _say("warning", "Variant group", f"Swaps {ve.short_name(target)}: select at least one other material in the Content "
                               "Browser to offer.")
         return
     spec, path = _spec_for_edit()
@@ -317,7 +358,7 @@ def variant_add_from_selection():
                      + ", ".join(unused) + ". The Quest APK is fine. For three.js: put them on any object in the "
                      "map (even hidden), save, export again.")
     lines.append("\nRename the group or options with Edit variants.json.\n\n" + _NEXT)
-    _say("Variant group", "\n".join(lines))
+    _say("success", "Variant group", "\n".join(lines))
 
 
 # --------------------------------------------------------------------------------------------- actions
@@ -325,15 +366,17 @@ def variant_add_from_selection():
 @_guard
 def run_doctor():
     """Check the machine (Android SDK, JDK, Emscripten, headset) and this project."""
-    result = _doctor.doctor(_project_dir(), _engine_dir(), check_device=True)
+    with _progress("checking the setup") as task:
+        task.enter_progress_frame(1, "Checking the machine, the project and the headset")
+        result = _doctor.doctor(_project_dir(), _engine_dir(), check_device=True)
     full = _doctor.format_report(result)
     unreal.log(full)
     problems = [l for l in full.splitlines() if l.strip().startswith(("FAIL", "WARN"))]
     n_ok = sum(1 for l in full.splitlines() if l.strip().startswith("OK"))
     head = "Everything needed is in place." if result["ok"] else "Something blocks a build (FAIL lines)."
     body = "\n".join(problems) if problems else "No warnings."
-    unreal.EditorDialog.show_message("WebShip: doctor", f"{head}\n\n{body}\n\n{n_ok} checks OK. Full report in the Output Log.",
-                                     unreal.AppMsgType.OK)
+    kind = "error" if not result["ok"] else ("warning" if problems else "success")
+    _say(kind, "Doctor", f"{head}\n\n{body}\n\n{n_ok} checks OK. Full report in the Output Log.")
 
 
 _last_audit: dict = {}
@@ -344,18 +387,19 @@ def bake_audit():
     """List the meshes that should stay out of the light bake (instanced grass, plants, small objects, people,
     broken lightmap UVs), select them in the level and write WebShip/reports/bake_audit.md. Changes nothing."""
     from webship import bake_audit as _ba
-    with unreal.ScopedSlowTask(1, "WebShip: bake audit (checking lightmap UVs)...") as task:
-        task.make_dialog(False)
+    with _progress("bake audit", 2) as task:
+        task.enter_progress_frame(1, "Checking lightmap UVs and instancing")
         r = _ba.audit(_editor_world())
-    _last_audit.clear()
-    _last_audit.update(r)
-    n = _ba.select(r["rows"])
+        task.enter_progress_frame(1, "Selecting the meshes")
+        _last_audit.clear()
+        _last_audit.update(r)
+        n = _ba.select(r["rows"])
     counts = {}
     for row in r["rows"]:
         counts[row["category"]] = counts.get(row["category"], 0) + 1
     lines = [f"{_ba.CATEGORY_LABEL[k]}: {v}" for k, v in counts.items()]
     nl = "\n"
-    _say("WebShip: bake audit", f"{r['summary']}{nl}{nl}{nl.join(lines)}{nl}{nl}{n} actors selected. "
+    _say("info", "Bake audit", f"{r['summary']}{nl}{nl}{nl.join(lines)}{nl}{nl}{n} actors selected. "
          f"Details: {r['report']}{nl}{nl}WebShip > Apply bake audit advice makes the change "
          "(one undo step); then rebuild the lighting.")
     open_text_file(r["report"])
@@ -372,16 +416,18 @@ def bake_audit_apply():
             return
     todo = [r for r in _last_audit["rows"] if r["action"]]
     if not todo:
-        _say("WebShip: bake audit", "Nothing to change.")
+        _say("info", "Bake audit", "Nothing to change.")
         return
     nl = "\n"
-    if not _ask("WebShip: bake audit", f"Keep {len(todo)} components out of the light bake?{nl}{nl}"
+    if not _ask("Bake audit", f"Keep {len(todo)} components out of the light bake?{nl}{nl}"
                 f"{_last_audit['summary']}{nl}{nl}One undo step (Ctrl+Z). Then rebuild the lighting."):
         return
-    n = _ba.apply(_editor_world(), todo)
+    with _progress("applying the bake audit advice") as task:
+        task.enter_progress_frame(1, f"Changing {len(todo)} components (one undo step)")
+        n = _ba.apply(_editor_world(), todo)
     _last_audit.clear()
     note = _ba.not_fixed_note(todo)
-    _say("WebShip: bake audit", f"{n} components changed. Rebuild the lighting (Build > Build Lighting Only) to see it."
+    _say("success", "Bake audit", f"{n} components changed. Rebuild the lighting (Build > Build Lighting Only) to see it."
          + (f"\n\n{note}" if note else ""))
 
 
@@ -392,7 +438,7 @@ def bake_audit_report():
     from webship import bake_audit as _ba
     path = _ba.report_path()
     if not os.path.isfile(path):
-        _say("WebShip: bake audit", "No bake audit report yet: run WebShip > Bake audit first.")
+        _say("warning", "Bake audit", "No bake audit report yet: run WebShip > Bake audit first.")
         return
     open_text_file(path)
 
@@ -401,7 +447,7 @@ def _open_report(name: str, how: str) -> None:
     """Open <project>/WebShip/reports/<name>, or say how to make it."""
     path = os.path.join(_project_dir(), "WebShip", "reports", name)
     if not os.path.isfile(path):
-        _say("WebShip: report", f"No {name} yet: {how}")
+        _say("warning", "Report", f"No {name} yet: {how}")
         return
     open_text_file(path)
 
@@ -443,11 +489,11 @@ def test_bake_headless():
     cmd = test_bake_command()
     copied = _copy_to_clipboard(cmd)
     nl = "\n"
-    _say("WebShip: test bake", f"Close this editor first (the test bake runs without a window and writes the "
+    _say("info", "Test bake", f"Close this editor first (the test bake runs without a window and writes the "
          f"project), then run this in PowerShell:{nl}{nl}{cmd}{nl}{nl}"
          + ("The command is copied: paste it into PowerShell." if copied else "(It could not be copied: select it above.)")
          + f"{nl}{nl}It bakes a copy of your map; your real map and its lighting are not changed. "
-         "Results: WebShip/reports/testbake.")
+         "Results: WebShip/reports/testbake.", modal=True)
 
 
 def _preset_entry(name: str):
@@ -456,17 +502,18 @@ def _preset_entry(name: str):
 
     @_guard
     def run():
-        if not _ask("WebShip: lighting preset", f"Light this map as: {p['label']}?" + chr(10) + chr(10) +
+        if not _ask("Lighting preset", f"Light this map as: {p['label']}?" + chr(10) + chr(10) +
                     f"Sky {p['hdri']}, exposure {p['hdri_exposure']:+.1f}, sun "
                     f"{'off' if not p['sun_intensity'] else str(p['sun_intensity']) + ' lux'}, Twinmotion lamps "
                     f"{p['twinmotion_lights']}. Re-runs the lighting setup (one undo step) and saves the map; "
                     "then bake (WebShip > Bake lighting now)."):
             return
-        with unreal.ScopedSlowTask(1, f"WebShip: lighting preset {p['label']}...") as task:
-            task.make_dialog(False)
+        with _progress(f"lighting preset {p['label']}", 2) as task:
+            task.enter_progress_frame(1, "Setting up the sky, sun and lamps")
             r = _lp.apply_preset(name, _editor_world())
+            task.enter_progress_frame(1, "Saving the map")
         warn = (chr(10) + chr(10) + "Warning: " + chr(10).join(r["warnings"])) if r["warnings"] else ""
-        _say("WebShip: lighting preset", f"{r['preset']} set up. Report: {r['report']}{warn}" + chr(10) + chr(10) +
+        _say("warning" if r["warnings"] else "success", "Lighting preset", f"{r['preset']} set up. Report: {r['report']}{warn}" + chr(10) + chr(10) +
              "Bake to see it: WebShip > Bake lighting now.")
     run.__name__ = f"lighting_preset_{name}"
     run.__doc__ = (f"Lighting preset: {p['label']}. Sky {p['hdri']} (Poly Haven, CC0), exposure "
@@ -484,16 +531,18 @@ def remove_twinmotion_lighting():
     found = _lp.twinmotion_lighting(_editor_world())
     n = len(found["lamps"]) + len(found["environment"])
     if not n:
-        _say("WebShip: Twinmotion lighting", "There is no imported lighting left in this map.")
+        _say("info", "Twinmotion lighting", "There is no imported lighting left in this map.")
         return
     names = sorted({a.get_class().get_name() for a in found["lamps"] + found["environment"]})
-    if not _ask("WebShip: Twinmotion lighting", f"Delete {len(found['lamps'])} lamps and {len(found['environment'])} "
+    if not _ask("Twinmotion lighting", f"Delete {len(found['lamps'])} lamps and {len(found['environment'])} "
                 f"other lighting actors ({', '.join(names)})?" + chr(10) + chr(10) +
                 "One undo step (Ctrl+Z). A Datasmith reimport would bring them back. Then pick a lighting preset "
                 "and bake."):
         return
-    out = _lp.remove_twinmotion_lighting(_editor_world())
-    _say("WebShip: Twinmotion lighting", f"{len(out)} actors deleted. Pick a lighting preset, then bake.")
+    with _progress("removing the Twinmotion lighting") as task:
+        task.enter_progress_frame(1, f"Deleting {n} actors (one undo step)")
+        out = _lp.remove_twinmotion_lighting(_editor_world())
+    _say("success", "Twinmotion lighting", f"{len(out)} actors deleted. Pick a lighting preset, then bake.")
 
 
 @_guard
@@ -501,10 +550,12 @@ def bake_lighting_now():
     """Build the lighting of the open map here in the editor (Production quality). A big map can take a while;
     Tools/tm-step.ps1 -Step bake does the same headless with the editor closed."""
     from webship import lighting_presets as _lp
-    if not _ask("WebShip: bake", "Build the lighting of this map now (Production quality)? The editor stays busy "
+    if not _ask("Bake lighting", "Build the lighting of this map now (Production quality)? The editor stays busy "
                 "until it's done."):
         return
-    _lp.bake_now("Production")
+    with _progress("baking the lighting (Production quality)") as task:
+        task.enter_progress_frame(1, "Building the lighting: the editor is busy until it is done")
+        _lp.bake_now("Production")
 
 
 @_guard
@@ -519,11 +570,13 @@ def apply_quest_profile():
             "- Content: copies the VR template packs (XRFramework, XRMannequins)\n\n"
             "Run it again at any time; it only rewrites WebShip's own settings. Continue?")):
         return
-    result = _config.apply_quest_profile(_project_dir(), None, None, _engine_dir())
+    with _progress("setting up the project for Quest") as task:
+        task.enter_progress_frame(1, "Writing the plugins, config and VR template content")
+        result = _config.apply_quest_profile(_project_dir(), None, None, _engine_dir())
     changes = "\n".join(f"- {c}" for c in result.get("changes", [])) or "- nothing (already set up)"
-    _say("Set up for Quest", f"Package: {result.get('package_name')}\n\n{changes}\n\n"
+    _say("success", "Set up for Quest", f"Package: {result.get('package_name')}\n\n{changes}\n\n"
          "Restart the editor now (it will offer to compile WebShipXR: answer Yes). "
-         "Then: WebShip > Edit variants.json, and WebShip > Set up VR for this map.")
+         "Then: WebShip > Edit variants.json, and WebShip > Set up VR for this map.", modal=True)
 
 
 @_guard
@@ -551,14 +604,14 @@ def setup_vr():
     """Apply variants.json to the Quest APK (its variant menu and grabbable objects) and add NavMesh bounds to the open map."""
     path = _vr.variants_path(_project_dir())
     if not os.path.exists(path):
-        _say("Set up VR", "No variants.json yet: use WebShip > Edit variants.json first.")
+        _say("warning", "Set up VR", "No variants.json yet: use WebShip > Edit variants.json first.")
         return
     with open(path, encoding="utf-8") as f:
         spec = json.load(f)
     world = _editor_world()
     current = _vr.map_path(world)
     if spec.get("map") and spec["map"] != current:
-        _say("Set up VR", f"variants.json is for {spec['map']}, but the open map is {current}.\n\n"
+        _say("warning", "Set up VR", f"variants.json is for {spec['map']}, but the open map is {current}.\n\n"
              "Open that map first, or change \"map\" in variants.json.")
         return
     if not _ask("Set up VR", (
@@ -566,8 +619,10 @@ def setup_vr():
             f"({len(spec.get('groups', []))} variant groups, {len(spec.get('grabbable', []))} grabbable patterns).\n\n"
             f"If {current} has no NavMesh bounds yet, adds one (for teleport) and saves the map. Continue?")):
         return
-    summary = _vr.setup_from_spec(spec, world)
-    _say("Set up VR", "Done.\n\n" + "\n".join(f"{k}: {v}" for k, v in summary.items()) +
+    with _progress("setting up VR for this map") as task:
+        task.enter_progress_frame(1, "Writing the variant menu, the VR game mode and the NavMesh")
+        summary = _vr.setup_from_spec(spec, world)
+    _say("success", "Set up VR", "Done.\n\n" + "\n".join(f"{k}: {v}" for k, v in summary.items()) +
          "\n\nNext: WebShip > Build Quest APK.")
 
 
@@ -596,7 +651,7 @@ def install_quest():
     """Install the newest APK on the Quest over USB and start it."""
     cfg = _last_quest_config()
     if not cfg:
-        _say("Install on Quest", "No APK yet: build one first.")
+        _say("warning", "Install on Quest", "No APK yet: build one first.")
         return
     _open_console(["-Target", "Quest", "-Project", _uproject(), "-Config", cfg, "-InstallOnly", "-Launch"],
                   f"install {cfg} APK")
@@ -636,7 +691,7 @@ def play_web():
     """Serve the newest web build locally and open it in the browser."""
     cfg = _last_web_config()
     if not cfg:
-        _say("Play web build", "No web build yet: build one first.")
+        _say("warning", "Play web build", "No web build yet: build one first.")
         return
     _open_console(["-Target", "Web", "-Project", _uproject(), "-Config", cfg, "-ServeOnly"], f"serve web {cfg}")
 
@@ -702,8 +757,56 @@ ENTRIES = [
     ("Help", "Open output folder", open_output_folder),
     ("Help", "Open WebShip guide", open_guide),
 ]
-SECTION_LABELS = {"Three": "three.js / WebXR (web + Quest Browser)", "Lighting": "Light baking",
-                  "Interact": "Grab and variants (three.js + Quest APK)", "Setup": "Setup", "Quest": "Meta Quest 3 (VR)", "Web": "Web (Wasm/WebGPU)", "Help": "Help"}
+SECTION_LABELS = {"Three": "three.js / WebXR", "Lighting": "Light baking", "Interact": "Grab and variants",
+                  "Setup": "Setup", "Quest": "Meta Quest 3", "Web": "Web", "Help": "Help"}
+
+# The editor's own icons (style set "EditorStyle", which falls back to CoreStyle), one per entry. Every name below was
+# checked in Engine/Source/Editor/EditorStyle/Private/StarshipStyle.cpp or Runtime/SlateCore/Private/Styling/
+# StarshipCoreStyle.cpp (UE 5.9); Tests/test_menu_style.py holds the same allowlist and fails on any other name.
+ICON_SET = "EditorStyle"
+ICON_LIGHTS = "PlacementBrowser.Icons.Lights"
+ICONS = {
+    "three_export": "Icons.Export", "three_preview": "Icons.OpenInBrowser", "three_preview_quest": "Icons.Visibility",
+    "three_site": "Icons.Package",
+    "grab_add_selected": "Icons.Plus", "grab_remove_selected": "Icons.Delete", "variant_add_from_selection": "Icons.Link",
+    "variants_undo": "Icons.Refresh", "edit_variants": "Icons.Edit",
+    "open_panel": "Icons.Details", "new_from_twinmotion": "Icons.Import", "run_doctor": "Icons.Tools",
+    "bake_audit": "Icons.Audit", "bake_audit_apply": "Icons.Check", "bake_audit_report": "Icons.Documentation",
+    "bake_quality_report": "Icons.Documentation", "bake_report_open": "Icons.Documentation",
+    "test_bake_headless": "Icons.Clipboard", "remove_twinmotion_lighting": "Icons.Delete", "bake_lighting_now": "Icons.Play",
+    "apply_quest_profile": "Icons.Settings", "setup_vr": "Icons.Adjust", "build_quest_development": "Icons.Tools",
+    "build_quest_shipping": "Icons.Package", "install_quest": "Icons.Download", "check_quest": "Icons.Search",
+    "build_web_development": "Icons.Tools", "build_web_shipping": "Icons.Package", "play_web": "Icons.Play",
+    "open_output_folder": "Icons.FolderOpen", "open_guide": "Icons.Documentation",
+}
+LIGHTING_PRESET_ICON = ICON_LIGHTS      # lighting_preset_<name>
+TOOLBAR_MENU = "LevelEditor.LevelEditorToolBar.User"     # the Level Editor toolbar section meant for plugins
+TOOLBAR_ICON = "Icons.Package"
+
+
+def icon_for(fn_name: str) -> str:
+    return LIGHTING_PRESET_ICON if fn_name.startswith("lighting_preset_") else ICONS[fn_name]
+
+
+def _register_toolbar(menus) -> bool:
+    """A WebShip button in the Level Editor toolbar that opens the panel. Only logs when the toolbar isn't there."""
+    try:
+        bar = menus.find_menu(TOOLBAR_MENU)
+        if bar is None:
+            unreal.log_warning(f"WebShip: toolbar menu {TOOLBAR_MENU} not found, no toolbar button")
+            return False
+        entry = unreal.ToolMenuEntry(name="WebShip.OpenPanelButton", type=unreal.MultiBlockType.TOOL_BAR_BUTTON)
+        entry.set_label("WebShip")
+        entry.set_tool_tip("Open the WebShip panel: status, builds and every action as a button.")
+        entry.set_icon(ICON_SET, TOOLBAR_ICON)
+        entry.set_string_command(unreal.ToolMenuStringCommandType.PYTHON, "",
+                                 "import webship.menu; webship.menu.open_panel()")
+        bar.add_section("WebShip")
+        bar.add_menu_entry("WebShip", entry)
+        return True
+    except Exception as e:  # noqa: BLE001 - the menu works without the button
+        unreal.log_warning(f"WebShip: toolbar button not added ({e!r})")
+        return False
 
 
 def register(parent_name: str = MENU_PARENT) -> bool:
@@ -716,12 +819,21 @@ def register(parent_name: str = MENU_PARENT) -> bool:
                                "Build this project for Meta Quest 3 (VR) and the web")
     for section in SECTION_LABELS:
         menu.add_section(section, SECTION_LABELS[section])
+    icon_failed = False
     for section, label, fn in ENTRIES:
         entry = unreal.ToolMenuEntry(name=f"WebShip.{fn.__name__}", type=unreal.MultiBlockType.MENU_ENTRY)
         entry.set_label(label)
         entry.set_tool_tip((fn.__doc__ or "").strip())
+        try:
+            entry.set_icon(ICON_SET, icon_for(fn.__name__))
+        except Exception as e:  # noqa: BLE001 - an icon is decoration: never lose the entry over it
+            if not icon_failed:
+                unreal.log_warning(f"WebShip: menu icons not set ({e!r})")
+            icon_failed = True
         entry.set_string_command(unreal.ToolMenuStringCommandType.PYTHON, "",
                                  f"import webship.menu; webship.menu.{fn.__name__}()")
         menu.add_menu_entry(section, entry)
+    if parent_name == MENU_PARENT:        # the test registers on a stand-in parent: no toolbar there
+        _register_toolbar(menus)
     menus.refresh_all_widgets()
     return True

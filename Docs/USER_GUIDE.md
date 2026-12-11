@@ -14,6 +14,11 @@ version stays as it is.
 Everything is in the **WebShip** menu of the editor's menu bar, and in the **WebShip panel** (**WebShip ▸ Open
 WebShip panel**), a tab you can dock anywhere. Builds run in a separate window, so you can keep working in the editor.
 
+The menu sections are **three.js / WebXR**, **Light baking**, **Grab and variants**, **Setup**, **Meta Quest 3**, **Web**
+and **Help**; each entry has an editor icon, and a **WebShip** button in the Level Editor toolbar opens the panel.
+Short results (done, nothing to do, a warning) appear as a **toast** in the corner and fade; errors, and results you
+have to act on (a command to paste, a restart), stay as a dialog. Actions that take a while show a progress bar.
+
 Starting from **Twinmotion**? See chapter 6: WebShip makes the Unreal project for you.
 
 ## The WebShip panel

@@ -5,6 +5,14 @@ manual work is in `E:\UE5Projects\webproject\RUNBOOK.md` (§1–13) and `E:\UE5P
 
 ## State on 2026-12-11
 
+**UI-2 (menu, dialogs, guide on the editor's design system).** `webship/menu.py`: every entry has an editor icon
+(`ICONS`, verified names), a toolbar button (`LevelEditor.LevelEditorToolBar.User`) opens the panel, `_say(kind, title,
+text, modal=False)` makes information a toast and keeps errors modal, `_title()` is the one place that prefixes
+"WebShip: ", and `_progress()` wraps the blocking actions in a `ScopedSlowTask`. `webship/style.py` is the minimal
+wrapper over the C++ `WebShipEditorStyle` (UI-0) with the engine's Dark colours as fallback; `guide_html.css()` takes
+its colours from it. Docs/UI.md "Menu and dialogs". Test: `python Tests/test_menu_style.py`. Not run in a real editor:
+the menu needs a restart to show the icons and the toolbar button.
+
 Closes the bake audit v2 plan ([PLAN_BAKE_AUDIT.md](PLAN_BAKE_AUDIT.md), status table at its top) and its Phase 2. The
 section below it ("2026-12-11: bake audit v2") is the Phase 1 write-up; its "Not built" list is partly out of date: the
 measured gate exists since `fd9ee51`. Usage: USER_GUIDE 6.2, 6.3 and "What the viewer can do"; the path end to end:

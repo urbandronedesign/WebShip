@@ -19,6 +19,7 @@ Other docs:
 Unreal project (baked map)
   ├─ ws_collision.py ─► collision.glb + collision.json   walk / teleport / grab drop; start point
   ├─ ws_gltf.py ──────► scene.glb + scene.json           lit scene with UE lightmaps (EPIC_lightmap_textures)
+  ├─ denoise_lightmaps.mjs ► scene.glb (+ scene_raw.glb)  lightmap atlases denoised (Open Image Denoise) + dilated
   ├─ lightmap_audit.mjs ► lightmap_audit.json            measures the lightmaps of scene.glb (reports\bake_quality.md)
   ├─ ws_probes.py ────► probes.json                      reflection captures + planar mirrors
   ├─ ws_lights.py ────► lights.json                      lights NOT in the lightmaps (Stationary / Movable)
@@ -38,7 +39,7 @@ All exports are **read-only** on the project and land in `<Project>\WebShip\thre
 **`Tools\three\export-all.ps1`**, which you can also run by hand:
 
 ```powershell
-Tools\three\export-all.ps1 -Project <dir> [-Map /Game/...] [-Only collision,gltf,audit,probes,lights,compress] [-Serve] [-Quest]
+Tools\three\export-all.ps1 -Project <dir> [-Map /Game/...] [-Only collision,gltf,denoise,audit,probes,lights,compress,shots] [-Serve] [-Quest]
 Tools\three\export-all.ps1 -Project <dir> -ServeOnly [-Quest | -Lan] [-Port 8960]
 ```
 
@@ -53,7 +54,7 @@ Tools\three\export-all.ps1 -Project <dir> -ServeOnly [-Quest | -Lan] [-Port 8960
 - `-Lan`: serve over HTTPS on the network instead (`serve_https.py`): the headset opens `https://<PC address>:<port>/`,
   no adb. See section 2.
 - Setup checks: `doctor` adds "three.js: ..." rows to the web section (Node.js, `Tools\three\node_modules`,
-  KTX-Software, GeometryScripting in the project). They are warn only.
+  KTX-Software, Open Image Denoise, GeometryScripting in the project). They are warn only.
 - Site folder: `webship\three.py` `make_site()` (menu **Prepare web site folder**; CLI `python three.py site
   <project> [dir]`). It writes `<Project>\Saved\WebShip\Three-Site`, which has a `.webship-site` marker and keeps a
   `.git` folder there. It fails on files over 100 MB or a site over 1 GB.
@@ -67,6 +68,7 @@ The step-by-step commands (without the script) are in [PUBLISH_THREE_WEBXR.md](P
 | Probes | `Tools\editor\ws_probes.py` | `-nullrhi` | Box/sphere captures, planar reflections. |
 | Lights | `Tools\editor\ws_lights.py` | `-nullrhi` | All lights with mobility; the viewer adds only the unbaked ones. |
 | Effects | `Tools\tm-step.ps1 -Step effects` (`Tools\editor\tm_effects.py`) | `-nullrhi` | Not an exporter here: the Twinmotion intake step writes `<Project>\WebShip\effects.json` (particle + sound anchors); `export-all.ps1` copies it next to `lights.json` when the `lights` step runs. The viewer draws it (`particles.js`); no file = no effects. |
+| Lightmap denoise | `node Tools\three\denoise_lightmaps.mjs <Project>` (`npm run denoise -- <Project>`) | `--strength 1` `--no-dilate` `--radius 8` `--dry` `--glb f` `--restore`; measuring: `--no-guard`, `--guard-seam 1` (default; 0.6 = also keep seam-dominated entries), `--islands` \| `--no-islands` (default) | Step `denoise` of `export-all.ps1`, between `gltf` and `audit` (so the score is the denoised atlas). node finds `oidnDenoise.exe` (`$env:WEBSHIP_OIDN`, which must exist if set; else the newest `%LOCALAPPDATA%\WebShip\oidn-*\bin`; else PATH); without it the step only dilates the charts. intake.json `"web"` `denoise` `false`: no denoising, and a `scene.glb` an earlier run denoised is put back to the export (`--restore`). Keeps the export as `scene_raw.glb` (a re-run starts again from it, same bytes) and rewrites `scene.glb`; prints the noise per atlas before / after, the entries kept as baked by the guard, and `WEBSHIP_DENOISE PASS/FAIL` (the PASS line carries `kept N entries`). A FAIL marks the step, the next ones still run. Serre_GRP01 (4 atlases, 1-2k): about 6 s |
 | Lightmap audit | `node Tools\three\lightmap_audit.mjs <Project>` | `--glb f` `--out f` `--report f` `--worst 20` | Step `audit` of `export-all.ps1`, after `gltf`: reads the **uncompressed** `scene.glb` (not `scene_c`: compression re-encodes the lightmaps). Writes `lightmap_audit.json` and `WebShip\reports\bake_quality.md`; prints `WEBSHIP_LMAUDIT PASS/FAIL`. A FAIL marks the step but the next ones still run. How to read it: USER_GUIDE section 6.3 |
 | Light layers | `Tools\tm-step.ps1 -Project <dir> -Step bakelayers [-Quality Preview\|Medium\|High\|Production]` | not in `-Step all` | Light switches (section 8): per layer a copy + light state (`tm_layers.py`), a bake of `<Map>_Layer`, an export to `WebShip\three\layers\<id>` and `node extract_layer.mjs <Project> <id>`, then `extract_layer.mjs <Project> --finish` writes `scene_c\layers.json`. One `WEBSHIP_BAKELAYER PASS <id>` line per bake. 1 + groups (+ merged) bakes: at Production, plan the time. `compress.mjs` keeps `scene_c\layers` across a re-compress |
 | Compression | `node Tools\three\compress.mjs <Project>` | `--cap 2048 --normal-cap 1024 --color etc1s\|uastc --no-ktx --no-meshopt --out f` | Needs KTX-Software 4.4.2 at `%LOCALAPPDATA%\WebShip\KTX-Software-4.4.2`. Vol3: 141.6 → 65.3 MB, 34 s. |
@@ -93,6 +95,8 @@ glTF exporter sees. The collision export and `compress.mjs` read the same block:
 | `near_colour_mb` | 120 | Budget of the near UASTC colour set (pixels x 1 byte). Beyond it the textures drawn by the fewest near meshes (then the smallest) fall back to ETC1S; `uastc_materials` are kept and count first |
 | `mip_filter` | `lanczos4` | Filter that builds the mip chain of every KTX2 (`lanczos` = `lanczos4`; also `mitchell`, `kaiser`, `box`...) |
 | `collision_tolerance_cm` | 1 | Collision simplification tolerance (env `WEBSHIP_COLLISION_TOLERANCE_CM` wins) |
+| `denoise` | true | `false`: no denoising or dilation (the lightmaps go out as baked; a `scene.glb` denoised by an earlier export is restored from `scene_raw.glb`) |
+| `denoise_strength` | 1 | Blend of the denoised lightmap with the baked one (0..1; `--strength` of `denoise_lightmaps.mjs`) |
 
 Also:
 - **LOD lightmaps:** a lightmapped component drawn at a lower LOD keeps its lightmap only if that LOD's lightmap
@@ -112,6 +116,21 @@ Also:
   anisotropy on colour and normal maps. `compress.mjs` prints the count and MB per class and stores them in
   `scene_c.json` (`textureClasses`); `inspect_textures.mjs` shows the codec (ETC1S / UASTC), supercompression and mip
   count of each texture. UASTC normals ignore RDO (ktx does not apply it to normal maps).
+- **Lightmap denoising** (`denoise_lightmaps.mjs`, before compression): each atlas's covered texels (every
+  lightmapped node's lightmap UVs rasterised, as the audit does) are decoded to linear colour (`lightmap_codec.mjs`:
+  UE's HQ decode with the directionality left out). Each lightmap entry's charts are put in a tile of their own and
+  dilated from themselves (a chart denoised among the atlas's unrelated neighbours takes their light); `--islands`
+  tiles each 8-connected island instead and lets islands under 4x4 texels skip the denoiser. Open Image Denoise's
+  `RTLightmap` filter (HDR; `RT` if it fails) runs on that mosaic, the result is blended (`--strength`), and then a
+  **per-entry guard** keeps the baked texels of any lightmap entry the denoiser made noisier (the audit's noise on the
+  entry's own texels, judged on the 8-bit values that would be written), that is tiny (under 64 texels) or that has
+  no 3x3 window of its own to judge by (a strip 1-2 texels thick). Default: whole-entry tiles and no seam rule,
+  because on Serre_GRP01 that shipped zero regressions with 46 of the 79 noisy nodes improved, where the seam rule
+  (`--guard-seam 0.6`) kept 261 of 442 entries and improved 1, and island tiles made thin charts worse. Then the
+  charts are dilated into the padding (8 texels: what bilinear and mip sampling at a chart edge read; the padding also
+  takes its source's directional SH) and re-encoded with each entry's own scale / add: coefficient 0 and LogL's low
+  bits in coefficient 1's alpha. The GLB's binary chunk is edited in place, so every glTF field the tool does not know
+  survives. Without the OIDN binary the tool only dilates.
 - **`compress.mjs`** turns 4 or more copies of a mesh under one parent into one `EXT_mesh_gpu_instancing` node.
   Lightmapped, skinned and parent nodes are left alone.
 
@@ -321,6 +340,7 @@ and the Lightmass bake already has the bounce and AO.
 | `compress.mjs` + `epic_lightmaps.mjs` | glTF-Transform compression that keeps the UE lightmap extension and the lightmap UVs |
 | `extract_layer.mjs <Project> <id> [--png]` / `--finish` | Light layers: a layer export's lightmaps to `scene_c\layers\<id>\lm_<k>.ktx2` (UASTC, mips, like compress) + `scene_c\layers\<id>.json` (per node key); `--finish` writes `scene_c\layers.json` |
 | `inspect_textures.mjs <glb>` | Texture bytes by slot (base colour, normal, lightmap, ...) |
+| `denoise_lightmaps.mjs <Project>` + `lightmap_codec.mjs` | Denoises (Open Image Denoise) and dilates the lightmap atlases of `scene.glb` before compression (section 1); `lightmap_codec.mjs` is UE's HQ lightmap texel decode and its exact inverse |
 | `lightmap_audit.mjs <Project>` | Scores the baked lightmaps per lightmapped node and per atlas: waste (allocated texels no triangle uses), black share, noise, clipping, UV islands, seam texels and DXT blockiness. It rasterises each node's lightmap UVs into its atlas region (`coordinateScaleBias`) and decodes the texels like `viewer\lightmap.js` (UE `GetLightMapColorHQ`, directionality 0.6, no normal needed). The thresholds and definitions are in `THRESHOLDS` at the top of the file. Also run by `tm-step.ps1` (steps `bakereport`, `testbake`) |
 | `test_walk.mjs <Project> [collision\|collision_raw] [x,y,z]` | Headless walker test: settle, 16 directions x 8 s, wall-crossing check, teleport |
 | `compare_collision.mjs` | Gap between `collision.glb` and the unsimplified `collision_raw.glb` |

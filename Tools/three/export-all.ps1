@@ -4,6 +4,8 @@
 
 .DESCRIPTION
   Export = the five read-only exporters headless (collision, lit scene with lightmaps, probes, lights, tour), the
+  lightmap denoiser (denoise: denoise_lightmaps.mjs, Open Image Denoise + chart dilation on scene.glb, which keeps the
+  export as scene_raw.glb; dilation only without oidnDenoise.exe; intake.json "web" denoise false restores the export), the
   lightmap scorer (audit: lightmap_audit.mjs, a measurement of the lit scene: WebShip\three\lightmap_audit.json and
   reports\bake_quality.md; a FAIL there does not stop the steps after it), then the GPU compression (compress.mjs), then (optional, needs Chrome + puppeteer-core) screenshots of the export in headless
   Chrome (shots: tests\visual\shots.mjs -> <Project>\WebShip\three\shots\<date>\, compare two runs with compare.mjs). Files go to <Project>\WebShip\three\; a summary to export.json + ExportReport.txt
@@ -23,7 +25,7 @@
 param(
     [Parameter(Mandatory = $true)] [string] $Project,
     [string] $Map,
-    [string[]] $Only,                    # collision, gltf, audit, probes, lights, tour, compress, shots (default: all)
+    [string[]] $Only,                    # collision, gltf, denoise, audit, probes, lights, tour, compress, shots (default: all)
     [switch] $Serve,                     # after the export: serve and open the browser
     [switch] $ServeOnly,                 # no export: serve the last one
     [switch] $Quest,                     # with -Serve / -ServeOnly: adb reverse so the Quest Browser opens localhost
@@ -133,7 +135,7 @@ function Start-Viewer {
 if ($ServeOnly) { Start-Viewer; exit 0 }
 
 # ---------------------------------------------------------------------------------------------- export
-$AllSteps = @("collision", "gltf", "audit", "probes", "lights", "tour", "compress", "shots")
+$AllSteps = @("collision", "gltf", "denoise", "audit", "probes", "lights", "tour", "compress", "shots")
 $steps = $AllSteps
 if ($Only) { $steps = $Only | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim().ToLower() } | Where-Object { $_ } }
 $bad = @($steps | Where-Object { $_ -notin $AllSteps })   # check the step names before anything else (F16)
@@ -168,6 +170,35 @@ foreach ($s in $steps) {
         $r = Invoke-Exporter $s $d[0] $d[1] $d[2]
         $report.steps[$s] = $r
         if (-not $r.ok) { $failed += $s; if ($s -in "collision", "gltf") { break } }
+    }
+    elseif ($s -eq "denoise") {
+        # lightmap denoising + chart dilation on scene.glb, before the audit (the score is of what ships) and compress.
+        # node finds Open Image Denoise itself (WEBSHIP_OIDN, %LOCALAPPDATA%\WebShip\oidn-*, PATH); without it the step
+        # still runs and only dilates the charts. intake.json "web" denoise false: no denoising, and a scene.glb an
+        # earlier run denoised is put back to the export (scene_raw.glb, --restore). A FAIL marks the step; the next
+        # steps still run on scene.glb as it is.
+        if (-not (Test-Path (Join-Path $Out "scene.glb"))) { Write-Host "== denoise: no scene.glb, skipped"; continue }
+        $intake = Join-Path $ProjectDir "WebShip\intake.json"
+        $flags = ""
+        if (Test-Path $intake) {
+            $j = Get-Content $intake -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($j.web -and ($j.web.PSObject.Properties.Name -contains "denoise") -and ($j.web.denoise -eq $false)) { $flags = " --restore" }
+        }
+        $log = Join-Path $LogDir ("three-denoise-{0:yyyyMMdd-HHmmss}.log" -f (Get-Date))
+        Write-Host ""
+        Write-Host "== denoise$(if ($flags) { ' (off in intake.json: restore the export)' })  (log: $log)"
+        $t0 = Get-Date
+        Push-Location $ThreeTools
+        cmd /c "node denoise_lightmaps.mjs `"$ProjectDir`"$flags > `"$log`" 2>&1"
+        $code = $LASTEXITCODE
+        Pop-Location
+        $secs = [int]((Get-Date) - $t0).TotalSeconds
+        $line = Select-String -Path $log -Pattern "WEBSHIP_DENOISE (PASS|FAIL)" | Select-Object -Last 1
+        $ok = ($code -eq 0) -and $line -and ($line.Line -match "WEBSHIP_DENOISE PASS")
+        $text = if ($line) { ($line.Line -replace "^.*?WEBSHIP_DENOISE (PASS|FAIL) ", '') } else { "exit code ${code}: " + ((Get-Content $log -Tail 3) -join " | ") }
+        Write-Host ("   {0} in {1} s: {2}" -f $(if ($ok) { "PASS" } else { "FAIL" }), $secs, $text)
+        $report.steps["denoise"] = [ordered]@{ ok = [bool]$ok; seconds = $secs; result = $text; log = $log }
+        if (-not $ok) { $failed += "denoise" }
     }
     elseif ($s -eq "audit") {
         # a measurement of the bake as exported (compress.mjs re-encodes the lightmaps, so this reads scene.glb, not scene_c).
@@ -237,7 +268,7 @@ foreach ($s in $steps) {
         $report.steps["shots"] = [ordered]@{ ok = [bool]$ok; seconds = $secs; result = $text; log = $log }
         if (-not $ok) { $failed += "shots" }
     }
-    else { throw "Unknown step '$s' (collision, gltf, audit, probes, lights, tour, compress, shots)" }
+    else { throw "Unknown step '$s' (collision, gltf, denoise, audit, probes, lights, tour, compress, shots)" }
 }
 
 # effects.json (tm-step effects: Twinmotion particle + sound anchors) travels with the export, next to lights.json. It is
@@ -248,7 +279,7 @@ if (($steps -contains "lights") -and (Test-Path $fx)) { Copy-Item $fx (Join-Path
 $report.finished = (Get-Date).ToString("s")
 $report.ok = ($failed.Count -eq 0) -and -not ($report.steps.Values | Where-Object { -not $_.ok })
 $report.files = [ordered]@{}
-foreach ($f in "collision.glb", "scene.glb", "scene_c.glb", "probes.json", "lights.json", "effects.json", "tour.json") {
+foreach ($f in "collision.glb", "scene.glb", "scene_raw.glb", "scene_c.glb", "probes.json", "lights.json", "effects.json", "tour.json") {
     $p = Join-Path $Out $f
     if (Test-Path $p) { $report.files[$f] = [ordered]@{ mb = [math]::Round((Get-Item $p).Length / 1MB, 1); time = (Get-Item $p).LastWriteTime.ToString("s") } }
 }

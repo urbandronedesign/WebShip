@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sys
 import time
@@ -101,6 +102,22 @@ def status(project_dir: str) -> dict:
     }
 
 
+def oidn_path() -> str | None:
+    """Open Image Denoise's command line (denoise_lightmaps.mjs): %LOCALAPPDATA%\\WebShip\\oidn-*\\bin (newest), else PATH."""
+    base = os.path.join(os.environ.get("LOCALAPPDATA", ""), "WebShip")
+    exe = "oidnDenoise.exe" if os.name == "nt" else "oidnDenoise"
+    try:
+        dirs = [d for d in os.listdir(base) if d.lower().startswith("oidn-") and d[5:6].isdigit()]
+    except OSError:
+        dirs = []
+    key = lambda d: [int(x) if x.isdigit() else x for x in re.split(r"(\d+)", d)]
+    for d in sorted(dirs, key=key, reverse=True):
+        p = os.path.join(base, d, "bin", exe)
+        if os.path.isfile(p):
+            return p
+    return shutil.which("oidnDenoise")
+
+
 def checks(project_dir: str | None = None) -> list[dict]:
     """Doctor rows for the three.js export (warn only: the viewer is optional)."""
     def c(name, ok, detail, bad="warn"):
@@ -114,6 +131,11 @@ def checks(project_dir: str | None = None) -> list[dict]:
     ktx = os.path.join(os.environ.get("LOCALAPPDATA", ""), "WebShip", "KTX-Software-4.4.2", "bin", "ktx.exe")
     rows.append(c("three.js: KTX-Software", os.path.isfile(ktx) or bool(shutil.which("ktx")),
                   ktx if os.path.isfile(ktx) else "KTX-Software 4.4.2 not found (THREE_VIEWER.md section 1)"))
+    oidn = oidn_path()
+    rows.append(c("three.js: Open Image Denoise", bool(oidn), oidn or
+                  "not found: the export only dilates the lightmap charts (no denoising). Unzip the Windows x64 release "
+                  "(https://github.com/RenderKit/oidn/releases, oidn-<version>.x64.windows.zip) into "
+                  "%LOCALAPPDATA%\\WebShip\\ so that oidn-<version>.x64.windows\\bin\\oidnDenoise.exe exists"))
     if project_dir:
         try:
             names = [f for f in os.listdir(project_dir) if f.endswith(".uproject")]

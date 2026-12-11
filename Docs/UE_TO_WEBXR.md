@@ -41,6 +41,7 @@ Unreal map (baked)                         <Project>\WebShip\three\
 | Node.js | the compression step | `node --version` |
 | Packages in `Tools\three` | the compression step | `cd E:\UE5Projects\WebShip\Tools\three; npm ci` |
 | KTX-Software 4.4.2 | texture compression | in `%LOCALAPPDATA%\WebShip\KTX-Software-4.4.2` ([THREE_VIEWER.md](THREE_VIEWER.md) §1) |
+| Open Image Denoise 2.x (optional) | lightmap denoising before compression | the Windows x64 zip of [github.com/RenderKit/oidn/releases](https://github.com/RenderKit/oidn/releases) unzipped into `%LOCALAPPDATA%\WebShip\` (`oidn-2.5.1.x64.windows\bin\oidnDenoise.exe`); without it the export only dilates the lightmap charts ([THREE_VIEWER.md](THREE_VIEWER.md) §1) |
 | Git for Windows | its `openssl` makes the HTTPS certificate (section 5); `git` for section 6 | `git --version` |
 | GitHub CLI `gh`, logged in | GitHub Pages only (section 6) | `gh auth status` |
 
@@ -51,7 +52,7 @@ $Py = "C:\Program Files\Epic Games\UE_5.9\Engine\Binaries\ThirdParty\Python3\Win
 & $Py E:\UE5Projects\WebShip\Plugins\WebShip\Content\Python\webship\three.py check E:\UE5Projects\<Project>
 ```
 
-All four lines should say `OK`.
+All lines should say `OK` (Open Image Denoise is optional: a warning only).
 
 ## 2. Once per project
 

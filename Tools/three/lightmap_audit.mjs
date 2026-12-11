@@ -53,7 +53,7 @@ function floats(acc) {
 }
 
 // texel centres (i + 0.5, j + 0.5) inside or ON the triangle (edge functions, either winding)
-function rasterise(ax, ay, bx, by, cx, cy, mask, mx0, my0, mw, mh, W, Hh) {
+export function rasterise(ax, ay, bx, by, cx, cy, mask, mx0, my0, mw, mh, W, Hh) {
   const area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
   if (area === 0 || !Number.isFinite(area)) return;
   const s = area > 0 ? 1 : -1, eps = -1e-7 * Math.abs(area);
@@ -69,6 +69,42 @@ function rasterise(ax, ay, bx, by, cx, cy, mask, mx0, my0, mw, mh, W, Hh) {
       if (w0 >= eps && w1 >= eps && w2 >= eps) mask[(j - my0) * mw + (i - mx0)] = 1;
     }
   }
+}
+
+// The coverage of one mesh's lightmap UVs in its atlas (coefficient-0 half, W x Hh texels): every texel whose centre
+// lies in or on one of its triangles. sb = the entry's coordinateScaleBias, attr = 'TEXCOORD_<n>'. Returns the mask
+// over the UVs' bounding box { mask, mx0, my0, mw, mh } (mask[(y - my0) * mw + x - mx0] = 1), the triangle count and
+// the skipped / missing primitive counts, or { error }. Shared with denoise_lightmaps.mjs.
+export function lightmapCoverage(mesh, sb, attr, W, Hh) {
+  const out = { triangles: 0 };
+  // glTF UV (0,0) = the image's first row (three loads glTF textures with flipY false; sharp's rows start at the top):
+  // texel = (u' * W, v' * H/2), u' = u*sb0 + sb2, v' = v*sb1 + sb3; the shader's * (1, 0.5) is the H/2
+  const tris = [];
+  let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
+  for (const prim of mesh.listPrimitives()) {
+    if (prim.getMode() !== 4) { out.skippedPrimitives = (out.skippedPrimitives || 0) + 1; continue; }   // TRIANGLES only
+    const uv = prim.getAttribute(attr);
+    if (!uv) { out.missingUv = (out.missingUv || 0) + 1; continue; }
+    const f = floats(uv), n = uv.getCount(), xy = new Float32Array(n * 2);
+    for (let i = 0; i < n; i++) {
+      const x = xy[i * 2] = (f[i * 2] * sb[0] + sb[2]) * W, y = xy[i * 2 + 1] = (f[i * 2 + 1] * sb[1] + sb[3]) * Hh;
+      if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (y < by0) by0 = y; if (y > by1) by1 = y;
+    }
+    const idx = prim.getIndices() ? prim.getIndices().getArray() : null;
+    const cnt = idx ? idx.length : n;
+    tris.push({ xy, idx, cnt });
+    out.triangles += Math.floor(cnt / 3);
+  }
+  if (!tris.length) return { ...out, error: `no ${attr}` };
+  const mx0 = Math.max(0, Math.floor(bx0)), my0 = Math.max(0, Math.floor(by0));
+  const mx1 = Math.min(W - 1, Math.ceil(bx1)), my1 = Math.min(Hh - 1, Math.ceil(by1));
+  if (mx1 < mx0 || my1 < my0) return { ...out, error: 'UVs outside the atlas' };
+  const mw = mx1 - mx0 + 1, mh = my1 - my0 + 1, mask = new Uint8Array(mw * mh);
+  for (const { xy, idx, cnt } of tris) for (let t = 0; t + 2 < cnt; t += 3) {
+    const a = idx ? idx[t] : t, b = idx ? idx[t + 1] : t + 1, c = idx ? idx[t + 2] : t + 2;
+    rasterise(xy[a * 2], xy[a * 2 + 1], xy[b * 2], xy[b * 2 + 1], xy[c * 2], xy[c * 2 + 1], mask, mx0, my0, mw, mh, W, Hh);
+  }
+  return { ...out, mask, mx0, my0, mw, mh };
 }
 
 async function decodeAtlas(texture) {
@@ -87,33 +123,12 @@ function auditNode(node, lm, atlas) {
   const rec = { node: node.getName(), mesh: mesh ? mesh.getName() : null, texture: atlas.name, atlas: `${W}x${H}`,
     texCoord: tc, coordinateScaleBias: sb, triangles: 0 };
   if (!mesh) return { ...rec, error: 'no mesh' };
-  // glTF UV (0,0) = the image's first row (three loads glTF textures with flipY false; sharp's rows start at the top):
-  // texel = (u' * W, v' * H/2), u' = u*sb0 + sb2, v' = v*sb1 + sb3; the shader's * (1, 0.5) is the H/2
-  const tris = [];
-  let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
-  for (const prim of mesh.listPrimitives()) {
-    if (prim.getMode() !== 4) { rec.skippedPrimitives = (rec.skippedPrimitives || 0) + 1; continue; }   // TRIANGLES only
-    const uv = prim.getAttribute(attr);
-    if (!uv) { rec.missingUv = (rec.missingUv || 0) + 1; continue; }
-    const f = floats(uv), n = uv.getCount(), xy = new Float32Array(n * 2);
-    for (let i = 0; i < n; i++) {
-      const x = xy[i * 2] = (f[i * 2] * sb[0] + sb[2]) * W, y = xy[i * 2 + 1] = (f[i * 2 + 1] * sb[1] + sb[3]) * Hh;
-      if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (y < by0) by0 = y; if (y > by1) by1 = y;
-    }
-    const idx = prim.getIndices() ? prim.getIndices().getArray() : null;
-    const cnt = idx ? idx.length : n;
-    tris.push({ xy, idx, cnt });
-    rec.triangles += Math.floor(cnt / 3);
-  }
-  if (!tris.length) return { ...rec, error: `no ${attr}` };
-  const mx0 = Math.max(0, Math.floor(bx0)), my0 = Math.max(0, Math.floor(by0));
-  const mx1 = Math.min(W - 1, Math.ceil(bx1)), my1 = Math.min(Hh - 1, Math.ceil(by1));
-  if (mx1 < mx0 || my1 < my0) return { ...rec, error: 'UVs outside the atlas' };
-  const mw = mx1 - mx0 + 1, mh = my1 - my0 + 1, mask = new Uint8Array(mw * mh);
-  for (const { xy, idx, cnt } of tris) for (let t = 0; t + 2 < cnt; t += 3) {
-    const a = idx ? idx[t] : t, b = idx ? idx[t + 1] : t + 1, c = idx ? idx[t + 2] : t + 2;
-    rasterise(xy[a * 2], xy[a * 2 + 1], xy[b * 2], xy[b * 2 + 1], xy[c * 2], xy[c * 2 + 1], mask, mx0, my0, mw, mh, W, Hh);
-  }
+  const uvc = lightmapCoverage(mesh, sb, attr, W, Hh);
+  rec.triangles = uvc.triangles;
+  if (uvc.skippedPrimitives) rec.skippedPrimitives = uvc.skippedPrimitives;
+  if (uvc.missingUv) rec.missingUv = uvc.missingUv;
+  if (uvc.error) return { ...rec, error: uvc.error };
+  const { mask, mx0, my0, mw, mh } = uvc;
 
   // the allocated tile: sb maps the node's [0,1] lightmap UVs onto its tile of the coefficient-0 half
   const tx0 = sb[2] * W, ty0 = sb[3] * Hh, tw = Math.round(sb[0] * W), th = Math.round(sb[1] * Hh);

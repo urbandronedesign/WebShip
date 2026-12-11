@@ -6,7 +6,8 @@
   "scripts": {
     "test": "node --test tests/",
     "shots": "node tests/visual/shots.mjs",
-    "compare": "node tests/visual/compare.mjs"
+    "compare": "node tests/visual/compare.mjs",
+    "denoise": "node denoise_lightmaps.mjs"
   },
   "devDependencies": {
     "@gltf-transform/cli": "^4.5.1",

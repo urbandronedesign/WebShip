@@ -227,8 +227,11 @@ Combine with `&`, e.g. `?xrscale=0.8&mirrors=0`.
 | `shadow=<px>` | 4096 | Sun shadow map size |
 | `post=gtao,ssr,ssgi` | none | Switch to WebGPURenderer with those effects (desktop only; no VR) |
 | `strength=<x>` | effect default | Post effect strength |
-| `foveation=<0..1>` | browser default | WebXR fixed foveation (1 = strongest) |
-| `xrscale=<x>` | 1.0 | WebXR framebuffer scale (eye resolution) |
+| `foveation=<0..1>` | 0.5, adaptive 0.3-1.0 | WebXR fixed foveation (1 = strongest). Giving it pins the value: no adaptation |
+| `xrscale=<x>` | by headset: Quest 3 / Pro 1.0, Quest 2 0.85, other 0.9 | WebXR framebuffer scale (eye resolution), fixed at ENTER VR |
+| `hz=72\|90\|120` | the browser's | VR: ask the headset for this refresh rate (only if the session lists it) |
+| `adapt=0` | on | Measure only: no foveation / pixel-ratio changes |
+| `debug=1` | off | Developer HUD; also shows the perf panel (top right on the desktop, a small panel at the bottom of the view in VR) and logs one `[webship] perf` line a minute |
 | `move=teleport` | `both` | VR: teleport only, no walking with the left stick |
 | `turn=smooth` | `snap` | VR: smooth turn with the right stick instead of snap turns |
 | `snap=<deg>` | 45 | VR: snap turn angle |
@@ -358,6 +361,17 @@ capsule clear). The arc is green when valid, red when not.
   baked lighting stays.
 - The menu is a 3D panel of canvas-texture buttons (0.56 m wide, up to 4 buttons per row). It opens 0.6 m in front of
   the head. The same panel is used on desktop (V, then click).
+
+**Adaptive quality (`quality.js`).** Frame times come from the render-loop deltas, as a rolling median / p95 over 1 s
+(gaps over 1 s, e.g. a paused tab, are ignored). The target is the real refresh rate (VR: `session.frameRate`, or the
+`?hz=` rate once granted; desktop: 60). Over target by 10 % for 1 s, quality drops one step (at most one per second);
+it rises one step after 3 s of meeting the target, and every raise that gets undone within 10 s doubles the wait before
+the next (no oscillation). What can change live differs: on the desktop the pixel ratio (0.75 to min(devicePixelRatio, 2),
+steps of 0.125); in VR only the fixed foveation (0.3 to 1.0, steps of 0.1, start 0.5), because the WebXR framebuffer
+scale is fixed when the session starts (three: "Cannot change framebuffer scale while presenting"), so it is chosen
+from the headset before ENTER VR (Quest 3 1.0, Quest 2 0.85, other 0.9). Meta's advice is the same order: measure,
+change one thing, resolution last. `?debug` shows ms median / p95, fps, scale, foveation, draw calls, triangles,
+textures and geometries.
 
 ## 9. Testing
 

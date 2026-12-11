@@ -18,6 +18,7 @@ import { addUnbakedLights } from './lights.js';
 import { createGrab } from './grab.js';
 import { createVariants } from './variants.js';
 import { createXR } from './xr.js';
+import { createQuality } from './quality.js';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
@@ -61,6 +62,10 @@ scene.background = new THREE.Color(0x15171a);
 const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.05, 2000);
 // the visitor: on the desktop the rig stays at the origin (camera = world); in WebXR it is the floor under the
 // visitor and the headset moves the camera inside it (xr.js)
+// adaptive quality + perf HUD (quality.js): ?hz= ?adapt=0 ?xrscale= ?foveation=; VR HUD sprite rides the camera
+const quality = createQuality(renderer, { THREE, camera, hud: () => DEBUG, hudEl: document.getElementById('perf'),
+  hz: Number(params.get('hz')) || 0, adapt: params.get('adapt') !== '0', webgpu: !!WGPU,
+  xrscale: params.get('xrscale'), foveation: params.has('foveation') ? Number(params.get('foveation')) : undefined });
 const rig = new THREE.Group();
 rig.name = 'WS_Rig';
 rig.add(camera);
@@ -589,6 +594,7 @@ async function main() {
   let frames = 0, fpsT = 0, fps = 0;
   renderer.setAnimationLoop(() => {
     const dt = Math.min(clock.getDelta(), 0.1);
+    quality.tick();
     frames++; fpsT += dt; if (fpsT > 0.5) { fps = Math.round(frames / fpsT); frames = 0; fpsT = 0; }
     if (renderer.xr.isPresenting) {
       xr.update(dt);                                    // also steps the dropped objects

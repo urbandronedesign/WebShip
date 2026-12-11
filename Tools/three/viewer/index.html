@@ -10,6 +10,9 @@
   html, body { margin: 0; height: 100%; background: #15171a; color: #e8e8e8; font: 13px/1.4 system-ui, sans-serif; overflow: hidden; }
   canvas { display: block; }
   #hud { position: fixed; top: 10px; left: 10px; background: rgba(0,0,0,.6); padding: 8px 10px; border-radius: 6px; max-width: 360px; pointer-events: none; }
+  #perf { position: fixed; top: 52px; right: 10px; background: rgba(0,0,0,.6); padding: 8px 10px; border-radius: 6px; pointer-events: none; display: none; }
+  body.debug #perf { display: block; }
+  #perf b { color: #9fe39f; }
   #hud b { color: #9fe39f; }
   #hud .warn { color: #ffb070; }
   #help { position: fixed; bottom: 10px; left: 10px; background: rgba(0,0,0,.72); padding: 8px 10px; border-radius: 6px; max-width: calc(100vw - 40px); }

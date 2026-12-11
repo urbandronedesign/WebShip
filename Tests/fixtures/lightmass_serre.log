@@ -1,0 +1,307 @@
+﻿Log file open, 12/10/26 09:30:40
+LogWindows: Failed to load 'aqProf.dll' (GetLastError=126)
+LogWindows: File 'aqProf.dll' does not exist
+LogCsvProfiler: Display: Metadata set : commandline="" E:\UE5Projects\Serre_GRP01\Serre_GRP01.uproject -run=resavepackages -buildlighting -quality=Production -map=Serre_GRP01 -allowcommandletrendering -unattended -nop4 -nosplash""
+LogInit: Command Line:  E:\UE5Projects\Serre_GRP01\Serre_GRP01.uproject -run=resavepackages -buildlighting -quality=Production -map=Serre_GRP01 -allowcommandletrendering -unattended -nop4 -nosplash
+[2026.12.10-08.30.46:340][  0]LogModuleManager: InternalLoadLibrary: 'AndroidRuntimeSettings' ('C:/Program Files/Epic Games/UE_5.9/Engine/Binaries/Win64/Android/UnrealEditor-AndroidRuntimeSettings.dll')
+[2026.12.10-08.30.46:342][  0]LogModuleManager: InternalLoadLibrary: 'IOSRuntimeSettings' ('C:/Program Files/Epic Games/UE_5.9/Engine/Binaries/Win64/IOS/UnrealEditor-IOSRuntimeSettings.dll')
+[2026.12.10-08.30.46:343][  0]LogModuleManager: InternalLoadLibrary: 'GDKPlatformEditor' ('C:/Program Files/Epic Games/UE_5.9/Engine/Binaries/Win64/UnrealEditor-GDKPlatformEditor.dll')
+[2026.12.10-08.30.46:344][  0]LogModuleManager: InternalLoadLibrary: 'MacPlatformEditor' ('C:/Program Files/Epic Games/UE_5.9/Engine/Binaries/Win64/UnrealEditor-MacPlatformEditor.dll')
+[2026.12.10-08.30.46:345][  0]LogModuleManager: InternalLoadLibrary: 'WasmPlatformEditor' ('C:/Program Files/Epic Games/UE_5.9/Engine/Binaries/Win64/UnrealEditor-WasmPlatformEditor.dll')
+[2026.12.10-08.30.46:345][  0]LogModuleManager: InternalLoadLibrary: 'WindowsPlatformEditor' ('C:/Program Files/Epic Games/UE_5.9/Engine/Binaries/Win64/UnrealEditor-WindowsPlatformEditor.dll')
+[2026.12.10-08.30.46:345][  0]LogModuleManager: InternalLoadLibrary: 'AndroidPlatformEditor' ('C:/Program Files/Epic Games/UE_5.9/Engine/Binaries/Win64/Android/UnrealEditor-AndroidPlatformEditor.dll')
+[2026.12.10-08.30.46:346][  0]LogModuleManager: InternalLoadLibrary: 'AndroidDeviceDetection' ('C:/Program Files/Epic Games/UE_5.9/Engine/Binaries/Win64/Android/UnrealEditor-AndroidDeviceDetection.dll')
+[2026.12.10-08.30.46:350][  0]LogModuleManager: InternalLoadLibrary: 'IOSPlatformEditor' ('C:/Program Files/Epic Games/UE_5.9/Engine/Binaries/Win64/IOS/UnrealEditor-IOSPlatformEditor.dll')
+[2026.12.10-08.30.46:351][  0]LogModuleManager: InternalLoadLibrary: 'LogVisualizer' ('C:/Program Files/Epic Games/UE_5.9/Engine/Binaries/Win64/UnrealEditor-LogVisualizer.dll')
+[2026.12.10-08.30.46:352][  0]LogModuleManager: InternalLoadLibrary: 'WidgetRegistration' ('C:/Program Files/Epic Games/UE_5.9/Engine/Binaries/Win64/UnrealEditor-WidgetRegistration.dll')
+[2026.12.10-08.30.46:353][  0]LogModuleManager: InternalLoadLibrary: 'ClothPainter' ('C:/Program Files/Epic Games/UE_5.9/Engine/Binaries/Win64/UnrealEditor-ClothPainter.dll')
+[2026.12.10-08.30.46:354][  0]LogModuleManager: InternalLoadLibrary: 'ViewportInteraction' ('C:/Program Files/Epic Games/UE_5.9/Engine/Binaries/Win64/UnrealEditor-ViewportInteraction.dll')
+[2026.12.10-08.30.46:354][  0]LogContentCommandlet: Display: Lighing Build Quality is Production
+[2026.12.10-08.30.46:356][  0]LogPackageName: SearchForPackageOnDisk took   0.002s to resolve Serre_GRP01.
+[2026.12.10-08.30.46:356][  0]LogContentCommandlet: Display: Cleaning temp file directory
+[2026.12.10-08.30.46:356][  0]LogContentCommandlet: Display: Flushing Async Loading
+[2026.12.10-08.30.46:356][  0]LogContentCommandlet: Display: Loading E:/UE5Projects/Serre_GRP01/Content/Maps/Serre_GRP01.umap
+[2026.12.10-08.30.47:750][  0]LightingResults: New Page: Lighting Build - 10 déc. 2026, 09:30:47
+[2026.12.10-08.30.47:751][  0]LogModuleManager: InternalLoadLibrary: 'StatsViewer' ('C:/Program Files/Epic Games/UE_5.9/Engine/Binaries/Win64/UnrealEditor-StatsViewer.dll')
+[2026.12.10-08.30.47:756][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/Chestnut_01_A.Chestnut_01_A needed to set usage flag StaticLighting
+[2026.12.10-08.30.47:784][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/Car_paint_Black_Matte_3.Car_paint_Black_Matte_3 needed to set usage flag StaticLighting
+[2026.12.10-08.30.47:797][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/Oak_04_G_3.Oak_04_G_3 needed to set usage flag StaticLighting
+[2026.12.10-08.30.47:800][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/Damaged_Concrete_Floor.Damaged_Concrete_Floor needed to set usage flag StaticLighting
+[2026.12.10-08.30.47:808][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/Car_paint_Black_Matte_4.Car_paint_Black_Matte_4 needed to set usage flag StaticLighting
+[2026.12.10-08.30.47:818][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/Oak_04_G_2.Oak_04_G_2 needed to set usage flag StaticLighting
+[2026.12.10-08.30.47:819][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/Oak_04_G.Oak_04_G needed to set usage flag StaticLighting
+[2026.12.10-08.30.47:822][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/2_thick_plank_1.2_thick_plank_1 needed to set usage flag StaticLighting
+[2026.12.10-08.30.47:828][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/Concrete_04_1K.Concrete_04_1K needed to set usage flag StaticLighting
+[2026.12.10-08.30.47:830][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/4_lambert8.4_lambert8 needed to set usage flag StaticLighting
+[2026.12.10-08.30.47:832][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/Car_paint_Black_Matte.Car_paint_Black_Matte needed to set usage flag StaticLighting
+[2026.12.10-08.30.47:851][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_Wood03Tint01.MI_Wood03Tint01 needed to set usage flag StaticLighting
+[2026.12.10-08.30.47:854][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_Wood03Tint02.MI_Wood03Tint02 needed to set usage flag StaticLighting
+[2026.12.10-08.30.47:856][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_RoughPlasticWhite.MI_RoughPlasticWhite needed to set usage flag StaticLighting
+[2026.12.10-08.30.47:873][  0]LogStaticMesh: Display: Waiting for static meshes to be ready 0/1 (/Game/TM/Serre_GRP01/serre/Geometries/Zehra) ...
+[2026.12.10-08.30.47:924][  0]LogStaticMesh: Display: Waiting for static meshes to be ready 0/1 (/Game/TM/Serre_GRP01/serre/Geometries/Hamid) ...
+[2026.12.10-08.30.47:941][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/Cutting_Boards_Pack.Cutting_Boards_Pack needed to set usage flag StaticLighting
+[2026.12.10-08.30.47:954][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/Damaged_Concrete_Floor_2.Damaged_Concrete_Floor_2 needed to set usage flag StaticLighting
+[2026.12.10-08.30.47:967][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_Rock07.MI_Rock07 needed to set usage flag StaticLighting
+[2026.12.10-08.30.47:986][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_Rock07_2.MI_Rock07_2 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:002][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_Rock06.MI_Rock06 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:007][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/WaterPoolMaterial.WaterPoolMaterial needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:042][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_Rock05.MI_Rock05 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:062][  0]LogStaticMesh: Display: Waiting for static meshes to be ready 0/1 (/Game/TM/Serre_GRP01/serre/Geometries/Rock_8) ...
+[2026.12.10-08.30.48:063][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_Rock08.MI_Rock08 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:067][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_Rock03.MI_Rock03 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:070][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/Damaged_Concrete_Floor_3.Damaged_Concrete_Floor_3 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:076][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/Damaged_Concrete_Floor_4.Damaged_Concrete_Floor_4 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:080][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/Damaged_Concrete_Floor_5.Damaged_Concrete_Floor_5 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:101][  0]LogStaticMesh: Display: Waiting for static meshes to be ready 0/1 (/Game/TM/Serre_GRP01/serre/Geometries/Wooden_Ladder) ...
+[2026.12.10-08.30.48:102][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/Wooden_Ladder.Wooden_Ladder needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:106][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/Wenge_01_B_2.Wenge_01_B_2 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:110][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_WoodLog.MI_WoodLog needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:112][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_MetalChrome.MI_MetalChrome needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:113][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_DecalScrews.MI_DecalScrews needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:114][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_WoodEnds.MI_WoodEnds needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:118][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_RopeClean01Black.MI_RopeClean01Black needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:130][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_MetalChromeScratched01_2.MI_MetalChromeScratched01_2 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:130][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_PlasticEggshell01Red_2.MI_PlasticEggshell01Red_2 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:131][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/Oak_04_G_4.Oak_04_G_4 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:133][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_Books02_9.MI_Books02_9 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:136][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_Books03_4.MI_Books03_4 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:137][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_Books01_8.MI_Books01_8 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:137][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_PlasticMatteGrainy01Blue.MI_PlasticMatteGrainy01Blue needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:158][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_WoodCedarPlank01.MI_WoodCedarPlank01 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:158][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_MetalChromeScratched01.MI_MetalChromeScratched01 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:158][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_PlasticEggshell01Red.MI_PlasticEggshell01Red needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:159][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_RopeWound02Yellow.MI_RopeWound02Yellow needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:159][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_RopeWound02Blue.MI_RopeWound02Blue needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:160][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/0_Material_001.0_Material_001 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:173][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/0_Material_006.0_Material_006 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:201][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_WoodWorn03Brown_6.MI_WoodWorn03Brown_6 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:204][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_WoodWorn03Brown_7.MI_WoodWorn03Brown_7 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:205][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_WoodWorn03Brown_8.MI_WoodWorn03Brown_8 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:229][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/2_thick_plank_1_2.2_thick_plank_1_2 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:231][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_MetalSteelStainless01.MI_MetalSteelStainless01 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:271][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_MetalAluminumClean01.MI_MetalAluminumClean01 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:272][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_MetalChromeClean01.MI_MetalChromeClean01 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:273][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_MetalAluminumClean01_2.MI_MetalAluminumClean01_2 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:274][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_MetalChromeClean01_2.MI_MetalChromeClean01_2 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:274][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_ScrewDecal.MI_ScrewDecal needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:275][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_MetalSteelStainless01_6.MI_MetalSteelStainless01_6 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:275][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_MetalSteelStainless01_11.MI_MetalSteelStainless01_11 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:345][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_MetalAluminumClean01_3.MI_MetalAluminumClean01_3 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:345][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_MetalSteelBlackened01.MI_MetalSteelBlackened01 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:346][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_MetalSteelStainless01_14.MI_MetalSteelStainless01_14 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:358][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_MetalAluminumClean01_4.MI_MetalAluminumClean01_4 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:358][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_MetalSteelBlackened01_4.MI_MetalSteelBlackened01_4 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:359][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/Slate_01.Slate_01 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:371][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_Rock04_2.MI_Rock04_2 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:372][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_Rock07_3.MI_Rock07_3 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:373][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_Rock07_4.MI_Rock07_4 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:399][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_Rock07_5.MI_Rock07_5 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:400][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_Rock07_6.MI_Rock07_6 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:401][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_Rock07_7.MI_Rock07_7 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:408][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_Rock07_8.MI_Rock07_8 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:408][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_Rock07_9.MI_Rock07_9 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:426][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_Rock07_10.MI_Rock07_10 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:441][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_Rock07_11.MI_Rock07_11 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:445][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/Mossy_Spruce_Forest_Floor_2.Mossy_Spruce_Forest_Floor_2 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:456][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_Rock08_2.MI_Rock08_2 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:463][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_Rock08_3.MI_Rock08_3 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:465][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/Nordic_Forest_Cluster_Rock_Small.Nordic_Forest_Cluster_Rock_Small needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:467][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/Nordic_Forest_Cluster_Rock_Small_2.Nordic_Forest_Cluster_Rock_Small_2 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:469][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/Nordic_Forest_Cluster_Rock_Small_3.Nordic_Forest_Cluster_Rock_Small_3 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:470][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/Nordic_Forest_Rock_Moss_Large.Nordic_Forest_Rock_Moss_Large needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:473][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/Nordic_Forest_Cluster_Rock_Small_4.Nordic_Forest_Cluster_Rock_Small_4 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:475][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/Striated_concrete_02.Striated_concrete_02 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:477][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_WoodWorn01.MI_WoodWorn01 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:477][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/0_material_0.0_material_0 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:491][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/0_Scene_-_Root_2.0_Scene_-_Root_2 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:493][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/0_lambert1.0_lambert1 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:507][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/Gravel.Gravel needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:527][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/Mossy_Spruce_Forest_Floor.Mossy_Spruce_Forest_Floor needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:528][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/Car_paint_Black_Matte_2.Car_paint_Black_Matte_2 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:530][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_WoodWorn03Brown_2.MI_WoodWorn03Brown_2 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:533][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_WoodWorn03Brown_3.MI_WoodWorn03Brown_3 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:534][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_WoodWorn03Brown_4.MI_WoodWorn03Brown_4 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:543][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_WoodWorn03Brown_5.MI_WoodWorn03Brown_5 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:546][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/Wooden_Panel.Wooden_Panel needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:549][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_WoodWorn03Pine_11.MI_WoodWorn03Pine_11 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:551][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_WoodWorn03Pine_12.MI_WoodWorn03Pine_12 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:563][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_WoodWorn03Pine_13.MI_WoodWorn03Pine_13 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:572][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_WoodWorn03Pine_14.MI_WoodWorn03Pine_14 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:573][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_WoodWorn03Pine_15.MI_WoodWorn03Pine_15 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:574][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_WoodWorn03Pine_16.MI_WoodWorn03Pine_16 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:575][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_MetalSteelStainless01_18.MI_MetalSteelStainless01_18 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:588][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_MetalAluminumClean01_7.MI_MetalAluminumClean01_7 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:589][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_MetalChromeClean01_16.MI_MetalChromeClean01_16 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:589][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_PlasticEggshell01_2.MI_PlasticEggshell01_2 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:590][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/0_elevator-bake-texture.0_elevator-bake-texture needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:595][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/0_Material_001_2.0_Material_001_2 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:598][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/Wooden_Planks.Wooden_Planks needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:611][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/Default_material.Default_material needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:617][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/plastic_serre6.plastic_serre6 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:617][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/Silver.Silver needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:621][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/0_re_ho_02.0_re_ho_02 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:628][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/1_re_bar_end_L.1_re_bar_end_L needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:629][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/2_re_bar_side.2_re_bar_side needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:629][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/3_re_bar_center.3_re_bar_center needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:631][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/4_re_ho_01.4_re_ho_01 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:633][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_WoodWorn03Pine_3.MI_WoodWorn03Pine_3 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:637][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_WoodWorn03Pine_4.MI_WoodWorn03Pine_4 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:637][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_WoodWorn03Pine_5.MI_WoodWorn03Pine_5 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:638][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_WoodWorn03Pine_6.MI_WoodWorn03Pine_6 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:639][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_WoodWorn03Pine_7.MI_WoodWorn03Pine_7 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:640][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_WoodWorn03Pine_8.MI_WoodWorn03Pine_8 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:646][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_WoodWorn03Pine_9.MI_WoodWorn03Pine_9 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:647][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/MI_WoodWorn03Pine_10.MI_WoodWorn03Pine_10 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:648][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/9_roof_01.9_roof_01 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:653][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/8_roof.8_roof needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:654][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/0_LogStairs_01.0_LogStairs_01 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:661][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/0_LogStairs_01_2.0_LogStairs_01_2 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:662][  0]LogMaterial: Display: Material /Game/TM/Serre_GRP01/serre/Materials/0_LogStairs_01_3.0_LogStairs_01_3 needed to set usage flag StaticLighting
+[2026.12.10-08.30.48:696][  0]LogSwarmInterface: [OpenConnection] Registering TCP channel ...
+[2026.12.10-08.30.48:742][  0]LogSwarmInterface: [OpenConnection] Connecting to agent ...
+[2026.12.10-08.30.48:753][  0]LogSwarmInterface: [TryOpenConnection] Testing the Agent
+[2026.12.10-08.30.49:260][  0]LogSwarmInterface: [TryOpenConnection] Opening Connection to Agent
+[2026.12.10-08.30.49:260][  0]LogSwarmInterface: [TryOpenConnection] Local Process ID is 24192
+[2026.12.10-08.30.56:045][  0]LogStaticLightingSystem: Running Lightmass w/ ImmediateImport mode ENABLED
+[2026.12.10-08.30.56:045][  0]LogStaticLightingSystem: Running Lightmass w/ ImmediateProcess mode ENABLED
+[2026.12.10-08.30.56:045][  0]LogStaticLightingSystem: Running Lightmass w/ Sorting mode ENABLED
+[2026.12.10-08.30.56:045][  0]LogStaticLightingSystem: Running Lightmass w/ Mapping paddings ENABLED
+[2026.12.10-08.30.56:045][  0]LogStaticLightingSystem: Running Lightmass w/ Mapping debug paddings DISABLED
+[2026.12.10-08.30.56:350][  0]LogUObjectHash: Compacting FUObjectHashTables data took   0.91ms
+[2026.12.10-08.33.56:375][  0]LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Object has overlapping UVs.
+[2026.12.10-08.33.56:625][  0]LightingResults: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Lightmap UV are overlapping by 1.9%. Please adjust content - Enable Error Coloring to visualize.
+[2026.12.10-08.34.03:647][  0]LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Object has overlapping UVs.
+[2026.12.10-08.34.03:902][  0]LightingResults: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Lightmap UV are overlapping by 14.2%. Please adjust content - Enable Error Coloring to visualize.
+[2026.12.10-08.34.38:936][  0]LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Object has overlapping UVs.
+[2026.12.10-08.34.38:966][  0]LightingResults: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Lightmap UV are overlapping by 1.6%. Please adjust content - Enable Error Coloring to visualize.
+[2026.12.10-08.34.39:752][  0]LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Object has overlapping UVs.
+[2026.12.10-08.34.39:783][  0]LightingResults: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Lightmap UV are overlapping by 14.2%. Please adjust content - Enable Error Coloring to visualize.
+[2026.12.10-08.35.08:754][  0]LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Object has overlapping UVs.
+[2026.12.10-08.35.08:755][  0]LightingResults: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Lightmap UV are overlapping by 1.9%. Please adjust content - Enable Error Coloring to visualize.
+[2026.12.10-08.35.10:078][  0]LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Object has overlapping UVs.
+[2026.12.10-08.35.10:105][  0]LightingResults: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Lightmap UV are overlapping by 1.1%. Please adjust content - Enable Error Coloring to visualize.
+[2026.12.10-08.35.24:113][  0]LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/Bridge_01.Bridge_01 Object has overlapping UVs.
+[2026.12.10-08.35.24:137][  0]LightingResults: /Game/TM/Serre_GRP01/serre/Geometries/Bridge_01.Bridge_01 Lightmap UV are overlapping by 12.5%. Please adjust content - Enable Error Coloring to visualize.
+[2026.12.10-08.35.25:896][  0]LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/Kids_Game_P7Z.Kids_Game_P7Z Object has overlapping UVs.
+[2026.12.10-08.35.25:938][  0]LightingResults: /Game/TM/Serre_GRP01/serre/Geometries/Kids_Game_P7Z.Kids_Game_P7Z Lightmap UV are overlapping by 33.3%. Please adjust content - Enable Error Coloring to visualize.
+[2026.12.10-08.35.30:172][  0]LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Object has overlapping UVs.
+[2026.12.10-08.35.30:207][  0]LightingResults: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Lightmap UV are overlapping by 1.9%. Please adjust content - Enable Error Coloring to visualize.
+[2026.12.10-08.35.39:514][  0]LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Object has overlapping UVs.
+[2026.12.10-08.35.39:541][  0]LightingResults: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Lightmap UV are overlapping by 1.6%. Please adjust content - Enable Error Coloring to visualize.
+[2026.12.10-08.35.40:746][  0]LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Object has overlapping UVs.
+[2026.12.10-08.35.40:777][  0]LightingResults: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Lightmap UV are overlapping by 1.6%. Please adjust content - Enable Error Coloring to visualize.
+[2026.12.10-08.35.45:191][  0]LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Object has overlapping UVs.
+[2026.12.10-08.35.45:208][  0]LightingResults: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Lightmap UV are overlapping by 1.1%. Please adjust content - Enable Error Coloring to visualize.
+[2026.12.10-08.35.45:208][  0]LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Object has overlapping UVs.
+[2026.12.10-08.35.45:208][  0]LightingResults: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Lightmap UV are overlapping by 1.9%. Please adjust content - Enable Error Coloring to visualize.
+[2026.12.10-08.35.52:849][  0]LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Object has overlapping UVs.
+[2026.12.10-08.35.52:880][  0]LightingResults: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Lightmap UV are overlapping by 1.6%. Please adjust content - Enable Error Coloring to visualize.
+[2026.12.10-08.36.10:947][  0]LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Object has overlapping UVs.
+[2026.12.10-08.36.10:976][  0]LightingResults: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Lightmap UV are overlapping by 1.1%. Please adjust content - Enable Error Coloring to visualize.
+[2026.12.10-08.36.16:600][  0]LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Object has overlapping UVs.
+[2026.12.10-08.36.16:623][  0]LightingResults: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Lightmap UV are overlapping by 14.2%. Please adjust content - Enable Error Coloring to visualize.
+[2026.12.10-08.36.17:522][  0]LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/Rock_3.Rock_3 Object has overlapping UVs.
+[2026.12.10-08.36.17:561][  0]LightingResults: /Game/TM/Serre_GRP01/serre/Geometries/Rock_3.Rock_3 Lightmap UV are overlapping by 14.5%. Please adjust content - Enable Error Coloring to visualize.
+[2026.12.10-08.36.21:449][  0]LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Object has overlapping UVs.
+[2026.12.10-08.36.21:476][  0]LightingResults: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Lightmap UV are overlapping by 1.1%. Please adjust content - Enable Error Coloring to visualize.
+[2026.12.10-08.36.29:348][  0]LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Object has overlapping UVs.
+[2026.12.10-08.36.29:348][  0]LightingResults: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Lightmap UV are overlapping by 14.2%. Please adjust content - Enable Error Coloring to visualize.
+[2026.12.10-08.36.36:917][  0]Job is a success!
+[2026.12.10-08.36.37:230][  0]LogVolumetricLightmapImport: Imported Volumetric Lightmap in 0.044s
+[2026.12.10-08.36.37:230][  0]LogVolumetricLightmapImport:      Indirection Texture 32x32x16 = 0.1Mb
+[2026.12.10-08.36.37:230][  0]LogVolumetricLightmapImport:      BrickData (all levels) 4.4Mb
+[2026.12.10-08.36.37:230][  0]LogVolumetricLightmapImport:      Bricks at depth
+[2026.12.10-08.36.37:230][  0]LogVolumetricLightmapImport:          0: 0.4% covering 100.0% of volume
+[2026.12.10-08.36.37:230][  0]LogVolumetricLightmapImport:          1: 4.1% covering 17.2% of volume
+[2026.12.10-08.36.37:230][  0]LogVolumetricLightmapImport:          2: 95.6% covering 6.3% of volume
+[2026.12.10-08.36.37:230][  0]LogVolumetricLightmapImport:      Bricks in each level
+[2026.12.10-08.36.37:230][  0]LogVolumetricLightmapImport:          Serre_GRP01 			 1082 bricks 	 100.0% (Persistent Level)
+[2026.12.10-08.36.37:615][  0]LogTexture: Display: Building texture TwoD: /Game/Maps/Serre_GRP01_BuiltData.Serre_GRP01_BuiltData:LQ_Lightmap_0_4 (TFO_DXT1, 1024x1024 x1x1x1) (Required Memory Estimate: 124.041655 MB), EncodeSpeed: Final
+[2026.12.10-08.36.37:616][  0]LogTexture: Display: Building texture TwoD: /Game/Maps/Serre_GRP01_BuiltData.Serre_GRP01_BuiltData:LQ_Lightmap_0_2 (TFO_DXT1, 1024x1024 x1x1x1) (Required Memory Estimate: 124.041655 MB), EncodeSpeed: Final
+[2026.12.10-08.36.37:616][  0]LogTexture: Display: Building texture TwoD: /Game/Maps/Serre_GRP01_BuiltData.Serre_GRP01_BuiltData:HQ_Lightmap0_2 (TFO_AutoDXT, 1024x1024 x1x1x1) (Required Memory Estimate: 171.416656 MB), EncodeSpeed: Final
+[2026.12.10-08.36.37:616][  0]LogTexture: Display: Building texture TwoD: /Game/Maps/Serre_GRP01_BuiltData.Serre_GRP01_BuiltData:LQ_Lightmap_0_3 (TFO_DXT1, 1024x1024 x1x1x1) (Required Memory Estimate: 124.041655 MB), EncodeSpeed: Final
+[2026.12.10-08.36.37:616][  0]LogTexture: Display: Building texture TwoD: /Game/Maps/Serre_GRP01_BuiltData.Serre_GRP01_BuiltData:HQ_Lightmap0_4 (TFO_AutoDXT, 1024x1024 x1x1x1) (Required Memory Estimate: 171.416656 MB), EncodeSpeed: Final
+[2026.12.10-08.36.37:616][  0]LogTexture: Display: Building texture TwoD: /Game/Maps/Serre_GRP01_BuiltData.Serre_GRP01_BuiltData:HQ_Lightmap0_3 (TFO_AutoDXT, 1024x1024 x1x1x1) (Required Memory Estimate: 171.416656 MB), EncodeSpeed: Final
+[2026.12.10-08.36.37:620][  0]LogTexture: Display: Building texture TwoD: /Game/Maps/Serre_GRP01_BuiltData.Serre_GRP01_BuiltData:HQ_Lightmap0_1 (TFO_AutoDXT, 2048x2048 x1x1x1) (Required Memory Estimate: 356.416656 MB), EncodeSpeed: Final
+[2026.12.10-08.36.37:620][  0]LogTexture: Display: Building texture TwoD: /Game/Maps/Serre_GRP01_BuiltData.Serre_GRP01_BuiltData:LQ_Lightmap_0_1 (TFO_DXT1, 2048x2048 x1x1x1) (Required Memory Estimate: 393.416655 MB), EncodeSpeed: Final
+[2026.12.10-08.36.37:682][  0]Lightmass on HOST-1: 5:40 min total, 8.43 sec importing, 2.28 sec setup, 1:35 min photons, 3:54 min processing, 0 us extra exporting [1087/2779 mappings]. Threads: 2:01:04 hours total, 1:23:57 hours processing.
+[2026.12.10-08.36.37:692][  0]LogStaticLightingSystem: Serre_GRP01_BuiltData storing lightmap data for 1087 meshes in 4 LightmapResourceClusters (271.8 Meshes per cluster).
+[2026.12.10-08.36.37:735][  0]LogUObjectHash: Compacting FUObjectHashTables data took   0.48ms
+[2026.12.10-08.36.37:736][  0]LogStaticLightingSystem: Illumination: 5:49 min (188.864 ms encoding lightmaps, 42 us encoding shadowmaps)
+[2026.12.10-08.36.37:736][  0]LogStaticLightingSystem: Lightmap texture memory:  14.2 MB (14.2 MB streaming, 0.0 MB non-streaming), 8 textures
+[2026.12.10-08.36.37:736][  0]LogStaticLightingSystem: Shadowmap texture memory: 0.0 MB (0.0 MB streaming, 0.0 MB non-streaming), 0 textures
+[2026.12.10-08.36.38:240][  0]DumpUnbuiltLightIteractions
+[2026.12.10-08.36.38:240][  0]Lights with unbuilt interactions: 0
+[2026.12.10-08.36.38:240][  0]
+[2026.12.10-08.36.38:240][  0]Primitives with unbuilt interactions: 0
+[2026.12.10-08.36.38:564][  0]LogSavePackage: Moving output files for package: /Game/Maps/Serre_GRP01_BuiltData
+[2026.12.10-08.36.38:565][  0]LogSavePackage: Moving 'E:/UE5Projects/Serre_GRP01/Saved/Serre_GRP01_BuiltData2D391623402C8E9956337CB7BBDC49D4.tmp' to 'E:/UE5Projects/Serre_GRP01/Content/Maps/Serre_GRP01_BuiltData.uasset'
+[2026.12.10-08.36.38:586][  0]LogUObjectHash: Compacting FUObjectHashTables data took   0.43ms
+[2026.12.10-08.36.38:587][  0]MassEntity: New Page: MassEntity
+[2026.12.10-08.36.38:596][  0]LogContentCommandlet: Display: Resaving package [E:/UE5Projects/Serre_GRP01/Content/Maps/Serre_GRP01.umap] (UE Version: 1018, Licensee Version: 0  Saved UE Version: 1018, Saved Licensee Version: 0)
+[2026.12.10-08.36.38:828][  0]LogSavePackage: Moving output files for package: /Game/Maps/Serre_GRP01
+[2026.12.10-08.36.38:828][  0]LogSavePackage: Moving 'E:/UE5Projects/Serre_GRP01/Saved/Serre_GRP01B7C3B2314F4C14532B2369AEC0974777.tmp' to 'E:/UE5Projects/Serre_GRP01/Content/Maps/Serre_GRP01.umap'
+[2026.12.10-08.36.38:834][  0]LogContentCommandlet: Display: Correctly saved:  [E:/UE5Projects/Serre_GRP01/Content/Maps/Serre_GRP01.umap].
+[2026.12.10-08.36.39:026][  0]LogUObjectHash: Compacting FUObjectHashTables data took   0.85ms
+[2026.12.10-08.36.39:034][  0]LogContentCommandlet: Display: [REPORT] 1/1 packages were considered for resaving
+[2026.12.10-08.36.39:034][  0]LogContentCommandlet: Display: [REPORT] 1/1 packages were resaved
+[2026.12.10-08.36.39:034][  0]LogContentCommandlet: Display: [REPORT] 0/1 packages were deleted
+[2026.12.10-08.36.39:034][  0]LogCore: Engine exit requested (reason: Commandlet ResavePackagesCommandlet_0 finished execution (result 0))
+[2026.12.10-08.36.39:034][  0]LogInit: Display: 
+[2026.12.10-08.36.39:034][  0]LogInit: Display: Warning/Error Summary (Unique only)
+[2026.12.10-08.36.39:034][  0]LogInit: Display: -----------------------------------
+[2026.12.10-08.36.39:034][  0]LogInit: Display: LogTemp: Warning: Existing value for UEditorPerformanceSettings::MaxViewportRenderingResolution will be overriden for OpenXR.
+[2026.12.10-08.36.39:034][  0]LogInit: Display: LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/Rock_5.Rock_5 Object has overlapping UVs.
+[2026.12.10-08.36.39:034][  0]LogInit: Display: LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/Bridge_01.Bridge_01 Object has overlapping UVs.
+[2026.12.10-08.36.39:034][  0]LogInit: Display: LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/Kids_Game_P7Z.Kids_Game_P7Z Object has overlapping UVs.
+[2026.12.10-08.36.39:034][  0]LogInit: Display: LightingResults: Warning: /Game/TM/Serre_GRP01/serre/Geometries/Rock_3.Rock_3 Object has overlapping UVs.
+[2026.12.10-08.36.39:034][  0]LogInit: Display: 
+[2026.12.10-08.36.39:034][  0]LogInit: Display: Success - 0 error(s), 20 warning(s)
+[2026.12.10-08.36.39:034][  0]LogInit: Display: 
+Execution of commandlet took:  5m 52s (352.82 seconds), PeakPhysMemoryMB=5517 MB, PeakVirtMemoryMB=8254 MB
+[2026.12.10-08.36.39:034][  0]LogCore: Engine exit requested (reason: EngineExit() was called; note: exit was already requested)
+[2026.12.10-08.36.39:042][  0]LogStaticMesh: Abandoning remaining async distance field tasks for shutdown
+[2026.12.10-08.36.39:042][  0]LogStaticMesh: Abandoning remaining async card representation tasks for shutdown
+[2026.12.10-08.36.39:042][  0]MassEntity: New Page: MassEntity
+[2026.12.10-08.36.39:043][  0]LogMovieScene: USequencerBakeSubsystem subsystem deinitialized.
+[2026.12.10-08.36.39:044][  0]LogToolsetRegistry: Display: Unregistering Toolset DataflowEditor.DataflowScriptingSubsystem
+[2026.12.10-08.36.39:046][  0]LogModelContextProtocol: Tool search enabled: registered 4 meta-tools (29 toolsets discoverable via list_toolsets)
+[2026.12.10-08.36.39:047][  0]LogToolsetRegistry: Display: Unregistering Toolset ToolsetRegistry.AgentSkillToolset
+[2026.12.10-08.36.39:047][  0]LogModelContextProtocol: Tool search enabled: registered 4 meta-tools (28 toolsets discoverable via list_toolsets)
+[2026.12.10-08.36.39:047][  0]LogToolsetRegistry: Display: Unregistering Toolset AIAssistantEditor.AIAssistantToolset
+[2026.12.10-08.36.39:048][  0]LogModelContextProtocol: Tool search enabled: registered 4 meta-tools (27 toolsets discoverable via list_toolsets)
+[2026.12.10-08.36.39:048][  0]LogTedsSettings: UTedsSettingsEditorSubsystem::Deinitialize
+[2026.12.10-08.36.39:048][  0]LogLevelSequenceEditor: LevelSequenceEditor subsystem deinitialized.
+[2026.12.10-08.36.39:048][  0]LogToolsetRegistry: Display: Unregistering Toolset OptimusScripting.DeformerGraphScriptingSubsystem
+[2026.12.10-08.36.39:048][  0]LogModelContextProtocol: Tool search enabled: registered 4 meta-tools (26 toolsets discoverable via list_toolsets)
+[2026.12.10-08.36.39:052][  0]LogRuntimeTelemetry: Recording EnginePreExit events
+[2026.12.10-08.36.39:054][  0]LogExit: Preparing to exit.
+[2026.12.10-08.36.39:054][  0]LogPython: Python Content Module 'PCG' unloading (interpreter shutdown)
+[2026.12.10-08.36.39:054][  0]LogPython: Python Content Module 'AIAssistant' unloading (interpreter shutdown)
+[2026.12.10-08.36.39:054][  0]LogPython: Python Content Module 'PythonScriptPlugin' unloading (interpreter shutdown)
+[2026.12.10-08.36.39:054][  0]LogPython: Python Content Module 'ToolsetRegistry' unloading (interpreter shutdown)
+[2026.12.10-08.36.39:054][  0]LogPython: Python Content Module 'SequencerScripting' unloading (interpreter shutdown)
+[2026.12.10-08.36.39:054][  0]LogPython: Python Content Module 'GeometryScripting' unloading (interpreter shutdown)
+[2026.12.10-08.36.39:054][  0]LogPython: Python Content Module 'ControlRig' unloading (interpreter shutdown)
+[2026.12.10-08.36.39:054][  0]LogPython: Python Content Module 'IKRig' unloading (interpreter shutdown)
+[2026.12.10-08.36.39:054][  0]LogPython: Python Content Module 'WebShip' unloading (interpreter shutdown)
+[2026.12.10-08.36.39:177][  0]LogUObjectHash: Compacting FUObjectHashTables data took   0.36ms
+[2026.12.10-08.36.39:180][  0]LogPython: Display: Object '/PythonScriptPlugin/Python/_unittest_runner/unittest_runner_bridge_PY.UnittestRunnerBridge' was externally referenced during Python resource cleanup and could not be destroyed. Its Python resources have been released.
+[2026.12.10-08.36.39:180][  0]LogToolsetRegistry: Display: Unregistering Toolset PCGEditor.PCGEditorSubsystem
+[2026.12.10-08.36.39:181][  0]LogModelContextProtocol: Tool search enabled: registered 4 meta-tools (24 toolsets discoverable via list_toolsets)
+[2026.12.10-08.36.39:187][  0]LogAssetRegistry: Display: CleanupOrphanedCacheFiles (PostWrite): 1 .ref files found, 1 referenced binaries
+[2026.12.10-08.36.39:187][  0]LogAssetRegistry: Display: CleanupOrphanedCacheFiles: 1 total binaries, 1 referenced (kept), 0 old-style pre-migration (kept), 0 orphans deleted, 0 orphans locked (kept)
+[2026.12.10-08.36.39:206][  0]LogDemo: Cleaned up 0 splitscreen connections, owner deletion: enabled
+[2026.12.10-08.36.39:217][  0]LogExit: Editor shut down
+[2026.12.10-08.36.39:248][  0]LogEditorDataStorage: Destroyed TEDS Core.
+[2026.12.10-08.36.39:248][  0]LogEditorDataStorage: Destroyed TEDS Compatibility.
+[2026.12.10-08.36.39:307][  0]LogExit: Object subsystem successfully closed.
+[2026.12.10-08.36.39:346][  0]LogShaderCompilers: Display: Exiting ShaderCompilingThread
+[2026.12.10-08.36.39:443][  0]LogPackageName: Display: FPackageName: Mount point removed: 'E:/UE5Projects/Serre_GRP01/Intermediate/DataprepTemp/' unmounted from '/DataprepTransient/'
+[2026.12.10-08.36.39:443][  0]LogModelContextProtocol: Tool search enabled: registered 4 meta-tools (0 toolsets discoverable via list_toolsets)
+[2026.12.10-08.36.39:450][  0]LogObjectProfiler: Shutdown
+[2026.12.10-08.36.39:450][  0]LogMemoryProfiler: Shutdown
+[2026.12.10-08.36.39:450][  0]LogNetworkingProfiler: Shutdown
+[2026.12.10-08.36.39:450][  0]LogLoadingProfiler: Shutdown
+[2026.12.10-08.36.39:450][  0]LogTimingProfiler: Shutdown
+[2026.12.10-08.36.39:451][  0]LogChaosVDEditor: [FChaosVDExtensionsManager::UnRegisterExtension] UnRegistering CVD Extension [FChaosVDGenericDebugDrawExtension] ...

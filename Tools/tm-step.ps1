@@ -12,6 +12,8 @@
     lighting   post-process, sun/sky (exteriors: dynamic, no bake), bake volume (interiors)  (webship\lighting.py)
                intake.json "lighting": {"hdri": true} = HDRI sky dome + sky light (baked only; webship\hdri.py)
     bake       interiors only: Lightmass bake, CPU, Production (30+ min)
+    bakereport reads the bake's editor log (no editor): result, Lightmass time, lightmap atlases, meshes whose lightmap
+               UVs overlap -> reports\bake_report.md + intake.json "bake_last"                  (webship\bake_log.py)
     start      start point below the camera in intake.json "start_camera" + default map      (webship\start.py)
     vr         VR game mode, variant set, NavMesh bounds over the play zone                   (webship\vr.py)
     ship       <map>_Ship = optimized copy of the edit map (instancing, merging) for builds + bake (webship\ship.py);
@@ -20,8 +22,8 @@
   Each step writes <Project>\WebShip\reports\<step>.md and records itself in <Project>\WebShip\intake.json.
 
     all        every step after the import, in the order that works: plan, optimize, materials, impostors, lighting, start,
-               vr, ship (only with intake.json "prep_stage": "edit"), bake (skipped when lighting chose dynamic,
-               i.e. exteriors). Stops at the first step that fails; resume with -From <step>.
+               vr, ship (only with intake.json "prep_stage": "edit"), bake and bakereport (skipped when lighting chose
+               dynamic, i.e. exteriors). Stops at the first step that fails; resume with -From <step>.
 
 .EXAMPLE
   .\tm-step.ps1 -Project E:\UE5Projects\Desert -Step optimize
@@ -31,8 +33,8 @@
 #>
 param(
     [Parameter(Mandatory = $true)] [string] $Project,
-    [Parameter(Mandatory = $true)] [ValidateSet("survey", "plan", "optimize", "materials", "impostors", "lighting", "bake", "start", "vr", "ship", "all")] [string] $Step,
-    [ValidateSet("plan", "optimize", "materials", "impostors", "lighting", "start", "vr", "ship", "bake")] [string] $From,
+    [Parameter(Mandatory = $true)] [ValidateSet("survey", "plan", "optimize", "materials", "impostors", "lighting", "bake", "bakereport", "start", "vr", "ship", "all")] [string] $Step,
+    [ValidateSet("plan", "optimize", "materials", "impostors", "lighting", "start", "vr", "ship", "bake", "bakereport")] [string] $From,
     [string] $EngineDir = "C:\Program Files\Epic Games\UE_5.9\Engine"
 )
 $ErrorActionPreference = "Stop"
@@ -61,15 +63,15 @@ if ($Step -eq "all") {
     # Order: ship before bake (the bake lights the ship map), start + vr before ship (ship copies the edit map).
     $intakePath = Join-Path (Split-Path $uproject) "WebShip\intake.json"
     if (-not (Test-Path $intakePath)) { throw "No WebShip\intake.json in ${name}: import the scene first (tm-intake.ps1)." }
-    $order = @("plan", "optimize", "materials", "impostors", "lighting", "start", "vr", "ship", "bake")
+    $order = @("plan", "optimize", "materials", "impostors", "lighting", "start", "vr", "ship", "bake", "bakereport")
     $i0 = if ($From) { [array]::IndexOf($order, $From) } else { 0 }
     $tAll = Get-Date
     foreach ($s in $order[$i0..($order.Count - 1)]) {
         $intake = Get-Content $intakePath -Raw -Encoding UTF8 | ConvertFrom-Json
         if ($s -eq "ship" -and $intake.prep_stage -ne "edit") {
             Write-Host "WebShip all: ship skipped (one map, optimized in place: intake.json has no `"prep_stage`": `"edit`")."; continue }
-        if ($s -eq "bake" -and $intake.steps.lighting_setup.kind -eq "exterior-dynamic") {
-            Write-Host "WebShip all: bake skipped (dynamic lighting: nothing to bake)."; continue }
+        if ($s -in @("bake", "bakereport") -and $intake.steps.lighting_setup.kind -eq "exterior-dynamic") {
+            Write-Host "WebShip all: $s skipped (dynamic lighting: nothing to bake)."; continue }
         Write-Host ""
         Write-Host "=== WebShip all: $s ===" -ForegroundColor Cyan
         & powershell -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath -Project $uproject -Step $s -EngineDir $EngineDir
@@ -81,6 +83,24 @@ if ($Step -eq "all") {
         }
     }
     "all steps done in {0:N0} min. Reports: {1}" -f ((Get-Date) - $tAll).TotalMinutes, (Join-Path (Split-Path $uproject) "WebShip\reports")
+    exit 0
+}
+
+if ($Step -eq "bakereport") {
+    # No editor: bake_log.py reads Saved\Logs\<Project>*.log with the engine's own python (stdlib only, no unreal).
+    # Run it right after the bake: the next editor session rotates the bake's log to a -backup- file (still found).
+    $py = Join-Path $EngineDir "Binaries\ThirdParty\Python3\Win64\python.exe"
+    if (-not (Test-Path -LiteralPath $py)) { throw "Engine Python not found: $py" }
+    $intakeJson = Get-Content (Join-Path (Split-Path $uproject) "WebShip\intake.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+    $map = if ($intakeJson.ship_map) { $intakeJson.ship_map } else { $intakeJson.map }
+    $pyArgs = @((Join-Path $PSScriptRoot "..\Plugins\WebShip\Content\Python\webship\bake_log.py"), (Split-Path $uproject))
+    if ($map) { $pyArgs += $map }
+    # a native command: don't let PS 5.1 turn its stderr into a terminating error (same as the editor call below)
+    $ErrorActionPreference = "Continue"
+    $out = @(& $py @pyArgs 2>&1 | ForEach-Object { "$_" })
+    $ErrorActionPreference = "Stop"
+    $out | ForEach-Object { Write-Host $_ }
+    if (-not ($out -match "WEBSHIP_BAKEREPORT PASS")) { exit 1 }
     exit 0
 }
 

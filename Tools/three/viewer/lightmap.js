@@ -10,6 +10,7 @@
 // (parallax-corrected) in the probe's box; the environment's diffuse part is dropped (the lightmap has it).
 import * as THREE from 'three';
 import { kelvinToRGB } from './lights.js';
+import { applyWind, noWindFor } from './wind.js';
 import { DECODE_GLSL as DECODE, SPEC_OCC_GLSL, SPEC_OCC, specOccUniforms, setSpecOcclusion, hasDirectional, coef1, LM_OPTS,
   WS_LAYER_INST_GLSL, layerDeclGLSL, layerGLSL } from './lightmap_decode.js';
 import { layerRoom } from './light_layers_plan.js';
@@ -264,6 +265,7 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null) {
   };
   c.customProgramCacheKey = () => 'ws-lightmap' + (tex ? (inst ? '-lmi' : '-lm') : '') + (dir ? '-dir' : '') +
     (lay ? `-L${nLay}${layInst ? 'i' : ''}${dirLay ? 'd' : ''}` : '') + (probe ? '-box' : '') + (fill ? (irr ? '-irr' : '-fill') + c.defines.WS_WRAP : '') + (noDirect ? '-nd' : '');
+  applyWind(c, src);   // foliage sway (wind.js): chains the onBeforeCompile and the cache key above
   materialCache.set(key, c);
   return c;
 }
@@ -329,7 +331,7 @@ export async function applyEpicLightmaps(gltf, make = makeMaterial) {
     const l = lmOfMesh.get(mesh);
     mats.forEach((m, slot) => {
       if (!m || !m.isMeshStandardMaterial) { if (l) skipped++; return; }
-      entries.push({ mesh, slot, src: m, tex: l ? l.tex : null, lm: l ? l.lm : null, lmIndex: l ? l.lmIndex : -1 });
+      entries.push({ mesh, slot, src: noWindFor(m, mesh), tex: l ? l.tex : null, lm: l ? l.lm : null, lmIndex: l ? l.lmIndex : -1 });
       if (l) lit++; else skipped++;
     });
   });

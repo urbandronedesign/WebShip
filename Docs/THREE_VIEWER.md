@@ -101,6 +101,7 @@ glTF exporter sees. The collision export and `compress.mjs` read the same block:
 | `merge_shared_max_verts` | 1000 | (`--merge-shared-max-verts` wins) Shared geometry (a mesh several nodes draw, or one model under several materials) is merged only up to this many vertices per primitive: merging copies it per use |
 | `cull_small_m` | 0.35 | Distance cull (`compress.mjs`, `--cull-small-m` wins): a static node whose world bounds are under this (largest side, metres) is a small prop and gets `extras.wsCullDistance` |
 | `cull_distance_m` | 12 | (`--cull-distance-m` wins; 0 or not a number = no cull) The distance past which a small prop is not drawn, times its size class: tiny (under a third of `cull_small_m`) x0.5, small (under two thirds) x0.75, the rest x1 |
+| `wind` | `{"amplitude_m": 0.03, "speed": 1.0}` | Foliage wind sway (`webship\gltf_scene.py` `tag_foliage`, at export; `viewer/wind.js`): `amplitude_m` is the largest sway in metres at 1 m above a plant's base and higher, `speed` scales the time; `amplitude_m` 0 = no tag, no sway. A Quest caps it at 0.02 m |
 | `collision_tolerance_cm` | 1 | Collision simplification tolerance (env `WEBSHIP_COLLISION_TOLERANCE_CM` wins) |
 | `denoise` | true | `false`: no denoising or dilation (the lightmaps go out as baked; a `scene.glb` denoised by an earlier export is restored from `scene_raw.glb`) |
 | `denoise_strength` | 1 | Blend of the denoised lightmap with the baked one (0..1; `--strength` of `denoise_lightmaps.mjs`) |
@@ -171,6 +172,25 @@ Also:
   the counts per class and the reasons for the nodes kept. Serre_GRP01 (with its light layers): 78 of 720 mesh nodes get a
   distance (tiny 8, small 53, medium 17); kept: 261 in light layers, 261 not small, 42 merged, 34 with children, 23
   mirror-like, 21 instanced; +4 KB of glTF JSON. The distance is measured from the node's pivot.
+- **Foliage wind sway** (`wind.js`; `gltf_scene.py` `tag_foliage`): the exporter writes `extras.wsWind = {amplitude_m, speed}` on every glTF
+  material whose UE instance descends from `M_WS_Foliage` (the master the impostor cards use too), taken from intake `"web"`
+  `wind`; the viewer also treats an `MI_Imp_*` material as foliage, for an export made before the tag. `makeMaterial`
+  calls `applyWind` last: it chains the material's `onBeforeCompile` (the lightmap, light-layer and probe patches run first) and
+  appends `-wind` to `customProgramCacheKey`, so the lightmapped, instanced, merged and layered variants each get their own program.
+  The vertex shader moves the point after `project_vertex`, in world space along a fixed wind axis: weight = (height above the
+  object's origin, per instance, over 1 m) squared, so a trunk stays and a tip moves; phase from the instance's world x / z, so a
+  field of copies does not nod together; normals, lightmap UVs and `vWsPos` are untouched (a few centimetres, no relighting). Two
+  sines, never more than `amplitude_m`. Shadows: the frozen Static sun map is rendered once and stays static, and a shadow caster
+  is drawn with three's depth material, not this one, so a live shadow light sees the resting pose. A Quest keeps it, capped at
+  0.02 m. `?wind=0` off, `?wind=<m>` overrides the amplitude; `?debug=1` shows the count of foliage materials. WebGPU
+  (`post=`) materials do not sway yet (`lightmap_node.js` has no hook). Merged foliage does not sway (a merged mesh, `extras.wsSources`,
+  has no per-plant origin): keep foliage out of the merge with `web` `merge_cell_m` 0, or leave it instanced.
+- **Contact shadow of grabbed objects** (`contact_shadow.js`): a grabbed object has left its baked lightmap and floats, so it
+  casts nothing. Each frame, for every held item, a ray goes down from its bounds centre against the collision mesh (as
+  `grab.js` lands objects); a flat plane with a radial gradient is laid on the hit, sized to the object's footprint (wider as it
+  rises), multiply-blended (`dst * src`), no depth write, `renderOrder` 10 after the opaque pass. Opacity is 0.55 on the surface and
+  falls smoothly to 0 at 1 m; after a drop it fades out in 0.3 s and the plane is removed. Desktop and VR (it follows `held`).
+  `?contactshadow=0` turns it off.
 
 Serre_GRP01 (`texture_cap` 1024, `normal_cap` 512, `collision_tolerance_cm` 5):
 - lit scene 392 → 146.5 MB, 17,878 → 713 mesh nodes;
@@ -306,6 +326,8 @@ Combine with `&`, e.g. `?xrscale=0.8&mirrors=0`.
 | `autoprobes=<n>` | 24 | Most automatic probes over the walkable floor (0 = none); the cell grows until at most n cells have floor |
 | `probecell=<m>` | floor's longest side / 6, 2-6 m | Cell size of the automatic probes |
 | `cull=0` | on | No distance culling of small props (`lod.js`) |
+| `wind=0\|<m>` | on | `0`: no foliage wind sway (`wind.js`); a number is the amplitude in metres for every foliage material (a Quest still caps it at 0.02) |
+| `contactshadow=0` | on | No contact shadow under grabbed objects (`contact_shadow.js`) |
 | `specocc=<k>` | 1 | Specular occlusion of the probe reflections in dim corners: 0 = off, k scales the effect |
 | `mirrors=0` | on | No planar mirrors (saves one scene render per frame, per eye in VR) |
 | `lights=0` | on | No unbaked lights |
@@ -369,6 +391,8 @@ and the Lightmass bake already has the bounce and AO.
 | `xr.js` | WebXR: rig on `local-floor`, controllers, hands, pinch, teleport arc, stick walking (capsule walker), snap / smooth turn, comfort vignette, grab and menu input |
 | `lod.js` | Distance culling: wraps the nodes carrying `extras.wsCullDistance` in a `THREE.LOD` once the frozen sun shadow map has been rendered; `shadowState`, `installLod` |
 | `grab.js` | Grabbables: matching, pick, drop with a ballistic fall against "solid", reset |
+| `wind.js` | Foliage wind sway: `applyWind` chains a world-space vertex displacement onto the material `makeMaterial` made; pure `swayWeight` / `windAmplitude` / `swayAmount` (`tests\wind_contact.test.mjs`) |
+| `contact_shadow.js` | Blob shadow under a grabbed object: `createContactShadows`; pure `contactOpacity` / `contactScale` / `fadeStep` |
 | `variants.js` | Variant groups, material swaps that keep the lightmap, 3D canvas-button menu; tabs Options / Tour / Lights |
 | `light_layers.js` + `light_layers_plan.js` | Light switches: loads `scene_c/layers.json`, binds the base + up to K layer lightmaps per material, the switches (shared uniforms), lamp shades and live lamps; lighting scenarios (`setScenario`: swaps the base under the same layers, `initialScenario` for `?scene=`); `light_layers_plan.js` is the pure part (`?lights=` / `?scene=` parsing, K-slot plan, per-node choice, sampler room, instance rows, a scenario's lights and base slot) |
 

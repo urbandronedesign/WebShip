@@ -17,6 +17,8 @@ import { probeSH, createIrradianceField, attachIrradiance, reevaluateIrradiance,
 import { addMirrors } from './mirrors.js';
 import { addUnbakedLights, kelvinToRGB } from './lights.js';
 import { createGrab } from './grab.js';
+import { createContactShadows } from './contact_shadow.js';
+import { configureWind, updateWind, windOptions, windMaterialCount } from './wind.js';
 import { createVariants } from './variants.js';
 import { loadLightLayers, initialScenario, scenarioSuns } from './light_layers.js';
 import { shadowReserve, scenarioLights, lightsOn, exposureFactor, scenarioStart, refreshProbes } from './light_layers_plan.js';
@@ -40,6 +42,8 @@ const hud = document.getElementById('hud');
 const loading = createLoading();      // overlay + byte progress (loading.js)
 const cross = document.getElementById('cross');
 const params = new URLSearchParams(location.search);
+// foliage wind sway (wind.js): ?wind=0 off, ?wind=<metres> amplitude; configured before any material is made (lightmap.js)
+configureWind({ ...windOptions(params.get('wind'), navigator.userAgent), ...(NATIVE ? { quest: true } : {}) });
 // visitor mode by default (no debug HUD, short help); ?debug=1 or the ` key shows the developer info
 let DEBUG = params.has('debug') && params.get('debug') !== '0';
 document.body.classList.toggle('debug', DEBUG);
@@ -108,6 +112,7 @@ let mode = 'walk', collider = null, walkable = null, info = null, walker = null,
 let lod = null, lodRelease = false;               // lod.js: distance culling of small props (null until installed)
 let marker = null, visual = null, visualInfo = '', view = 'collision', fx = null, fxOn = true, fxStrength = 1;
 let makeMat = null, litEntries = [], probes = [], probesOn = false, mirrors = [], unbaked = null;
+let contact = null;                                    // contact_shadow.js: blob under a grabbed prop (?contactshadow=0 off)
 let grab = null, variants = null, xr = null, deskHeld = null, pickProbe = () => null;
 let tour = null;                                  // tour.js: the camera stops of tour.json (no file = null)
 let start = scenarioStart(null), lightLayers = null;   // the load-time ?scene= switch (light_layers_plan.js)
@@ -680,6 +685,7 @@ async function main() {
     const ictx = { scene, visual, collider, entries: litEntries, make: makeMat,
                    probeFor: () => (probesOn ? pickProbe : () => null) };
     grab = createGrab(ictx, vdata.grabbable);
+    if (params.get('contactshadow') !== '0') contact = createContactShadows({ scene, collider, grab });
     variants = createVariants(ictx, vdata, { showUnavailable: DEBUG });
     if (layers) { variants.setLights(layers); visualInfo += `<br>light switches: ${layers.summary} (V, Lights)`; }
     if (layers && layers.scenarios.length > 1) { layers.setEnvironment(applyScenarioLights); variants.setScenes(layers); }
@@ -809,15 +815,18 @@ async function main() {
     if (lodWait) tryLod();
     if (lodRelease && shadowState(renderer.shadowMap) !== 'pending') { lod.hold(false); lodRelease = false; }
     quality.tick();
+    updateWind(performance.now() / 1000);              // foliage sway: one shared time uniform (wind.js)
     if (particles) particles.update(dt);               // uniforms only: time, camera, fire-light flicker
     frames++; fpsT += dt; if (fpsT > 0.5) { fps = Math.round(frames / fpsT); frames = 0; fpsT = 0; }
     if (renderer.xr.isPresenting) {
       xr.update(dt);                                    // also steps the dropped objects
+      if (contact) contact.update(dt);
       renderer.render(scene, camera);
       if (frames === 0) console.log(`[webship] XR ${fps} fps, ${renderer.info.render.calls} draws`);
       return;
     }
     if (grab) grab.update(dt);
+    if (contact) contact.update(dt);
     if (mode === 'walk') {
       for (let i = 0; i < 5; i++) walker.step(dt / 5, inputMove(dt / 5));
       if (walker.feet().y < b.min[1] - 10) { flash('fell out of the model: back to start'); resetToStart(); }
@@ -835,6 +844,7 @@ async function main() {
       `feet ${f.x.toFixed(2)}, ${f.y.toFixed(2)}, ${f.z.toFixed(2)} m` +
       (clip.constant < 1e5 ? '<br>ceilings hidden (4)' : '') +
       (visual ? `<br>${view === 'scene' ? visualInfo : 'collision view'} (6) · exposure ${renderer.toneMappingExposure.toFixed(2)} ([ ])` : '') +
+      (windMaterialCount() ? `<br>wind sway: ${windMaterialCount()} foliage materials (?wind=0 off)` : '') +
       (lod && lod.total ? `<br>distance culling: ${lod.culled()} of ${lod.total} small props hidden` : '') +
       (visual ? `<br>reflections: ${probesOn ? probes.length + ' local probes' : 'generic environment'} (P)` +
         (mirrors.length ? `, ${mirrors.length} planar mirror${mirrors.length > 1 ? 's' : ''} (M)` : '') +

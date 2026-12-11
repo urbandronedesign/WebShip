@@ -180,6 +180,33 @@ def _directional_line(d: dict) -> str:
     return line
 
 
+def tag_foliage(path: str, world) -> dict:
+    """Mark the glTF materials of foliage: extras.wsWind = {amplitude_m, speed} (viewer/wind.js sways them), for every
+    material whose UE instance descends from impostors.FOLIAGE_MASTER (the impostor cards' MI_Imp_* included). The exporter
+    names a glTF material after the UE material, so the match is by name. intake.json "web" wind {amplitude_m, speed}
+    (0 = off, default 0.03 m, 1.0) sets the values; nothing is written when off or when no material matches."""
+    from webship import impostors
+    cfg = (_intake.load_intake().get("web") or {}).get("wind") or {}
+    amp = float(cfg.get("amplitude_m", 0.03))
+    if not amp > 0:
+        return {"tagged": 0, "off": True}
+    names = set()
+    for a in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.Actor):
+        for c in a.get_components_by_class(unreal.StaticMeshComponent):
+            for m in c.get_materials():
+                if m and impostors._root_name(m) == impostors.FOLIAGE_MASTER:
+                    names.add(m.get_name())
+    gltf = read_glb_json(path)
+    n = 0
+    for mat in gltf.get("materials", []):
+        if mat.get("name") in names:
+            mat.setdefault("extras", {})["wsWind"] = {"amplitude_m": amp, "speed": float(cfg.get("speed", 1.0))}
+            n += 1
+    if n:
+        write_glb_json(path, gltf)
+    return {"tagged": n, "foliage_materials": len(names)}
+
+
 def export(world, out_dir: str | None = None, name: str = "scene") -> dict:
     t0 = time.time()
     # env WEBSHIP_THREE_OUT: another output folder (the test bake exports its copy of the map to WebShip/three/testbake,
@@ -207,6 +234,11 @@ def export(world, out_dir: str | None = None, name: str = "scene") -> dict:
     except Exception as e:                            # never lose the export over the extra data
         directional = {"error": repr(e)}
         unreal.log_warning(f"WebShip: directional lightmaps skipped: {e!r}")
+    try:
+        foliage = tag_foliage(path, world)
+    except Exception as e:                            # the sway is optional: never lose the export over it
+        foliage = {"error": repr(e)}
+        unreal.log_warning(f"WebShip: foliage tags skipped: {e!r}")
     gltf = read_glb_json(path)
     ext = (gltf.get("extensions") or {}).get("EPIC_lightmap_textures") or {}
     lightmaps = ext.get("lightmaps") or gltf.get("lightmaps") or []
@@ -221,7 +253,7 @@ def export(world, out_dir: str | None = None, name: str = "scene") -> dict:
         "images": len(images), "png_images": sum(1 for i in images if i.get("mimeType") == "image/png"),
         "extensions_used": gltf.get("extensionsUsed", []),
         "warnings": len(warnings), "errors": len(errors), "first_warnings": [str(w) for w in warnings[:15]],
-        "seconds": round(time.time() - t0, 1), "web_trim": trimmed, "directional_lightmaps": directional,
+        "seconds": round(time.time() - t0, 1), "web_trim": trimmed, "directional_lightmaps": directional, "foliage_wind": foliage,
     }
     if lightmaps:
         info["lightmap_example"] = lightmaps[0]

@@ -1,0 +1,500 @@
+{
+ "map": "/Game/Maps/Serre_GRP01",
+ "glb": "scene.glb",
+ "thresholds": {
+  "black": "L < max(0.002, 0.01 * node p95)",
+  "noise": "median over fully covered 3x3 of |L - med3x3| / (mean3x3 + 0.0001)",
+  "clip": "any of raw R,G,B == 255 in the coefficient-0 half",
+  "islands": "4-connected components of the coverage mask (texel-centre rasterisation: a chart thinner than a texel can split)",
+  "edge": "covered texels with an uncovered 4-neighbour",
+  "blockiness": "mean |dL| across 4-texel block boundaries / mean |dL| inside blocks",
+  "waste": "1 - covered / allocated, allocated = round(sb0*W) * round(sb1*H/2)",
+  "directionality": 0.6,
+  "luminance": "Rec.709 of the decoded linear colour (UE units, no PI)"
+ },
+ "nodes": [
+  {
+   "node": "Group_1_2",
+   "mesh": "Group_1",
+   "texture": "HQ_Lightmap0_3",
+   "atlas": "1024x1024",
+   "texCoord": 1,
+   "coordinateScaleBias": [
+    0.029296875,
+    0.05859375,
+    0.375976562,
+    0.189453125
+   ],
+   "triangles": 642,
+   "allocated": 900,
+   "tile": [
+    385,
+    97,
+    30,
+    30
+   ],
+   "covered": 377,
+   "waste": 0.5811,
+   "coverageBox": [
+    385,
+    97,
+    29,
+    25
+   ],
+   "outsideTile": 0,
+   "luminance": {
+    "mean": 3.176e-05,
+    "p5": 3.498e-07,
+    "p50": 5.074e-05,
+    "p95": 6.84e-05,
+    "max": 0.0002589
+   },
+   "blackShare": 1,
+   "clipShare": 0.756,
+   "noise": 0,
+   "noiseSamples": 259,
+   "edgeTexels": 82,
+   "edgeShare": 0.2175,
+   "blockiness": 1.175,
+   "islands": 2,
+   "islandsPer1kTris": 3.115
+  },
+  {
+   "node": "Rope_3D_Model_01",
+   "mesh": "Rope_3D_Model_01",
+   "texture": "HQ_Lightmap0_4",
+   "atlas": "1024x1024",
+   "texCoord": 1,
+   "coordinateScaleBias": [
+    0.029296875,
+    0.05859375,
+    0.407226562,
+    0.126953125
+   ],
+   "triangles": 12267,
+   "allocated": 900,
+   "tile": [
+    417,
+    65,
+    30,
+    30
+   ],
+   "covered": 1,
+   "waste": 0.9989,
+   "coverageBox": [
+    441,
+    88,
+    1,
+    1
+   ],
+   "outsideTile": 0,
+   "luminance": {
+    "mean": 5.533e-10,
+    "p5": 5.533e-10,
+    "p50": 5.533e-10,
+    "p95": 5.533e-10,
+    "max": 5.533e-10
+   },
+   "blackShare": 1,
+   "clipShare": 0,
+   "noise": null,
+   "noiseSamples": 0,
+   "edgeTexels": 1,
+   "edgeShare": 1,
+   "blockiness": null,
+   "islands": 1,
+   "islandsPer1kTris": 0.08152
+  },
+  {
+   "node": "Motion_play_62",
+   "mesh": "Motion",
+   "texture": "HQ_Lightmap0_4",
+   "atlas": "1024x1024",
+   "texCoord": 2,
+   "coordinateScaleBias": [
+    0.029296875,
+    0.05859375,
+    0.0634765625,
+    0.001953125
+   ],
+   "triangles": 732,
+   "allocated": 900,
+   "tile": [
+    65,
+    1,
+    30,
+    30
+   ],
+   "covered": 423,
+   "waste": 0.53,
+   "coverageBox": [
+    65,
+    1,
+    25,
+    29
+   ],
+   "outsideTile": 0,
+   "luminance": {
+    "mean": 0.1208,
+    "p5": 0.01248,
+    "p50": 0.07955,
+    "p95": 0.4934,
+    "max": 0.7813
+   },
+   "blackShare": 0.007092,
+   "clipShare": 0.01182,
+   "noise": 1.713,
+   "noiseSamples": 22,
+   "edgeTexels": 401,
+   "edgeShare": 0.948,
+   "blockiness": 1.517,
+   "islands": 6,
+   "islandsPer1kTris": 8.197
+  },
+  {
+   "node": "BackyardTable21Bench_02_6",
+   "mesh": "BackyardTable21Bench_02_6",
+   "texture": "HQ_Lightmap0_3",
+   "atlas": "1024x1024",
+   "texCoord": 2,
+   "coordinateScaleBias": [
+    0.029296875,
+    0.05859375,
+    0.0947265625,
+    0.626953125
+   ],
+   "triangles": 748,
+   "allocated": 900,
+   "tile": [
+    97,
+    321,
+    30,
+    30
+   ],
+   "covered": 372,
+   "waste": 0.5867,
+   "coverageBox": [
+    97,
+    321,
+    30,
+    30
+   ],
+   "outsideTile": 0,
+   "luminance": {
+    "mean": 0.06039,
+    "p5": 0.0002772,
+    "p50": 0.02073,
+    "p95": 0.2171,
+    "max": 0.2741
+   },
+   "blackShare": 0.2823,
+   "clipShare": 0.06452,
+   "noise": 1.666,
+   "noiseSamples": 26,
+   "edgeTexels": 343,
+   "edgeShare": 0.922,
+   "blockiness": 1.149,
+   "islands": 18,
+   "islandsPer1kTris": 24.06
+  },
+  {
+   "node": "Motion_play_0",
+   "mesh": "Motion",
+   "texture": "HQ_Lightmap0_3",
+   "atlas": "1024x1024",
+   "texCoord": 2,
+   "coordinateScaleBias": [
+    0.029296875,
+    0.05859375,
+    0.469726562,
+    0.314453125
+   ],
+   "triangles": 732,
+   "allocated": 900,
+   "tile": [
+    481,
+    161,
+    30,
+    30
+   ],
+   "covered": 447,
+   "waste": 0.5033,
+   "coverageBox": [
+    481,
+    161,
+    25,
+    29
+   ],
+   "outsideTile": 0,
+   "luminance": {
+    "mean": 0.09229,
+    "p5": 0.01039,
+    "p50": 0.07929,
+    "p95": 0.2336,
+    "max": 0.2554
+   },
+   "blackShare": 0,
+   "clipShare": 0.07383,
+   "noise": 0.0006732,
+   "noiseSamples": 45,
+   "edgeTexels": 402,
+   "edgeShare": 0.8993,
+   "blockiness": 0.926,
+   "islands": 6,
+   "islandsPer1kTris": 8.197
+  },
+  {
+   "node": "Motion_play_1",
+   "mesh": "Motion",
+   "texture": "HQ_Lightmap0_4",
+   "atlas": "1024x1024",
+   "texCoord": 2,
+   "coordinateScaleBias": [
+    0.029296875,
+    0.05859375,
+    0.688476562,
+    0.376953125
+   ],
+   "triangles": 732,
+   "allocated": 900,
+   "tile": [
+    705,
+    193,
+    30,
+    30
+   ],
+   "covered": 447,
+   "waste": 0.5033,
+   "coverageBox": [
+    705,
+    193,
+    25,
+    29
+   ],
+   "outsideTile": 0,
+   "luminance": {
+    "mean": 0.1907,
+    "p5": 0.0135,
+    "p50": 0.1023,
+    "p95": 0.6638,
+    "max": 1.71
+   },
+   "blackShare": 0.002237,
+   "clipShare": 0.06264,
+   "noise": 0,
+   "noiseSamples": 45,
+   "edgeTexels": 402,
+   "edgeShare": 0.8993,
+   "blockiness": 1.648,
+   "islands": 6,
+   "islandsPer1kTris": 8.197
+  },
+  {
+   "node": "Motion_play_2",
+   "mesh": "Motion",
+   "texture": "HQ_Lightmap0_4",
+   "atlas": "1024x1024",
+   "texCoord": 2,
+   "coordinateScaleBias": [
+    0.029296875,
+    0.05859375,
+    0.844726562,
+    0.189453125
+   ],
+   "triangles": 732,
+   "allocated": 900,
+   "tile": [
+    865,
+    97,
+    30,
+    30
+   ],
+   "covered": 447,
+   "waste": 0.5033,
+   "coverageBox": [
+    865,
+    97,
+    25,
+    29
+   ],
+   "outsideTile": 0,
+   "luminance": {
+    "mean": 0.374,
+    "p5": 0.01576,
+    "p50": 0.1281,
+    "p95": 1.523,
+    "max": 1.748
+   },
+   "blackShare": 0.04922,
+   "clipShare": 0.004474,
+   "noise": 0.001079,
+   "noiseSamples": 45,
+   "edgeTexels": 402,
+   "edgeShare": 0.8993,
+   "blockiness": 1.509,
+   "islands": 6,
+   "islandsPer1kTris": 8.197
+  },
+  {
+   "node": "Motion_play_3",
+   "mesh": "Motion",
+   "texture": "HQ_Lightmap0_4",
+   "atlas": "1024x1024",
+   "texCoord": 2,
+   "coordinateScaleBias": [
+    0.029296875,
+    0.05859375,
+    0.782226562,
+    0.189453125
+   ],
+   "triangles": 732,
+   "allocated": 900,
+   "tile": [
+    801,
+    97,
+    30,
+    30
+   ],
+   "covered": 447,
+   "waste": 0.5033,
+   "coverageBox": [
+    801,
+    97,
+    25,
+    29
+   ],
+   "outsideTile": 0,
+   "luminance": {
+    "mean": 0.07782,
+    "p5": 0.008162,
+    "p50": 0.0748,
+    "p95": 0.1831,
+    "max": 0.2131
+   },
+   "blackShare": 0,
+   "clipShare": 0.02013,
+   "noise": 0.01341,
+   "noiseSamples": 45,
+   "edgeTexels": 402,
+   "edgeShare": 0.8993,
+   "blockiness": 0.8417,
+   "islands": 6,
+   "islandsPer1kTris": 8.197
+  },
+  {
+   "node": "Nordic_Forest_Tree_Trunk_Spruce_Large_5",
+   "mesh": "Nordic_Forest_Tree_Trunk_Spruce_Large_4",
+   "texture": "HQ_Lightmap0_4",
+   "atlas": "1024x1024",
+   "texCoord": 1,
+   "coordinateScaleBias": [
+    0.029296875,
+    0.05859375,
+    0.250976562,
+    0.001953125
+   ],
+   "triangles": 17787,
+   "allocated": 900,
+   "tile": [
+    257,
+    1,
+    30,
+    30
+   ],
+   "covered": 437,
+   "waste": 0.5144,
+   "coverageBox": [
+    257,
+    1,
+    30,
+    30
+   ],
+   "outsideTile": 0,
+   "luminance": {
+    "mean": 0.4037,
+    "p5": 0.02216,
+    "p50": 0.1533,
+    "p95": 1.36,
+    "max": 1.557
+   },
+   "blackShare": 0,
+   "clipShare": 0.1098,
+   "noise": 0.05716,
+   "noiseSamples": 52,
+   "edgeTexels": 353,
+   "edgeShare": 0.8078,
+   "blockiness": 1.382,
+   "islands": 42,
+   "islandsPer1kTris": 2.361
+  },
+  {
+   "node": "Wooden_Ladder",
+   "mesh": "Wooden_Ladder",
+   "texture": "HQ_Lightmap0_4",
+   "atlas": "1024x1024",
+   "texCoord": 1,
+   "coordinateScaleBias": [
+    0.029296875,
+    0.05859375,
+    0.157226562,
+    0.626953125
+   ],
+   "triangles": 20000,
+   "allocated": 900,
+   "tile": [
+    161,
+    321,
+    30,
+    30
+   ],
+   "covered": 278,
+   "waste": 0.6911,
+   "coverageBox": [
+    161,
+    321,
+    30,
+    29
+   ],
+   "outsideTile": 0,
+   "luminance": {
+    "mean": 0.2498,
+    "p5": 0.009811,
+    "p50": 0.09737,
+    "p95": 1.04,
+    "max": 1.288
+   },
+   "blackShare": 0.06115,
+   "clipShare": 0.02158,
+   "noise": 0.02471,
+   "noiseSamples": 5,
+   "edgeTexels": 268,
+   "edgeShare": 0.964,
+   "blockiness": 1.149,
+   "islands": 55,
+   "islandsPer1kTris": 2.75
+  }
+ ],
+ "atlases": [
+  {
+   "texture": "HQ_Lightmap0_3",
+   "size": "1024x1024",
+   "nodes": 146,
+   "coveredShare": 0.1337,
+   "allocatedShare": 0.2506,
+   "blockiness": 1.586
+  },
+  {
+   "texture": "HQ_Lightmap0_4",
+   "size": "1024x1024",
+   "nodes": 159,
+   "coveredShare": 0.1689,
+   "allocatedShare": 0.2729,
+   "blockiness": 1.411
+  }
+ ],
+ "summary": {
+  "meshNodes": 3485,
+  "lightmapped": 446,
+  "audited": 443
+ }
+}

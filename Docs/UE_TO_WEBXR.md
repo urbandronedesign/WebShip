@@ -70,6 +70,13 @@ All lines should say `OK` (Open Image Denoise is optional: a warning only).
      (the report's "Fix in the source").
    - **Optional, to try settings fast:** a **test bake** (`tm-step.ps1 -Step testbake`, editor closed) bakes a copy of
      the map at Preview quality and scores it; `-Compare 1,2` compares two runs. See USER_GUIDE section 6.3.
+     To make the numbers a **gate**, put `"lighting": {"bake_gate": "measured"}` in `WebShip\intake.json`: `-Step all`
+     then runs `testbake` and `testbake_gate` before the Production bake and **stops** when the black share or the noise
+     of the Preview lightmaps is above the profile's `test_bake` limits (`reports\testbake_gate.md` has the numbers).
+     Off by default; `-Step testbake_gate` alone re-checks the last test bake. The default black-share limit 0.15 is
+     calibrated on one scene (Serre_GRP01, capped black share 0.095 Preview / 0.108 Production, judged good by eye);
+     tighten per project with intake `lighting.test_bake.black_share_max`. The noise limit (0.08) only bites with
+     `test_bake.quality` Medium or above: a Preview test bake reports noise 0.
    - Then **Build ▸ Build Lighting Only** (Production quality for the final one), or `tm-step.ps1 -Step bake`.
      Save afterwards. Compress Lightmaps must stay **off** for the web (the audit turns it off): the exporter reads the
      lightmaps back from the GPU, so compression blocks would end up in the web scene.

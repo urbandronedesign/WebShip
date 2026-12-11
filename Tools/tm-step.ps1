@@ -22,6 +22,11 @@
                on disk (the next test bake overwrites them); the lit export goes to WebShip\three\testbake.
                -Step testbake -Compare 1,2 runs no bake: a table of the differences between two runs
                (reports\testbake\compare_1_2.md).
+    testbake_gate  the measured gate (webship\bake_gate.py), no editor: reads the last test bake's WebShip\three\testbake\
+               lightmap_audit.json and holds it against the profile's test_bake limits (black_share_max, noise_max; intake.json
+               "lighting": {"test_bake": {...}} overrides) -> reports\testbake_gate.md + intake.json steps.testbake_gate.
+               In "all" only when intake.json "lighting": {"bake_gate": "measured"}: testbake + testbake_gate then run
+               before bake, and a FAIL stops the run (default: off, "all" never test-bakes).
     bakelayers NOT in "all": light switches for the three.js viewer (webship\light_layers.py, Docs\THREE_VIEWER.md). Bakes
                a COPY of the exported map (<map>_Layer, from "ship_map" else "map") once per lighting layer: base (sun + sky,
                the lamp groups off), then each lamp group alone (no sun, black sky), then a merged layer per 4 / 8 groups
@@ -58,8 +63,8 @@
 #>
 param(
     [Parameter(Mandatory = $true)] [string] $Project,
-    [Parameter(Mandatory = $true)] [ValidateSet("survey", "plan", "optimize", "materials", "impostors", "lighting", "audit", "effects", "bake", "bakereport", "start", "vr", "ship", "testbake", "bakelayers", "all")] [string] $Step,
-    [ValidateSet("plan", "optimize", "materials", "impostors", "lighting", "audit", "effects", "start", "vr", "ship", "bake", "bakereport")] [string] $From,
+    [Parameter(Mandatory = $true)] [ValidateSet("survey", "plan", "optimize", "materials", "impostors", "lighting", "audit", "effects", "bake", "bakereport", "start", "vr", "ship", "testbake", "testbake_gate", "bakelayers", "all")] [string] $Step,
+    [ValidateSet("plan", "optimize", "materials", "impostors", "lighting", "audit", "effects", "start", "vr", "ship", "bake", "bakereport", "testbake", "testbake_gate")] [string] $From,
     [ValidateSet("Preview", "Medium", "High", "Production")] [string] $Quality,   # with -Step bake / testbake / bakelayers: overrides intake.json lighting (bake_quality / test_quality) and the mode's default
     [string[]] $Compare,                 # with -Step testbake: two run numbers, e.g. 1,2 (no bake, just the comparison)
     [string] $EngineDir = "C:\Program Files\Epic Games\UE_5.9\Engine"
@@ -106,13 +111,20 @@ if ($Step -eq "all") {
     $intakePath = Join-Path (Split-Path $uproject) "WebShip\intake.json"
     if (-not (Test-Path $intakePath)) { throw "No WebShip\intake.json in ${name}: import the scene first (tm-intake.ps1)." }
     $order = @("plan", "optimize", "materials", "impostors", "lighting", "audit", "effects", "start", "vr", "ship", "bake", "bakereport")
+    # Measured gate (opt-in): a Preview test bake of a copy, scored, must stay inside the profile's limits BEFORE the 30+ min
+    # Production bake. Decided from intake.json at the start: "lighting" is the owner's own key, not a step's output.
+    $intake0 = Get-Content $intakePath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($intake0.lighting.bake_gate -eq "measured") {
+        $order = @($order[0..([array]::IndexOf($order, "bake") - 1)]) + @("testbake", "testbake_gate") + @($order[[array]::IndexOf($order, "bake")..($order.Count - 1)])
+    }
     $i0 = if ($From) { [array]::IndexOf($order, $From) } else { 0 }
+    if ($i0 -lt 0) { throw "-From $From is not a step of this run (testbake and testbake_gate run in 'all' only with intake.json lighting.bake_gate = measured)." }
     $tAll = Get-Date
     foreach ($s in $order[$i0..($order.Count - 1)]) {
         $intake = Get-Content $intakePath -Raw -Encoding UTF8 | ConvertFrom-Json
         if ($s -eq "ship" -and $intake.prep_stage -ne "edit") {
             Write-Host "WebShip all: ship skipped (one map, optimized in place: intake.json has no `"prep_stage`": `"edit`")."; continue }
-        if ($s -in @("bake", "bakereport") -and $intake.steps.lighting_setup.kind -eq "exterior-dynamic") {
+        if ($s -in @("testbake", "testbake_gate", "bake", "bakereport") -and $intake.steps.lighting_setup.kind -eq "exterior-dynamic") {
             Write-Host "WebShip all: $s skipped (dynamic lighting: nothing to bake)."; continue }
         Write-Host ""
         Write-Host "=== WebShip all: $s ===" -ForegroundColor Cyan
@@ -120,6 +132,7 @@ if ($Step -eq "all") {
         if ($LASTEXITCODE -ne 0) {
             Write-Host ""
             Write-Host "WebShip all: stopped at '$s'. Read its report, fix, then resume with:" -ForegroundColor Red
+            if ($s -eq "testbake_gate") { Write-Host "  (the measured bake gate failed: the FAIL line above names the limit and the report is $(Join-Path (Split-Path $uproject) 'WebShip\reports\testbake_gate.md'); fix the lighting or relax lighting.test_bake, then resume from testbake)" -ForegroundColor Red }
             Write-Host "  $PSCommandPath -Project `"$(Split-Path $uproject)`" -Step all -From $s"
             exit 1
         }
@@ -223,6 +236,20 @@ if ($Step -eq "testbake") {
     $out | ForEach-Object { Write-Host $_ }
     if (-not ($out -match "WEBSHIP_TESTBAKE PASS")) { exit 1 }
     "testbake took {0:N0} min. Compare with another run: tm-step.ps1 -Project `"{1}`" -Step testbake -Compare {2},<other>" -f ((Get-Date) - $tAll).TotalMinutes, $proj, $n
+    exit 0
+}
+
+if ($Step -eq "testbake_gate") {
+    # No editor: bake_gate.py reads the last test bake's scorer JSON with the engine's python (stdlib only, no unreal).
+    # The step passes only when its WEBSHIP_TESTBAKE_GATE PASS line was written (same rule as every step).
+    $py = Join-Path $EngineDir "Binaries\ThirdParty\Python3\Win64\python.exe"
+    if (-not (Test-Path -LiteralPath $py)) { throw "Engine Python not found: $py" }
+    $bg = Join-Path $PSScriptRoot "..\Plugins\WebShip\Content\Python\webship\bake_gate.py"
+    $ErrorActionPreference = "Continue"      # a native command: PS 5.1 would turn its stderr into a terminating error
+    $out = @(& $py $bg (Split-Path $uproject) 2>&1 | ForEach-Object { "$_" })
+    $ErrorActionPreference = "Stop"
+    $out | ForEach-Object { Write-Host $_ }
+    if (-not ($out -match "WEBSHIP_TESTBAKE_GATE PASS")) { exit 1 }
     exit 0
 }
 

@@ -3,6 +3,10 @@
 Status: **Phase 1 merged 2026-12-11** (steps 0 to 6). Phase 2 (viewer, compression, effects) has its own entries in
 the plan file named at the end. What the operator does with it: [USER_GUIDE.md](USER_GUIDE.md) section 6.2 and 6.3.
 What state it is in: [HANDOFF.md](HANDOFF.md), "2026-12-11: bake audit v2".
+Measured gate (`bake_gate.py`, step `testbake_gate`, opt-in `"lighting": {"bake_gate": "measured"}`): **implemented
+2026-12-11**; it enforces the profiles' `test_bake` black-share and noise limits before the Production bake. Black share is a covered-texel-weighted mean with each node's weight capped at 2 %
+of the total (uncapped, one dark-undersided structure carried 43 % of Serre's weight: 0.274 vs 0.108 capped); the
+report lists the 10 biggest black areas.
 
 ## Context
 

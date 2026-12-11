@@ -34,6 +34,9 @@ def settings_for(profile: dict, overrides: dict | None = None) -> dict:
 # a copy for the plain-Python tests, held equal to lighting.DEFAULTS by Tests/test_bake_rules.py). overlap_max 0.05:
 # real overlap since step 3 (bake_rules.MeshFacts.overlap; the old bake_audit.MAX_OVERLAP was 0.10 on the 128-grid
 # measure).
+# test_bake.black_share_max 0.15: calibrated on ONE scene (Serre_GRP01: per-node weight capped at 2 %, black share 0.095
+# Preview / 0.108 Production, judged good by eye; the uncapped 0.27 failed it). noise_max 0.08: a Preview test bake
+# reports noise 0, so it only bites at test_bake.quality Medium or above. Tighten per project in intake lighting.test_bake.
 BAKE_FALLBACK = {
     "density_texels_per_m": {"structure": [16, 40], "prop": [8, 20], "mid": [2, 6], "far": [1, 2], "foliage": None},
     "texel_budget_m": {"web": 24, "apk": 16}, "overlap_max": 0.05, "tiny_island_texels": 2, "utilisation_min": 0.35,
@@ -43,7 +46,7 @@ BAKE_FALLBACK = {
     "final_lightmass": {"static_lighting_level_scale": 0.5, "indirect_lighting_quality": 4.0, "indirect_lighting_smoothness": 0.75,
                         "num_indirect_lighting_bounces": 4, "num_sky_lighting_bounces": 3, "use_ambient_occlusion": True,
                         "volumetric_lightmap_detail_cell_size": 50.0},
-    "test_bake": {"quality": "Preview", "black_share_max": 0.03, "noise_max": 0.08},
+    "test_bake": {"quality": "Preview", "black_share_max": 0.15, "noise_max": 0.08},
 }
 # intake.json "lighting" / lighting.DEFAULTS key -> bake key (the old names keep working as overrides)
 LIGHTING_BAKE_KEYS = {"volumetric_below_m": "volumetric_below_m", "lightmap_detail_tris_m2": "detail_tris_m2",

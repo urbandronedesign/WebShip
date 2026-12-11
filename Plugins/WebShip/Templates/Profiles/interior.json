@@ -173,7 +173,7 @@
     "detail_min_tris": 5000,
     "test_bake": {
       "quality": "Preview",
-      "black_share_max": 0.03,
+      "black_share_max": 0.15,
       "noise_max": 0.08
     }
   }

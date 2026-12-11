@@ -39,6 +39,10 @@ BAKE_FALLBACK = {
     "texel_budget_m": {"web": 24, "apk": 16}, "overlap_max": 0.05, "tiny_island_texels": 2, "utilisation_min": 0.35,
     "stretch_p90_p10_max": 4.0, "min_lightmap_resolution": 32, "compress_lightmaps_web": False,
     "volumetric_below_m": 0.6, "detail_tris_m2": 1500.0, "detail_below_m": 3.0, "detail_min_tris": 5000,
+    # bake "final" (lighting._final_lightmass): the same values as lighting.DEFAULTS, so a profile that pins none bakes as before
+    "final_lightmass": {"static_lighting_level_scale": 0.5, "indirect_lighting_quality": 4.0, "indirect_lighting_smoothness": 0.75,
+                        "num_indirect_lighting_bounces": 4, "num_sky_lighting_bounces": 3, "use_ambient_occlusion": True,
+                        "volumetric_lightmap_detail_cell_size": 50.0},
     "test_bake": {"quality": "Preview", "black_share_max": 0.03, "noise_max": 0.08},
 }
 # intake.json "lighting" / lighting.DEFAULTS key -> bake key (the old names keep working as overrides)

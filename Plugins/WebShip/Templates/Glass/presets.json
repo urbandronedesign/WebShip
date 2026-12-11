@@ -1,0 +1,45 @@
+{
+  "_comment": "Glass tint presets for the three.js viewer (viewer/glass.js). tint / attenuationColor: sRGB hex; opacity: 0-1 (the clear look used on a headset, colour + opacity only); attenuationDistance: metres (transmission, desktop); roughness: 0-1. A project may carry a copy as <scene>/glass_presets.json. Keep in step with DEFAULT_PRESETS in glass.js (a test checks).",
+  "presets": [
+    {
+      "id": "clear",
+      "label": "Clear"
+    },
+    {
+      "id": "light_grey",
+      "label": "Light grey",
+      "tint": "#c9cdd1",
+      "opacity": 0.18,
+      "attenuationColor": "#c9cdd1",
+      "attenuationDistance": 2,
+      "roughness": 0.02
+    },
+    {
+      "id": "bronze",
+      "label": "Bronze",
+      "tint": "#8c6a47",
+      "opacity": 0.35,
+      "attenuationColor": "#8a5a2b",
+      "attenuationDistance": 0.6,
+      "roughness": 0.03
+    },
+    {
+      "id": "blue_green",
+      "label": "Blue-green",
+      "tint": "#6db3a9",
+      "opacity": 0.28,
+      "attenuationColor": "#3f9c8f",
+      "attenuationDistance": 0.8,
+      "roughness": 0.03
+    },
+    {
+      "id": "dark",
+      "label": "Dark",
+      "tint": "#1f2226",
+      "opacity": 0.6,
+      "attenuationColor": "#1a1c1f",
+      "attenuationDistance": 0.15,
+      "roughness": 0.03
+    }
+  ]
+}

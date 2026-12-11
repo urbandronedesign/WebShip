@@ -47,7 +47,7 @@ WebXR** (or the first card of the panel):
 | Menu | What it does |
 | --- | --- |
 | **Export for three.js / WebXR (and preview)** | Saves, then exports **the open map** in its own window: collision (walk / teleport), lit scene with lightmaps, reflections, lights, then GPU compression. Takes a few minutes. Opens the browser when it's done. The map must be **baked**. |
-| **Preview three.js in the browser** | Opens the last export (local server). WASD walk, F pick up, V variant menu, R back to start. |
+| **Preview three.js in the browser** | Opens the last export (local server). WASD walk, F pick up, V variant menu (materials, glass tint, photo), K photo (PNG + share link), R back to start. |
 | **Preview three.js on Quest (Browser, WebXR)** | Serves it and connects the headset (`adb reverse`, over USB or Wi-Fi adb). In the headset: **Browser** → `http://localhost:8960/` → **ENTER VR**. |
 | *(no menu entry yet)* **On Quest over the network, no cable** | In a PowerShell window: `E:\UE5Projects\WebShip\Tools\three\export-all.ps1 -Project E:\UE5Projects\<Project> -ServeOnly -Lan`. It prints an address like `https://192.168.0.20:8960/`. In the headset: **Browser** → that address → warning page → **Advanced** → **Proceed** → **ENTER VR**. No adb, no USB debugging prompt. See [THREE_VIEWER.md](THREE_VIEWER.md) section 2. |
 | **Prepare web site folder (GitHub Pages)...** | Copies the viewer and the export into `<Project>\Saved\WebShip\Three-Site` and checks GitHub's size limits. Nothing is uploaded: publishing is in [PUBLISH_THREE_WEBXR.md](PUBLISH_THREE_WEBXR.md). |

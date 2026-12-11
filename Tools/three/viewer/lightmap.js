@@ -62,6 +62,8 @@ const SO_UNIFORMS = { uWsSoRef: { value: specOccUniforms().ref }, uWsSoK: { valu
 SPEC_OCC.listeners.add(({ k, ref }) => { SO_UNIFORMS.uWsSoRef.value = ref; SO_UNIFORMS.uWsSoK.value = k; });
 
 const materialCache = new Map();
+let glassHook = null;                       // glass.js: called with every glass material made (variant / scenario switches rebuild them)
+export function setGlassHook(fn) { glassHook = fn; }
 
 // Meshes WITHOUT a lightmap (foliage, small props: UE lights them from its volumetric lightmap, which isn't
 // exported): the baked (Static) sun, unshadowed, plus a sky/ground fill measured at eye level once the scene is
@@ -266,6 +268,7 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null) {
   c.customProgramCacheKey = () => 'ws-lightmap' + (tex ? (inst ? '-lmi' : '-lm') : '') + (dir ? '-dir' : '') +
     (lay ? `-L${nLay}${layInst ? 'i' : ''}${dirLay ? 'd' : ''}` : '') + (probe ? '-box' : '') + (fill ? (irr ? '-irr' : '-fill') + c.defines.WS_WRAP : '') + (noDirect ? '-nd' : '');
   applyWind(c, src);   // foliage sway (wind.js): chains the onBeforeCompile and the cache key above
+  if (glassHook && (c.userData.wsGlass || c.transmission > 0)) glassHook(c);   // glass.js: the chosen tint survives a rebuild
   materialCache.set(key, c);
   return c;
 }

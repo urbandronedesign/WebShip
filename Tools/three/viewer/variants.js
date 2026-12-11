@@ -128,10 +128,13 @@ export function createVariants(ctx, data, opts = {}) {
   scenesPanel.visible = false;
   const sceneButtons = [];
   let scenes = null, scenesH = 0, pendingScene;            // pendingScene: the scenario being switched to (undefined: none)
+  // pages added by setPage() (Glass, Photo): key -> { def, panel, buttons, H, ... }; their tabs follow the built-in ones
+  const custom = new Map();
   const TAB_TEXT = { options: 'Options', tour: 'Tour', lights: 'Lights', scenes: 'Scenes' };
-  const pages = () => [model.length && 'options', tour && 'tour', lights && 'lights', scenes && 'scenes'].filter(Boolean);
+  const pages = () => [model.length && 'options', tour && 'tour', lights && 'lights', scenes && 'scenes', ...custom.keys()].filter(Boolean);
   const PAGE = () => ({ options: [panel, buttons, H], tour: [tourPanel, tourButtons, tourH], lights: [lightsPanel, lightButtons, lightsH],
-                        scenes: [scenesPanel, sceneButtons, scenesH] });
+                        scenes: [scenesPanel, sceneButtons, scenesH],
+                        ...Object.fromEntries([...custom].map(([k, c]) => [k, [c.panel, c.buttons, c.H]])) });
   const hovered = new Map();                           // pointer id → button
 
   function addButton(parent, list, x, yTop, w, data) {
@@ -169,10 +172,16 @@ export function createVariants(ctx, data, opts = {}) {
   function redraw() {
     if (tour && tour.index >= 0) tourOffset = Math.floor(tour.index / SLOTS) * SLOTS;
     const hov = new Set(hovered.values());
-    for (const b of buttons.concat(tourButtons, lightButtons, sceneButtons)) {
+    for (const b of buttons.concat(tourButtons, lightButtons, sceneButtons, ...[...custom.values()].map(c => c.buttons))) {
       const u = b.userData;
       let text, selected = false, disabled = false;
-      if (u.tab) { text = TAB_TEXT[u.tab]; selected = page === u.tab; }
+      if (u.tab) { text = TAB_TEXT[u.tab] || custom.get(u.tab).def.tab; selected = page === u.tab; }
+      else if (u.pg) {
+        const d = custom.get(u.pg).def, it = d.items()[u.pi];
+        b.visible = !!it;
+        if (!it) continue;
+        text = it.label; selected = !!d.selected && d.selected(it.id); disabled = !!(d.disabled && d.disabled(it.id));
+      }
       else if (u.scene !== undefined) {
         const s = scenes.scenarios[u.scene];
         text = s.label + (pendingScene === s.id ? ' …' : '');
@@ -291,6 +300,70 @@ export function createVariants(ctx, data, opts = {}) {
     return true;
   }
 
+  // ---- generic page (Glass, Photo): def = { tab, title, items: () => [{ id, label }], cols?, selected?(id), disabled?(id),
+  // press(id) -> bool, status?: () => text under the buttons, picture?: { canvas, size, has() } (a QR code), onChange(cb) }.
+  // The button count is fixed when the page is added (def.max); items() may return fewer. Returns { refresh }.
+  function setPage(key, def) {
+    if (custom.has(key) || !def) return null;
+    const cols = def.cols || 2, n = def.max || def.items().length, rows = Math.ceil(n / cols);
+    const pic = def.picture ? def.picture.size + PAD : 0;
+    const c = { def, panel: new THREE.Group(), buttons: [], H: PAD * 2 + TITLE_H + rows * ROW + (def.status ? TITLE_H : 0) + pic };
+    c.panel.name = 'WS_Menu_' + key; c.panel.visible = false;
+    const bgC = new THREE.Mesh(new THREE.PlaneGeometry(W, c.H),
+      new THREE.MeshBasicMaterial({ color: 0x15171a, transparent: true, opacity: 0.88, toneMapped: false }));
+    bgC.position.y = -c.H / 2; bgC.renderOrder = 10;
+    c.panel.add(bgC);
+    const tt = new THREE.Mesh(new THREE.PlaneGeometry(W - 2 * PAD, TITLE_H),
+      new THREE.MeshBasicMaterial({ map: label(def.title, W - 2 * PAD, TITLE_H, { title: true }), transparent: true, toneMapped: false }));
+    tt.position.set(0, -PAD - TITLE_H / 2, 0.001); tt.renderOrder = 11;
+    c.panel.add(tt);
+    const bw = (W - 2 * PAD - (cols - 1) * GAP) / cols;
+    for (let i = 0; i < n; i++) {
+      addButton(c.panel, c.buttons, -W / 2 + PAD + bw / 2 + (i % cols) * (bw + GAP), -PAD - TITLE_H - Math.floor(i / cols) * ROW, bw, { pg: key, pi: i });
+    }
+    const below = -PAD - TITLE_H - rows * ROW;
+    if (def.status) {
+      c.statusMesh = new THREE.Mesh(new THREE.PlaneGeometry(W - 2 * PAD, TITLE_H),
+        new THREE.MeshBasicMaterial({ transparent: true, toneMapped: false }));
+      c.statusMesh.position.set(0, below - TITLE_H / 2, 0.001); c.statusMesh.renderOrder = 11;
+      c.panel.add(c.statusMesh);
+    }
+    if (def.picture) {
+      c.picMesh = new THREE.Mesh(new THREE.PlaneGeometry(def.picture.size, def.picture.size),
+        new THREE.MeshBasicMaterial({ toneMapped: false }));
+      c.picMesh.position.set(0, below - (def.status ? TITLE_H : 0) - PAD / 2 - def.picture.size / 2, 0.002); c.picMesh.renderOrder = 12;
+      c.picMesh.visible = false;
+      c.panel.add(c.picMesh);
+    }
+    custom.set(key, c);
+    ctx.scene.add(c.panel);
+    c.refresh = () => {
+      if (c.statusMesh) {
+        const t = def.status();
+        if (c.statusText !== t) {
+          c.statusText = t;
+          if (c.statusMesh.material.map) c.statusMesh.material.map.dispose();
+          c.statusMesh.material.map = label(t, W - 2 * PAD, TITLE_H, { title: true });
+          c.statusMesh.material.needsUpdate = true;
+        }
+      }
+      if (c.picMesh) {
+        const has = !!def.picture.has();
+        c.picMesh.visible = has;
+        if (has) {
+          if (!c.picMesh.material.map) { c.picMesh.material.map = new THREE.CanvasTexture(def.picture.canvas); c.picMesh.material.needsUpdate = true; }
+          c.picMesh.material.map.needsUpdate = true;
+        }
+      }
+      redraw();
+    };
+    rebuildTabs();
+    if (def.onChange) def.onChange(c.refresh);
+    c.refresh();
+    sync();
+    return { refresh: c.refresh };
+  }
+
   const sync = () => { const P = PAGE(); for (const k in P) P[k][0].visible = isOpen && page === k; };
   const active = () => PAGE()[page][1].filter(b => b.visible);
   function showPage(p) {
@@ -316,7 +389,7 @@ export function createVariants(ctx, data, opts = {}) {
     p.updateMatrixWorld(true);
   }
   return {
-    model, select, panel, setTour, setLights, setScenes,
+    model, select, panel, setTour, setLights, setScenes, setPage,
     visible: () => isOpen,
     toggle(camera, open = !isOpen) {
       isOpen = open; sync();
@@ -339,6 +412,7 @@ export function createVariants(ctx, data, opts = {}) {
       if (u.tab) { showPage(u.tab); return true; }
       if (u.si != null) { if (u.act === 'toggle') lights.toggle(u.si); else lights.set(u.si, u.act); return true; }
       if (u.allLights != null) { lights.all(u.allLights); return true; }
+      if (u.pg) { const d = custom.get(u.pg).def, it = d.items()[u.pi]; return !!it && d.press(it.id) !== false; }
       if (u.scene !== undefined) return pickScene(u.scene);
       if (u.slot != null) { const i = tourOffset + u.slot; if (tour && tour.stops[i]) { tour.goTo(i); return true; } return false; }
       if (u.nav) { if (u.nav === 'prev') tour.prev(); else tour.next(); return true; }

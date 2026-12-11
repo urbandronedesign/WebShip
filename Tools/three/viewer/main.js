@@ -11,7 +11,7 @@ import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { createWalker, teleportTarget, HEIGHT, WALK, RUN } from './physics.js';
-import { applyEpicLightmaps, makeMaterial, setUnlitSun, setUnlitFill, setSpecOcclusion, LM_OPTS, FILL } from './lightmap.js';
+import { applyEpicLightmaps, makeMaterial, setUnlitSun, setUnlitFill, setSpecOcclusion, setGlassHook, LM_OPTS, FILL } from './lightmap.js';
 import { loadProbes, captureProbes, recaptureProbes, useProbes, probePicker, autoProbes, probeSizeFor } from './reflections.js';
 import { probeSH, createIrradianceField, attachIrradiance, reevaluateIrradiance, clearIrradiance } from './probes.js';
 import { addMirrors } from './mirrors.js';
@@ -29,6 +29,9 @@ import { createQuality } from './quality.js';
 import { createLoading } from './loading.js';
 import { createParticles } from './particles.js';
 import { applyMaterialFeatures } from './material_features.js';
+import { createGlass, presetsOrDefault, presetFromParam } from './glass.js';
+import { createPhoto, VR_SIZE } from './photo.js';
+import { decodePose } from './pose.js';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
@@ -114,6 +117,7 @@ let marker = null, visual = null, visualInfo = '', view = 'collision', fx = null
 let makeMat = null, litEntries = [], probes = [], probesOn = false, mirrors = [], unbaked = null;
 let contact = null;                                    // contact_shadow.js: blob under a grabbed prop (?contactshadow=0 off)
 let grab = null, variants = null, xr = null, deskHeld = null, pickProbe = () => null;
+let glass = null, photo = null;                   // glass.js tint presets, photo.js (K: a still + share link)
 let tour = null;                                  // tour.js: the camera stops of tour.json (no file = null)
 let start = scenarioStart(null), lightLayers = null;   // the load-time ?scene= switch (light_layers_plan.js)
 // lighting scenarios (applyScenarioLights): the scene's own lights.json, the baked sun light, the PMREM generator
@@ -184,6 +188,7 @@ addEventListener('keydown', e => {
   if (e.code === 'Digit4') clip.constant = clip.constant > 1e5 ? walker.feet().y + 2.2 : 1e6;
   if (e.code === 'KeyV' && variants) { variants.toggle(camera); if (variants.visible() && look.isLocked) look.unlock(); }
   if (e.code === 'KeyF') deskGrab();
+  if (e.code === 'KeyK' && photo) photo.request();   // photo mode: PNG + share link
   if (e.code === 'KeyT' && grab) { if (deskHeld) deskGrab(); grab.resetAll(); flash('objects back in place'); }
 });
 addEventListener('keyup', e => { keys[e.code] = false; });
@@ -233,6 +238,15 @@ function resetToStart() {
   walker.placeOnFloor(startPos);
   setMode('walk');
   camera.lookAt(camera.position.clone().add(startDir));
+}
+
+// the visitor's pose for the share link (pose.js): feet + yaw / pitch in degrees; in a headset the head over the rig's floor
+const poseDir = new THREE.Vector3();
+function currentPose() {
+  const d = camera.getWorldDirection(poseDir);
+  let f = walker.feet();
+  if (renderer.xr.isPresenting) { const h = camera.getWorldPosition(new THREE.Vector3()); f = new THREE.Vector3(h.x, rig.position.y, h.z); }
+  return { pos: [f.x, f.y, f.z], yaw: Math.atan2(-d.x, -d.z) * 180 / Math.PI, pitch: Math.asin(Math.max(-1, Math.min(1, d.y))) * 180 / Math.PI };
 }
 
 // short messages for the visitor: a toast at the bottom centre (screen readers: role=status), 4 s
@@ -691,6 +705,14 @@ async function main() {
     if (layers && layers.scenarios.length > 1) { layers.setEnvironment(applyScenarioLights); variants.setScenes(layers); }
     lightLayers = layers;
     visualInfo += `<br>${grab.items.length} grabbable (F) · variants: ${variants.summary() || 'none'} (V)`;
+    // glass tint presets (glass.js): ?glass=<preset>, the Glass page of the menu; a project's own scene/glass_presets.json wins
+    const gp = presetsOrDefault(await fetch('scene/glass_presets.json').then(r => (r.ok ? r.json() : null)).catch(() => null));
+    glass = createGlass({ root: visual, presets: gp, initial: presetFromParam(params.get('glass'), gp), setHook: setGlassHook });
+    if (glass.count() || DEBUG) {
+      variants.setPage('glass', { tab: 'Glass', title: 'Glass tint', cols: 2, items: () => gp.map(p => ({ id: p.id, label: p.label })),
+        selected: id => (glass.current() || 'clear') === id, press: id => glass.set(id), onChange: cb => glass.onChange(cb) });
+      visualInfo += `<br>glass: ${glass.count()} materials, tint presets in the menu`;
+    }
   }
 
   // WebXR (Quest Browser...): WebGLRenderer only; the WebGPU post-effects path stays desktop
@@ -763,6 +785,14 @@ async function main() {
     walker.eye(camera.position);
   }
   if (params.get('dir')) camera.lookAt(camera.position.clone().add(new THREE.Vector3(...params.get('dir').split(',').map(Number))));
+  const startPose = decodePose(params);                // ?yaw= ?pitch= (degrees; pose.js): the share link of photo mode
+  if (startPose && (startPose.yaw !== undefined || startPose.pitch !== undefined)) {
+    camera.rotation.set((startPose.pitch || 0) * Math.PI / 180, (startPose.yaw || 0) * Math.PI / 180, 0, 'YXZ');
+  }
+  photo = createPhoto({ THREE, renderer, scene, camera, flash, webgpu: !!WGPU, sceneName: () => String(info.map || '').split('/').pop().replace(/\.[^.]*$/, ''), pose: currentPose });
+  if (variants) variants.setPage('photo', { tab: 'Photo', title: `Photo: a still (${VR_SIZE[0]}x${VR_SIZE[1]} in VR) + share link`, cols: 1, max: 1,
+    items: () => [{ id: 'shot', label: 'Take photo' }], press: () => photo.request(), status: () => photo.state.status || 'Desktop: K. The PNG is saved on the page',
+    picture: { canvas: photo.qr, size: 0.26, has: () => photo.hasQr() }, onChange: cb => photo.onChange(cb) });
   // auto exposure, once, from the start view: UE's eye adaptation brightens a dim (sun + sky only) interior bake,
   // a fixed exposure 1.0 here leaves it near black. ?exposure= wins; [ ] still adjust it.
   if (visual && !WGPU && !params.get('exposure') && params.get('autoexposure') !== '0') {
@@ -816,6 +846,7 @@ async function main() {
     if (lodRelease && shadowState(renderer.shadowMap) !== 'pending') { lod.hold(false); lodRelease = false; }
     quality.tick();
     updateWind(performance.now() / 1000);              // foliage sway: one shared time uniform (wind.js)
+    if (photo) photo.pump();                           // a requested photo is made here, at the top of the frame
     if (particles) particles.update(dt);               // uniforms only: time, camera, fire-light flicker
     frames++; fpsT += dt; if (fpsT > 0.5) { fps = Math.round(frames / fpsT); frames = 0; fpsT = 0; }
     if (renderer.xr.isPresenting) {

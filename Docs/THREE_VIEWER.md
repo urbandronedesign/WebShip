@@ -269,7 +269,8 @@ triangles, fps, position, probes), the debug keys below and the "n/a" options.
 | R | Back to the start |
 | F | Pick up / drop what you look at (grabbables) |
 | T | All grabbed objects back in place |
-| V | Variant menu (releases the mouse; click a button) |
+| V | Variant menu (releases the mouse; click a button). Tabs: Options, Tour, Lights, Lighting, **Glass** (tint presets), **Photo** |
+| K | Photo mode: a still of the current view as a PNG (default 3840 x 2160) + a share link with a QR code (section 8) |
 | 1 / 2 / 3 / 5 | Collision view: shaded / wireframe / walkable in green / normal colours |
 | 4 | Hide the ceiling above you |
 | 6 | Lit scene / collision |
@@ -292,6 +293,7 @@ desktop.
 | Turn | Right stick left / right = 45° snap (`?turn=smooth`: 120°/s smooth) | (turn your body) |
 | Grab | Grip within 10 cm of an object's bounds; release = drop | Pinch within 5 cm of an object's bounds; release = drop |
 | Menu | Left X toggles; point + trigger presses a button | Left pinch toggles; pinch on a button, or right ray + pinch |
+| Photo | Menu, **Photo** tab, **Take photo**: a 2048 x 2048 still from the head pose; the panel says "Saved" and shows the share link as a QR code | the same |
 
 Pinch = thumb tip to index tip under **1.5 cm**; release over **3.0 cm** (same as `UWebShipHandInteraction`).
 Teleport targets must be walkable **and** have room to stand (`physics.teleportTarget` / `standProblem`), so the arc
@@ -332,6 +334,7 @@ Combine with `&`, e.g. `?xrscale=0.8&mirrors=0`.
 | `mirrors=0` | on | No planar mirrors (saves one scene render per frame, per eye in VR) |
 | `lights=0` | on | No unbaked lights |
 | `glass=real\|clear` | `clear` in a headset, `real` on the desktop | Materials with `KHR_materials_transmission`: `real` keeps three's transmission pass, `clear` replaces it by the clear-glass look (opacity + Fresnel, no full-screen pass) |
+| `glass=<preset>` | none (the material's own look) | A glass tint preset from `Templates\Glass\presets.json`: `clear`, `light_grey`, `bronze`, `blue_green`, `dark` (or the label, `Blue-green`). Any value other than `real` / `clear` is read as a preset id; an unknown one is ignored. Chosen later in the menu's Glass tab; the choice survives a variant or lighting scenario switch (section 8) |
 | `lights=<group>:<w>,...` | every group 1 | Light switches (with `scene_c/layers.json`): initial weight 0..1 (or `50%`) per lamp group, by name or id; `all:<w>` sets every group. Entries without `:` are ignored, so `lights=0` keeps its meaning above |
 | `scene=<id>` | the real bake | Lighting scenario to start in (with `scene_c/layers.json` "scenarios"): a preset id (`golden_hour`, `night`) or its label (`Golden hour`); `base` or the real bake's label = the real bake. Unknown: the real bake, and the console lists the scenarios |
 | `shadow=<px>` | 4096 | Sun shadow map size |
@@ -349,6 +352,7 @@ Combine with `&`, e.g. `?xrscale=0.8&mirrors=0`.
 | `tour=auto\|0\|<n>` | stops listed | `auto`: play the tour in a loop until any key, click or wheel (`dwell=<s>` per stop, default 8); `0`: no tour UI; `<n>`: open at stop n |
 | `fx=0\|rain\|snow\|rain,snow` | effects.json only | `0`: no particle effects. `rain` / `snow`: add the scene-wide weather around the visitor (Twinmotion keeps it in the scene settings, not as an actor: nothing exports it yet) |
 | `pos=x,y,z` / `dir=x,y,z` | start point | Camera position (placed on the floor) and look direction, glTF metres. Used for headless screenshots |
+| `yaw=<deg>` / `pitch=<deg>` | start direction | Look direction in degrees: yaw 0 looks along -Z and positive turns left, pitch 0 is level and positive looks up (clamped to +-89). With `pos=` (the feet), this is the share link photo mode writes; they win over `dir=`. A part that isn't a number is ignored, the others still apply |
 
 **Loading screen** (`viewer\loading.js`). The page opens on black with the project title (`site.json`, written by
 `three.py site` from intake `"name"`) and, when `WebShip\thumb.jpg` exists, its thumbnail (copied to `scene/thumb.jpg`).
@@ -394,6 +398,8 @@ and the Lightmass bake already has the bounce and AO.
 | `wind.js` | Foliage wind sway: `applyWind` chains a world-space vertex displacement onto the material `makeMaterial` made; pure `swayWeight` / `windAmplitude` / `swayAmount` (`tests\wind_contact.test.mjs`) |
 | `contact_shadow.js` | Blob shadow under a grabbed object: `createContactShadows`; pure `contactOpacity` / `contactScale` / `fadeStep` |
 | `variants.js` | Variant groups, material swaps that keep the lightmap, 3D canvas-button menu; tabs Options / Tour / Lights |
+| `glass.js` | Glass tint presets: recognition, the pure `applyPreset`, the controller + the hook `lightmap.js` calls for every glass material it makes (`setGlassHook`) |
+| `photo.js` | Photo mode: offscreen render, CPU tone map, PNG, the share link + QR (`drawQr` of `loading.js`); `pose.js`: the pure `?pos= ?yaw= ?pitch=` encode / decode / `shareUrl` |
 | `light_layers.js` + `light_layers_plan.js` | Light switches: loads `scene_c/layers.json`, binds the base + up to K layer lightmaps per material, the switches (shared uniforms), lamp shades and live lamps; lighting scenarios (`setScenario`: swaps the base under the same layers, `initialScenario` for `?scene=`); `light_layers_plan.js` is the pure part (`?lights=` / `?scene=` parsing, K-slot plan, per-node choice, sampler room, instance rows, a scenario's lights and base slot) |
 
 ### Tools (`Tools\three\`)
@@ -526,6 +532,32 @@ sheen colour from `TintColor`); the glass master writes `ior` from `IndexOfRefra
 The exporter writes `KHR_materials_transmission` only for a Thin Translucent shading model with its export option on
 (off by default), so glass reaches the viewer as an alpha-blend material, drawn as clear glass (`lightmap.js`); a
 headset also replaces any transmission material by that look (`?glass=real` keeps it).
+
+**Glass tint presets.** `Plugins\WebShip\Templates\Glass\presets.json` lists `clear`, `light_grey`, `bronze`,
+`blue_green`, `dark`: `tint` and `attenuationColor` (sRGB hex), `opacity` (0-1), `attenuationDistance` (m), `roughness`.
+`clear` has no fields: it puts the material's own look back. The viewer carries the same list (`DEFAULT_PRESETS` in
+`glass.js`, a test keeps the two equal); a project that wants its own list puts a copy at `<project>\WebShip\three\glass_presets.json`
+(served as `scene/glass_presets.json`) and that file wins. **What counts as glass:** a material with
+`KHR_materials_transmission` (desktop, real mode), or one the viewer drew as clear glass (`userData.wsGlass`: UE's
+translucent glass, recognised by `lightmap.js` as a see-through low-roughness material), or any glTF material with
+`extras.wsGlass`. The exporter writes no extras of its own, so for a stock export it is the second rule that decides; the
+**Glass** tab appears only when the scene has such a material (always under `?debug=1`). With transmission the preset sets
+colour, attenuation colour and distance, roughness (and a 2 cm thickness when the material has none). Without it (the
+clear look, always on a headset) only colour + opacity apply: the colour is the tint x opacity because the clear look blends
+premultiplied. The preset is applied to the scene's glass and to every glass material made afterwards, so a variant or
+lighting scenario switch keeps it. It applies to **all** glass at once (no per-material-group choice yet).
+
+**Photo mode (K, or the menu's Photo tab).** One still of the current view: rendered into an offscreen half-float target
+(4x MSAA where the browser allows), with the live scene, pose, field of view and exposure; the pixels are read back and tone
+mapped on the CPU with the ACES curve and the live exposure + sRGB (a render target skips three's own tone mapping), so the
+PNG matches the screen. The live canvas is not resized and the render target, XR and exposure state are put back. Desktop:
+3840 x 2160 (scaled down if the GPU's textures are smaller), saved as `<scene>_<yyyymmdd-hhmmss>.png` through the browser's
+download, the share link copied to the clipboard and shown with a QR code. VR: a mono 2048 x 2048 still (80 degrees) from the head
+pose; the panel shows "Saved <name>" and the QR code. **A headset browser may block the file download**: the panel
+still says what it saved, and the share link / QR works either way (open it on the desktop for a full-size photo). The share
+link is the page URL with `pos` (feet, glTF metres), `yaw` and `pitch` (degrees) set, every other parameter (`scene`,
+`glass`...) kept, and is read at load. A link longer than 213 bytes does not fit the QR code (the panel says so). With
+`?post=` (WebGPU) photo mode is off: it needs the standard renderer.
 
 
 **Start.** Desktop: the walker is placed on the floor at the start point. VR: on `sessionstart`, the rig is moved so
@@ -702,6 +734,8 @@ textures and geometries.
   scorer on a small fixture glb with known waste, black, noisy and blocky nodes. The bake audit rules have plain-Python tests on
   recorded facts (`Tests\test_bake_rules.py`, `test_bake_rules_scene.py`, `test_bake_budget.py`, `test_bake_uv.py`,
   `test_bake_log.py`, `test_testbake.py`): no Unreal needed.
+- **Glass presets, photo, pose:** `tests\glass_photo.test.mjs` (pose encode / decode / share link, preset application on a
+  material-like object, the presets file against the built-in list, the photo file name + sizes + tone map): no browser.
 - **Light layers:** `tests\light_layers.test.mjs` (extract_layer's mapping on a two-node fixture glb, `?lights=` parsing,
   the K-slot plan and its merged slot, per-node slot choice, the sampler room, the instance rows, and both shader paths
   building with layers; the lighting scenarios: `--finish`'s `scenarios` from synthetic folders, the scenario list,

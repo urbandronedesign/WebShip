@@ -598,6 +598,11 @@ def refresh_ui() -> None:
                 if exported else "Export first.")
     _set_button("BtnLightApply", True, "Set the sky, sun and exposure chosen above and re-run the lighting setup on the "
                 "open map (one undo step, map saved). Bake afterwards.")
+    _set_button("BtnBakeRun", True, "Bake the open map with the Lightmass and quality chosen above (GPU: here when this editor has GPU Lightmass, else it offers to reopen with it).")
+    gpu_here = _combo("BakeRunBackend", "").startswith("GPU") and _gpu_subsystem() is not None
+    _set_text("BakeRunText", ("GPU Lightmass is loaded in this editor: the bake runs here." if gpu_here else
+              "GPU Lightmass is not loaded in this editor: Bake lighting offers to reopen it with GPU Lightmass."
+              if _combo("BakeRunBackend", "").startswith("GPU") else "CPU Lightmass runs here, in this editor."))
     _set_button("BtnBakeAudit", True, "Check the open map against the bake rules and write WebShip/reports/bake_audit.md.")
     _set_button("BtnBakeApply", True, "Apply the audit's safe fixes to the open map (one undo step), then rebuild the lighting.")
     _set_button("BtnBakeReports", True, "Open WebShip/reports: bake audit, bake report, lightmap quality, test bakes.")
@@ -623,6 +628,100 @@ def refresh_ui() -> None:
     _set_text("StatusText", status)
     _S["dirty"] = False
 
+
+
+# ============================================================================================ the Bake card
+
+def _gpu_subsystem():
+    """The editor world's GPU Lightmass subsystem, or None: the plugin is loaded only in a session opened with it
+    (WebShip's fixed copy, Tools/tm-step.ps1 -Step gpuopen) and ray tracing on. No getter in 5.9 Python: iterate."""
+    cls = getattr(unreal, "GPULightmassSubsystem", None)
+    if cls is None:
+        return None
+    world = _menu._editor_world()
+    for sub in unreal.ObjectIterator(cls):
+        try:
+            if sub.get_outer() == world or sub.get_world() == world:
+                return sub
+        except Exception:  # noqa: BLE001 - a subsystem of another (preview) world
+            continue
+    return None
+
+
+def _bake_choice() -> tuple[str, str]:
+    backend = "gpu" if _combo("BakeRunBackend", "").startswith("GPU") else "cpu"
+    return backend, _combo("BakeRunQuality", "Production") or "Production"
+
+
+def _bake_init() -> None:
+    """The Bake card's combos from the intake (lighting.backend, bake_quality); on bind only."""
+    from webship import intake as _in
+    lt = _in.load_intake().get("lighting") or {}
+    for name, value in (("BakeRunBackend", "GPU Lightmass" if lt.get("backend") == "gpu" else "CPU Lightmass"),
+                        ("BakeRunQuality", lt.get("bake_quality") or "Production")):
+        c = _w(name)
+        if c is not None and value:
+            c.set_selected_option(value)
+
+
+def bake_run() -> None:
+    """Bake lighting (the Bake card). CPU: Build Lighting here, with the editor's own progress. GPU: GPU Lightmass here
+    when this session has it (WebShip's settings for the quality applied to the map's GPU Lightmass settings, then
+    Launch: the editor shows "Building lighting N%"; save the map when it ends). Without it in this session: offer to save,
+    close and reopen this editor with GPU Lightmass (tm-step -Step gpuopen), then press Bake lighting again.
+    The choice is kept in intake.json lighting.backend / bake_quality, which tm-step's bake step reads too."""
+    from webship import intake as _in
+    backend, quality = _bake_choice()
+    data = _in.load_intake()
+    lt = data.setdefault("lighting", {})
+    if lt.get("backend") != backend or lt.get("bake_quality") != quality:
+        lt["backend"], lt["bake_quality"] = backend, quality
+        _in.save_intake(data)
+    if backend == "cpu":
+        from webship import lighting_presets as _lp_
+        if not _menu._ask("Bake lighting", f"Build the lighting of this map now with CPU Lightmass ({quality})? "
+                          "The editor stays busy until it is done."):
+            return
+        with _menu._progress(f"baking the lighting (CPU Lightmass, {quality})") as task:
+            task.enter_progress_frame(1, "Building the lighting: the editor is busy until it is done")
+            _lp_.bake_now(quality)
+        _menu._say("success", "Bake lighting", f"CPU Lightmass {quality} done. Save the map to keep it.")
+        return
+    sub = _gpu_subsystem()
+    if sub is None:
+        if not _menu._ask("Bake lighting: GPU Lightmass", (
+                "This editor session was opened without GPU Lightmass.\n\n"
+                "Save, close and reopen this editor with GPU Lightmass now? WebShip prepares it first (its fixed copy "
+                "of the plugin, about 2 minutes the first time; DX12 / SM6 / ray tracing in the project, which "
+                "recompiles the Windows shaders once). When the editor is back, press Bake lighting again.")):
+            return
+        if not unreal.EditorLoadingAndSavingUtils.save_dirty_packages_with_dialog(True, True):
+            _menu._say("warning", "Bake lighting", "Not saved: the editor stays open, nothing changed.")
+            return
+        os.environ["WEBSHIP_GPU_MAP"] = _menu._open_map_path()
+        _menu._open_console(["tm-step.ps1", "-Project", _menu._project_dir(), "-Step", "gpuopen"],
+                            "reopen with GPU Lightmass")
+        unreal.SystemLibrary.quit_editor()
+        return
+    if sub.is_running():
+        _menu._say("info", "Bake lighting", "GPU Lightmass is already baking: see its progress at the bottom right.")
+        return
+    from webship import gpu_bake
+    settings = sub.get_settings()
+    if settings is None:
+        _menu._say("error", "Bake lighting", "This map has no GPU Lightmass settings (GPULightmassSubsystem.get_settings "
+                   "is None): open Window > GPU Lightmass once, then try again.")
+        return
+    cfg = gpu_bake.for_project(_menu._project_dir(), quality)
+    gpu_bake.apply(settings, cfg, _menu._editor_world())
+    sub.set_realtime(False)                  # the full-speed workload, as tm-step's runner does
+    sub.launch()
+    if not sub.is_running():
+        _menu._say("error", "Bake lighting", "GPU Lightmass did not start (see LogGPULightmass in the Output Log: ray "
+                   "tracing off, or a dialog answered No).")
+        return
+    _menu._say("success", "Bake lighting", f"GPU Lightmass {quality} started: the progress is at the bottom right. "
+               "Save the map when it ends (File > Save Current Level).")
 
 # ============================================================================================ actions
 
@@ -700,6 +799,7 @@ ACTIONS = {
     "BtnThreeQuest": _menu.three_preview_quest,
     "BtnThreeSite": _menu.three_site,
     "BtnLightApply": light_apply,
+    "BtnBakeRun": bake_run,
     "BtnBakeAudit": _menu.bake_audit,
     "BtnBakeApply": _menu.bake_audit_apply,
     "BtnBakeReports": _open_reports,
@@ -749,6 +849,7 @@ def _bind(widget) -> None:
             c.set_selected_option(files[key]["config"])
     _S["files"] = files
     _light_init(files)
+    _bake_init()
     _show_page(_S["tab"])                    # the tab the operator was on (the style pass has just reset the buttons)
     refresh_ui()
     unreal.log("WebShip: panel ready")

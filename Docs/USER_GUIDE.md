@@ -43,7 +43,12 @@ stays under every tab: it says when a build is running and when it's done.
 - **VR interaction:** whether the APK has the current grab and variants. Working on the editor selection: **Make
   grabbable**, **Not grabbable**, **Add variant group**, **Edit variants.json** (the same file for three.js and the
   Quest APK), and **Set up VR** for the APK. See the next section.
-- **Audits & Baking:** the light baking, in four cards. **Lighting** (first): choose the **Sky** (Engine sky, a lighting
+- **Audits & Baking:** the light baking, in five cards. **Bake lighting** (second): choose **CPU Lightmass** or
+  **GPU Lightmass** and the quality, then **Bake lighting** bakes the open map in this editor with its progress shown.
+  GPU Lightmass needs an editor opened with it: when this one was not, the button offers to save, close and reopen the
+  editor with GPU Lightmass (WebShip prepares its fixed copy of the plugin first, about 2 minutes once); press Bake
+  lighting again when it is back. Save the map after a GPU bake. The choice is kept in `intake.json` `lighting.backend`
+  and `bake_quality`, which `tm-step.ps1 -Step bake` uses too. **Lighting** (first): choose the **Sky** (Engine sky, a lighting
   preset, the Twinmotion scene's own HDRI when it had one, or a **Custom .hdr...** file), the **Sun** (Twinmotion date
   and site, aligned to the HDRI's sun, default; **Hand-set (keep)** appears when you set a sun by hand in `intake.json`),
   the **Exposure** in EV and the **Sky rotation** in degrees (blank = automatic), then **Apply lighting**: the lighting

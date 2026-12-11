@@ -1,4 +1,4 @@
-"""M5 headless check of the WebShip panel: the asset (LayoutV5) has every widget the code uses, build() never
+"""M5 headless check of the WebShip panel: the asset (LayoutV6) has every widget the code uses, build() never
 rebuilds on its own, the UI library exists, the recorded layout passes the style lint, every button action has a
 widget, and the panel's state functions work on a real project (read-only: files only).
 
@@ -42,8 +42,8 @@ try:
     report("asset", bp is not None, panel_build.ASSET_PATH)
     missing = panel_build.missing_names(bp)
     report("named widgets", not missing, f"{len(panel_build.NAMES)} names, missing {missing}")
-    report("layout mark", lib.find_source_widget_by_name(bp, "LayoutV5") is not None
-           and panel_build.LAYOUT_MARK == "LayoutV5", panel_build.LAYOUT_MARK)
+    report("layout mark", lib.find_source_widget_by_name(bp, "LayoutV6") is not None
+           and panel_build.LAYOUT_MARK == "LayoutV6", panel_build.LAYOUT_MARK)
     light = ["LightSky", "LightSun", "LightExposure", "LightRotation", "LightCurrentValue", "BtnLightApply"]
     lw = {n: lib.find_source_widget_by_name(bp, n) for n in light}
     report("lighting card widgets", all(lw.values()) and isinstance(lw["LightSky"], unreal.ComboBoxString)
@@ -84,7 +84,7 @@ try:
         unreal.log(f"WEBSHIP_TEST style library {doc['trees'][0].get('style_library')}, styled "
                    f"{doc['trees'][0].get('styled_by_library')} widgets, icons found {icons}")
     else:
-        report("layout lint", False, f"no {layout} (the asset was built before LayoutV5: WEBSHIP_TEST_REBUILD=1)")
+        report("layout lint", False, f"no {layout} (the asset was built before LayoutV6: WEBSHIP_TEST_REBUILD=1)")
 
     project_dir = os.environ.get("WEBSHIP_TEST_PROJECT") or unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir())
     files = panel.collect_files(project_dir)

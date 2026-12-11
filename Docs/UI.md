@@ -211,9 +211,9 @@ Those parts of the panel stay empty until you rebuild it.
 
 In Python: `panel_build.build(force=True)`. This is the only way the panel gets rebuilt.
 
-**LayoutV3 to LayoutV4 (the tab split) and LayoutV4 to LayoutV5 (the Lighting card) need this rebuild.** The layout mark
-is only checked by name: an asset without `LayoutV5` (and without the `Light*` widgets) is kept and logs the missing
-widgets, it is not rebuilt. The committed `EUW_WebShip.uasset` is already LayoutV5; an editor with an older copy runs
+**LayoutV3 to LayoutV4 (the tab split), LayoutV4 to LayoutV5 (the Lighting card) and LayoutV5 to LayoutV6 (the Bake lighting card) need this rebuild.** The layout mark
+is only checked by name: an asset without `LayoutV6` (and without the `Light*` widgets) is kept and logs the missing
+widgets, it is not rebuilt. The committed `EUW_WebShip.uasset` is already LayoutV6; an editor with an older copy runs
 **Rebuild panel**.
 
 ### The Lighting card

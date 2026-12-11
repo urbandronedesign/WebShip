@@ -71,7 +71,7 @@
 #>
 param(
     [Parameter(Mandatory = $true)] [string] $Project,
-    [Parameter(Mandatory = $true)] [ValidateSet("survey", "plan", "optimize", "materials", "impostors", "lighting", "audit", "effects", "bake", "bakereport", "start", "vr", "ship", "testbake", "testbake_gate", "bakelayers", "all")] [string] $Step,
+    [Parameter(Mandatory = $true)] [ValidateSet("survey", "plan", "optimize", "materials", "impostors", "lighting", "audit", "effects", "bake", "bakereport", "start", "vr", "ship", "testbake", "testbake_gate", "bakelayers", "gpuopen", "all")] [string] $Step,
     [ValidateSet("plan", "optimize", "materials", "impostors", "lighting", "audit", "effects", "start", "vr", "ship", "bake", "bakereport", "testbake", "testbake_gate")] [string] $From,
     [ValidateSet("Preview", "Medium", "High", "Production")] [string] $Quality,   # with -Step bake / testbake / bakelayers: overrides intake.json lighting (bake_quality / test_quality) and the mode's default
     [string[]] $Compare,                 # with -Step testbake: two run numbers, e.g. 1,2 (no bake, just the comparison)
@@ -90,6 +90,16 @@ $uproject = if ($Project -like "*.uproject") { (Resolve-Path $Project).Path } el
     (Get-ChildItem (Resolve-Path $Project).Path -Filter *.uproject | Select-Object -First 1).FullName }
 if (-not $uproject) { throw "No .uproject in $Project" }
 $name = [IO.Path]::GetFileNameWithoutExtension($uproject)
+# gpuopen (the panel's Bake card, GPU Lightmass, when the open editor has no GPU Lightmass): the panel saves and quits
+# the editor, this step waits for it to close, then prepares GPU Lightmass and opens the editor again with it loaded
+# (Install-GpuLightmass and the project settings, below: they are defined further down, so the step runs at the end).
+if ($Step -eq "gpuopen") {
+    for ($i = 0; $i -lt 120; $i++) {
+        if (-not (Get-CimInstance Win32_Process -Filter "Name='UnrealEditor.exe'" | Where-Object { $_.CommandLine -like "*$name.uproject*" })) { break }
+        if ($i -eq 0) { Write-Host "Waiting for the $name editor to close ..." }
+        Start-Sleep -Seconds 1
+    }
+}
 $open = Get-CimInstance Win32_Process -Filter "Name='UnrealEditor.exe'" | Where-Object { $_.CommandLine -like "*$name.uproject*" }
 if ($open -and -not $Compare) { throw "The $name editor is open: close it first (headless steps write the map and assets)." }
 # another headless step on the same project (a stopped run's UnrealEditor-Cmd can outlive its PowerShell: SUITE_1)
@@ -188,6 +198,25 @@ function Install-GpuLightmass {
         cmd /c mklink /J "$link" "$pkg" | Out-Null
         if (-not (Test-Path (Join-Path $link "GPULightmass.uplugin"))) { throw "GPU Lightmass: could not link $link to $pkg" }
     }
+}
+
+# gpuopen: GPU Lightmass ready (the fixed plugin linked, DX12 / SM6 / ray tracing in the project), then the editor opened
+# on the map with it loaded for this session, so the panel's Bake card bakes there and the editor shows the progress.
+function Open-GpuEditor([string] $MapPath) {
+    Install-GpuLightmass
+    $py = Join-Path $EngineDir "Binaries\ThirdParty\Python3\Win64\python.exe"
+    $gb = Join-Path $PSScriptRoot "..\Plugins\WebShip\Content\Python\webship\gpu_bake.py"
+    $prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+    $ens = @(& $py $gb ensure (Split-Path $uproject) 2>&1 | ForEach-Object { "$_" })
+    $edArgs = @(& $py $gb args 2>&1 | ForEach-Object { "$_" })
+    $ErrorActionPreference = $prevEap
+    $ensLine = $ens | Where-Object { $_ -match "^WEBSHIP_GPU_SETTINGS" } | Select-Object -Last 1
+    if (-not $ensLine) { throw "GPU Lightmass project settings: $($ens -join ' ')" }
+    Write-Host "   $ensLine (a changed setting recompiles the Windows shaders once: the first open takes longer)"
+    $gui = Join-Path $EngineDir "Binaries\Win64\UnrealEditor.exe"
+    $all = @("`"$uproject`"") + $(if ($MapPath) { @($MapPath) } else { @() }) + @("-nop4", "-DisablePlugins=Fab") + $edArgs
+    Start-Process -FilePath $gui -ArgumentList $all | Out-Null
+    Write-Host "WEBSHIP_GPUOPEN PASS: the $name editor is opening with GPU Lightmass. In the WebShip panel: Audits & Baking > Bake lighting."
 }
 
 function Invoke-GpuBake([string] $MapPath, [string] $Quality, [string] $What = "GPU bake") {
@@ -539,6 +568,8 @@ if ($Step -eq "survey") {
         Write-Host "WebShip survey: intake.json has no Datasmith source; Twinmotion fidelity survey skipped."
     }
 }
+
+if ($Step -eq "gpuopen") { Open-GpuEditor $env:WEBSHIP_GPU_MAP; exit 0 }
 
 $editor = Join-Path $EngineDir "Binaries\Win64\UnrealEditor-Cmd.exe"
 $scripts = Join-Path $PSScriptRoot "editor"

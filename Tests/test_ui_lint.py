@@ -1,9 +1,9 @@
 """Style lint of the WebShip editor UI (webship/ui_lint.py) and the panel spec (webship/panel_spec.py), no Unreal:
 
     python Tests/test_ui_lint.py                     (the checks)
-    python Tests/test_ui_lint.py --write-fixture     (rewrite fixtures/ui_layout_v5.json from the spec, then check)
+    python Tests/test_ui_lint.py --write-fixture     (rewrite fixtures/ui_layout_v6.json from the spec, then check)
 
-Fixture: fixtures/ui_layout_v5.json, the panel and the five WBP_WS_* trees recorded from panel_spec (the same shape
+Fixture: fixtures/ui_layout_v6.json, the panel and the five WBP_WS_* trees recorded from panel_spec (the same shape
 panel_build writes to Plugins/WebShip/Content/UI/EUW_WebShip.layout.json at build time, minus built_class /
 built_name, which only Unreal knows). The deliberately wrong tree breaks every rule once.
 """
@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT / "Plugins" / "WebShip" / "Content" / "Python"))
 
 from webship import panel_spec, ui_lint  # noqa: E402
 
-FIXTURE = ROOT / "Tests" / "fixtures" / "ui_layout_v5.json"
+FIXTURE = ROOT / "Tests" / "fixtures" / "ui_layout_v6.json"
 failures = []
 
 
@@ -40,7 +40,7 @@ if "--write-fixture" in sys.argv:
 doc = json.loads(FIXTURE.read_text(encoding="utf-8"))
 problems = ui_lint.lint(doc)
 report("fixture lint clean", not problems, "; ".join(problems[:5]))
-report("fixture is LayoutV5", doc.get("layout_mark") == panel_spec.LAYOUT_MARK == "LayoutV5", doc.get("layout_mark"))
+report("fixture is LayoutV6", doc.get("layout_mark") == panel_spec.LAYOUT_MARK == "LayoutV6", doc.get("layout_mark"))
 live = {t["asset"]: [n["name"] for n in t["nodes"]] for t in records()}
 recorded = {t["asset"]: [n["name"] for n in t["nodes"]] for t in doc["trees"]}
 report("fixture matches the spec", live == recorded, "rerun with --write-fixture" if live != recorded else "")
@@ -68,11 +68,11 @@ report("status line under every tab", spec.node("StatusText")["parent"] == "Main
        and spec.children("Main")[-1] == "StatusText")
 expect_pages = {"SetupPage": ["Project_Card", "Setup_Card", "Footer"], "WebXRPage": ["Three_Card"],
                 "QuestPage": ["Quest_Card"], "WebPage": ["Web_Card"], "VRPage": ["VR_Card"],
-                "BakePage": ["Light_Card", "Audit_Card", "Bake_Card", "Test_Card"]}
+                "BakePage": ["Light_Card", "BakeRun_Card", "Audit_Card", "Bake_Card", "Test_Card"]}
 got_pages = {p: spec.children(p) for p in expect_pages}
 report("cards per page", got_pages == expect_pages, str(got_pages))
 where = {"BtnBakeAudit": "Audit_Card", "BtnThreeExport": "Three_Card", "BtnBuildApk": "Quest_Card",
-         "BtnBuildWeb": "Web_Card", "BtnLightApply": "Light_Card", "BtnGrabAdd": "VR_Card", "BtnSetupVr": "VR_Card", "BtnQuestProfile": "Footer",
+         "BtnBuildWeb": "Web_Card", "BtnLightApply": "Light_Card", "BtnBakeRun": "BakeRun_Card", "BtnGrabAdd": "VR_Card", "BtnSetupVr": "VR_Card", "BtnQuestProfile": "Footer",
          "BtnCheck": "Setup_Card"}
 
 
@@ -87,15 +87,15 @@ def under(name, anc):
 report("buttons on their tab", all(under(b, c) for b, c in where.items()), str([b for b, c in where.items()
                                                                               if not under(b, c)]))
 primaries = sorted(n["name"] for n in spec.nodes if n["role"] == "PrimaryButton")
-report("one primary per action card", primaries == ["BtnBakeAudit", "BtnBuildApk", "BtnBuildWeb", "BtnLightApply",
+report("one primary per action card", primaries == ["BtnBakeAudit", "BtnBakeRun", "BtnBuildApk", "BtnBuildWeb", "BtnLightApply",
                                                     "BtnThreeExport"],
        str(primaries))
 icons = sorted(n["props"]["brush"] for n in spec.nodes if n["class"] == "Image")
-report("primary buttons carry editor icons", icons == ["Icons.Audit", "Icons.Export", "Icons.Package", "Icons.Package",
+report("primary buttons carry editor icons", icons == ["Icons.Audit", "Icons.Export", "Icons.Package", "Icons.Package", "Icons.Play",
                                                        "PlacementBrowser.Icons.Lights"],
        str(icons))
 titles = [n for n in spec.nodes if n["name"].endswith("Title_Bold")]
-report("card titles bold 10, sentence case", len(titles) == 9 and all(
+report("card titles bold 10, sentence case", len(titles) == 10 and all(
     n["font_size"] == 10 and n["role"] == "NormalBold" and not any(w.strip("()").isupper() and len(w.strip("()")) > 3
                                                                    for w in n["props"]["text"].split()) for n in titles),
     str([n["props"]["text"] for n in titles]))
@@ -105,7 +105,7 @@ report("grid: card padding 12, gaps 8", card_pads == {(12, 12, 12, 12)} and gaps
 report("grid: outer 16", spec.node("SetupPage")["padding"] == (16, 0, 16, 16) and spec.node("TabBar")["padding"][0] == 16
        and spec.node("StatusText")["padding"][0] == 16)
 # ---- the Lighting card (first card of the Audits & Baking tab, above the Bake audit card)
-report("Lighting card is first on the Bake tab, above Bake audit", spec.children("BakePage")[:2] == ["Light_Card", "Audit_Card"]
+report("Lighting card is first on the Bake tab, then Bake lighting, then Bake audit", spec.children("BakePage")[:3] == ["Light_Card", "BakeRun_Card", "Audit_Card"]
        and spec.node("Light_Card")["parent"] == "BakePage" and spec.node("LightTitle_Bold")["props"]["text"] == "Lighting")
 light = ["LightSky", "LightSun", "LightExposure", "LightRotation", "LightCurrentValue", "BtnLightApply"]
 report("Lighting card widgets exist, in the contract, in the card", all(n in names and n in panel_spec.NAMES

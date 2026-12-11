@@ -1,9 +1,9 @@
 {
- "layout_mark": "LayoutV5",
+ "layout_mark": "LayoutV6",
  "trees": [
   {
    "asset": "EUW_WebShip",
-   "layout_mark": "LayoutV5",
+   "layout_mark": "LayoutV6",
    "nodes": [
     {
      "class": "Border",
@@ -38,7 +38,7 @@
     },
     {
      "class": "Spacer",
-     "name": "LayoutV5",
+     "name": "LayoutV6",
      "parent": "Main",
      "role": null,
      "color": null,
@@ -2778,6 +2778,306 @@
     },
     {
      "class": "Border",
+     "name": "BakeRun_Card",
+     "parent": "BakePage",
+     "role": "Card",
+     "color": "Panel",
+     "padding": [
+      0,
+      0,
+      0,
+      8
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "pad": [
+       12,
+       12,
+       12,
+       12
+      ]
+     }
+    },
+    {
+     "class": "VerticalBox",
+     "name": "BakeRunBox",
+     "parent": "BakeRun_Card",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "TextBlock",
+     "name": "BakeRunTitle_Bold",
+     "parent": "BakeRunBox",
+     "role": "NormalBold",
+     "color": "Foreground",
+     "padding": [
+      0,
+      0,
+      0,
+      8
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Bake lighting",
+      "wrap": false
+     },
+     "typeface": "Bold",
+     "font_size": 10
+    },
+    {
+     "class": "TextBlock",
+     "name": "BakeRunText",
+     "parent": "BakeRunBox",
+     "role": "SmallText",
+     "color": "Foreground@60",
+     "padding": [
+      0,
+      0,
+      0,
+      8
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "-",
+      "wrap": true
+     },
+     "typeface": "Regular",
+     "font_size": 8
+    },
+    {
+     "class": "HorizontalBox",
+     "name": "BakeRunBackendRow",
+     "parent": "BakeRunBox",
+     "role": null,
+     "color": null,
+     "padding": [
+      0,
+      0,
+      0,
+      4
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "SizeBox",
+     "name": "BakeRunBackendBox",
+     "parent": "BakeRunBackendRow",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "min_width": 144
+     }
+    },
+    {
+     "class": "TextBlock",
+     "name": "BakeRunBackendLabel_Muted",
+     "parent": "BakeRunBackendBox",
+     "role": "NormalText",
+     "color": "Foreground@60",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Lightmass",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "ComboBoxString",
+     "name": "BakeRunBackend",
+     "parent": "BakeRunBackendRow",
+     "role": "NormalText",
+     "color": null,
+     "padding": null,
+     "fill": true,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "options": [
+       "CPU Lightmass",
+       "GPU Lightmass"
+      ],
+      "selected": "CPU Lightmass"
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "HorizontalBox",
+     "name": "BakeRunQualityRow",
+     "parent": "BakeRunBox",
+     "role": null,
+     "color": null,
+     "padding": [
+      0,
+      0,
+      0,
+      4
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "SizeBox",
+     "name": "BakeRunQualityBox",
+     "parent": "BakeRunQualityRow",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "min_width": 144
+     }
+    },
+    {
+     "class": "TextBlock",
+     "name": "BakeRunQualityLabel_Muted",
+     "parent": "BakeRunQualityBox",
+     "role": "NormalText",
+     "color": "Foreground@60",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Quality",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "ComboBoxString",
+     "name": "BakeRunQuality",
+     "parent": "BakeRunQualityRow",
+     "role": "NormalText",
+     "color": null,
+     "padding": null,
+     "fill": true,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "options": [
+       "Preview",
+       "Medium",
+       "High",
+       "Production"
+      ],
+      "selected": "Production"
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "WrapBox",
+     "name": "BakeRunButtons",
+     "parent": "BakeRunBox",
+     "role": null,
+     "color": null,
+     "padding": [
+      0,
+      8,
+      0,
+      0
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "inner_padding": [
+       8,
+       8
+      ]
+     }
+    },
+    {
+     "class": "Button",
+     "name": "BtnBakeRun",
+     "parent": "BakeRunButtons",
+     "role": "PrimaryButton",
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "HorizontalBox",
+     "name": "BtnBakeRunRow",
+     "parent": "BtnBakeRun",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "Image",
+     "name": "BtnBakeRunIcon",
+     "parent": "BtnBakeRunRow",
+     "role": null,
+     "color": null,
+     "padding": [
+      0,
+      0,
+      8,
+      0
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "brush": "Icons.Play"
+     }
+    },
+    {
+     "class": "TextBlock",
+     "name": "BtnBakeRunLabel",
+     "parent": "BtnBakeRunRow",
+     "role": "ButtonText",
+     "color": "Foreground",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "text": "Bake lighting",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "Border",
      "name": "Audit_Card",
      "parent": "BakePage",
      "role": "Card",
@@ -3593,7 +3893,7 @@
   },
   {
    "asset": "WBP_WS_Card",
-   "layout_mark": "LayoutV5",
+   "layout_mark": "LayoutV6",
    "nodes": [
     {
      "class": "Border",
@@ -3664,7 +3964,7 @@
   },
   {
    "asset": "WBP_WS_SectionHeader",
-   "layout_mark": "LayoutV5",
+   "layout_mark": "LayoutV6",
    "nodes": [
     {
      "class": "HorizontalBox",
@@ -3721,7 +4021,7 @@
   },
   {
    "asset": "WBP_WS_StatusRow",
-   "layout_mark": "LayoutV5",
+   "layout_mark": "LayoutV6",
    "nodes": [
     {
      "class": "HorizontalBox",
@@ -3809,7 +4109,7 @@
   },
   {
    "asset": "WBP_WS_KeyValue",
-   "layout_mark": "LayoutV5",
+   "layout_mark": "LayoutV6",
    "nodes": [
     {
      "class": "HorizontalBox",
@@ -3875,7 +4175,7 @@
   },
   {
    "asset": "WBP_WS_ButtonRow",
-   "layout_mark": "LayoutV5",
+   "layout_mark": "LayoutV6",
    "nodes": [
     {
      "class": "WrapBox",

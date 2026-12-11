@@ -34,7 +34,7 @@ LAYOUT_JSON = "EUW_WebShip.layout.json"     # Plugins/WebShip/Content/UI/<this>,
 
 # A widget that only marks the layout version (an invisible Spacer). panel_build.build() does NOT rebuild on its
 # own any more (designer edits belong to the designer): a missing mark only produces a warning.
-LAYOUT_MARK = "LayoutV5"
+LAYOUT_MARK = "LayoutV6"
 SETUP_ROWS = ("Android toolchain", "Web toolchain", "Project", "Quest headset")
 # The Audits & Baking tab's "last bake" facts: (name infix, label). Each row is a KeyValue: Bake<key>Value is the text.
 BAKE_ROWS = (("Lightmass", "Lightmass time"), ("Maps", "Lightmaps"), ("Built", "BuiltData asset"),
@@ -45,6 +45,9 @@ BAKE_ROWS = (("Lightmass", "Lightmass time"), ("Maps", "Lightmaps"), ("Built", "
 # options an asset has before that, so the combo is never empty in the designer.
 LIGHT_ROWS = (("Sky", "Sky"), ("Sun", "Sun"), ("Exposure", "Exposure (EV)"), ("Rotation", "Sky rotation (deg)"))
 LIGHT_DEFAULTS = {"Sky": ("Engine sky",), "Sun": ("Twinmotion date and site", "Aligned to the HDRI sun", "Default")}
+# The Bake card (owner, 2026-12-11: "I don't have a bake GPU button nor CPU"): which Lightmass and which quality.
+BAKE_BACKENDS = ("CPU Lightmass", "GPU Lightmass")
+BAKE_QUALITIES = ("Preview", "Medium", "High", "Production")
 
 # EStyleColor names (Engine/Source/Runtime/SlateCore/Public/Styling/StyleColors.h, 5.9): the only colours allowed.
 COLOR_TOKENS = (
@@ -105,7 +108,7 @@ ROW_GAP = 4         # between text rows
 
 # Editor icons on the primary buttons (names in FAppStyle; skipped when the style library can't find them)
 ICONS = {"export": "Icons.Export", "build": "Icons.Package", "audit": "Icons.Audit",
-         "light": "PlacementBrowser.Icons.Lights"}            # the same icon the menu gives the lighting presets
+         "light": "PlacementBrowser.Icons.Lights", "bake": "Icons.Play"}            # the same icon the menu gives the lighting presets
 
 
 def margin(p) -> tuple | None:
@@ -409,6 +412,19 @@ def panel() -> Spec:
     button_row(s, "LightButtons", "LightBox")
     s.button("BtnLightApply", "LightButtons", "Apply lighting", primary=True, icon=ICONS["light"])
 
+    # Bake: CPU or GPU Lightmass at a quality, right after the lighting choice (panel.bake_run decides where it runs:
+    # CPU and an in-session GPU Lightmass bake here, with the editor's own progress; otherwise tm-step in its window).
+    card(s, "BakeRun_Card", "BakeRunBox", "BakeRunTitle_Bold", "Bake lighting", pg, padding=below)
+    s.text("BakeRunText", "BakeRunBox", "-", role="SmallText", color=MUTED, wrap=True, padding=(0, 0, 0, GRID))
+    for key, label, options, selected in (("Backend", "Lightmass", BAKE_BACKENDS, BAKE_BACKENDS[0]),
+                                          ("Quality", "Quality", BAKE_QUALITIES, "Production")):
+        s.hbox(f"BakeRun{key}Row", "BakeRunBox", padding=(0, 0, 0, ROW_GAP))
+        s.sizebox(f"BakeRun{key}Box", f"BakeRun{key}Row", 18 * GRID, valign="center")
+        s.text(f"BakeRun{key}Label_Muted", f"BakeRun{key}Box", label, color=MUTED)
+        s.combo(f"BakeRun{key}", f"BakeRun{key}Row", options, selected, fill=True)
+    button_row(s, "BakeRunButtons", "BakeRunBox", padding=(0, GRID, 0, 0))
+    s.button("BtnBakeRun", "BakeRunButtons", "Bake lighting", primary=True, icon=ICONS["bake"])
+
     card(s, "Audit_Card", "AuditBox", "AuditTitle_Bold", "Bake audit", pg, padding=below)
     s.text("BakeAuditText", "AuditBox", "Last audit: -", wrap=True, padding=(0, 0, 0, GRID))
     button_row(s, "BakeButtons", "AuditBox")
@@ -447,7 +463,8 @@ NAMES = (
        "BtnGrabAdd", "BtnGrabRemove", "BtnVariantAdd",
        "BakeAuditText", "BakeLastText", "BakeTestText", "BakeQualityText", "BtnBakeAudit", "BtnBakeApply",
        "BtnBakeReports", "BakeGateValue", "LightSky", "LightSun", "LightExposure", "LightRotation",
-       "LightCurrentValue", "BtnLightApply", LAYOUT_MARK]
+       "LightCurrentValue", "BtnLightApply", "BakeRunBackend", "BakeRunQuality", "BakeRunText", "BtnBakeRun",
+       LAYOUT_MARK]
     + [f"Bake{k}Value" for k, _l in BAKE_ROWS]
     + [f"{p}{i}" for i in range(len(SETUP_ROWS)) for p in ("Dot", "Name", "Detail")]
 )

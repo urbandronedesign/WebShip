@@ -127,9 +127,13 @@ def apply_settings(world, settings: dict, dome_material: str = "M_WS_HDRISky") -
     own material asset (a copy must not rebuild the real map's M_WS_HDRISky with its sky). Returns report lines."""
     from webship import hdri, lighting
     cfg = {**lighting.settings(), **settings}
-    report = list(hdri.apply(world, hdr_path=_hdr_path(cfg.get("hdri")), exposure_bias=float(cfg.get("hdri_exposure", 2.0)),
-                             portals=bool(cfg.get("portals", False)), dome_material=dome_material, reuse_cube=True))
+    report = list(hdri.apply(world, hdr_path=_hdr_path(cfg.get("hdri")), exposure_bias=float(cfg.get("hdri_exposure", 2.0)) + cfg.get("look_ev", 0.0),
+                             portals=bool(cfg.get("portals", False)), dome_material=dome_material, reuse_cube=True,
+                             rotation_deg=cfg.get("hdri_rotation_deg"), aim=lighting.sky_aim(cfg)))
     lighting._sun_sky(world, cfg, report)
+    # the real map's sun direction (a user's sun_rotation or the .tm's site), from the PROJECT's settings, not the
+    # scenario's preset: the layers are summed with a base baked under that sun
+    lighting._aim_sun(world, lighting.settings(), report)
     if cfg.get("bake") == "final":       # as lighting.setup does after hdri.apply: the real bake has it, the copy must match
         lighting._sky_lower_hemisphere(world, cfg, report)
     # Lightmass world settings (quality, bounces, level scale) are NOT set here on purpose: the copy inherits the real

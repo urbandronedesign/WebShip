@@ -426,6 +426,16 @@ if (renderer.xr) renderer.xr.addEventListener('sessionend', () => {
                      exposure: renderer.toneMappingExposure });
 });
 
+// a tour stop's look (tour.js): its exposure change, the way a scenario switch changes it: ?exposure= pins, VR waits
+function scaleExposure(k) {
+  if (params.get('exposure') || !(k > 0) || k === 1) return;
+  if (renderer.xr.isPresenting) { pendingExposure *= k; return; }
+  renderer.toneMappingExposure *= k;
+  console.log(`[webship] exposure x${k.toFixed(2)} (tour stop) -> ${renderer.toneMappingExposure.toFixed(2)}`);
+  setSpecOcclusion({ strength: params.get('specocc') === null ? 1 : Number(params.get('specocc')),
+                     exposure: renderer.toneMappingExposure });
+}
+
 // the reflection probes' first capture (at load, or at the load-time ?scene= switch), then their irradiance on the
 // meshes without a lightmap. Planar mirrors are shown as their plain surface meanwhile (no mirror inside a cube map).
 async function captureAllProbes() {
@@ -837,7 +847,7 @@ async function main() {
       .then(go).catch(e => console.error('[webship] XR session refused', e));
   }
   tour = await createTour({ renderer, camera, rig, collider, menu: variants, walker: () => walker, xr: () => xr, flash,
-                            walk: () => { if (mode !== 'walk') setMode('walk'); } }, params);   // ?tour=auto|0|<n>, ?dwell=<s>
+                            walk: () => { if (mode !== 'walk') setMode('walk'); }, scaleExposure }, params);   // ?tour=auto|0|<n>, ?dwell=<s>
   const particles = await createParticles({ scene, renderer, camera, fx: params.get('fx'),   // ?fx=0 off, ?fx=rain|snow weather
     isVR: NATIVE || /OculusBrowser|Quest/i.test(navigator.userAgent),
     irradianceAt: probes.some(p => p.sh) ? createIrradianceField(probes, { collider }).irradianceAt : null });

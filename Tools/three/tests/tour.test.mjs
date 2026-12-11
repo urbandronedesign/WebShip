@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { parseStops, yawFromDirection, turnBetween, createFader, createAutoplay, keyAction, FADE_MS } from '../viewer/tour.js';
+import { parseStops, yawFromDirection, turnBetween, createFader, createAutoplay, keyAction, FADE_MS, EV_LIMIT, WHITE_NEUTRAL_K, evFactor, whiteBalanceGains } from '../viewer/tour.js';
 
 const stop = (name, order, extra = {}) => ({ name, position: [1, 1.6, 2], direction: [1, 0, 0], fov: 70, order, ...extra });
 
@@ -126,4 +126,35 @@ test('keyAction: 1-9 jump (visitor mode, stop must exist), N next, P previous (v
   assert.deepEqual(keyAction('KeyP', 5, true), { prev: true });
   assert.equal(keyAction('KeyP', 5, false), null);                   // ?debug=1: P is "probes"
   assert.equal(keyAction('KeyW', 5, true), null);
+});
+
+test('parseStops keeps a stop\'s look (exposure_bias in EV, white_temperature in K) only when it is a sane number', () => {
+  const s = parseStops({ stops: [
+    stop('A', 0, { exposure_bias: -1.5, white_temperature: 5200 }),
+    stop('B', 1, { exposure_bias: 40, white_temperature: 99 }),                 // clamped to +-3 EV; 99 K is not a white balance
+    stop('C', 2, { exposure_bias: 'bright', white_temperature: null }),
+    stop('D', 3),
+  ] });
+  assert.equal(s[0].exposure_bias, -1.5); assert.equal(s[0].white_temperature, 5200);
+  assert.equal(s[1].exposure_bias, EV_LIMIT); assert.ok(!('white_temperature' in s[1]));
+  assert.ok(!('exposure_bias' in s[2]) && !('white_temperature' in s[2]));
+  assert.ok(!('exposure_bias' in s[3]));
+});
+
+test('evFactor: a stop of exposure doubles the exposure', () => {
+  assert.equal(evFactor(0), 1); assert.equal(evFactor(1), 2); assert.equal(evFactor(-2), 0.25);
+  assert.ok(Math.abs(evFactor(1) * evFactor(-1) - 1) < 1e-12);                  // a change and its undo cancel
+});
+
+test('whiteBalanceGains: neutral at 6500 K, a warm source lifts the blue, a cool one lifts the red', () => {
+  assert.equal(whiteBalanceGains(WHITE_NEUTRAL_K), null);
+  assert.equal(whiteBalanceGains(undefined), null);
+  const warm = whiteBalanceGains(3200);                                         // scene lit by a 3200 K lamp: cancel the orange
+  assert.equal(Math.max(...warm), 1); assert.ok(warm[2] > warm[1] && warm[1] > warm[0], warm.join());
+  const cool = whiteBalanceGains(9000);
+  assert.ok(cool[0] > cool[2], cool.join());
+  for (const k of [1500, 2800, 4000, 5200, 8000, 15000]) {
+    const g = whiteBalanceGains(k);
+    assert.ok(g.every(c => c > 0 && c <= 1), `${k} K: ${g}`);
+  }
 });

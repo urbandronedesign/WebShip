@@ -23,6 +23,8 @@ import time
 import unreal
 
 from webship import intake as _intake
+from webship import look as _look
+from webship import sun as _sun
 from webship import zones as _zones
 
 SKY_SPHERE = "/Engine/EngineSky/BP_Sky_Sphere.BP_Sky_Sphere_C"
@@ -86,11 +88,23 @@ DEFAULTS = {
     # the HDRI daylight's sun (WS_Sun) and sky light, applied on every run (lighting presets change them):
     # sun_temperature in K (None: white), sun_intensity 0 = no sun (night)
     "sun_temperature": None,
+    # the Twinmotion look (look.py), 0 / None = none: "look_ev" shifts the volume's manual exposure (the first image's
+    # EV relative to the scene), "white_temp" is its white balance in Kelvin. settings() fills them from the .tm's
+    # inventory unless the intake sets them by hand.
+    "look_ev": 0.0, "white_temp": None,
 }
 
 
 def settings() -> dict:
-    return {**DEFAULTS, **(_intake.load_intake().get("lighting") or {})}
+    """DEFAULTS over intake "lighting", plus what the .tm decides when the user has not (sun.resolve: sun_source and, for
+    "twinmotion", the sun's rotation / colour; look.volume_look: look_ev, white_temp). Nothing here writes intake.json."""
+    data = _intake.load_intake()
+    mine = data.get("lighting") or {}
+    inventory = (data.get("twinmotion") or {}).get("inventory")
+    cfg = {**DEFAULTS, **mine}
+    cfg.update({k: v for k, v in _sun.resolve(mine, inventory).items() if k != "sun_temperature" or "sun_temperature" not in mine})
+    cfg.update({k: v for k, v in _look.volume_look(inventory).items() if k not in mine})
+    return cfg
 
 
 def _actors(world, cls):
@@ -115,11 +129,22 @@ def _post_process(world, cfg, report):
                             ("reflection_method", unreal.ReflectionMethod.SCREEN_SPACE),
                             ("auto_exposure_method", unreal.AutoExposureMethod.AEM_MANUAL),
                             ("auto_exposure_apply_physical_camera_exposure", False),
-                            ("auto_exposure_bias", cfg["exposure_bias"])):
+                            ("auto_exposure_bias", cfg["exposure_bias"] + cfg.get("look_ev", 0.0))):
             s.set_editor_property("override_" + prop, True)
             s.set_editor_property(prop, value)
+        white = cfg.get("white_temp")
+        if white:               # the first Twinmotion image's white balance; not every build exposes it: a note, not a failure
+            try:
+                s.set_editor_property("override_white_temp", True)
+                s.set_editor_property("white_temp", float(white))
+            except Exception as e:  # noqa: BLE001
+                report.append(f"white balance not set on {ppv.get_actor_label()} ({e})")
+                white = None
         ppv.set_editor_property("settings", s)
-        report.append(f"{ppv.get_actor_label()}: GI None, SSR, Manual exposure {cfg['exposure_bias']:+.1f}")
+        report.append(f"{ppv.get_actor_label()}: GI None, SSR, Manual exposure "
+                      f"{cfg['exposure_bias'] + cfg.get('look_ev', 0.0):+.1f}"
+                      + (f" (Twinmotion look {cfg['look_ev']:+.1f})" if cfg.get("look_ev") else "")
+                      + (f", white balance {float(white):.0f} K" if white else ""))
 
 
 def _add_sun_sky(world, cfg, report) -> None:
@@ -456,6 +481,41 @@ def _lightmap_density(world, zones, cfg, report):
                       "class at its minimum")
 
 
+def sky_aim(cfg) -> tuple | None:
+    """(pitch, yaw) the HDRI's sun must meet, or None: only when settings() aims the sun (the .tm's site, a user's
+    sun_rotation) and the sun is up. hdri.apply turns the dome and the sky light so the sky's sun sits under it
+    (intake "lighting" "hdri_rotation_deg" overrides the number)."""
+    if cfg.get("aim_sun") and not cfg.get("sun_off"):
+        return float(cfg["sun_pitch"]), float(cfg["sun_yaw"])
+    return None
+
+
+def _aim_sun(world, cfg, report):
+    """Aim WS_Sun where settings() says: sun.resolve's "aim_sun" (a user's sun_rotation, or the .tm's date and site), after
+    hdri.apply has pointed every sun at its HDRI's. A night (sun below the horizon) switches the sun off instead of aiming it
+    at the ground; the .tm's sun colour (sun_temperature) is set here too, as _sun_sky does for a preset. Static lights keep
+    the rotation in the bake and lights_export reads it back from the actor, so the viewer needs no second source."""
+    if not cfg.get("aim_sun"):
+        return
+    for a in _actors(world, unreal.DirectionalLight):
+        if not a.get_actor_label().startswith("WS_"):
+            continue
+        a.modify()
+        a.set_actor_rotation(unreal.Rotator(roll=0.0, pitch=cfg["sun_pitch"], yaw=cfg["sun_yaw"]), False)
+        c = a.get_component_by_class(unreal.DirectionalLightComponent)
+        if cfg.get("sun_off"):
+            c.set_editor_property("affects_world", False)
+        if cfg.get("sun_source") == "twinmotion" and not cfg.get("sun_off"):
+            c.set_editor_property("intensity", float(cfg["sun_intensity"]))      # the .tm's lux by ratio (sun.resolve)
+        if cfg.get("sun_source") == "twinmotion" and cfg.get("sun_temperature"):
+            c.set_editor_property("use_temperature", True)
+            c.set_editor_property("temperature", float(cfg["sun_temperature"]))
+        where = (f"azimuth {cfg['sun_azimuth']:.1f}, elevation {cfg['sun_elevation']:.1f}, UTC{cfg['sun_utc_offset_hours']:+g} {cfg['sun_zone']}, {cfg['sun_intensity']:g} lux"
+                 if cfg.get("sun_source") == "twinmotion" else "intake sun_rotation")
+        report.append(f"{a.get_actor_label()}: aimed by {cfg['sun_source']} ({where}): pitch {cfg['sun_pitch']:.1f}, "
+                      f"yaw {cfg['sun_yaw']:.1f}" + ("; below the horizon: sun off" if cfg.get("sun_off") else ""))
+
+
 def _sun_sky(world, cfg, report):
     """WebShip's sun (WS_Sun) and sky light from the settings: intensity, colour temperature, off at 0 (night)."""
     for a in _actors(world, unreal.DirectionalLight):
@@ -575,6 +635,7 @@ def setup(world=None) -> dict:
     world = world or unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
     zones = _zones.get(world)
     report: list[str] = []
+    sky_turn = None
     with unreal.ScopedEditorTransaction("WebShip: lighting setup"):
         _post_process(world, cfg, report)
         kind = _lights(world, cfg, report)
@@ -623,14 +684,20 @@ def setup(world=None) -> dict:
                 hdr = cfg["hdri"] if isinstance(cfg["hdri"], str) else None
                 if hdr and not os.path.isabs(hdr):           # a preset's file name: the plugin's Templates/HDRI
                     hdr = os.path.join(os.path.dirname(hdri.__file__), "..", "..", "..", "Templates", "HDRI", hdr)
-                report.extend(hdri.apply(world, hdr_path=hdr, exposure_bias=float(cfg.get("hdri_exposure", 2.0)),
-                                         portals=bool(cfg.get("portals", False))))
+                report.extend(hdri.apply(world, hdr_path=hdr, exposure_bias=float(cfg.get("hdri_exposure", 2.0)) + cfg.get("look_ev", 0.0),
+                                         portals=bool(cfg.get("portals", False)),
+                                         rotation_deg=cfg.get("hdri_rotation_deg"), aim=sky_aim(cfg)))
+                sky_turn = hdri.rotation_for(hdr, cfg.get("hdri_rotation_deg"), sky_aim(cfg))[0]
                 _sun_sky(world, cfg, report)
             if bake == "final":                          # after hdri.apply: it may have added the sky light
                 _sky_lower_hemisphere(world, cfg, report)
+        _aim_sun(world, cfg, report)                     # last: hdri.apply aimed every sun at its HDRI's
     unreal.EditorLoadingAndSavingUtils.save_map(world, world.get_path_name().split(".")[0])
     data = _intake.load_intake()
     data.setdefault("steps", {})["lighting_setup"] = {"done": time.strftime("%Y-%m-%d %H:%M"), "kind": kind}
+    data.setdefault("lighting", {})["sun_source"] = cfg["sun_source"]       # output only: settings() recomputes it
+    if sky_turn is not None:                         # output only too; "hdri_rotation_deg" is the key to SET by hand
+        data["lighting"]["hdri_rotation_applied"] = sky_turn
     _intake.save_intake(data)
     path = _intake.write_report("lighting", "# Lighting setup\n\n" + "\n".join(f"- {r}" for r in report) + "\n")
     return {"kind": kind, "report": path, "lines": report}

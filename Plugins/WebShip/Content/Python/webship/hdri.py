@@ -7,6 +7,11 @@ apply(world, hdr_path, exposure_bias):
   removes the engine sky sphere (WS_SkySphere);
 - WS_SkyLight: source = that cubemap (stays Static: baked);
 - WS_Sun: rotated to the HDRI's sun (`Tools/hdri_sun.py` writes <hdr>.json; UE's long-lat mapping);
+- the sky turned about the vertical by `rotation_deg` (intake "lighting" "hdri_rotation_deg" when set by hand, else the turn
+  that puts the HDRI's sun under WS_Sun's aim, lighting._aim_sun / sun.hdri_rotation): the dome (the M_WS_HDRISky "Rotation"
+  parameter, degrees) AND the sky light cubemap (source_cubemap_angle) get the SAME number, so the visible sun, the
+  sky light's directional term and the shadows agree. Positive = the HDRI's sun moves to a larger UE yaw. Item 9's
+  extracted HDRIs use the same key;
 - Lightmass Portals (WS_Portal_*) on the openings of the building's outer walls (wall_openings: empty or glazed
   holes in each side of its box);
 - manual exposure bias on the WebShip post-process.
@@ -63,9 +68,38 @@ def import_cube(hdr_path: Path, report: list, reuse: bool = False):
     return cube
 
 
-def build_dome_material(cube, report: list, name: str = "M_WS_HDRISky"):
+def default_hdr() -> Path:
+    return Path(__file__).resolve().parents[3] / "Templates" / "HDRI" / "kloofendal_48d_partly_cloudy_puresky_2k.hdr"
+
+
+def sidecar(hdr_path: str | Path | None = None) -> dict:
+    """The HDRI's sun as Tools/hdri_sun.py wrote it (<hdr>.json: u, v, elevation, azimuth, sun_yaw, sun_pitch)."""
+    hdr = Path(hdr_path) if hdr_path else default_hdr()
+    return json.loads(hdr.with_suffix(".json").read_text(encoding="utf-8"))
+
+
+def rotation_for(hdr_path: str | Path | None, rotation_deg: float | None = None, aim: tuple | None = None):
+    """(degrees to turn the sky, note) for apply(): the explicit rotation_deg when given (intake "hdri_rotation_deg"), else
+    the turn that puts the HDRI's sun under `aim` = (pitch, yaw) of the sun light (sun.hdri_rotation), else (0.0, ""). The
+    note names the elevation gap that turning cannot close. Pure but for reading the sidecar."""
+    from webship import sun
+    info = sidecar(hdr_path)
+    if rotation_deg is not None:
+        return float(rotation_deg), f"sky turned {float(rotation_deg):+.1f} deg (hdri_rotation_deg)"
+    if aim is None:
+        return 0.0, ""
+    rot = round(sun.hdri_rotation(aim[1], info["azimuth"]), 3)
+    gap = (-aim[0]) - info["elevation"]
+    return rot, (f"sky turned {rot:+.1f} deg so its sun (azimuth {info['azimuth']:.1f}) meets the sun's "
+                 f"({(aim[1] + 180.0) % 360.0:.1f}); elevations differ by {gap:+.1f} deg (the HDRI's {info['elevation']:.1f}, "
+                 f"the sun's {-aim[0]:.1f}): turning cannot close that")
+
+
+def build_dome_material(cube, report: list, name: str = "M_WS_HDRISky", rotation_deg: float = 0.0):
     """name: another asset for a map copy with another sky (the lighting scenarios): the cube is the material's default
-    texture, so rebuilding the shared M_WS_HDRISky would change the real map's dome too."""
+    texture, so rebuilding the shared M_WS_HDRISky would change the real map's dome too. rotation_deg: the scalar
+    parameter "Rotation", the sky turned about the vertical so its content moves to a larger yaw (the lookup direction is
+    turned the other way)."""
     mel = unreal.MaterialEditingLibrary
     path = f"{LIGHTING_DIR}/{name}"
     mat = unreal.load_asset(path) if unreal.EditorAssetLibrary.does_asset_exist(path) else None
@@ -80,10 +114,52 @@ def build_dome_material(cube, report: list, name: str = "M_WS_HDRISky"):
     neg = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply, -700, 0)
     neg.set_editor_property("const_b", -1.0)                 # camera vector points to the camera: flip it
     mel.connect_material_expressions(cam, "", neg, "A")
+    # the sky turned by Rotation degrees: sample at the view direction turned by -Rotation about Z. With c = cos, s = sin:
+    # x' = x c + y s, y' = -x s + y c, z' = z (period 360: the Sine / Cosine nodes take degrees)
+    rot = mel.create_material_expression(mat, unreal.MaterialExpressionScalarParameter, -900, 300)
+    rot.set_editor_property("parameter_name", "Rotation")
+    rot.set_editor_property("default_value", float(rotation_deg))
+    cos_n = mel.create_material_expression(mat, unreal.MaterialExpressionCosine, -700, 300)
+    sin_n = mel.create_material_expression(mat, unreal.MaterialExpressionSine, -700, 400)
+    for n in (cos_n, sin_n):
+        n.set_editor_property("period", 360.0)
+        mel.connect_material_expressions(rot, "", n, "")
+    comps = []
+    for i, ch in enumerate(("R", "G", "B")):
+        m = mel.create_material_expression(mat, unreal.MaterialExpressionComponentMask, -650, -200 + 100 * i)
+        for c in ("r", "g", "b"):
+            m.set_editor_property(c, c == ch.lower())
+        mel.connect_material_expressions(neg, "", m, "")
+        comps.append(m)
+
+    def combine(a, an, b, bn, sign):
+        ma = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply, -550, 0)
+        mb = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply, -550, 100)
+        mel.connect_material_expressions(a, "", ma, "A")
+        mel.connect_material_expressions(an, "", ma, "B")
+        mel.connect_material_expressions(b, "", mb, "A")
+        mel.connect_material_expressions(bn, "", mb, "B")
+        if sign < 0:
+            mb2 = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply, -500, 100)
+            mb2.set_editor_property("const_b", -1.0)
+            mel.connect_material_expressions(mb, "", mb2, "A")
+            mb = mb2
+        add = mel.create_material_expression(mat, unreal.MaterialExpressionAdd, -450, 50)
+        mel.connect_material_expressions(ma, "", add, "A")
+        mel.connect_material_expressions(mb, "", add, "B")
+        return add
+    new_x = combine(comps[0], cos_n, comps[1], sin_n, +1)        # x c + y s
+    new_y = combine(comps[1], cos_n, comps[0], sin_n, -1)        # y c - x s
+    xy = mel.create_material_expression(mat, unreal.MaterialExpressionAppendVector, -400, 0)
+    mel.connect_material_expressions(new_x, "", xy, "A")
+    mel.connect_material_expressions(new_y, "", xy, "B")
+    xyz = mel.create_material_expression(mat, unreal.MaterialExpressionAppendVector, -350, 0)
+    mel.connect_material_expressions(xy, "", xyz, "A")
+    mel.connect_material_expressions(comps[2], "", xyz, "B")
     tex = mel.create_material_expression(mat, unreal.MaterialExpressionTextureSampleParameterCube, -500, 0)
     tex.set_editor_property("parameter_name", "HDRI")
     tex.set_editor_property("texture", cube)
-    mel.connect_material_expressions(neg, "", tex, "UVs")
+    mel.connect_material_expressions(xyz, "", tex, "UVs")
     inten = mel.create_material_expression(mat, unreal.MaterialExpressionScalarParameter, -500, 250)
     inten.set_editor_property("parameter_name", "Intensity")
     inten.set_editor_property("default_value", 1.0)
@@ -93,7 +169,7 @@ def build_dome_material(cube, report: list, name: str = "M_WS_HDRISky"):
     mel.connect_material_property(mul, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     mel.recompile_material(mat)
     unreal.EditorAssetLibrary.save_loaded_asset(mat)
-    _log(report, f"sky dome material {path} (unlit, view-direction cubemap)")
+    _log(report, f"sky dome material {path} (unlit, view-direction cubemap, Rotation {float(rotation_deg):+.1f} deg)")
     return mat
 
 
@@ -294,18 +370,23 @@ SITE_M = 150.0                    # a "house" box wider than this is a site (Ser
 
 
 def apply(world=None, hdr_path: str | Path | None = None, exposure_bias: float = 2.0,
-          portals: bool | None = None, dome_material: str = "M_WS_HDRISky", reuse_cube: bool = False) -> list:
+          portals: bool | None = None, dome_material: str = "M_WS_HDRISky", reuse_cube: bool = False,
+          rotation_deg: float | None = None, aim: tuple | None = None) -> list:
     """portals: OPT-IN (intake lighting "portals": true; None and False place none). The automatic ones were wrong on
     SUITE_1 (Docs/HANDOFF.md: the owner deleted them by hand), and a bad portal costs a bake. When on, a site box
     wider than SITE_M still gets none: wall_openings rasterizes each side of the box at 10 cm, which a 1.8 km site
-    can't afford, and a site's daylight doesn't come in through windows anyway."""
+    can't afford, and a site's daylight doesn't come in through windows anyway.
+    rotation_deg / aim: the sky's turn (rotation_for): a number of degrees, or the (pitch, yaw) of the sun the HDRI's sun must
+    meet. Both None = unturned. The turn goes to the dome and to the sky light, the same number."""
     world = world or unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
-    hdr = Path(hdr_path) if hdr_path else \
-        Path(__file__).resolve().parents[3] / "Templates" / "HDRI" / "kloofendal_48d_partly_cloudy_puresky_2k.hdr"
+    hdr = Path(hdr_path) if hdr_path else default_hdr()
     report: list = []
-    sun_info = json.loads(hdr.with_suffix(".json").read_text(encoding="utf-8"))
+    sun_info = sidecar(hdr)
+    turn, note = rotation_for(hdr, rotation_deg, aim)
     cube = import_cube(hdr, report, reuse=reuse_cube)
-    mat = build_dome_material(cube, report, dome_material)
+    mat = build_dome_material(cube, report, dome_material, turn)
+    if note:
+        _log(report, note)
     eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
     hlo, hhi = _house_box(world)
     centre = unreal.Vector(*[(hlo[i] + hhi[i]) / 2 for i in range(3)])
@@ -336,6 +417,7 @@ def apply(world=None, hdr_path: str | Path | None = None, exposure_bias: float =
             sky.modify()
             sc.set_editor_property("source_type", unreal.SkyLightSourceType.SLS_SPECIFIED_CUBEMAP)
             sc.set_editor_property("cubemap", cube)
+            sc.set_editor_property("source_cubemap_angle", turn)       # the dome's Rotation, the same number
             sc.recapture_sky()
             _log(report, f"{sky.get_actor_label()}: specified cubemap {cube.get_name()}, "
                          f"{sc.get_editor_property('mobility')}, intensity {sc.get_editor_property('intensity')}")
@@ -343,9 +425,9 @@ def apply(world=None, hdr_path: str | Path | None = None, exposure_bias: float =
         suns = [a for a in _actors(world, unreal.DirectionalLight)]
         for sun in suns:
             sun.modify()
-            sun.set_actor_rotation(unreal.Rotator(roll=0.0, pitch=sun_info["sun_pitch"], yaw=sun_info["sun_yaw"]), False)
-            _log(report, f"{sun.get_actor_label()}: aimed like the HDRI sun (pitch {sun_info['sun_pitch']}, "
-                         f"yaw {sun_info['sun_yaw']})")
+            yaw = sun_info["sun_yaw"] + turn            # the HDRI's sun, turned with its sky
+            sun.set_actor_rotation(unreal.Rotator(roll=0.0, pitch=sun_info["sun_pitch"], yaw=yaw), False)
+            _log(report, f"{sun.get_actor_label()}: aimed like the HDRI sun (pitch {sun_info['sun_pitch']}, yaw {yaw:.1f})")
         for light_cls in (unreal.PointLight, unreal.SpotLight, unreal.RectLight):
             for a in _actors(world, light_cls):
                 c = a.get_component_by_class(unreal.LightComponent)

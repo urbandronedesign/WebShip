@@ -8,6 +8,10 @@ forward vector, glTF frame), fov (horizontal degrees), order (index in the list)
 trailing number ("Camera 2" before "Camera 10"); labels without a number come after, by label. A camera that looks at
 no scene (scene_verdict) is not a stop: it is listed under "skipped" (name, reason) in tour.json and in the log. Read-only.
 
+A stop made from a camera that Twinmotion named after one of its images also carries that image's look when the .tm was
+read (intake twinmotion.inventory): "exposure_bias" (EV relative to the scene, look.py) and "white_temperature" (Kelvin);
+a key is absent when the .tm has no value. The viewer applies them on arrival (viewer/tour.js).
+
 The conversion is collision_export.to_gltf, the one every exporter uses, so a stop lands where the collision mesh is.
 """
 
@@ -19,6 +23,7 @@ import os
 import re
 
 from webship import intake as _intake
+from webship import look as _look
 from webship import zones as _zones
 from webship.collision_export import to_gltf
 
@@ -108,9 +113,10 @@ def tm_cameras(media: list, camera_labels) -> list:
 
 
 def build_stops(cams: list, start: dict | None = None, boxes: list = (), play: dict | None = None,
-                tm_images: list = ()) -> tuple:
+                tm_images: list = (), looks: dict | None = None) -> tuple:
     """cams: [{"label", "location" (cm), "forward", "fov"}]; start: {"location" (PlayerStart, cm), "yaw" (degrees)};
-    boxes/play: the scene (scene_verdict); tm_images: tm_cameras() output, ordered and checked with the cameras.
+    boxes/play: the scene (scene_verdict); tm_images: tm_cameras() output, ordered and checked with the cameras;
+    looks: look.looks(inventory), {image name: {exposure_bias, white_temperature}}, added to every stop named after an image.
     Returns (stops, skipped): the ordered stops, Start first, each with "order" and "source" (camera | tm; Start has
     none); skipped: [{"name", "reason"}] for the cameras and images that look at nothing."""
     stops, skipped = [], []
@@ -129,6 +135,7 @@ def build_stops(cams: list, start: dict | None = None, boxes: list = (), play: d
             continue
         st = stop_from_ue(c["label"], c["location"], c["forward"], c.get("fov", DEFAULT_FOV))
         st["source"] = c.get("source", "camera")
+        st.update(_look.for_camera(looks or {}, c["label"]))      # a .tm image stop is named after its image: same look
         stops.append(st)
     for i, s in enumerate(stops):
         s["order"] = i
@@ -186,7 +193,10 @@ def export(world, out_dir: str | None = None) -> dict:
     os.makedirs(out_dir, exist_ok=True)
     path = os.path.join(out_dir, "tour.json")
     cams, start, boxes, play = _collect(world)
-    stops, skipped = build_stops(cams, start, boxes, play, tm_cameras(_tm_media(), [c["label"] for c in cams]))
+    # read, not written: the inventory of the .tm (tm_intake), absent when no .tm was read
+    inventory = (_intake.load_intake().get("twinmotion") or {}).get("inventory")
+    stops, skipped = build_stops(cams, start, boxes, play, tm_cameras(_tm_media(), [c["label"] for c in cams]),
+                                 _look.looks(inventory))
     if skipped:                                 # the operator sees why a camera is not a stop
         unreal.log("WEBSHIP_TOUR skipped: " + ", ".join(f"{s['name']} ({s['reason']})" for s in skipped))
     if not stops:                               # no file = no tour in the viewer (and no stale one)

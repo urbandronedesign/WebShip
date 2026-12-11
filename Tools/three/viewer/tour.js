@@ -8,10 +8,15 @@
 // eye (physics.js teleportTarget: walkable + room to stand), else eye height - EYE; facing the stop's direction.
 // On the desktop the camera takes the whole direction (pitch too); in VR the rig only ever turns about the vertical
 // axis (xr.turnBy) so the horizon stays level, then xr.teleportTo keeps the head over the target.
+// A stop may carry the look of its Twinmotion image (tour.py, look.py): "exposure_bias" (EV, relative to the scene: the
+// viewer's own measured exposure is the baseline, so 0 changes nothing) and "white_temperature" (Kelvin). On arrival the
+// exposure moves by the DIFFERENCE from the stop before (ctx.scaleExposure, main.js: the scenario switch's path, pinned by
+// ?exposure=, deferred in VR) and the white balance is a multiply tint over the canvas (desktop only; neutral = none).
 import * as THREE from 'three';
 import { teleportTarget, EYE } from './physics.js';
 
 export const FADE_MS = 350, DEFAULT_DWELL_S = 8, FLOOR_REACH = 4;
+export const WHITE_NEUTRAL_K = 6500, WHITE_RANGE_K = [1500, 15000], EV_LIMIT = 3;
 
 // ---- pure parts (tests/tour.test.mjs)
 
@@ -25,9 +30,38 @@ export function parseStops(json) {
     .sort((a, b) => (Number.isFinite(a.s.order) ? a.s.order : a.i) - (Number.isFinite(b.s.order) ? b.s.order : b.i) || a.i - b.i)
     .map(({ s, i }) => {
       const n = Math.hypot(...s.direction) || 1;
-      return { name: String(s.name || `Stop ${i + 1}`), position: s.position.slice(),
-               direction: s.direction.map(c => c / n), fov: Number.isFinite(s.fov) ? s.fov : 90 };
+      const stop = { name: String(s.name || `Stop ${i + 1}`), position: s.position.slice(),
+                     direction: s.direction.map(c => c / n), fov: Number.isFinite(s.fov) ? s.fov : 90 };
+      if (Number.isFinite(s.exposure_bias)) stop.exposure_bias = Math.max(-EV_LIMIT, Math.min(EV_LIMIT, s.exposure_bias));
+      if (Number.isFinite(s.white_temperature) && s.white_temperature >= WHITE_RANGE_K[0] && s.white_temperature <= WHITE_RANGE_K[1]) {
+        stop.white_temperature = s.white_temperature;
+      }
+      return stop;
     });
+}
+
+// the exposure factor of a change of `ev` stops
+export const evFactor = ev => 2 ** ev;
+
+// colour of a black body at `k` Kelvin, 0..255 per channel (Tanner Helland's fit: good to a few percent, 1000-40000 K)
+function blackBody(k) {
+  const t = k / 100, clamp = v => Math.max(0, Math.min(255, v));
+  const r = t <= 66 ? 255 : 329.698727446 * (t - 60) ** -0.1332047592;
+  const g = t <= 66 ? 99.4708025861 * Math.log(t) - 161.1195681661 : 288.1221695283 * (t - 60) ** -0.0755148492;
+  const b = t >= 66 ? 255 : t <= 19 ? 0 : 138.5177312231 * Math.log(t - 10) - 305.0447927307;
+  return [clamp(r), clamp(g), clamp(b)];
+}
+
+// white balance set to `k` Kelvin: the gains (0..1, the largest is 1) that turn a scene lit by a k-Kelvin source neutral,
+// relative to the 6500 K neutral. Below 6500 the scene is warm, so the blue is lifted (and the others held down); null =
+// neutral (no tint needed)
+export function whiteBalanceGains(k) {
+  if (!Number.isFinite(k)) return null;
+  const ref = blackBody(WHITE_NEUTRAL_K), src = blackBody(k);
+  const g = ref.map((c, i) => c / Math.max(src[i], 1));
+  const m = Math.max(...g);
+  const n = g.map(c => c / m);
+  return n.every(c => c > 0.99) ? null : n;
 }
 
 // rig.rotation.y that makes the -Z forward axis look along d (horizontal part), as xr.enterAt's yaw; null when d is vertical
@@ -93,7 +127,8 @@ export function keyAction(code, count, digits) {
 // ---- the viewer
 
 // ctx: { renderer, camera, rig, collider, walker: () => walker, xr: () => xr|null, menu (variants.js)|null,
-//        walk?() (leave orbit mode), flash?(text), data? (tour.json parsed; else fetched) }
+//        walk?() (leave orbit mode), flash?(text), scaleExposure?(factor) (a stop's exposure_bias), data? (tour.json parsed;
+//        else fetched) }
 export async function createTour(ctx, params = new URLSearchParams()) {
   const mode = params.get('tour');
   if (mode === '0' || mode === 'off') return null;
@@ -108,6 +143,18 @@ export async function createTour(ctx, params = new URLSearchParams()) {
   const fader = createFader(FADE_MS);
   const auto = createAutoplay({ count: stops.length, dwellMs: (Number(params.get('dwell')) || DEFAULT_DWELL_S) * 1000 });
   const arrivals = [];
+  // the look of the stop the visitor is at: exposure in stops, applied so far; the tint overlay for the white balance
+  let appliedEv = 0;
+  const tint = document.createElement('div');
+  tint.style.cssText = 'position:fixed;inset:0;background:#fff;mix-blend-mode:multiply;opacity:0;pointer-events:none;z-index:3';
+  document.body.appendChild(tint);
+  function applyLook(stop) {
+    const ev = stop.exposure_bias || 0;
+    if (ev !== appliedEv && ctx.scaleExposure) { ctx.scaleExposure(evFactor(ev - appliedEv)); appliedEv = ev; }
+    const g = whiteBalanceGains(stop.white_temperature);
+    tint.style.opacity = g ? '1' : '0';
+    if (g) tint.style.background = `rgb(${g.map(c => Math.round(c * 255)).join(',')})`;
+  }
   // the visitor starts on the PlayerStart: stop 0 when the export named it "Start" (tour.py START_NAME); else on no stop
   let index = stops[0].name === 'Start' ? 0 : -1;
 
@@ -146,6 +193,7 @@ export async function createTour(ctx, params = new URLSearchParams()) {
   }
   function arrive(i, instant) {
     place(stops[i]);
+    applyLook(stops[i]);
     index = i;
     auto.arrived(performance.now(), i);
     if (!instant && ctx.flash) ctx.flash(`${i + 1}. ${stops[i].name}`);
@@ -214,7 +262,7 @@ export async function createTour(ctx, params = new URLSearchParams()) {
       if ('go' in a) api.goTo(a.go); else if (a.next) api.next(); else api.prev();
       return true;
     },
-    dispose() { clearInterval(timer); veil.remove(); },
+    dispose() { clearInterval(timer); veil.remove(); tint.remove(); },
   };
   if (ctx.menu && ctx.menu.setTour) ctx.menu.setTour(api);
 

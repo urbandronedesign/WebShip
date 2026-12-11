@@ -243,6 +243,37 @@ look in the editor and in the browser.
   own coordinates and date as decoded from the `.tm` (not repeated here). `lights.json` carries it to
   the viewer unchanged.
 - **Files**: `webship/sun.py` (new), `lighting.py`, `Tests/test_sun.py`.
+- **Status: built 2026-12-11 (uncommitted), gate passed** (`Tests/test_sun.py` against published solar values for
+  Greenwich and Sydney at the solstices, a Meeus declination, 0.5 degree tolerance; `Tests/test_lighting_presets.py` on
+  recorded intake facts, including the rotation read back as `lights.json` does). Not yet judged by the owner in the
+  editor or the viewer. What it does and what it assumes:
+  - `lighting.settings()` asks `sun.resolve()`; precedence is intake `"lighting"."sun_rotation"` (user), the old
+    `sun_pitch` / `sun_yaw` keys (user, not re-aimed), a chosen `"preset"` (the preset's HDRI sun), the `.tm` site
+    (`scene_environment` date + coordinates), else the default. The rule used is written to `"lighting"."sun_source"`.
+  - `lighting._aim_sun()` rotates WS_Sun last (after `hdri.apply` pointed every sun at its HDRI's); a sun below the
+    horizon is switched off. `lights_export` reads the actor, so `lights.json` carries the rotation with no change; the
+    viewer turns the sky until its sun pixel meets the sun (and the editor's sky turns too, below).
+  - **Zone**: the `.tm` date is a zone-less FDateTime and the file has no time-zone property, so it is read as the
+    site's wall-clock time. The zone comes from a small table in `sun.py` (`ZONES`: bounding boxes for Western / Central
+    / Eastern Europe, UK and Ireland, Portugal, Turkey, the Gulf, the four US zones, China, Japan and Korea, Australia,
+    New Zealand), each with its standard offset and its daylight-saving rule (EU, US, southern), decided on the DATE: a
+    French site in July is UTC+2. Outside the table it falls back to `round(longitude / 15)`, no DST. The boxes are
+    coarse, so a border town can land an hour off (about 15 degrees of azimuth); `"utc_offset_hours"` overrides, and the
+    report names the zone and offset used.
+  - **North**: not in the file (Geolocation is empty): +X is north, `"north_yaw"` overrides.
+  - **Colour**: `mSunTemperature` is used when `mSunUseTemperature` is true and the value is in 1000-40000 K; when the
+    images disagree the most common value is the scene's.
+  - **Intensity (measured)**: on the Serre `.tm`, `mSunIntensity` is 100000.0 on every image: Twinmotion's stock sun in
+    lux. It is mapped by its ratio to that default onto WebShip's sun (`3.14 lux x ratio`, clamped to 0-3x); Serre's is
+    ratio 1, so unchanged. A hand-set `"sun_intensity"` wins.
+  - **The sky turns with the sun.** `hdri.apply` turns the dome (the `M_WS_HDRISky` material's `Rotation` parameter, in
+    degrees) and the sky light (`source_cubemap_angle`) by the same number, so the HDRI's sun azimuth meets WS_Sun's. The
+    number is `sun.hdri_rotation(sun yaw, the HDRI's sidecar azimuth)`; `"hdri_rotation_deg"` in intake `"lighting"` sets
+    it by hand (and is the key plan item 9's extracted HDRIs use). The applied turn is written to
+    `"hdri_rotation_applied"` (output only). Elevation cannot be turned: the report logs the gap between the HDRI's sun
+    and the real one. `lights.json` `"sky"."rotation_deg"` carries the turn for reference; the viewer still aligns the sky
+    by `sun_uv` and the sun's direction, which gives the same answer. The sign of the cubemap angle in the editor is
+    unchecked: confirm the visible sun sits under the sun's shadows.
 
 ### 2. Missing images as tour stops (S, sonnet)
 
@@ -266,6 +297,21 @@ look in the editor and in the browser.
   range.
 - **Gate**: unit tests, plus an owner check.
 - **Files**: `tour.py`, `lighting.py`.
+- **Status: built 2026-12-11 (uncommitted), unit-gated; owner check outstanding.** `webship/look.py` (pure,
+  `Tests/test_look.py`) reads the per-image values of `inventory.exposure` (`mAutoExposureToggle`,
+  `mAutoExposureBias` / `mManualExposureBias` by mode, `mWhiteTemperature`; `{"by_media": {...}}` when the images differ)
+  and `tour.py` writes `exposure_bias` and `white_temperature` on the stops whose camera is named after an image.
+  - **EV mapping** (`look.exposure_ev`, the one function): WebShip's exposure is calibrated to its own sun and sky
+    (`exposure_bias` 0, presets 1.0 to 3.0), not to Twinmotion's physical sun, so Twinmotion's absolute bias is not
+    copied. An image's EV is `(its bias - the median bias of the scene's images) * 1.0`, clamped to 3 stops: images that
+    agree change nothing. The 1.0 stop per Twinmotion unit is an assumption (Twinmotion is built on Unreal); change
+    `EV_PER_TM_STEP` if the owner check says otherwise.
+  - **UE**: the WebShip post-process volume takes the first image's EV on top of its own exposure (`look_ev`) and its
+    white balance (`white_temp`, skipped with a note when the build lacks the property). Both overridable in intake
+    `"lighting"`.
+  - **Viewer** (`tour.js`, `main.js scaleExposure`): on arrival the exposure moves by the difference from the previous
+    stop, through the scenario switch's path (`?exposure=` pins it, VR defers it to the session's end); the white
+    balance is a multiply tint over the canvas on the desktop only.
 - The viewer change is a separate commit. Items 4, 5 and 8 touch the viewer too (and item 7 adds a people
   module), each in its own commit.
 

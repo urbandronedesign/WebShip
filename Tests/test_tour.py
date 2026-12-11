@@ -125,6 +125,7 @@ def test_json_roundtrip():
     with tempfile.TemporaryDirectory() as d:
         tour._collect = lambda world: ([cam("Camera 1"), far], {"location": (0.0, 0.0, 92.0), "yaw": 0.0}, scene(), None)
         tour._tm_media = lambda: []                                       # no .tm: the cameras alone, as before
+        tour._intake.load_intake = lambda: {}                             # and no inventory: stops without a look
         r = tour.export(None, d)
         data = json.load(open(os.path.join(d, "tour.json"), encoding="utf-8"))
         assert r["count"] == 2 and data["frame"] == "gltf-metres" and data["stops"] == stops
@@ -188,10 +189,56 @@ def test_json_roundtrip_with_tm_images():
     with tempfile.TemporaryDirectory() as d:
         tour._collect = lambda world: (cams, None, scene(), None)
         tour._tm_media = lambda: tm_media(7)
+        tour._intake.load_intake = lambda: {}
         r = tour.export(None, d)
         data = json.load(open(os.path.join(d, "tour.json"), encoding="utf-8"))
         assert r["count"] == 7 and [s["source"] for s in data["stops"]][5:] == ["tm", "tm"]
         assert near(data["stops"][6]["position"], (7.0, 1.6, 0.0))
+
+
+def test_stops_carry_the_image_look():
+    # intake twinmotion.inventory as tm_intake records it: per-image values under by_media (look.py); Camera 1 / Camera 2 are
+    # named after images ("Image 1" folds to "image1"), Terrasse is not an image at all
+    inv = {"exposure": {"mManualExposureBias": {"by_media": {"Camera1": -6.0, "Camera 2": -4.0, "Image3": -5.0}},
+                        "mWhiteTemperature": {"by_media": {"Camera1": 5200.0, "Camera 2": 6500.0, "Image3": 6500.0}}},
+           "media": [{"name": "Camera1", "has_pose": True}, {"name": "Camera 2", "has_pose": True}, {"name": "Image3", "has_pose": True}]}
+    looks = tour.look.looks(inv) if hasattr(tour, "look") else tour._look.looks(inv)
+    stops, _ = tour.build_stops([cam("Camera 1", 2), cam("Camera 2", 3), cam("Terrasse", 4)], None, scene(), None, (), looks)
+    by = {st["name"]: st for st in stops}
+    assert by["Camera 1"]["exposure_bias"] == -1.0 and by["Camera 1"]["white_temperature"] == 5200      # median -5
+    assert by["Camera 2"]["exposure_bias"] == 1.0 and by["Camera 2"]["white_temperature"] == 6500
+    assert "exposure_bias" not in by["Terrasse"] and "white_temperature" not in by["Terrasse"]        # no image, no look
+    # no .tm: the stops are exactly what they were
+    plain, _ = tour.build_stops([cam("Camera 1", 2)], None, scene())
+    assert "exposure_bias" not in plain[0] and plain == tour.build_stops([cam("Camera 1", 2)], None, scene(), None, (), {})[0]
+    # and the look survives the file
+    with tempfile.TemporaryDirectory() as d:
+        tour._collect = lambda world: ([cam("Camera 1", 2), cam("Camera 2", 3)], None, scene(), None)
+        tour._tm_media = lambda: []
+        tour._intake.load_intake = lambda: {"twinmotion": {"inventory": inv}}
+        tour.export(None, d)
+        data = json.load(open(os.path.join(d, "tour.json"), encoding="utf-8"))
+        assert [st.get("exposure_bias") for st in data["stops"]] == [-1.0, 1.0]
+
+
+def test_tm_image_stops_carry_their_images_look():
+    # Image6 / Image7 have no camera: they become "tm" stops named after their image, and take that image's look
+    inv = {"exposure": {"mManualExposureBias": {"by_media": {"Image1": -6.0, "Image6": -4.0, "Image7": -5.0}},
+                        "mWhiteTemperature": {"by_media": {"Image1": 6500.0, "Image6": 4200.0, "Image7": 6500.0}}},
+           "media": [{"name": n, "has_pose": True} for n in ("Image1", "Image6", "Image7")]}
+    cams = [cam("Image1", 100.0)]
+    extra = tour.tm_cameras(tm_media(7), ["Image1", "Image2", "Image3", "Image4", "Image5"])
+    stops, _ = tour.build_stops(cams, None, scene(), None, extra, tour._look.looks(inv))
+    by = {st["name"]: st for st in stops}
+    assert by["Image6"]["source"] == "tm" and by["Image6"]["exposure_bias"] == 1.0 and by["Image6"]["white_temperature"] == 4200
+    assert by["Image7"]["exposure_bias"] == 0.0 and by["Image1"]["exposure_bias"] == -1.0 and by["Image1"]["source"] == "camera"
+    with tempfile.TemporaryDirectory() as d:                                  # and through export()
+        tour._collect = lambda world: (cams, None, scene(), None)
+        tour._tm_media = lambda: tm_media(7)
+        tour._intake.load_intake = lambda: {"twinmotion": {"inventory": inv}}
+        tour.export(None, d)
+        data = json.load(open(os.path.join(d, "tour.json"), encoding="utf-8"))
+        assert {st["name"]: st.get("exposure_bias") for st in data["stops"]}["Image6"] == 1.0
 
 
 if __name__ == "__main__":

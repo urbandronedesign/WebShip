@@ -139,6 +139,12 @@ def _sky_dome(world, out_dir: str) -> dict | None:
         return None
     shutil.copyfile(src, os.path.join(out_dir, "sky.hdr"))
     sky = {"hdri": "sky.hdr", "source": os.path.basename(src), "intensity": inten or 1.0}
+    try:        # the turn hdri.apply gave the dome (degrees): informational, the viewer aligns by sun_uv and the sun's direction
+        sky["rotation_deg"] = float(mel.get_material_instance_scalar_parameter_value(mat, "Rotation")
+                                    if isinstance(mat, unreal.MaterialInstance)
+                                    else mel.get_material_default_scalar_parameter_value(mat, "Rotation"))
+    except Exception:
+        pass
     meta = os.path.splitext(src)[0] + ".json"
     if os.path.isfile(meta):
         with open(meta, encoding="utf-8") as f:

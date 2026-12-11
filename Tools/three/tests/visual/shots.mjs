@@ -99,10 +99,11 @@ export async function main(argv) {
       const file = slug(i, v.name) + '.png', t0 = Date.now(), errors = [];
       const page = await browser.newPage();
       await page.setViewport({ width: W, height: H, deviceScaleFactor: 1 });
-      // a 404 console line carries no URL: take it from the response instead, and let the optional files (favicon,
+      // a 404 console line carries no URL: take it from the response instead, and let the optional files (favicon, site.json,
+      // glass_presets.json: the loading screen's and the glass tints' project overrides,
       // effects.json, tour.json ...) be absent without failing the view
       page.on('console', m => { if (m.type() === 'error' && !/status of 404/.test(m.text())) errors.push(m.text()); });
-      page.on('response', r => { if (r.status() >= 400 && !/favicon\.ico|\/(effects|tour|lights|probes|variants)\.json$/.test(r.url())) errors.push(`HTTP ${r.status()} ${r.url()}`); });
+      page.on('response', r => { if (r.status() >= 400 && !/favicon\.ico|\/site\.json$|\/(effects|tour|lights|probes|variants|glass_presets)\.json$/.test(r.url())) errors.push(`HTTP ${r.status()} ${r.url()}`); });
       page.on('pageerror', e => errors.push('PAGEERROR ' + e.message));
       page.on('requestfailed', r => errors.push('REQFAIL ' + r.url()));
       let url = `http://127.0.0.1:${o.port}/?debug=0${v.query}`;

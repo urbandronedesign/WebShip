@@ -36,11 +36,11 @@ export function variantsNamesOf(json) {
 
 // grab.js: wildcards (* ?), case-insensitive, also against the name without a trailing copy number. GLTFLoader
 // sanitises node names (PropertyBinding.sanitizeNodeName: spaces -> _, no [ ] . : /), so the glTF name is sanitised too
-const wildcard = p => new RegExp('^' + p.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$', 'i');
-const sanitize = n => String(n || '').replace(/\s/g, '_').replace(/[[\].:/]/g, '');
+export const wildcard = p => new RegExp('^' + p.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$', 'i');
+export const sanitize = n => String(n || '').replace(/\s/g, '_').replace(/[[\].:/]/g, '');
 
-const isMirrorLike = m => m && m.getMetallicFactor() >= 0.9 && m.getRoughnessFactor() <= 0.15;
-const mul3 = (m, x, y, z, w) => [m[0] * x + m[4] * y + m[8] * z + m[12] * w, m[1] * x + m[5] * y + m[9] * z + m[13] * w,
+export const isMirrorLike = m => m && m.getMetallicFactor() >= 0.9 && m.getRoughnessFactor() <= 0.15;
+export const mul3 = (m, x, y, z, w) => [m[0] * x + m[4] * y + m[8] * z + m[12] * w, m[1] * x + m[5] * y + m[9] * z + m[13] * w,
   m[2] * x + m[6] * y + m[10] * z + m[14] * w];
 const det3 = m => m[0] * (m[5] * m[10] - m[9] * m[6]) - m[4] * (m[1] * m[10] - m[9] * m[2]) + m[8] * (m[1] * m[6] - m[5] * m[2]);
 // inverse transpose of the upper 3x3 (column-major 3x3 out), for normals under non-uniform scale

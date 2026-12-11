@@ -20,6 +20,7 @@ import { createGrab } from './grab.js';
 import { createVariants } from './variants.js';
 import { loadLightLayers, initialScenario, scenarioSuns } from './light_layers.js';
 import { shadowReserve, scenarioLights, lightsOn, exposureFactor, scenarioStart, refreshProbes } from './light_layers_plan.js';
+import { installLod, shadowState } from './lod.js';
 import { createXR } from './xr.js';
 import { createTour } from './tour.js';
 import { createQuality } from './quality.js';
@@ -104,6 +105,7 @@ const walkMat = new THREE.MeshBasicMaterial({ color: 0x33dd55, transparent: true
   polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, clippingPlanes: [clip] });
 
 let mode = 'walk', collider = null, walkable = null, info = null, walker = null, startPos = null, startDir = null;
+let lod = null, lodRelease = false;               // lod.js: distance culling of small props (null until installed)
 let marker = null, visual = null, visualInfo = '', view = 'collision', fx = null, fxOn = true, fxStrength = 1;
 let makeMat = null, litEntries = [], probes = [], probesOn = false, mirrors = [], unbaked = null;
 let grab = null, variants = null, xr = null, deskHeld = null, pickProbe = () => null;
@@ -436,9 +438,12 @@ function withoutMirrors(fn) {
 // cost), the unlit fill measured again and the exposure scaled by 2^(EV to - EV from) (?exposure= pins it). The lamp
 // layers keep their weights.
 async function applyScenarioLights(scen, root, to, from) {
+  // the baked sun's shadow map and the probes are redrawn below: every small prop drawn until the next frame has rendered
+  // them (main loop: lodRelease), or they would be missing from both
+  if (lod) { lod.hold(true); lodRelease = false; }
   const data = scen ? scenarioLights(mainLights, scen) : mainLights;
   root = scen ? root : 'scene/';
-  if (!data) return;
+  if (!data) { if (lod) lodRelease = true; return; }
   const t0 = performance.now();
   let skyNew = false;
   if (data.sky && skyTex && params.get('sky') !== '0') {
@@ -506,6 +511,7 @@ async function applyScenarioLights(scen, root, to, from) {
   if (skyNew && params.get('skykey') !== '0') skyKey();   // loadSky reset the background intensity
   console.log(`[webship] scenario lights: ${(performance.now() - t0).toFixed(0)} ms, of which ${probes.length} probes ` +
               `re-captured in ${msProbes.toFixed(0)} ms`);
+  if (lod) lodRelease = true;
 }
 
 async function measureFill() {
@@ -783,10 +789,25 @@ async function main() {
   window.__ready = true;
   loading.ready();                                     // fade from black into the start view, help collapsed
 
+  // distance culling of small props (lod.js): once the frozen Static sun shadow map has been rendered, never with live
+  // shadow lights; ?cull=0 off. Grabbables stay out (a grab re-parents them; compress already leaves them alone).
+  let lodWait = !!visual && params.get('cull') !== '0';
+  const tryLod = () => {
+    const st = shadowState(renderer.shadowMap);
+    if (st === 'pending') return;
+    lodWait = false;
+    if (st === 'live') { console.log('[webship] distance culling off: live shadow lights redraw their shadow map every frame'); return; }
+    const held = new Set(grab ? grab.items.map(i => i.obj) : []);
+    lod = installLod(visual, { exclude: o => { for (let p = o; p; p = p.parent) if (held.has(p)) return true; return false; } });
+    if (lod.total) console.log(`[webship] distance culling: ${lod.total} small props`);
+  };
+
   const clock = new THREE.Clock();
   let frames = 0, fpsT = 0, fps = 0;
   renderer.setAnimationLoop(() => {
     const dt = Math.min(clock.getDelta(), 0.1);
+    if (lodWait) tryLod();
+    if (lodRelease && shadowState(renderer.shadowMap) !== 'pending') { lod.hold(false); lodRelease = false; }
     quality.tick();
     if (particles) particles.update(dt);               // uniforms only: time, camera, fire-light flicker
     frames++; fpsT += dt; if (fpsT > 0.5) { fps = Math.round(frames / fpsT); frames = 0; fpsT = 0; }
@@ -814,6 +835,7 @@ async function main() {
       `feet ${f.x.toFixed(2)}, ${f.y.toFixed(2)}, ${f.z.toFixed(2)} m` +
       (clip.constant < 1e5 ? '<br>ceilings hidden (4)' : '') +
       (visual ? `<br>${view === 'scene' ? visualInfo : 'collision view'} (6) · exposure ${renderer.toneMappingExposure.toFixed(2)} ([ ])` : '') +
+      (lod && lod.total ? `<br>distance culling: ${lod.culled()} of ${lod.total} small props hidden` : '') +
       (visual ? `<br>reflections: ${probesOn ? probes.length + ' local probes' : 'generic environment'} (P)` +
         (mirrors.length ? `, ${mirrors.length} planar mirror${mirrors.length > 1 ? 's' : ''} (M)` : '') +
         (unbaked && unbaked.added.length ? `<br>live lights: ${unbaked.added.join(', ')} ${unbaked.group.visible ? 'on' : 'off'} (L)` : '') : '') +

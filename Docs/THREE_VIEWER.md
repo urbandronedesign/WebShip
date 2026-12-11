@@ -99,6 +99,8 @@ glTF exporter sees. The collision export and `compress.mjs` read the same block:
 | `merge_cell_m` | 8 | Draw-call merge cell (`compress.mjs`, `--merge-cell-m` wins; 0 or not a number = off), capped at the automatic probes' cell (2-6 m; without `collision.json`: 6 m) |
 | `merge_max_verts` | 65536 | Most vertices per merged mesh (above 65535: 32-bit indices) |
 | `merge_shared_max_verts` | 1000 | (`--merge-shared-max-verts` wins) Shared geometry (a mesh several nodes draw, or one model under several materials) is merged only up to this many vertices per primitive: merging copies it per use |
+| `cull_small_m` | 0.35 | Distance cull (`compress.mjs`, `--cull-small-m` wins): a static node whose world bounds are under this (largest side, metres) is a small prop and gets `extras.wsCullDistance` |
+| `cull_distance_m` | 12 | (`--cull-distance-m` wins; 0 or not a number = no cull) The distance past which a small prop is not drawn, times its size class: tiny (under a third of `cull_small_m`) x0.5, small (under two thirds) x0.75, the rest x1 |
 | `collision_tolerance_cm` | 1 | Collision simplification tolerance (env `WEBSHIP_COLLISION_TOLERANCE_CM` wins) |
 | `denoise` | true | `false`: no denoising or dilation (the lightmaps go out as baked; a `scene.glb` denoised by an earlier export is restored from `scene_raw.glb`) |
 | `denoise_strength` | 1 | Blend of the denoised lightmap with the baked one (0..1; `--strength` of `denoise_lightmaps.mjs`) |
@@ -156,6 +158,19 @@ Also:
   `near_colour_mb` ranking. A merged lightmapped node lists its sources' keys in `extras.wsMergedKeys` (informational,
   nothing reads it). `scene_c.json` `"merge"` has the counts. Serre_GRP01 (6 m cells): 182 nodes into 65 meshes,
   1,039 to 880 primitives, +3.0 MB (geometry +2.4).
+- **Distance culling of small props** (`cull_small.mjs`, after the merge; `viewer/lod.js`): the exporter writes ONE LOD
+  per mesh (`web_trim.py` picks it), so the file has no lower LOD to switch to and **LOD levels wait for the exporter**:
+  what ships is a cull. A static node under `cull_small_m` gets `extras.wsCullDistance`; the viewer wraps it in a
+  `THREE.LOD` (the object from 0, an empty level from that distance, 10 % hysteresis) that the renderer updates itself
+  with the camera of `render(scene, camera)` (in WebXR the XR camera at the head). Never culled: grabbables and what is
+  under them, variant targets (`variants.json`), light-layer keyed lightmapped nodes, mirror-like surfaces, merged
+  meshes (`extras.wsSources`), instanced, skinned and animated nodes, nodes with children, anything at or over
+  `cull_small_m` (the walls and floors). The Static sun's shadow map is rendered once and frozen: the viewer wraps the
+  props only after that render, so a culled caster keeps its shadow; with live shadow lights (redrawn every frame) it
+  does not cull at all. `?cull=0` turns it off; `?debug=1` shows "N of M small props hidden". `scene_c.json` `"cull"` has
+  the counts per class and the reasons for the nodes kept. Serre_GRP01 (with its light layers): 78 of 720 mesh nodes get a
+  distance (tiny 8, small 53, medium 17); kept: 261 in light layers, 261 not small, 42 merged, 34 with children, 23
+  mirror-like, 21 instanced; +4 KB of glTF JSON. The distance is measured from the node's pivot.
 
 Serre_GRP01 (`texture_cap` 1024, `normal_cap` 512, `collision_tolerance_cm` 5):
 - lit scene 392 → 146.5 MB, 17,878 → 713 mesh nodes;
@@ -290,6 +305,7 @@ Combine with `&`, e.g. `?xrscale=0.8&mirrors=0`.
 | `probesize=<px>` | 256 desktop, 128 in a headset | Probe cube size (the SH irradiance of the probes comes from a separate 32 px cube) |
 | `autoprobes=<n>` | 24 | Most automatic probes over the walkable floor (0 = none); the cell grows until at most n cells have floor |
 | `probecell=<m>` | floor's longest side / 6, 2-6 m | Cell size of the automatic probes |
+| `cull=0` | on | No distance culling of small props (`lod.js`) |
 | `specocc=<k>` | 1 | Specular occlusion of the probe reflections in dim corners: 0 = off, k scales the effect |
 | `mirrors=0` | on | No planar mirrors (saves one scene render per frame, per eye in VR) |
 | `lights=0` | on | No unbaked lights |
@@ -351,6 +367,7 @@ and the Lightmass bake already has the bounce and AO.
 | `lights.js` | Adds Stationary / Movable lights from `lights.json` (sun with shadows, spots, points; rect lights not yet) |
 | `post.js` | GTAO / SSR / SSGI pipelines (WebGPU only) |
 | `xr.js` | WebXR: rig on `local-floor`, controllers, hands, pinch, teleport arc, stick walking (capsule walker), snap / smooth turn, comfort vignette, grab and menu input |
+| `lod.js` | Distance culling: wraps the nodes carrying `extras.wsCullDistance` in a `THREE.LOD` once the frozen sun shadow map has been rendered; `shadowState`, `installLod` |
 | `grab.js` | Grabbables: matching, pick, drop with a ballistic fall against "solid", reset |
 | `variants.js` | Variant groups, material swaps that keep the lightmap, 3D canvas-button menu; tabs Options / Tour / Lights |
 | `light_layers.js` + `light_layers_plan.js` | Light switches: loads `scene_c/layers.json`, binds the base + up to K layer lightmaps per material, the switches (shared uniforms), lamp shades and live lamps; lighting scenarios (`setScenario`: swaps the base under the same layers, `initialScenario` for `?scene=`); `light_layers_plan.js` is the pure part (`?lights=` / `?scene=` parsing, K-slot plan, per-node choice, sampler room, instance rows, a scenario's lights and base slot) |
@@ -361,6 +378,7 @@ and the Lightmass bake already has the bounce and AO.
 | --- | --- |
 | `serve.py` | Local server (`--project`, `--port`); sends `Cache-Control: no-store` |
 | `serve_https.py` | The same server over HTTPS on all interfaces, for the Quest Browser without adb (`--project`, `--port`, `--cert`/`--key`); makes a per-PC self-signed certificate (section 2) |
+| `cull_small.mjs` | Distance-cull policy of `compress.mjs`: size class and `extras.wsCullDistance` per small static node, and the nodes it leaves alone |
 | `compress.mjs` + `epic_lightmaps.mjs` | glTF-Transform compression that keeps the UE lightmap extension and the lightmap UVs |
 | `extract_layer.mjs <Project> <id> [--png]` / `--finish` | Light layers: a layer export's lightmaps to `scene_c\layers\<id>\lm_<k>.ktx2` (UASTC, mips, like compress) + `scene_c\layers\<id>.json` (per node key); `--finish` writes `scene_c\layers.json` |
 | `inspect_textures.mjs <glb>` | Texture bytes by slot (base colour, normal, lightmap, ...) |

@@ -108,7 +108,11 @@ def _find_duplicates(actors: list) -> list:
     return pairs
 
 
-def check(udatasmith: str | Path) -> dict:
+def check(udatasmith: str | Path, tm_path: str | Path | None = None, tm_inventory: dict | None = None,
+          tm_error: str | None = None) -> dict:
+    """tm_path: the project's .tm, read for the "tm-lost-<feature>" issues (fidelity.lost_issues); tm_inventory: an
+    inventory already read (tm_intake reads it once for intake.json too); tm_error: why the caller could not read it
+    (class + fixed reason, no path), reported as "tm-unreadable". None of them: only what the XML shows."""
     path = Path(udatasmith)
     root_dir = path.parent
     scene = ET.parse(path).getroot()
@@ -306,6 +310,21 @@ def check(udatasmith: str | Path) -> dict:
               "groups: culled by distance (web) and closer on Quest", auto=True)
     if any(m["lightmap_uv"] < 0 for m in meshes.values()) and lights:
         issue("info", "lightmap-uvs", "meshes have no lightmap UVs: the import generates them (needed for a bake)", auto=True)
+    # What Twinmotion authored that the export loses (Docs/TWINMOTION_FIDELITY.md): info only, one per feature. Never
+    # allowed to break the check: a .tm we cannot read only costs these lines.
+    if host == "Twinmotion" or tm_path or tm_inventory or tm_error:
+        from webship import fidelity, tmfile
+        try:
+            if tm_inventory is None and tm_path and not tm_error:
+                tm_inventory = tmfile.inventory(tm_path)
+        except Exception as e:  # noqa: BLE001 - an unreadable .tm is not a broken export
+            tm_error = f"{type(e).__name__}: the .tm could not be read"     # never str(e): it holds the path
+            tm_inventory = None
+        if tm_error:
+            issue("info", "tm-unreadable", f"{tm_error}: lost features from the export only")
+        lost = fidelity.lost_issues(fidelity.survey_udatasmith(path, scene), tm_inventory)
+        issues.extend({k: i[k] for k in ("severity", "code", "message", "auto")} for i in lost)
+        facts["tm_lost"] = {i["code"]: i["count"] for i in lost}
     facts["issues"] = issues
     facts["status"] = "fail" if any(i["severity"] == "fail" for i in issues) else (
         "warn" if any(i["severity"] == "warn" for i in issues) else "ok")

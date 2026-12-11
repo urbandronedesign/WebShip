@@ -122,6 +122,53 @@ Production bake 7 min 53 s, 1070 meshes, 24 atlases, `_BuiltData` 85.6 MB agains
   Adobe_Props_16 3.7 %, Rock_8 1.2 %. The bake report's oracle line lists them. The engine's measure cannot be matched
   (3e), so what is left is LOD0 layouts the engine itself generated; the next lever is a source re-export, not the audit.
 
+## 2026-12-11 (evening): Twinmotion fidelity survey, first rung
+
+The particle method (read the `.tm` for what Datasmith drops, put an equivalent on both sides) applied to everything
+Twinmotion authors. Matrix, `.tm` format, public-doc cross-check and the ranked plan: [TWINMOTION_FIDELITY.md](TWINMOTION_FIDELITY.md).
+
+**What the survey records.**
+- `Tools\tm_survey.py` (plain Python, no editor; `tm-step.ps1 -Step survey` runs it before the editor survey). It writes
+  `reports\tm_survey.json` + `.md`: every .udatasmith element, attribute, metadata key and material parameter
+  (counts, 3 examples), plus the `.tm` inventory.
+- The `.tm` inventory (`tmfile.inventory`): object classes, hidden objects, library items by category, animated
+  people, trees, HDRIs, media (images with their camera pose).
+- The settings decoded **by name** from the images' property tracks: weather, sun, date, location, exposure, white
+  balance, camera look, ocean.
+- `intake.json`: `"twinmotion"."inventory"` (summary; dropped when the `.tm` is unreadable), `"check"."tm_lost"`, and
+  `"check"."tm_error"` (class + fixed reason, never a path).
+- `check.py` lists one info issue per lost feature (`tm-lost-<feature>`); `tm-unreadable` when the `.tm` fails.
+- Serre: 12 features: animated-people 4 (empty Actors), weather, sun-time, hdri 2, camera-look 7, ies 10 (the
+  `IES_xx` profiles the lights reference are not in the export), media 2 (Image6 and Image7 are not cameras),
+  vegetation-wind 244, material-animation 5, uv-projection 9, water 2, hidden 7.
+
+**Decoding.**
+- Compressed objects are Oodle Kraken, in chunks of at most 256 KiB, read through the `oo2core_9_win64.dll` the
+  Twinmotion / UE installs ship (found at run time, fuzz-safe; `WEBSHIP_OODLE_DLL` overrides, `none` turns it off).
+- Every size read from the file is capped (chunk, body, nesting); a bad blob is counted, never a hang or a crash.
+- A missing source or a survey bug is a notice; only an unparsable `.udatasmith` fails the step.
+
+**First-rung files.**
+- New: `webship\fidelity.py`, `Tools\tm_survey.py`, `Tests\test_tm_survey.py`, `Docs\TWINMOTION_FIDELITY.md`.
+- Changed: `webship\tmfile.py`, `webship\check.py`, `Tools\tm_intake.py`, `Tools\tm-step.ps1`, USER_GUIDE (survey
+  row).
+- Tests: `python Tests\test_tm_survey.py` (synthetic .udatasmith + SQLite .tm; an Oodle round trip where a DLL exists).
+
+**Not built.** Every recovery step (sun from date/location, missing images as tour stops, exposure per image,
+credits from the Sketchfab CC-BY metadata, weather, IES library, animated people, water, and item 9 the backdrop HDRI
+translation, owner's request): plan section of the doc.
+
+**Not decoded.**
+- The environment object's bare fields beyond 4 (coordinates) and 5 (date).
+- The animated people's animation choice (`1070` fields 2 and 4).
+- Classes `1054` (unnamed media, videos or panoramas?), `1097`, `1011`, `1118`-`1120`, `1128`, `1162`, `1802`,
+  `1808`.
+- The `F8 0D 59 00` binary archives and the `TMDA` payloads. The embedded HDRI's container is read (a protobuf with
+  two 1024 x 1024 texture records, pixel format 55, from a 2048 x 1024 source, plus the sun direction); its pixels
+  are not (plan item 9).
+- Per-instance particle sliders.
+- Every class id is measured on Serre only; phasing, section cuts, notes, vehicles and paths were not in it.
+
 ## 2026-12-11: Phase 3, UI-3: the headset menu as UMG (untested on a device, not compiled)
 
 - `UWebShipMenuWidget` (WebShipXR, builds its tree in code) replaces the cube + text-render buttons of

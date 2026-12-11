@@ -305,7 +305,7 @@ Close the project's editor, then in PowerShell (`$P = "E:\UE5Projects\<Name>"`):
 
 | Step | Command | What it does | Time (Desert) |
 | --- | --- | --- | --- |
-| Survey | `tm-step.ps1 -Project $P -Step survey` | Report only: triangles, draw calls, textures vs. the budgets | 1 min |
+| Survey | `tm-step.ps1 -Project $P -Step survey` | Report only: triangles, draw calls, textures vs. the budgets. First, without the editor, the Twinmotion fidelity survey: what the export and the `.tm` hold and which Twinmotion features are lost (`reports\tm_survey.md` / `.json`; [TWINMOTION_FIDELITY.md](TWINMOTION_FIDELITY.md)) | 1 min |
 | **Plan** | `tm-step.ps1 -Project $P -Step plan` | **Scene type** (interior / exterior / large site / product) and the **strategy within budget** (which levers, how far), predicted numbers; `reports\plan.md`. Read-only: Optimize applies it | < 1 min |
 | Optimize | `tm-step.ps1 -Project $P -Step optimize` | Zones, LODs, huge meshes reduced, identical materials merged, vegetation culling; with `"prep_stage": "edit"` (see below) objects stay separate | 2–4 min |
 | Materials | `tm-step.ps1 -Project $P -Step materials` | Twinmotion materials → light WebShip materials (same textures and values) | 4 min |

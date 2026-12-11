@@ -36,13 +36,14 @@ WebShip/
 ├─ Docs/          HANDOFF.md (current state), PLAN.md, ANDROID_QUEST_SETUP.md, USER_GUIDE.md,
 │                 UE_TO_WEBXR.md (end-to-end path), UI.md (editor UI), THREE_VIEWER.md + PLAN_THREE_APP.md (three.js / WebXR
 │                 viewer), PUBLISH_THREE_WEBXR.md, PLAN_BAKE_AUDIT.md (bake audit v2: rules, measured loop)
+│                 TWINMOTION_FIDELITY.md (what the Datasmith route loses vs Twinmotion, the .tm format, recovery plan)
 ├─ Plugins/WebShip/
 │  ├─ Content/Python/init_unreal.py, webship/*.py   editor Python: menu.py (WebShip menu), panel.py (panel logic),
 │  │              panel_spec.py (panel layout as data) + panel_build.py (generates Content/EUW_WebShip and
 │  │              Content/UI/WBP_WS_*), style.py (editor style tokens), ui_lint.py, guide_html.py, MCP toolsets;
 │  │              three.py (three.js / WebXR export status, doctor rows, GitHub Pages site folder);
 │  │              Twinmotion intake (M6): tmfile, newproject, intake, survey, zones, prep, materials, lighting,
-│  │              horizon, start; AutoPrep (M7): check, classify, estimate, planner, profiles
+│  │              horizon, start; AutoPrep (M7): check, classify, estimate, planner, profiles; fidelity (tm-lost-* survey)
 │  │              bake audit v2: bake_rules, bake_rules_scene, bake_budget (rules), bake_audit (facade),
 │  │              bake_log, testbake (measured loop)
 │  ├─ Templates/  ini templates (Wasm, Android), Project/ (new-project template), Profiles/ (scene types, M7)
@@ -51,6 +52,7 @@ WebShip/
 ├─ Tools/         webship.ps1 (headless builds: -Target Quest|Web), webship_report.py (apk|web),
 │                 three/ (three.js / WebXR viewer, export-all.ps1 = menu's first section, compress.mjs, tests),
 │                 install-into-project.ps1, quest-check.cmd, tm-intake.ps1 + tm_intake.py (Twinmotion import),
+│                 tm_survey.py (Twinmotion fidelity survey, no editor),
 │                 tm-step.ps1 (one intake step headless), editor/tm_*.py (step runners)
 └─ Tests/         headless checks (UnrealEditor-Cmd -run=pythonscript)
 ```

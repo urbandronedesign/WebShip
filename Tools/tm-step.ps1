@@ -4,7 +4,9 @@
 
 .DESCRIPTION
   Steps, in order (see Docs\USER_GUIDE.md, "From a Twinmotion project"):
-    survey     read-only report: triangles, draw calls, textures against the web/Quest budgets
+    survey     read-only report: triangles, draw calls, textures against the web/Quest budgets; first, without an editor,
+               the Twinmotion fidelity survey (Tools\tm_survey.py: what the export and the .tm hold, which Twinmotion
+               features Unreal and the web lose -> reports\tm_survey.json + .md, intake.json twinmotion.inventory)
     plan       AutoPrep: scene check, scene type, strategy within budget (read-only; optimize applies it)
     optimize   zones, LODs, Nanite fallback for huge meshes, instancing, vegetation culling   (webship\prep.py)
     materials  Twinmotion master materials -> WebShip masters                                 (webship\materials.py)
@@ -342,6 +344,29 @@ if ($Step -eq "bakelayers") {
     "bakelayers: {0} bakes in {1:N0} min. The viewer switches them on the menu's Lights page (V), or ?lights=<group>:0,<group>:0.5" -f (1 + $ids.Count + $scen.Count), ((Get-Date) - $tAll).TotalMinutes
     if ($scen.Count) { "Lighting scenarios: the menu's Scenes page, or ?scene=<id> ({0})" -f (@($scen | ForEach-Object { $_.id }) -join ", ") }
     exit 0
+}
+
+if ($Step -eq "survey") {
+    # The fidelity half needs no editor (plain Python over the .udatasmith XML and the .tm SQLite): run it first, so a
+    # project whose editor survey fails still gets it. Skipped for a project that was not imported from a Datasmith file.
+    $intakeJson = Get-Content (Join-Path (Split-Path $uproject) "WebShip\intake.json") -Raw -Encoding UTF8 -ErrorAction SilentlyContinue | ConvertFrom-Json
+    if ($intakeJson.source) {
+        $py = Join-Path $EngineDir "Binaries\ThirdParty\Python3\Win64\python.exe"
+        if (-not (Test-Path -LiteralPath $py)) { throw "Engine Python not found: $py" }
+        $ErrorActionPreference = "Continue"      # a native command: PS 5.1 would turn its stderr into a terminating error
+        $out = @(& $py (Join-Path $PSScriptRoot "tm_survey.py") --project (Split-Path $uproject) --quiet 2>&1 | ForEach-Object { "$_" })
+        $ErrorActionPreference = "Stop"
+        $out | ForEach-Object { Write-Host $_ }
+        # Only an explicit FAIL (the .udatasmith cannot be parsed) stops the step. SKIP (source not on this machine),
+        # ERROR (a bug in the survey) or no result line at all (a crash) are notices: the editor survey below still
+        # runs, as it did before the fidelity half existed.
+        if ($out -match "WEBSHIP_TMSURVEY FAIL") { exit 1 }
+        if (-not ($out -match "WEBSHIP_TMSURVEY (PASS|SKIP)")) {
+            Write-Host "WebShip survey: the Twinmotion fidelity survey did not finish (see above); the editor survey runs anyway." -ForegroundColor Yellow
+        }
+    } else {
+        Write-Host "WebShip survey: intake.json has no Datasmith source; Twinmotion fidelity survey skipped."
+    }
 }
 
 $editor = Join-Path $EngineDir "Binaries\Win64\UnrealEditor-Cmd.exe"

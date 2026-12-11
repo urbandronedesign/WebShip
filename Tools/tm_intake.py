@@ -303,9 +303,25 @@ def effect_anchors(tm: dict | None, facts: dict) -> dict:
     return {"anchors": sum(by_type.values()) + audio, "by_type": by_type, "audio": audio, "source": source}
 
 
+def tm_inventory(tm: dict | None) -> tuple[dict | None, str | None]:
+    """(tmfile.inventory of the project's .tm, None) — what the Datasmith export drops: weather, sun, camera looks,
+    media, animated people...; Docs/TWINMOTION_FIDELITY.md. Under a second on Serre (430 MB). (None, error text) when
+    the .tm cannot be read: the text is the class and a fixed reason, never the path (it goes into intake.json and
+    the check report). (None, None) without a .tm."""
+    if not tm or not tm.get("path"):
+        return None, None
+    try:
+        return tmfile.inventory(tm["path"]), None
+    except Exception as e:  # noqa: BLE001 - only the fidelity lines are lost
+        err = f"{type(e).__name__}: the .tm could not be read"
+        say(f"  fidelity: {err}; lost features from the export only")
+        return None, err
+
+
 def finish(args, name: str, udatasmith: Path, app_name: str, source: dict) -> int:
     # AutoPrep pre-import check (seconds, no Unreal): stop before making a project from a broken export
-    facts = check.check(udatasmith)
+    inv, tm_err = tm_inventory(source.get("twinmotion"))
+    facts = check.check(udatasmith, tm_inventory=inv, tm_error=tm_err)
     cls = classify.classify(facts)
     say("")
     say(f"Scene check: {facts['status'].upper()}; looks like: {cls['profile']} ({cls['confidence']:.0%}, "
@@ -326,9 +342,16 @@ def finish(args, name: str, udatasmith: Path, app_name: str, source: dict) -> in
     intake_file = uproject.parent / "WebShip" / "intake.json"
     data = json.loads(intake_file.read_text(encoding="utf-8")) if intake_file.exists() else {}
     data.update(source)
+    if isinstance(data.get("twinmotion"), dict):
+        if inv is not None:
+            data["twinmotion"]["inventory"] = tmfile.inventory_summary(inv)  # the full dump: tm-step.ps1 -Step survey
+        else:
+            data["twinmotion"].pop("inventory", None)    # stale from an earlier run: would contradict check.tm_lost
     data["effects"] = effect_anchors(source.get("twinmotion"), facts)
     data["check"] = {"status": facts["status"], "issues": [i["code"] for i in facts["issues"]],
-                     "guess": cls["profile"], "confidence": cls["confidence"]}
+                     "guess": cls["profile"], "confidence": cls["confidence"],
+                     "tm_lost": list(facts.get("tm_lost", {})),
+                     **({"tm_error": tm_err} if tm_err else {})}
     intake_file.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
     report = result["report"]

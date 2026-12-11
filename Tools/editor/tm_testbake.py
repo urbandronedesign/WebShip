@@ -8,6 +8,7 @@ map the operator is working on, at Preview quality, and the real map and its _Bu
 The copy and its _BuiltData stay on disk; the next test bake overwrites them.
 """
 
+import os
 import traceback
 
 import unreal
@@ -28,6 +29,13 @@ def copy_map(edit_map: str) -> str:
     world = unreal.EditorLoadingAndSavingUtils.load_map(copy)
     if world is None or not world.get_path_name().startswith(copy):
         raise RuntimeError(f"could not load {copy}")
+    # duplicate_asset makes the copy in memory only: without a save there is no .umap, ResavePackages then reports
+    # Success on nothing and the export opens an empty Untitled world (SUITE_1, 2026-12-11). Save, then check the file.
+    if not unreal.EditorLoadingAndSavingUtils.save_map(world, copy):
+        raise RuntimeError(f"could not save {copy}")
+    umap = os.path.join(unreal.Paths.project_content_dir(), copy[len("/Game/"):] + ".umap")
+    if not os.path.isfile(umap):
+        raise RuntimeError(f"{copy} saved but {umap} is not on disk")
     return copy
 
 

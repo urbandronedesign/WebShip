@@ -187,6 +187,9 @@ if ($Step -eq "testbake") {
     Invoke-TestBakeStep "copy the map" @("-run=pythonscript", "-script=$scripts/tm_testbake.py", "-nullrhi") "WEBSHIP_TESTBAKE_COPY PASS" "WEBSHIP_TESTBAKE_COPY FAIL"
     # 2) bake the copy: the bake step's command, other map and quality
     Invoke-TestBakeStep "bake the copy ($quality)" @("-run=resavepackages", "-buildlighting", "-quality=$quality", "-map=$($copyMap.Split('/')[-1])", "-allowcommandletrendering") "Success - " "Failure - |error code: -?[1-9]"
+    # ResavePackages says Success when it finds no map at all (SUITE_1, 2026-12-11: an unsaved copy): the proof is the built data
+    $copyBuilt = Join-Path $proj ("Content\" + $copyMap.Substring(6).Replace("/", "\") + "_BuiltData.uasset")
+    if (-not (Test-Path $copyBuilt)) { Write-Host "WebShip testbake: the bake left no $copyBuilt on disk: nothing was baked." -ForegroundColor Red; exit 1 }
     # 3) export the copy's lit scene to WebShip\three\testbake (the real scene.glb stays)
     $env:WEBSHIP_MAP = $copyMap; $env:WEBSHIP_THREE_OUT = $tbOut
     try { Invoke-TestBakeStep "export the lit scene" @("-run=pythonscript", "-script=$scripts/ws_gltf.py", "-AllowCommandletRendering") "WEBSHIP_GLTF PASS" "WEBSHIP_GLTF FAIL" }

@@ -1006,6 +1006,24 @@ Full reference of the built viewer (pipeline, controls, URL parameters, files, d
   `?emulate=1` IWER). **Not installed / not run:** `npm create @iwsdk` and `npm install` of the new packages were
   refused by the auto-mode permission check; waiting for the user's go (`cd Tools\three\app; npm install`).
 
+## WebShipEditorStyle: what it exposes (Phase 3 UI-0)
+
+`UWebShipEditorStyle` (Source/WebShipEditor, `unreal.WebShipEditorStyle` in Python, a Blueprint function library in
+Widget Blueprints) hands the editor's own Slate style (FAppStyle, the Starship theme) to WebShip's panels, so they match
+the editor and follow the user's theme. Python wrapper with fallbacks: `webship/style.py`. API list: [UI.md](UI.md).
+
+- **Colours** by `EStyleColor` enumerator name (`GetColor` / `GetSlateColor` / `GetColorHex`), read live from
+  `USlateThemeManager`; `GetSlateColor` is an `EStyleColor` reference, so it keeps following the theme.
+- **Brushes / fonts / widget styles** by their FAppStyle name; a missing name warns once (`LogWebShipStyle`) and returns a
+  default. The scroll bar is registered as `Scrollbar` (names are case-insensitive).
+- **`ApplyEditorStyle(root)`** styles a UMG tree by class and by widget-name suffix (`_Primary`, `_Small`, `_Card`, ...).
+  UMG's `UComboBoxString` font and foreground are construction-time only, so the combo's text font is not touched.
+- **`Notify`** is the editor's corner toast; the toast has no warning state, so Warning uses the warning icon.
+- Module deps added: UMG, EditorStyle (private), Slate, SlateCore (public: the header exposes Slate structs).
+- Same build trap as the lightmap library: compile with every UnrealEditor / UnrealEditor-Cmd closed (LNK1104, and a
+  failed link leaves the module manifest missing so every project then fails to load the plugin).
+- Not built or run when written (the editor was in use): the first build may need compile fixes.
+
 ## UI / UX audit (proposed 2026-11-13)
 
 The user asked for a complete UI/UX audit with current best practice after the first iteration of the three.js menu

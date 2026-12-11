@@ -204,7 +204,7 @@ per tick. Not available on GPU: bounce counts, level scale, indirect quality (Li
 | Atlases | not logged (DDC hits) | 83 HQ + 83 LQ, 1024x1024 | same |
 | Warnings / UV overlap warnings | 60 warnings, 42 meshes with overlap | n/a (none logged) | n/a |
 | Volumetric bricks | 3 | 0 | 0 |
-| lightmap_audit (black share / noise medians) | not measured (export stopped) | **not measured**: the glTF export was stopped after 42 min (per-mesh material baking, being fixed separately); redo with the lightmaps-only export when it lands | - |
+| lightmap_audit (black share / noise medians) | not measured (export stopped) | measured 2026-12-11 22:51 with the lightmaps-only export (15 s, 362 MB): 2672/2673 nodes lightmapped, 83 atlases, texels covered 15.2 M of 43.4 M allocated (0.649 wasted: GPU Lightmass packs 32 nodes per 1024 atlas whatever their size), medians waste 0.619 / **black 1** / noise 0 / blockiness 1 | the black median of 1 also came out of the CPU test bake of this copy's SUITE_1_TestBake map (export agent, both bake modes), while Serre scores 0.108: either SUITE_1's exported lightmaps are black or the scorer mis-decodes this scene. **Check first**: open the export in the viewer; until then the GPU quality is unjudged |
 
 Reading: on a scene this small CPU Lightmass is already fast (45 s), so the GPU path is not faster at the Production
 mapping; its `_BuiltData` is 9x larger (more, smaller atlases: open, see below). Its use today is speed at Preview
@@ -222,7 +222,7 @@ the "final" bake mode turns off for the web export because DXT blocks show in th
 lightmaps, about 4x the texture bytes on disk and in the Quest APK; the Quest cook re-encodes the atlases anyway, so its
 size follows the atlas AREA, and the GPU atlas area is the open problem for the APK.
 
-**Open:** the GPU atlas area (166 atlases against CPU's 21 clusters: GPU Lightmass' own packing, not measured further);
+**Open:** the GPU atlas area (166 atlases against CPU's 21 clusters: measured on the export, 65 % of the allocated texels are empty, GPU Lightmass packs a fixed 32 nodes per 1024 atlas);
 the lightmap scores of the GPU bake (export stopped, see the table); the volumetric lightmap with 0 bricks (CPU: 3, both
 near empty on this map); a GPU bake on Serre_GRP01 (the scene GPU is for); the visual side by side (not made).
 

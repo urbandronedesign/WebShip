@@ -10,9 +10,7 @@ Lightmass (bake, testbake, bakelayers); default CPU unchanged. The recorded Voxe
 (dangling view family), fixed by WebShip's patched project-level copy of the plugin (`gpu_bake.PATCHES`, built and
 junctioned by tm-step; the engine install untouched). Proof: SUITE_1 copy, Production GPU bake 5:28 min, 2672/2672
 components lightmapped and reloaded from disk (`_BuiltData` 231 MB against CPU's 25.6 MB: more atlas area, same DXT
-compression; open). **The lightmap scores of that GPU bake were not measured**: its glTF export was stopped after
-42 min (per-mesh material baking, being fixed); redo with the lightmaps-only export when it lands, on the kept copy
-`E:\UE5Projects\_webship_scratch\SUITE_1_gpu`. Changed after the measured runs and NOT yet run in an editor (no
+compression; open). **The lightmap scores of that GPU bake** (measured 22:51 with the lightmaps-only export, 15 s): 2672/2673 nodes, 83 atlases, 65 % of the allocated texels empty (GPU Lightmass packs 32 nodes per 1024 atlas: the 9x BuiltData), medians black **1** / noise 0 / blockiness 1. The black median of 1 also came out of this copy's CPU test bake, while Serre scores 0.108: either SUITE_1's exported lightmaps are black or the scorer mis-decodes this scene. Check first in the viewer before judging GPU quality. Kept copy with the GPU bake: `E:\UE5Projects\_webship_scratch\SUITE_1_gpu` (its plugin junctions now point at the main checkout). Changed after the measured runs and NOT yet run in an editor (no
 editor allowed at review time): the end-of-bake decision (`gpu_bake.bake_end`: a stop at 99 % between two polls is
 saved, not failed), the save of the map + `_BuiltData` only with the plugin's settings actor deleted first, and the
 patch stamp that rebuilds the plugin when the patch changes. The next GPU bake rebuilds the plugin once (no stamp yet).

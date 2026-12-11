@@ -143,6 +143,10 @@ The first deployment takes 1–2 minutes. Follow it in the repo's **Actions** ta
   3. Press **ENTER VR** (top right) and allow the hand-tracking prompt if it appears.
   4. Controllers: left stick = walk (click it to run), right stick forward = teleport, left/right = turn, grip =
      grab, left X = menu, trigger = press a button. Hands: pinch to grab or press; right pinch = teleport; left pinch = menu.
+- **Loading screen and title:** the page opens on black with the project title (intake `"name"`, written to
+  `site.json` by the site step) and a progress bar in MB. For a picture on it, save a JPEG (about 1200 x 630 px) as
+  `<Project>\WebShip\thumb.jpg` before assembling the site. On the desktop, **Open on the Quest** (bottom right)
+  shows the page's link as a QR code to scan from the headset.
 - **Frame rate on the Quest:**
   - With the headset connected to the PC (`adb`): `adb logcat -s VrApi`.
   - Without the PC: the headset's Developer settings → Performance overlay.

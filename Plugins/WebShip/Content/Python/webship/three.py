@@ -165,6 +165,19 @@ def make_site(project_dir: str, site_dir: str | None = None) -> dict:
     if os.path.isfile(vpath):
         shutil.copy2(vpath, os.path.join(site, "scene"))
         copied.append("variants.json")
+    # the loading screen (viewer/loading.js): the title (intake.json "name") and an optional thumbnail the operator makes
+    # (<Project>/WebShip/thumb.jpg, ~1200 x 630 px)
+    info = {"title": (_json(os.path.join(project_dir, "WebShip", "intake.json")) or {}).get("name") or
+            os.path.basename(os.path.normpath(project_dir))}
+    thumb = os.path.join(project_dir, "WebShip", "thumb.jpg")
+    if os.path.isfile(thumb):
+        shutil.copy2(thumb, os.path.join(site, "scene", "thumb.jpg"))
+        info["thumb"] = "scene/thumb.jpg"
+        copied.append("thumb.jpg")
+    with open(os.path.join(site, "site.json"), "w", encoding="utf-8") as f:
+        json.dump(info, f, indent=2)
+        f.write("\n")
+    copied.append("site.json")
     open(os.path.join(site, ".nojekyll"), "w").close()
     with open(os.path.join(site, ".webship-site"), "w", encoding="utf-8") as f:
         f.write(f"WebShip three.js site of {project_dir}, {time.strftime('%Y-%m-%d %H:%M')}\n")

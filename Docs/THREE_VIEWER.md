@@ -262,6 +262,17 @@ Combine with `&`, e.g. `?xrscale=0.8&mirrors=0`.
 | `tour=auto\|0\|<n>` | stops listed | `auto`: play the tour in a loop until any key, click or wheel (`dwell=<s>` per stop, default 8); `0`: no tour UI; `<n>`: open at stop n |
 | `pos=x,y,z` / `dir=x,y,z` | start point | Camera position (placed on the floor) and look direction, glTF metres. Used for headless screenshots |
 
+**Loading screen** (`viewer\loading.js`). The page opens on black with the project title (`site.json`, written by
+`three.py site` from intake `"name"`) and, when `WebShip\thumb.jpg` exists, its thumbnail (copied to `scene/thumb.jpg`).
+A bar shows MB loaded / total and the step: collision, scene, textures, probes, lights, effects. The totals come from
+`scene_c/manifest.json` (written by `compress.mjs`: size of every `.bin` part and texture, the parts ordered by distance
+to the start point, textures flagged near / far); the bytes are counted on every response while it loads (three's
+GLTFLoader reports progress for the `.gltf` file only, not for the `.bin` / `.ktx2` files it pulls in, and shows nothing
+until the whole scene has loaded and decoded: no partial scene). When it is ready the page fades in over 600 ms
+from black into the start view and the Controls box folds. If a headset session starts before that, a progress panel
+floats 1.5 m ahead. On the desktop, **Open on the Quest** (bottom right) shows this page's link as a QR code to scan
+with the headset or the phone app. The KTX2 transcoder uses one worker per core (4 at most on the Quest, 8 elsewhere).
+
 ## 5. Renderer paths
 
 | Path | When | What it does |

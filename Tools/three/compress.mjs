@@ -25,6 +25,7 @@ import { toktx, Mode } from '@gltf-transform/cli';
 import { MeshoptEncoder, MeshoptDecoder } from 'meshoptimizer';
 import sharp from 'sharp';
 import { EpicLightmapTextures } from './epic_lightmaps.mjs';
+import { nearFirst } from './viewer/loading.js';
 import { classifyTextures, mipFilter, ktx2Info, CLASSES, POLICY_DEFAULTS } from './texture_policy.mjs';
 
 const args = process.argv.slice(2);
@@ -140,6 +141,44 @@ const doKtx = !args.includes('--no-ktx'), doMeshopt = !args.includes('--no-mesho
 // keepAttributes: no material reads the lightmap UVs (TEXCOORD_1), so a default prune deletes them (first version:
 // every mesh lost them and the lightmaps were sampled at UV 0)
 await doc.transform(dedup(), prune({ keepAttributes: true }));
+// distance of every mesh to the start point (collision.json "start"), measured now: meshopt's quantization below moves
+// scale into the node matrices. Placements: a plain node's world box; an instanced node's mesh box at each instance.
+const startPoint = (() => {
+  try {
+    const ci = JSON.parse(fs.readFileSync(path.join(dir, 'collision.json'), 'utf8'));
+    if (ci.start && ci.start.floor_gltf) return ci.start.floor_gltf;
+    const b = ci.bounds_gltf; return b ? [0, 1, 2].map(k => (b.min[k] + b.max[k]) / 2) : null;
+  } catch { return null; }
+})();
+const meshNearest = new Map();            // Mesh -> metres from the start point to its nearest placement
+if (startPoint) {
+  const placements = [];
+  for (const node of doc.getRoot().listNodes()) {
+    const mesh = node.getMesh(); if (!mesh) continue;
+    let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (const prim of mesh.listPrimitives()) {
+      const pos = prim.getAttribute('POSITION'); if (!pos) continue;
+      const mn = pos.getMin([]), mx = pos.getMax([]);
+      for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], mn[k]); hi[k] = Math.max(hi[k], mx[k]); }
+    }
+    if (!isFinite(lo[0])) continue;
+    const inst = node.getExtension('EXT_mesh_gpu_instancing'), tr = inst && inst.getAttribute('TRANSLATION');
+    if (tr) {
+      const T = tr.getArray();
+      for (let i = 0; i < T.length; i += 3) placements.push({ id: mesh, min: [0, 1, 2].map(k => lo[k] + T[i + k]), max: [0, 1, 2].map(k => hi[k] + T[i + k]) });
+    } else {
+      const m = node.getWorldMatrix(), min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+      for (let c = 0; c < 8; c++) {
+        const x = c & 1 ? hi[0] : lo[0], y = c & 2 ? hi[1] : lo[1], z = c & 4 ? hi[2] : lo[2];
+        const w = [m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]];
+        for (let k = 0; k < 3; k++) { min[k] = Math.min(min[k], w[k]); max[k] = Math.max(max[k], w[k]); }
+      }
+      placements.push({ id: mesh, min, max });
+    }
+  }
+  for (const p of nearFirst(placements, startPoint)) if (!meshNearest.has(p.id)) meshNearest.set(p.id, p.nearest_m);   // nearest first
+}
+
 // per-texture policy (texture_policy.mjs); a texture is tagged by a throw-away URI so that toktx's pattern selects its class
 const policy = classifyTextures(doc, intakeZones, webCfg, { colorFar: colorMode, cap });
 console.log(`near colour UASTC: ~${policy.nearUastcMB.toFixed(0)} MB estimated (near_colour_mb ${numOr(webCfg.near_colour_mb, POLICY_DEFAULTS.near_colour_mb)}); ` +
@@ -198,6 +237,8 @@ for (const node of doc.getRoot().listNodes()) {
   for (const prim of mesh.listPrimitives()) if (!prim.getAttribute(attr)) missingUv++;
 }
 if (missingUv) throw new Error(`${missingUv} lightmapped primitives lost their lightmap UVs`);
+// near = the policy's classification: everything but the far colour / normal maps (lightmaps and pinned materials count)
+const isNearTexture = t => { const p = policy.get(t); return !p || !/_far$/.test(p.cls); };
 if (!single) {
   // geometry in several buffers, each its own .bin; every texture its own file
   const root = doc.getRoot();
@@ -205,27 +246,72 @@ if (!single) {
   let used = 0;
   const seen = new Set();
   const take = acc => {
-    if (!acc || seen.has(acc)) return;
+    if (!acc || seen.has(acc)) return 0;
     seen.add(acc);
     const n = acc.getByteLength();
     if (used + n > BIN_MB * MB && used > 0) { bufs.push(doc.createBuffer()); used = 0; }
     acc.setBuffer(bufs[bufs.length - 1]);
     used += n;
+    return n;
   };
-  for (const mesh of root.listMeshes()) for (const prim of mesh.listPrimitives()) {   // a primitive's data together
-    take(prim.getIndices());
-    for (const a of prim.listAttributes()) take(a);
+  // the meshes nearest to the start point first, so the first .bin parts hold the geometry around the visitor (a
+  // mesh's instance attributes go with it); meshes without a placement last
+  const instAcc = new Map();
+  for (const node of root.listNodes()) {
+    const inst = node.getExtension('EXT_mesh_gpu_instancing');
+    if (inst && node.getMesh()) instAcc.set(node.getMesh(), [...(instAcc.get(node.getMesh()) || []), ...inst.listAttributes()]);
   }
+  const meshes = [...root.listMeshes()].sort((a, b) => (meshNearest.get(a) ?? Infinity) - (meshNearest.get(b) ?? Infinity));
+  const partNearest = [], meshBytes = [];                 // per .bin: nearest mesh (m); per mesh: {bytes, nearest_m}
+  for (const mesh of meshes) {
+    let bytes = 0;
+    for (const prim of mesh.listPrimitives()) {   // a primitive's data together
+      bytes += take(prim.getIndices());
+      for (const a of prim.listAttributes()) bytes += take(a);
+    }
+    for (const a of instAcc.get(mesh) || []) bytes += take(a);
+    const d = meshNearest.get(mesh);
+    if (d !== undefined) partNearest[bufs.length - 1] = Math.min(partNearest[bufs.length - 1] ?? Infinity, d);
+    meshBytes.push({ bytes, nearest_m: d ?? null });
+  }
+  globalThis.__split = { partNearest, meshBytes };
   for (const a of root.listAccessors()) take(a);                                    // instances, animation...
   bufs.forEach((b, i) => b.setURI(`scene_${i}.bin`));
   for (const b of root.listBuffers()) if (!bufs.includes(b)) b.dispose();
-  root.listTextures().forEach((t, i) => t.setURI(`tex/${i}.${t.getMimeType() === 'image/ktx2' ? 'ktx2' :
+  // texture files numbered near-first (the manifest says which are near)
+  const texOrder = [...root.listTextures()].sort((a, b) => Number(isNearTexture(b)) - Number(isNearTexture(a)));
+  texOrder.forEach((t, i) => t.setURI(`tex/${i}.${t.getMimeType() === 'image/ktx2' ? 'ktx2' :
     t.getMimeType() === 'image/png' ? 'png' : 'jpg'}`));
   fs.rmSync(outDir, { recursive: true, force: true });
   fs.mkdirSync(path.join(outDir, 'tex'), { recursive: true });
   if (fs.existsSync(path.join(dir, 'scene_c.glb'))) fs.rmSync(path.join(dir, 'scene_c.glb'));   // no stale single file
 }
 await io.write(dst, doc);
+
+// manifest: what the viewer expects to download (progress by bytes) and what is near the start point
+// (scene_c.json "manifest"; also scene_c/manifest.json, the copy that gets published)
+let manifest = null;
+if (!single) {
+  const size = f => fs.statSync(path.join(outDir, f)).size;
+  const NEAR_M = Number(opt('near-m', intakeWeb.near_radius_m || 20));
+  const { partNearest = [], meshBytes = [] } = globalThis.__split || {};
+  const parts = fs.readdirSync(outDir).filter(f => /^scene_\d+\.bin$/.test(f)).sort((a, b) => parseInt(a.slice(6)) - parseInt(b.slice(6)))
+    .map((file, i) => ({ file, bytes: size(file), nearest_m: partNearest[i] ?? null }));
+  const textures = fs.readdirSync(path.join(outDir, 'tex')).sort((a, b) => parseInt(a) - parseInt(b))
+    .map(f => ({ file: 'tex/' + f, bytes: size('tex/' + f) }));
+  const texList = [...doc.getRoot().listTextures()];
+  texList.forEach(t => { const e = textures.find(x => x.file === t.getURI()); if (e) e.near = isNearTexture(t); });
+  const sum = (a, f = x => x.bytes) => a.reduce((s, x) => s + f(x), 0);
+  const geoTotal = sum(meshBytes), geoNear = sum(meshBytes.filter(m => m.nearest_m !== null && m.nearest_m <= NEAR_M));
+  const texTotal = sum(textures), texNear = sum(textures.filter(t => t.near));
+  manifest = { gltf: { file: 'scene.gltf', bytes: size('scene.gltf') }, parts, textures,
+    near: { radius_m: NEAR_M, start: startPoint, geometry_fraction: geoTotal ? +(geoNear / geoTotal).toFixed(3) : null,
+            texture_fraction: texTotal ? +(texNear / texTotal).toFixed(3) : null } };
+  fs.writeFileSync(path.join(outDir, 'manifest.json'), JSON.stringify(manifest) + '\n');
+  console.log(`manifest: ${parts.length} parts, ${textures.length} textures; near (${NEAR_M} m of the start): geometry ` +
+    `${manifest.near.geometry_fraction === null ? 'n/a' : (100 * manifest.near.geometry_fraction).toFixed(0) + '%'} (uncompressed), ` +
+    `textures ${manifest.near.texture_fraction === null ? 'n/a' : (100 * manifest.near.texture_fraction).toFixed(0) + '%'} of the bytes`);
+}
 
 // GitHub Pages limits on what make_site publishes
 const walk = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(path.join(d, e.name))
@@ -244,7 +330,7 @@ const out = {
   src: fs.statSync(src).size, dst: sceneBytes, limits, seconds: Math.round((Date.now() - t0) / 1000),
   texturesBefore: before.textures, textureMBBefore: +(before.textureBytes / 1e6).toFixed(1),
   texturesAfter: doc.getRoot().listTextures().length, textureMBAfter: +(sizes() / 1e6).toFixed(1),
-  lightmappedNodes: lmAfter, notKtx2: notKtx, cap, colorMode, textureClasses, nearColourDemoted: policy.demoted.length, nearColourUastcMB: +policy.nearUastcMB.toFixed(1), texturesWithoutMips: noMips.length, instancedMeshes: instanced, instancedNodes: instanceNodes, lightmappedInstanced: globalThis.__lmInstanced,
+  lightmappedNodes: lmAfter, notKtx2: notKtx, cap, colorMode, textureClasses, nearColourDemoted: policy.demoted.length, nearColourUastcMB: +policy.nearUastcMB.toFixed(1), texturesWithoutMips: noMips.length, instancedMeshes: instanced, instancedNodes: instanceNodes, lightmappedInstanced: globalThis.__lmInstanced, manifest,
 };
 fs.writeFileSync(path.join(dir, 'scene_c.json'), JSON.stringify(out, null, 2) + '\n');
 console.log(`${(out.src / 1e6).toFixed(1)} MB -> ${(out.dst / 1e6).toFixed(1)} MB in ${out.seconds} s; textures ` +

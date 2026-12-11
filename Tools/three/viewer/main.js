@@ -21,6 +21,7 @@ import { createVariants } from './variants.js';
 import { createXR } from './xr.js';
 import { createTour } from './tour.js';
 import { createQuality } from './quality.js';
+import { createLoading } from './loading.js';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
@@ -31,6 +32,7 @@ const NATIVE = !!globalThis.WS_NATIVE;
 const BASIS_PATH = NATIVE ? 'basis/' : 'https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/libs/basis/';
 
 const hud = document.getElementById('hud');
+const loading = createLoading();      // overlay + byte progress (loading.js)
 const cross = document.getElementById('cross');
 const params = new URLSearchParams(location.search);
 // visitor mode by default (no debug HUD, short help); ?debug=1 or the ` key shows the developer info
@@ -398,8 +400,12 @@ async function measureFill() {
 }
 
 async function main() {
+  loading.begin('collision');
   info = await (await fetch('scene/collision.json')).json();
+  loading.setTitle(String(info.map || '').split('/').pop());
+  loading.vrPanel(renderer, camera, scene, THREE);   // progress panel in VR if a session starts before the load ends
   const gltf = await new GLTFLoader().loadAsync('scene/collision.glb');
+  loading.finish('collision');
   gltf.scene.updateMatrixWorld(true);
   gltf.scene.traverse(o => {
     if (!o.isMesh) return;
@@ -421,12 +427,16 @@ async function main() {
   }
   if (sceneFile) {
     hud.textContent = 'Loading the lit scene…';
-    const ktx2 = new KTX2Loader().setTranscoderPath(BASIS_PATH)
+    await loading.loadManifest(sceneFile);               // scene_c/manifest.json: the byte totals up front
+    loading.begin('scene');
+    const ktx2 = new KTX2Loader().setTranscoderPath(BASIS_PATH).setWorkerLimit(loading.workerLimit())
       .detectSupport(renderer);
     const sl = new GLTFLoader().setKTX2Loader(ktx2).setMeshoptDecoder(MeshoptDecoder);
     const sg = await sl.loadAsync('scene/' + sceneFile, ev => {
       if (ev.total) hud.textContent = `Loading the lit scene… ${Math.round(100 * ev.loaded / ev.total)}%`;
+      loading.gltfProgress(ev);
     });
+    loading.finish('scene'); loading.finish('textures');
     // sharp textures at grazing angles: anisotropic filtering on the colour and normal maps (the lightmaps are smooth; skip);
     // the KTX2 files carry their mip chain (compress.mjs), so the minification filter is the mipmapped one
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
@@ -440,6 +450,7 @@ async function main() {
     } catch (err) { console.warn('texture filtering not set', err); }
     makeMat = WGPU ? (await import('./lightmap_node.js')).makeNodeMaterial : makeMaterial;
     // the baked sun for the meshes without a lightmap (lightmap.js FILL): set before their materials are made
+    loading.begin('lights');
     const lr = await fetch('scene/lights.json');
     const lightData = lr.ok ? await lr.json() : null;
     // shadowed (default): the baked sun as a real light with a static shadow map, for the unlit meshes only; not when
@@ -481,8 +492,10 @@ async function main() {
       console.log('unbaked lights', unbaked.added, 'skipped', unbaked.skipped);
     }
     if (unlitSun && !liveSun && params.get('sunshadow') !== '0') addBakedSun(unlitSun);
+    loading.finish('lights');
 
     // local reflection probes from UE's reflection captures (Tools/editor/ws_probes.py)
+    loading.begin('probes');
     const pr = await fetch('scene/probes.json');
     if (pr.ok && params.get('probes') !== '0') {
       const probeData = await pr.json();
@@ -514,6 +527,7 @@ async function main() {
       if (params.get('mirrors') !== '0') mirrors = await addMirrors(scene, visual, probeData.planar, WGPU);
     }
     if (unlitSun) await measureFill();
+    loading.finish('probes');
     if (params.get('exposure')) renderer.toneMappingExposure = Number(params.get('exposure'));
 
     // interaction, from the project's variants.json (same file as the Unreal APK): grabbable props + variant menu
@@ -569,6 +583,7 @@ async function main() {
       if (d.lengthSq() > 1e-6) camera.lookAt(camera.position.clone().add(d.normalize()));
     });
   }
+  loading.begin('effects');
   if (post) {
     if (params.get('strength')) fxStrength = Number(params.get('strength'));
     fx = (await import('./post.js')).createPost(postKinds, renderer, scene, camera, { strength: fxStrength });
@@ -617,6 +632,7 @@ async function main() {
                             walk: () => { if (mode !== 'walk') setMode('walk'); } }, params);   // ?tour=auto|0|<n>, ?dwell=<s>
   window.__app = { THREE, scene, rig, camera, renderer, walker, grab, variants, xr, collider };
   window.__ready = true;
+  loading.ready();                                     // fade from black into the start view, help collapsed
 
   const clock = new THREE.Clock();
   let frames = 0, fpsT = 0, fps = 0;
@@ -657,6 +673,7 @@ async function main() {
 }
 
 main().catch(e => {
+  loading.fail();                                      // overlay off so the message below shows
   hud.style.display = '';
   hud.innerHTML = `<span class="warn">The scene couldn't be loaded: ${e.message}</span><br>Reload the page; if it keeps failing, the export may be incomplete.`;
   console.error(e);

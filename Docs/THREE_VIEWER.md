@@ -508,6 +508,14 @@ textures and geometries.
 - **Screenshots and interaction (headless Chrome):** puppeteer-core drives Chrome with a real GPU (ANGLE D3D11, or
   `--enable-unsafe-webgpu` for `?post=`). The page exposes `window.__app = { THREE, scene, rig, camera, renderer,
   walker, grab, variants, xr, collider }`. Scripts used so far live in session scratchpads, not in the repo.
+- **Visual regression gate:** `npm run shots -- <Project>` (in `Tools\three`, needs Chrome + `puppeteer-core` from `npm install`) serves the export
+  with `serve.py`, loads the viewer in headless Chrome at 1280x720 once for the start view and once per stop of `tour.json`, and writes
+  `<view>.png` + `shots.json` (seconds, draw calls, triangles, exposure, console errors) to `<Project>\WebShip\three\shots\<date-time>\`.
+  The exposure the first view measures is passed as `?exposure=` to the others, so shots are comparable. `npm run compare -- <dirA> <dirB>
+  [--threshold 0.97]` scores each view (SSIM on grey 8x8 windows, PSNR), writes `diff_<view>.png` and `compare.md` into `<dirB>`, lists the
+  calls / triangles / seconds deltas, and exits 1 when a view falls under the threshold. Two runs of one unchanged export score SSIM 1.0000
+  (the VR button, whose position races a timer, is hidden for the shot). `export-all.ps1` runs it as the optional last step `shots`; the
+  SSIM maths is tested in `tests\visual.test.mjs`.
 - **Vol3 results (desktop, headless):** 281 lightmapped meshes, 41 grabbables (= the APK's 41); Floor 3/3 options,
   Walls 4/4 (3 slots), Sofa 3/4 (Linen n/a); swaps keep the lightmap; a vase lifted 0.5 m and dropped landed in 19
   frames, 3.4 cm above its start; 60 fps (vsync) on the RTX 5090.

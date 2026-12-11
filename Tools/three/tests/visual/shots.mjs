@@ -1,0 +1,148 @@
+// Visual regression gate, step 1: screenshots of an exported map in headless Chrome.
+//   node tests/visual/shots.mjs <Project> [--out <dir>] [--port 8962] [--stops N] [--params "post=ssr&fill=0"]
+// Serves the export with serve.py (the engine Python, started and killed here), loads the viewer once per view
+// (the start view, then each stop of <Project>/WebShip/three/tour.json), 1280x720, and writes <view>.png + shots.json
+// (seconds, draw calls, triangles, exposure, console errors per view). The first view lets the viewer measure its
+// auto exposure; every later view gets it as ?exposure= so the shots are comparable. Compare two runs with compare.mjs.
+// Needs puppeteer-core + Chrome (CHROME_PATH, else the usual Windows / Linux / macOS locations).
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import http from 'node:http';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const SERVE = path.resolve(here, '..', '..', 'serve.py');
+const W = 1280, H = 720;
+
+export function parseArgs(argv) {
+  const o = { project: null, out: null, port: 8962, stops: Infinity, params: '' };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--out') o.out = argv[++i];
+    else if (a === '--port') o.port = Number(argv[++i]);
+    else if (a === '--stops') o.stops = Number(argv[++i]);
+    else if (a === '--params') o.params = argv[++i].replace(/^[?&]/, '');
+    else if (!a.startsWith('--') && !o.project) o.project = a;
+    else throw new Error(`unknown argument ${a}`);
+  }
+  return o;
+}
+
+export function findChrome() {
+  const c = [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe',
+    'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome', '/usr/bin/chromium',
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'];
+  return c.find(p => p && fs.existsSync(p)) || null;
+}
+
+function findPython() {
+  const e = process.env.WEBSHIP_PYTHON;
+  const engine = 'C:/Program Files/Epic Games/UE_5.9/Engine/Binaries/ThirdParty/Python3/Win64/python.exe';
+  return e || (fs.existsSync(engine) ? engine : process.platform === 'win32' ? 'python' : 'python3');
+}
+
+// puppeteer-core from node_modules, else (CJS require honours NODE_PATH) from a shared copy
+async function loadPuppeteer() {
+  try { return (await import('puppeteer-core')).default; }
+  catch { return (await import('node:module')).createRequire(import.meta.url)('puppeteer-core'); }
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const up = (port) => new Promise(res => {
+  const r = http.get({ host: '127.0.0.1', port, path: '/', timeout: 1000 }, x => { x.resume(); res(true); });
+  r.on('error', () => res(false)); r.on('timeout', () => { r.destroy(); res(false); });
+});
+async function waitPort(port, ms = 20000) {
+  for (const t0 = Date.now(); Date.now() - t0 < ms;) { if (await up(port)) return; await sleep(200); }
+  throw new Error(`serve.py did not open port ${port}`);
+}
+
+// view name safe for a file name: "03_Kitchen"
+const slug = (i, name) => `${String(i).padStart(2, '0')}_${String(name).replace(/[^\w.-]+/g, '_').slice(0, 40)}`;
+const stamp = () => { const d = new Date(), p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`; };
+const vec = v => v.map(c => +Number(c).toFixed(4)).join(',');
+
+export async function main(argv) {
+  const o = parseArgs(argv);
+  if (!o.project) throw new Error('usage: shots.mjs <Project> [--out <dir>] [--port 8962] [--stops N] [--params "..."]');
+  const three = path.join(path.resolve(o.project), 'WebShip', 'three');
+  if (!fs.existsSync(path.join(three, 'collision.glb'))) throw new Error(`nothing exported in ${three}`);
+  const chrome = findChrome();
+  if (!chrome) throw new Error('no Chrome found (set CHROME_PATH)');
+  const puppeteer = await loadPuppeteer();
+  const out = path.resolve(o.out || path.join(three, 'shots', stamp()));
+  fs.mkdirSync(out, { recursive: true });
+
+  let stops = [];
+  const tj = path.join(three, 'tour.json');
+  if (fs.existsSync(tj)) {
+    const { parseStops } = await import(new URL('../../viewer/tour.js', import.meta.url).href).catch(() => ({}));
+    try {
+      const j = JSON.parse(fs.readFileSync(tj, 'utf8'));
+      stops = parseStops ? parseStops(j) : (j.stops || []).filter(s => s.position && s.direction);
+    } catch (e) { console.warn(`tour.json unreadable (${e.message}): the start view only`); }
+  }
+  const views = [{ name: 'start', query: '' }, ...stops.slice(0, o.stops).map((s, i) => ({
+    name: s.name, query: `&pos=${vec(s.position)}&dir=${vec(s.direction)}` })) ];
+
+  const srv = spawn(findPython(), ['-u', SERVE, '--project', path.resolve(o.project), '--port', String(o.port)], { stdio: 'ignore' });
+  let browser;
+  try {
+    await waitPort(o.port);
+    browser = await puppeteer.launch({ executablePath: chrome, headless: 'new', userDataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'ws-shots-')),
+      args: ['--use-angle=d3d11', '--ignore-gpu-blocklist', '--enable-gpu-rasterization', `--window-size=${W},${H}`, '--no-sandbox'] });
+    const results = []; let exposure = null;
+    // one view; the caller retries once when a request failed at the socket level (Windows ERR_NO_BUFFER_SPACE under the
+    // viewer's many parallel texture fetches is a flake of the local server, not a regression)
+    const shoot = async (v, i) => {
+      const file = slug(i, v.name) + '.png', t0 = Date.now(), errors = [];
+      const page = await browser.newPage();
+      await page.setViewport({ width: W, height: H, deviceScaleFactor: 1 });
+      // a 404 console line carries no URL: take it from the response instead, and let the optional files (favicon,
+      // effects.json, tour.json ...) be absent without failing the view
+      page.on('console', m => { if (m.type() === 'error' && !/status of 404/.test(m.text())) errors.push(m.text()); });
+      page.on('response', r => { if (r.status() >= 400 && !/favicon\.ico|\/(effects|tour|lights|probes|variants)\.json$/.test(r.url())) errors.push(`HTTP ${r.status()} ${r.url()}`); });
+      page.on('pageerror', e => errors.push('PAGEERROR ' + e.message));
+      page.on('requestfailed', r => errors.push('REQFAIL ' + r.url()));
+      let url = `http://127.0.0.1:${o.port}/?debug=0${v.query}`;
+      if (exposure != null) url += `&exposure=${exposure}`;
+      if (o.params) url += '&' + o.params;
+      await page.goto(url, { waitUntil: 'load', timeout: 120000 });
+      try {
+        await page.waitForFunction(() => window.__app && window.__app.scene && window.__app.scene.children.length > 2, { timeout: 240000 });
+        await sleep(8000);                               // probes, exposure, particles (the smoke script's wait) ...
+        await sleep(2000);                               // ... + 2 s
+      } catch (e) { errors.push('TIMEOUT waiting for the scene: ' + e.message); }
+      const info = await page.evaluate(() => {
+        const r = window.__app && window.__app.renderer;
+        return { calls: r ? r.info.render.calls : null, tris: r ? r.info.render.triangles : null, exposure: r ? r.toneMappingExposure : null };
+      }).catch(() => ({ calls: null, tris: null, exposure: null }));
+      if (exposure == null && info.exposure != null) exposure = +info.exposure.toFixed(4);   // measured on the first view, fixed after
+      // the VR button is page chrome whose position races its own setTimeout (it moved between two runs of one export)
+      await page.addStyleTag({ content: 'body > button { visibility: hidden !important }' });
+      await page.screenshot({ path: path.join(out, file) });
+      await page.close();
+      const r = { view: file.replace(/\.png$/, ''), seconds: +((Date.now() - t0) / 1000).toFixed(1), calls: info.calls, tris: info.tris,
+        exposure: info.exposure != null ? +info.exposure.toFixed(4) : null, errors: errors.slice(0, 20) };
+      return r;
+    };
+    for (let i = 0; i < views.length; i++) {
+      let r = await shoot(views[i], i);
+      if (r.errors.some(e => /^REQFAIL|ERR_NO_BUFFER_SPACE/.test(e))) { console.log(`${r.view}: request failure, retrying once`); r = await shoot(views[i], i); }
+      results.push(r);
+      console.log(`${r.view}: ${r.seconds} s, ${r.calls} calls, ${r.tris} tris, exposure ${r.exposure}, ${r.errors.length} error(s)`);
+    }
+    fs.writeFileSync(path.join(out, 'shots.json'), JSON.stringify(results, null, 1));
+    if (!o.out) fs.writeFileSync(path.join(three, 'shots', 'latest'), path.basename(out));
+    console.log(`WEBSHIP_SHOTS ${results.some(r => r.errors.length) ? 'FAIL' : 'PASS'} ${results.length} view(s) in ${out}`);
+    return results.some(r => r.errors.length) ? 1 : 0;
+  } finally {
+    if (browser) await browser.close().catch(() => {});
+    srv.kill();
+  }
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main(process.argv.slice(2)).then(c => process.exit(c), e => { console.error('WEBSHIP_SHOTS FAIL ' + e.message); process.exit(2); });
+}

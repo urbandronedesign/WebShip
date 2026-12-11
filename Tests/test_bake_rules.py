@@ -83,7 +83,7 @@ def test_each_rule_fires_on_its_component():
     quiet = {"Wall_A", "Wall_B", "Chair_Movable", "Statue_Volumetric", "Grass_Movable"}
     assert not quiet & {r["label"] for r in rows}, quiet & {r["label"] for r in rows}
     # one action-bearing row per component at most
-    acted = [r["label"] for r in rows if r["action"]]
+    acted = [r["label"] for r in rows if r["action"] and r["index"] is not None]
     assert len(acted) == len(set(acted)) == 6, acted
 
 
@@ -123,7 +123,7 @@ def test_texel_totals_and_summary():
     assert t["metrics"]["budget_web_m"] == 24 and t["metrics"]["budget_apk_m"] == 16
     assert res["summary"].startswith("6 components to keep out of the bake (2.1 M lightmap texels); 0.4 M texels "
                                      "stay baked."), res["summary"]
-    assert res["by_severity"] == {"fail": 0, "warn": 6, "info": 5}, res["by_severity"]
+    assert res["by_severity"] == {"fail": 0, "warn": 7, "info": 5}, res["by_severity"]
 
 
 def test_quick_audit_skips_uvs():
@@ -210,7 +210,7 @@ def test_write_report():
                   "Broken lightmap UVs: 3", "Lightmapped instancers (web export): 2",
                   "Outside the Lightmass Importance Volume: 1", "Lightmap texel total: 1"):
         assert f"## {label} (" in text, label
-    assert text.count("| Actor | Mesh | Rule | Why | Lightmap texels | Action |") == 8
+    assert text.count("| Actor | Mesh | Rule | Why | Lightmap texels | Action |") == 9
     assert "| WS_Inst_Rock_5 | Rock_5 | uv-overlap (warn) |" in text
     assert "## Fix in the source\n\nNothing." in text
     assert "- Compress lightmaps: on" in text and "- Lightmass Importance Volume: yes" in text

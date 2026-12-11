@@ -1,0 +1,943 @@
+{
+ "version": 1,
+ "world": "/Game/Maps/Scene",
+ "deep": true,
+ "purpose": "audit",
+ "_comment": "Hand-made bake_rules_scene facts (Tests/test_bake_rules_scene.py): one component or light per rule, plus controls that must stay quiet. Light radii / positions in metres, component poses in cm.",
+ "cfg": {},
+ "zones": {
+  "play": {
+   "min": [
+    -1000,
+    -1000
+   ],
+   "max": [
+    1000,
+    1000
+   ]
+  },
+  "mid_radius_m": 50.0,
+  "play_margin_m": 5.0
+ },
+ "play_box": [
+  [
+   -1000,
+   -1000
+  ],
+  [
+   1000,
+   1000
+  ]
+ ],
+ "importance_volume_bounds": [],
+ "world_facts": {
+  "lightmass": {},
+  "compress_lightmaps": true,
+  "importance_volume": false,
+  "lights": [
+   {
+    "label": "WS_Sun",
+    "type": "DirectionalLight",
+    "mobility": "static",
+    "intensity": 3.14,
+    "radius": null
+   },
+   {
+    "label": "WS_SkyLight",
+    "type": "SkyLight",
+    "mobility": "static",
+    "intensity": 1.0,
+    "radius": null
+   },
+   {
+    "label": "Stat_0",
+    "type": "PointLight",
+    "mobility": "stationary",
+    "intensity": 8.0,
+    "radius": 6.0,
+    "cast_shadows": true,
+    "pos": [
+     0.0,
+     0.0,
+     2.5
+    ]
+   },
+   {
+    "label": "Stat_1",
+    "type": "PointLight",
+    "mobility": "stationary",
+    "intensity": 8.0,
+    "radius": 6.0,
+    "cast_shadows": true,
+    "pos": [
+     2.5,
+     0.0,
+     2.5
+    ]
+   },
+   {
+    "label": "Stat_2",
+    "type": "PointLight",
+    "mobility": "stationary",
+    "intensity": 8.0,
+    "radius": 6.0,
+    "cast_shadows": true,
+    "pos": [
+     5.0,
+     0.0,
+     2.5
+    ]
+   },
+   {
+    "label": "Stat_3",
+    "type": "PointLight",
+    "mobility": "stationary",
+    "intensity": 8.0,
+    "radius": 6.0,
+    "cast_shadows": true,
+    "pos": [
+     7.5,
+     0.0,
+     2.5
+    ]
+   },
+   {
+    "label": "Stat_4",
+    "type": "PointLight",
+    "mobility": "stationary",
+    "intensity": 8.0,
+    "radius": 6.0,
+    "cast_shadows": true,
+    "pos": [
+     10.0,
+     0.0,
+     2.5
+    ]
+   },
+   {
+    "label": "Stat_Far",
+    "type": "PointLight",
+    "mobility": "stationary",
+    "intensity": 8.0,
+    "radius": 6.0,
+    "cast_shadows": true,
+    "pos": [
+     100.0,
+     0.0,
+     2.5
+    ]
+   },
+   {
+    "label": "Point_NoShadow",
+    "type": "PointLight",
+    "mobility": "static",
+    "intensity": 8.0,
+    "radius": 3.0,
+    "cast_shadows": false,
+    "pos": [
+     -50.0,
+     0.0,
+     2.5
+    ]
+   },
+   {
+    "label": "Spot_Far",
+    "type": "SpotLight",
+    "mobility": "static",
+    "intensity": 40.0,
+    "radius": 500.0,
+    "cast_shadows": true,
+    "pos": [
+     0.0,
+     50.0,
+     4.0
+    ]
+   },
+   {
+    "label": "Spot_Dim",
+    "type": "SpotLight",
+    "mobility": "static",
+    "intensity": 36.0,
+    "radius": 5.0,
+    "cast_shadows": true,
+    "pos": [
+     0.0,
+     60.0,
+     4.0
+    ]
+   },
+   {
+    "label": "Spot_Bright",
+    "type": "SpotLight",
+    "mobility": "static",
+    "intensity": 584.0,
+    "radius": 5.0,
+    "cast_shadows": true,
+    "pos": [
+     0.0,
+     70.0,
+     4.0
+    ]
+   },
+   {
+    "label": "Spot_Movable",
+    "type": "SpotLight",
+    "mobility": "movable",
+    "intensity": 9000.0,
+    "radius": 900.0,
+    "cast_shadows": false,
+    "pos": [
+     0.0,
+     80.0,
+     4.0
+    ]
+   }
+  ],
+  "scene": {
+   "comps": [
+    {
+     "pos": [
+      0,
+      0,
+      0
+     ],
+     "quat": [
+      0,
+      0,
+      0,
+      1
+     ],
+     "scale": [
+      -1,
+      1,
+      1
+     ],
+     "hidden": false,
+     "two_sided": false,
+     "emissive_static": false,
+     "thin_cm": null,
+     "mat_paths": [
+      "/Game/WebShip/Materials/MI_Wood.MI_Wood"
+     ]
+    },
+    {
+     "pos": [
+      100,
+      100,
+      0
+     ],
+     "quat": [
+      0,
+      0,
+      0,
+      1
+     ],
+     "scale": [
+      1,
+      1,
+      1
+     ],
+     "hidden": false,
+     "two_sided": false,
+     "emissive_static": false,
+     "thin_cm": null,
+     "mat_paths": [
+      "/Game/WebShip/Materials/MI_Wood.MI_Wood"
+     ]
+    },
+    {
+     "pos": [
+      100.4,
+      100,
+      0
+     ],
+     "quat": [
+      0,
+      0,
+      0,
+      1
+     ],
+     "scale": [
+      1,
+      1,
+      1
+     ],
+     "hidden": false,
+     "two_sided": false,
+     "emissive_static": false,
+     "thin_cm": null,
+     "mat_paths": [
+      "/Game/WebShip/Materials/MI_Wood.MI_Wood"
+     ]
+    },
+    {
+     "pos": [
+      100,
+      100.2,
+      0
+     ],
+     "quat": [
+      0,
+      0,
+      0,
+      1
+     ],
+     "scale": [
+      1,
+      1,
+      1
+     ],
+     "hidden": true,
+     "two_sided": false,
+     "emissive_static": false,
+     "thin_cm": null,
+     "mat_paths": [
+      "/Game/WebShip/Materials/MI_Wood.MI_Wood"
+     ]
+    },
+    {
+     "pos": [
+      400,
+      100,
+      0
+     ],
+     "quat": [
+      0,
+      0,
+      0,
+      1
+     ],
+     "scale": [
+      1,
+      1,
+      1
+     ],
+     "hidden": false,
+     "two_sided": false,
+     "emissive_static": false,
+     "thin_cm": null,
+     "mat_paths": [
+      "/Game/WebShip/Materials/MI_Wood.MI_Wood"
+     ]
+    },
+    {
+     "pos": [
+      200,
+      0,
+      150
+     ],
+     "quat": [
+      0,
+      0,
+      0,
+      1
+     ],
+     "scale": [
+      1,
+      1,
+      1
+     ],
+     "hidden": false,
+     "two_sided": false,
+     "emissive_static": false,
+     "thin_cm": 30,
+     "mat_paths": [
+      "/Game/WebShip/Materials/MI_Glow.MI_Glow"
+     ]
+    },
+    {
+     "pos": [
+      300,
+      0,
+      150
+     ],
+     "quat": [
+      0,
+      0,
+      0,
+      1
+     ],
+     "scale": [
+      1,
+      1,
+      1
+     ],
+     "hidden": false,
+     "two_sided": false,
+     "emissive_static": true,
+     "thin_cm": 30,
+     "mat_paths": [
+      "/Game/WebShip/Materials/MI_Glow.MI_Glow"
+     ]
+    },
+    {
+     "pos": [
+      0,
+      300,
+      200
+     ],
+     "quat": [
+      0,
+      0,
+      0,
+      1
+     ],
+     "scale": [
+      1,
+      1,
+      1
+     ],
+     "hidden": false,
+     "two_sided": false,
+     "emissive_static": false,
+     "thin_cm": 0.0,
+     "mat_paths": [
+      "/Game/WebShip/Materials/MI_Wood.MI_Wood"
+     ]
+    },
+    {
+     "pos": [
+      0,
+      -500,
+      0
+     ],
+     "quat": [
+      0,
+      0,
+      0,
+      1
+     ],
+     "scale": [
+      1,
+      1,
+      1
+     ],
+     "hidden": false,
+     "two_sided": false,
+     "emissive_static": false,
+     "thin_cm": 20,
+     "mat_paths": [
+      "/Game/WebShip/Materials/MI_White.MI_White"
+     ]
+    },
+    {
+     "pos": [
+      0,
+      500,
+      0
+     ],
+     "quat": [
+      0,
+      0,
+      0,
+      1
+     ],
+     "scale": [
+      1,
+      1,
+      1
+     ],
+     "hidden": false,
+     "two_sided": false,
+     "emissive_static": false,
+     "thin_cm": 20,
+     "mat_paths": [
+      "/Game/WebShip/Materials/MI_White.MI_White"
+     ]
+    },
+    {
+     "pos": [
+      500,
+      0,
+      0
+     ],
+     "quat": [
+      0,
+      0,
+      0,
+      1
+     ],
+     "scale": [
+      1,
+      1,
+      1
+     ],
+     "hidden": false,
+     "two_sided": false,
+     "emissive_static": false,
+     "thin_cm": 60,
+     "mat_paths": [
+      "/Game/WebShip/Materials/MI_Black.MI_Black"
+     ]
+    },
+    {
+     "pos": [
+      600,
+      0,
+      0
+     ],
+     "quat": [
+      0,
+      0,
+      0,
+      1
+     ],
+     "scale": [
+      1,
+      1,
+      1
+     ],
+     "hidden": false,
+     "two_sided": false,
+     "emissive_static": false,
+     "thin_cm": 60,
+     "mat_paths": [
+      "/Game/WebShip/Materials/MI_Wood.MI_Wood"
+     ]
+    },
+    {
+     "pos": [
+      700,
+      0,
+      0
+     ],
+     "quat": [
+      0,
+      0,
+      0,
+      1
+     ],
+     "scale": [
+      1,
+      1,
+      1
+     ],
+     "hidden": false,
+     "two_sided": false,
+     "emissive_static": false,
+     "thin_cm": 60,
+     "mat_paths": [
+      "/Game/WebShip/Materials/MI_Wood.MI_Wood"
+     ]
+    }
+   ],
+   "materials": {
+    "/Game/WebShip/Materials/MI_Wood.MI_Wood": {
+     "root": "M_WS_Opaque",
+     "tint": [
+      0.4,
+      0.3,
+      0.2
+     ],
+     "textured": false,
+     "emissive": 0.0
+    },
+    "/Game/WebShip/Materials/MI_White.MI_White": {
+     "root": "M_WS_Opaque",
+     "tint": [
+      0.95,
+      0.95,
+      0.95
+     ],
+     "textured": false,
+     "emissive": 0.0
+    },
+    "/Game/WebShip/Materials/MI_Black.MI_Black": {
+     "root": "M_WS_Opaque",
+     "tint": [
+      0.01,
+      0.01,
+      0.01
+     ],
+     "textured": false,
+     "emissive": 0.0
+    },
+    "/Game/WebShip/Materials/MI_Glow.MI_Glow": {
+     "root": "M_WS_Emissive",
+     "tint": [
+      0.8,
+      0.8,
+      0.8
+     ],
+     "textured": false,
+     "emissive": 4.0
+    }
+   },
+   "lod_uv_follow": {
+    "/Game/Scene/Statue.Statue": false,
+    "/Game/Scene/Sofa.Sofa": true
+   }
+  }
+ },
+ "meshes": {
+  "/Game/Scene/Chair.Chair": {
+   "name": "Chair",
+   "num_tris": 900,
+   "lods": 1,
+   "lm_channel": 1,
+   "n_uv_sets": 2,
+   "base_res": 64,
+   "surface_m2": 2.0,
+   "uv_nan": false,
+   "foliage": false,
+   "instancer_bp": false,
+   "overlap": {
+    "128": 0.0
+   }
+  },
+  "/Game/Scene/Table.Table": {
+   "name": "Table",
+   "num_tris": 1200,
+   "lods": 1,
+   "lm_channel": 1,
+   "n_uv_sets": 2,
+   "base_res": 64,
+   "surface_m2": 4.0,
+   "uv_nan": false,
+   "foliage": false,
+   "instancer_bp": false,
+   "overlap": {
+    "128": 0.0
+   }
+  },
+  "/Game/Scene/Shade.Shade": {
+   "name": "Shade",
+   "num_tris": 600,
+   "lods": 1,
+   "lm_channel": 1,
+   "n_uv_sets": 2,
+   "base_res": 64,
+   "surface_m2": 2.0,
+   "uv_nan": false,
+   "foliage": false,
+   "instancer_bp": false,
+   "overlap": {
+    "128": 0.0
+   }
+  },
+  "/Game/Scene/Plane.Plane": {
+   "name": "Plane",
+   "num_tris": 2,
+   "lods": 1,
+   "lm_channel": 1,
+   "n_uv_sets": 2,
+   "base_res": 64,
+   "surface_m2": 1.0,
+   "uv_nan": false,
+   "foliage": false,
+   "instancer_bp": false,
+   "overlap": {
+    "128": 0.0
+   }
+  },
+  "/Game/Scene/Wall.Wall": {
+   "name": "Wall",
+   "num_tris": 12,
+   "lods": 1,
+   "lm_channel": 1,
+   "n_uv_sets": 2,
+   "base_res": 64,
+   "surface_m2": 20.0,
+   "uv_nan": false,
+   "foliage": false,
+   "instancer_bp": false,
+   "overlap": {
+    "128": 0.0
+   }
+  },
+  "/Game/Scene/Crate.Crate": {
+   "name": "Crate",
+   "num_tris": 300,
+   "lods": 1,
+   "lm_channel": 1,
+   "n_uv_sets": 2,
+   "base_res": 64,
+   "surface_m2": 8.0,
+   "uv_nan": false,
+   "foliage": false,
+   "instancer_bp": false,
+   "overlap": {
+    "128": 0.0
+   }
+  },
+  "/Game/Scene/Sofa.Sofa": {
+   "name": "Sofa",
+   "num_tris": 5000,
+   "lods": 1,
+   "lm_channel": 1,
+   "n_uv_sets": 2,
+   "base_res": 64,
+   "surface_m2": 6.0,
+   "uv_nan": false,
+   "foliage": false,
+   "instancer_bp": false,
+   "overlap": {
+    "128": 0.0
+   }
+  },
+  "/Game/Scene/Statue.Statue": {
+   "name": "Statue",
+   "num_tris": 8000,
+   "lods": 3,
+   "lm_channel": 1,
+   "n_uv_sets": 2,
+   "base_res": 64,
+   "surface_m2": 5.0,
+   "uv_nan": false,
+   "foliage": false,
+   "instancer_bp": false,
+   "overlap": {
+    "128": 0.0
+   }
+  }
+ },
+ "components": [
+  {
+   "label": "Chair_Mirrored",
+   "mesh_name": "Chair",
+   "mesh_key": "/Game/Scene/Chair.Chair",
+   "instanced": false,
+   "instancer": false,
+   "instances": 1,
+   "mobility": "static",
+   "lightmap_type": "default",
+   "res": 64,
+   "override": false,
+   "size_m": 2.0,
+   "bounds": null,
+   "zone": "play",
+   "scale_area": 1.0,
+   "class": "prop",
+   "materials": [],
+   "foliage": false
+  },
+  {
+   "label": "Table_A",
+   "mesh_name": "Table",
+   "mesh_key": "/Game/Scene/Table.Table",
+   "instanced": false,
+   "instancer": false,
+   "instances": 1,
+   "mobility": "static",
+   "lightmap_type": "default",
+   "res": 64,
+   "override": false,
+   "size_m": 2.0,
+   "bounds": null,
+   "zone": "play",
+   "scale_area": 1.0,
+   "class": "prop",
+   "materials": [],
+   "foliage": false
+  },
+  {
+   "label": "Table_B",
+   "mesh_name": "Table",
+   "mesh_key": "/Game/Scene/Table.Table",
+   "instanced": false,
+   "instancer": false,
+   "instances": 1,
+   "mobility": "static",
+   "lightmap_type": "default",
+   "res": 64,
+   "override": false,
+   "size_m": 2.0,
+   "bounds": null,
+   "zone": "play",
+   "scale_area": 1.0,
+   "class": "prop",
+   "materials": [],
+   "foliage": false
+  },
+  {
+   "label": "Table_C",
+   "mesh_name": "Table",
+   "mesh_key": "/Game/Scene/Table.Table",
+   "instanced": false,
+   "instancer": false,
+   "instances": 1,
+   "mobility": "static",
+   "lightmap_type": "default",
+   "res": 64,
+   "override": false,
+   "size_m": 2.0,
+   "bounds": null,
+   "zone": "play",
+   "scale_area": 1.0,
+   "class": "prop",
+   "materials": [],
+   "foliage": false
+  },
+  {
+   "label": "Table_Far",
+   "mesh_name": "Table",
+   "mesh_key": "/Game/Scene/Table.Table",
+   "instanced": false,
+   "instancer": false,
+   "instances": 1,
+   "mobility": "static",
+   "lightmap_type": "default",
+   "res": 64,
+   "override": false,
+   "size_m": 2.0,
+   "bounds": null,
+   "zone": "play",
+   "scale_area": 1.0,
+   "class": "prop",
+   "materials": [],
+   "foliage": false
+  },
+  {
+   "label": "LampShade",
+   "mesh_name": "Shade",
+   "mesh_key": "/Game/Scene/Shade.Shade",
+   "instanced": false,
+   "instancer": false,
+   "instances": 1,
+   "mobility": "static",
+   "lightmap_type": "default",
+   "res": 64,
+   "override": false,
+   "size_m": 2.0,
+   "bounds": null,
+   "zone": "play",
+   "scale_area": 1.0,
+   "class": "prop",
+   "materials": [],
+   "foliage": false
+  },
+  {
+   "label": "LampShade_Done",
+   "mesh_name": "Shade",
+   "mesh_key": "/Game/Scene/Shade.Shade",
+   "instanced": false,
+   "instancer": false,
+   "instances": 1,
+   "mobility": "static",
+   "lightmap_type": "default",
+   "res": 64,
+   "override": false,
+   "size_m": 2.0,
+   "bounds": null,
+   "zone": "play",
+   "scale_area": 1.0,
+   "class": "prop",
+   "materials": [],
+   "foliage": false
+  },
+  {
+   "label": "Square_Plane",
+   "mesh_name": "Plane",
+   "mesh_key": "/Game/Scene/Plane.Plane",
+   "instanced": false,
+   "instancer": false,
+   "instances": 1,
+   "mobility": "static",
+   "lightmap_type": "default",
+   "res": 64,
+   "override": false,
+   "size_m": 2.0,
+   "bounds": null,
+   "zone": "play",
+   "scale_area": 1.0,
+   "class": "prop",
+   "materials": [],
+   "foliage": false
+  },
+  {
+   "label": "Wall_White",
+   "mesh_name": "Wall",
+   "mesh_key": "/Game/Scene/Wall.Wall",
+   "instanced": false,
+   "instancer": false,
+   "instances": 1,
+   "mobility": "static",
+   "lightmap_type": "default",
+   "res": 128,
+   "override": false,
+   "size_m": 2.0,
+   "bounds": null,
+   "zone": "play",
+   "scale_area": 1.0,
+   "class": "prop",
+   "materials": [],
+   "foliage": false
+  },
+  {
+   "label": "Wall_White_2",
+   "mesh_name": "Wall",
+   "mesh_key": "/Game/Scene/Wall.Wall",
+   "instanced": false,
+   "instancer": false,
+   "instances": 1,
+   "mobility": "static",
+   "lightmap_type": "default",
+   "res": 128,
+   "override": false,
+   "size_m": 2.0,
+   "bounds": null,
+   "zone": "play",
+   "scale_area": 1.0,
+   "class": "prop",
+   "materials": [],
+   "foliage": false
+  },
+  {
+   "label": "Crate_Black",
+   "mesh_name": "Crate",
+   "mesh_key": "/Game/Scene/Crate.Crate",
+   "instanced": false,
+   "instancer": false,
+   "instances": 1,
+   "mobility": "static",
+   "lightmap_type": "default",
+   "res": 64,
+   "override": false,
+   "size_m": 2.0,
+   "bounds": null,
+   "zone": "play",
+   "scale_area": 1.0,
+   "class": "prop",
+   "materials": [],
+   "foliage": false
+  },
+  {
+   "label": "Statue",
+   "mesh_name": "Statue",
+   "mesh_key": "/Game/Scene/Statue.Statue",
+   "instanced": false,
+   "instancer": false,
+   "instances": 1,
+   "mobility": "static",
+   "lightmap_type": "default",
+   "res": 64,
+   "override": false,
+   "size_m": 2.0,
+   "bounds": null,
+   "zone": "play",
+   "scale_area": 1.0,
+   "class": "prop",
+   "materials": [],
+   "foliage": false
+  },
+  {
+   "label": "Sofa_Control",
+   "mesh_name": "Sofa",
+   "mesh_key": "/Game/Scene/Sofa.Sofa",
+   "instanced": false,
+   "instancer": false,
+   "instances": 1,
+   "mobility": "static",
+   "lightmap_type": "default",
+   "res": 64,
+   "override": false,
+   "size_m": 2.0,
+   "bounds": null,
+   "zone": "play",
+   "scale_area": 1.0,
+   "class": "prop",
+   "materials": [],
+   "foliage": false
+  }
+ ]
+}

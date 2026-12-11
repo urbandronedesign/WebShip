@@ -348,8 +348,11 @@ def collect(world=None, cfg: dict | None = None, deep: bool = True, purpose: str
         ws = world.get_world_settings()
         wf = {"lightmass": _lightmass_facts(ws), "compress_lightmaps": _compress_lightmaps(ws),
               "importance_volume": bool(ivb), "lights": _light_facts(world)}
-    return Ctx(cfg, zones, play_box, ivb, comps, wf, meshes, world.get_path_name().split(".")[0], deep, purpose,
-               time.time() - t0)
+    ctx = Ctx(cfg, zones, play_box, ivb, comps, wf, meshes, world.get_path_name().split(".")[0], deep, purpose,
+              time.time() - t0)
+    from webship import bake_rules_scene         # scene-level facts (lights, materials, poses): its own module
+    bake_rules_scene.scene_facts(world, ctx)
+    return ctx
 
 
 def _meshless_ism(actor, c) -> dict:
@@ -582,7 +585,7 @@ def rule_texel_total(ctx: Ctx) -> list:
     """One world row: lightmap texels left in the bake vs the profile's texel_budget_m (web / apk). Serre_GRP01's
     fast bake was 65 M texels for 807 MB of _BuiltData (2026-12-09). Information only for now: step 5b adds the
     levers that bring it under budget."""
-    claimed = {r["index"] for rule in RULES if rule is not rule_texel_total for r in rule(ctx) if r["action"]}
+    claimed = {r["index"] for rule in RULES if rule is not rule_texel_total for r in rule(ctx) if r["action"] and r["index"] is not None}
     kept = sum(texels(cf) for i, cf in enumerate(ctx.components) if _lightmapped(cf) and i not in claimed)
     saved = sum(texels(ctx.components[i]) for i in claimed)
     budget = ctx.cfg.get("texel_budget_m") or {}
@@ -722,7 +725,7 @@ def audit(ctx: Ctx) -> dict:
     rows = [r for rule in RULES for r in rule(ctx)]
     order = list(CATEGORY_LABEL)
     rows.sort(key=lambda r: (order.index(r["category"]) if r["category"] in order else len(order), -r["texels"]))
-    acted = {r["index"]: r for r in rows if r["action"]}
+    acted = {r["index"]: r for r in rows if r["action"] and r["index"] is not None}
     saved = sum(r["texels"] for r in acted.values())
     total = next((r for r in rows if r["rule"] == "texel-total"), None)
     kept = total["metrics"]["texels_kept"] if total else 0
@@ -787,3 +790,6 @@ def write_report(world_name: str, result: dict, path: str) -> str:
     with open(path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
     return path
+
+
+from webship import bake_rules_scene  # noqa: E402,F401 - registers its rules / actions (scene-level, step 5a)

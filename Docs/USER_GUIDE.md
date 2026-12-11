@@ -74,6 +74,23 @@ WebXR** (or the first card of the panel):
   `<Project>\Saved\WebShip\Logs\three-*.log`.
 - Everything about the viewer (controls, URL options, how it works): [THREE_VIEWER.md](THREE_VIEWER.md).
 
+**What the viewer can do** (for the visitor and for you, the operator; URL options are added to the address with `?` and `&`):
+
+| Feature | How the visitor uses it | What you prepare |
+| --- | --- | --- |
+| **Light switches** | **V** (menu) ▸ **Lights**: each lamp group is a switch or a dimmer. Start with some off: `?lights=<group>:0` | Run **Light layers** (6.2) after the export; name the groups in `intake.json` `"lights"` |
+| **Lighting scenarios** | **V** ▸ **Scenes**: the same room at golden hour or at night; sun, sky, lamps and reflections follow. Start in one: `?scene=night` | `"lighting": {"scenarios": [...]}` in `intake.json`, then **Light layers** |
+| **Guided tour** | Keys **1-9** jump to a camera, **N** / **P** next / previous, or the menu's **Tour** page (headset). `?tour=auto` plays it in a loop (`?dwell=<s>` per stop) | The Twinmotion cameras; cameras outside the scene are skipped |
+| **Photo mode** | **K** (or **V** ▸ **Photo**): saves a PNG of the view and shows a link and QR code that reopens the same view | Nothing |
+| **Glass tints** | **V** ▸ **Glass**: clear, light grey, bronze, blue-green, dark. Start with one: `?glass=bronze` | Nothing (glass materials only) |
+| **Variants and grab** | **V** ▸ **Options**: swap materials; **F** picks up a grabbable object | **Grab and variants** menu (above) |
+| **Loading screen and QR** | A progress bar with the project title while it loads; **Open on the Quest** (bottom right) shows a QR code of the page | Optional `WebShip\thumb.jpg` for the title picture |
+| **Adaptive quality** | Automatic: the headset lowers or raises foveation to hold its frame rate. `?foveation=<0..1>` pins it, `?adapt=0` turns it off | Nothing |
+| **Quality tiers** | A desktop gets the sharper textures, a headset or phone the lighter set. `?tier=quest` or `?tier=hd` forces one | `"web": {"tiers": true}` in `intake.json`, then export |
+| **Effects** | Fire, smoke, water and weather from the Twinmotion effect anchors. `?fx=0` turns them off | The **Effects** step (6.2); no Niagara system is needed for the web |
+| **Developer view** | `?debug=1` or the backtick key: frame rate, triangles, probes | Nothing |
+
+
 ## 1. Once per PC
 
 | Needed for | What | How |
@@ -278,8 +295,18 @@ Close the project's editor, then in PowerShell (`$P = "E:\UE5Projects\<Name>"`):
 | Start | `tm-step.ps1 -Project $P -Step start` | Player start: below a Twinmotion camera, or (no cameras) the most open floor spot | 1 min |
 | VR | `tm-step.ps1 -Project $P -Step vr` | Quest game mode, teleport area | 1 min |
 | **Ship** | `tm-step.ps1 -Project $P -Step ship` | Makes **`<Map>_Ship`**, the optimized copy (merged areas, instancing) that builds cook and the bake lights | 3–5 min |
+| **Effects** | `tm-step.ps1 -Project $P -Step effects` | Twinmotion particle and sound anchors (fire, smoke, water, rain...): places a Niagara actor `FX_<type>_<n>` where the system exists and writes `WebShip\effects.json`, which the three.js viewer draws without Unreal. A missing Niagara system (author it at `/Game/WebShip/FX/NS_<type>`) is reported, never a failure. Runs in `all` (after Audit) | < 1 min |
+| **Light layers** | `tm-step.ps1 -Project $P -Step bakelayers [-Quality Preview]` | **Not in `all`; after the three.js export.** Light switches for the web viewer: bakes a **copy** of the exported map once for the base light (sun and sky) and once per lamp group, and extracts each bake's lightmaps next to the export (`three\scene_c\layers`). With `"lighting": {"scenarios": ["golden_hour", "night"]}` in `intake.json` it also bakes the base once per lighting preset, which the viewer offers as scenarios. Lamp groups: `intake.json` `"lights": {"groups": {...}}`, else one per lamp (up to 8), else by label prefix. Your map and its lighting are not touched. See [THREE_VIEWER.md](THREE_VIEWER.md) | one bake per layer and scenario (Production: plan 20 min or more each; Serre_GRP01 at Preview: 21 min in all) |
 
-**All at once:** `tm-step.ps1 -Project $P -Step all` runs Plan, Optimize, Materials, Impostors, Lighting, **Audit**, Start, VR, Ship, Bake and **Bake report** in that order (Ship before Bake, so the bake lights the ship map). It skips Ship when there is no `"prep_stage": "edit"` and skips Bake and Bake report when Lighting chose dynamic lighting (exteriors). The audit fixes what it can and fails only on problems in the source model, so a failure there costs minutes, not a bake. It stops at the first step that fails; fix it, then resume with `-Step all -From <step>`. An interior takes about 30–45 min, most of it the bake.
+**All at once:** `tm-step.ps1 -Project $P -Step all` runs Plan, Optimize, Materials, Impostors, Lighting, **Audit**, Effects, Start, VR, Ship, Bake and **Bake report** in that order (Ship before Bake, so the bake lights the ship map). It skips Ship when there is no `"prep_stage": "edit"` and skips Bake and Bake report when Lighting chose dynamic lighting (exteriors). **Test bake**, **Measured gate** (unless opted in, below) and **Light layers** are never part of `all`. The audit comes before the bake on purpose: it fixes what it can and fails only on problems in the source model, so a failure there costs minutes, not a bake.
+
+**With the measured gate** (`"lighting": {"bake_gate": "measured"}` in `intake.json`) `all` inserts **Test bake** and **Measured gate** before Bake: a Preview bake of a copy is exported and scored, and a FAIL stops the run before the Production bake, with the numbers and the report path (`reports\testbake_gate.md`). Fix the lighting or relax the limit, then resume with `-Step all -From testbake`.
+
+**What the audit does with what it finds** (the Audit step, and the `all` run):
+- **Fixes:** every safe change is applied, the map is saved and checked again. The result line counts them.
+- **Fallbacks to the volumetric lightmap:** an object whose lightmap UVs cannot be rebuilt into a usable layout (collapsed charts, too dense for any sane map size, or a regenerated layout that stays collapsed) is lit by the volumetric lightmap instead. They are counted apart ("fallbacks"), the step passes, and an instancer gets a warning without a change. Such an object looks smoother in the shadow, not black. A Blueprint-built object (Datasmith's area lights) gets no change at all: the row says why.
+- **"Fix in the source" rows stop the run:** a mirrored object (negative scale), a mesh over 25 % degenerate triangles, or a mesh whose lightmap UVs overlap and that regeneration could not improve (the original is kept). The step fails, `all` stops and the report lists them; fix them in Twinmotion / SketchUp / the DCC and import again.
+- Everything else (`warn`, `info`) passes and stays in the report. It stops at the first step that fails; fix it, then resume with `-Step all -From <step>`. An interior takes about 30–45 min, most of it the bake.
 
 (`tm-step.ps1` is in `E:\UE5Projects\WebShip\Tools`.) Each step writes a report in `<Project>\WebShip\reports\`.
 Only one step at a time per project (the script refuses if another one is still running).
@@ -406,7 +433,7 @@ for that project.
 | `compress_lightmaps_web` | false | Whether Compress Lightmaps may stay on for the web export (`false` = the audit turns it off) |
 | `volumetric_below_m` | 0.6 | Objects smaller than this go to the volumetric lightmap (`small`) |
 | `detail_tris_m2`, `detail_below_m`, `detail_min_tris` | 1500, 3.0, 5000 | What counts as a **detailed** object (people): triangles per m², largest size in metres, smallest triangle count |
-| `test_bake` | Preview, black 0.03, noise 0.08 | The test bake's quality and the black / noise levels it is meant to stay under. **Recorded in the profile; nothing checks them yet**, read the numbers yourself. The quality is set per project with `intake.json` `"lighting": {"test_quality": "Medium"}` (default Preview) |
+| `test_bake` | Preview, black 0.15, noise 0.08 | The test bake's quality and the black-share / noise limits the **measured gate** holds its score against (`testbake_gate`, opt-in: 6.2). The black-share limit is calibrated on one scene only; a Preview test bake reports noise 0, so the noise limit bites only from Medium quality. The quality is set per project with `intake.json` `"lighting": {"test_quality": "Medium"}` (default Preview); your own limits go in `"lighting": {"test_bake": {"black_share_max": 0.1}}` |
 
 ### The measured loop: test bake, score, compare
 
@@ -441,7 +468,7 @@ nodes** for each measure. All figures are shares from 0 to 1 unless noted.
 | **Noise** | How much each texel differs from the median of its 3 × 3 neighbours | High: Lightmass had too few samples for that resolution | Raise the Lightmass quality, not the resolution |
 | **Clipped** | Texels whose colour hit 255 (saturated) | Not zero: hue lost | Lower the light or the exposure at the source |
 | **Islands** (per 1000 triangles) and **seam texels** | UV charts, and texels on a chart edge | Many: many seams where light can jump between faces | Regenerate that mesh's UVs |
-| **Blockiness** | Light steps on 4-texel block edges against steps inside blocks | **Clearly over 1** (Serre scored 1.4–1.6): compressed lightmaps were read back, blocks are in the export | Turn Compress Lightmaps off (the audit does) and bake again |
+| **Blockiness** | Light steps on 4-texel block edges against steps inside blocks | Over 1. **Not conclusive on its own:** on atlases of small tiles 1.3–1.5 is the tile and gutter pattern, not compression (Serre scored 1.4–1.6 before the audit turned Compress Lightmaps off) | Read the `compress-lightmaps` row of the bake audit: it reads the setting itself. If it is on, turn it off (the audit does) and bake again |
 
 The scorer reads the **uncompressed** `scene.glb`: after `compress` the lightmaps are re-encoded and would measure
 the encoder, not the bake.

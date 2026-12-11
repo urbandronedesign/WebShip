@@ -3,6 +3,67 @@
 Read this first when resuming. The approved plan is in [PLAN.md](PLAN.md). Background knowledge from the earlier
 manual work is in `E:\UE5Projects\webproject\RUNBOOK.md` (§1–13) and `E:\UE5Projects\webproject\CLAUDE.md`.
 
+## State on 2026-12-11
+
+Closes the bake audit v2 plan ([PLAN_BAKE_AUDIT.md](PLAN_BAKE_AUDIT.md), status table at its top) and its Phase 2. The
+section below it ("2026-12-11: bake audit v2") is the Phase 1 write-up; its "Not built" list is partly out of date: the
+measured gate exists since `fd9ee51`. Usage: USER_GUIDE 6.2, 6.3 and "What the viewer can do"; the path end to end:
+UE_TO_WEBXR; the viewer: THREE_VIEWER.
+
+**Shipped today (commit, one line each):**
+- Bake audit v2, Phase 1: bake log + `bakereport` `d126fa6`; rule engine `6ad4714`; UV rules, xatlas regeneration `95a0e18`,
+  generator by resolution `1f9809b`; scene rules `b8044a9`; density bands and texel budget `4cb60f9`; `audit` in `all`,
+  menu, toolsets `43fcece`; panel Bake card `34ade8f`; test bake saved and checked `f61e033`, `dd1849f`; measured loop
+  `d28eee1`; `lightmap_audit.mjs` `5ae1300`; Fab plugin off in headless runs `00106ec`.
+- Audit outcomes: a collapsed mesh goes volumetric instead of stopping the run `ef21785`; `regen_uvs` rejects overlapping
+  layouts, "not fixed" is a "Fix in the source" row `6afdafb`; Blueprint-built components get no write `4d37918`,
+  `78c0047`.
+- Measured gate: `bake_gate.py`, step `testbake_gate`, opt-in `lighting.bake_gate: measured` `fd9ee51`; the bake fallback
+  carries the final presets `cc4ebac`.
+- Lighting: "final" bake mode with per-profile Lightmass presets `f4728da`; light layers (`bakelayers`, viewer switches)
+  `8343185`; lighting scenarios (golden hour, night) `8f58fe9`.
+- Lightmaps: directional term in the export (editor-only C++ module `WebShipEditor`) `fcea10f`; directional decode,
+  probe irradiance `f8d0d47`; specular occlusion, room-sized probe grid, probe tiers `acf5afb`; denoising with Open Image
+  Denoise and chart dilation `617a190`.
+- Compression and scene size: texture encoding by distance to the visitor `1ff9da2`; draw-call merge `6238525`; distance
+  culling of small props `105380e`; quality tiers and web budgets `af1ebcb`.
+- Viewer: adaptive quality + perf HUD `4a4ba20`; guided tour `47217de`, tour fix for cameras outside the scene
+  `5852f10`; loading screen, QR code `445f3bc`; GPU particles `fefbed8`; clear coat, cloth, glass IOR `2903944`; photo mode
+  and glass tints `2c4170b`; foliage wind and contact shadow `9ea1f90`.
+- Twinmotion effects: anchors classified and placed `2786133`, catalog spike `743613d`.
+- Tooling: visual regression gate (headless shots, SSIM / PSNR) `1b5cf9d`, `c0d4cf1`; viewer smoke notes `61018f1`.
+- Native Quest app from the viewer (webxr-to-native), work in progress committed as-is `af3de67`.
+
+**Verified:**
+- Node unit tests: 145 (`node --test Tools/three/tests/`).
+- Python suites in `Tests/` (bake rules, scene rules, UV, budget, log, gate, test bake, light layers, materials features,
+  lightmap library, tour, effects, particles catalog, menu, panel); they run in the editor's Python, not here.
+- Unreal runs on Serre_GRP01: the audit (123 fixes in one run, collapsed meshes to volumetric), the test bake end to end
+  (about 8 min), `bakelayers` (21 min).
+- Headless viewer smokes (puppeteer-core) on Serre_GRP01 after wave 1 (notes `61018f1`); two runs of the same export
+  compare at SSIM 1.000.
+
+**NOT verified yet:**
+- **In a browser:** light layers and scenarios, merged meshes, distance culling, photo mode, glass tints, foliage wind,
+  quality tiers. Unit tests and headless smokes only.
+- **On the headset:** everything of Phase 2 (adaptive quality, tour, loading screen, light switches, photo in VR, tiers).
+- **Niagara effects:** the FX library has to be authored (`/Game/WebShip/FX/NS_<type>`); the web viewer draws its own
+  particles and does not need it.
+- The `fix_mirrored` and `lod_uv_copy` actions are stubs: their rows are reported, nothing runs.
+- The Twinmotion cameras of Serre_GRP01 lie outside the scene (150-200 m); the tour skips them and lists them in `tour.json`.
+- `Rope_3D_Model_01` goes to the volumetric lightmap (no layout xatlas or PatchBuilder could give it).
+- The owner's visual check of a re-baked Serre_GRP01 (still open from Phase 1).
+
+**Open doubts the authors raised:**
+- **HD tier size:** 438 MB on Serre_GRP01 with 1024 normal maps (site 613 of 1024 MB); with 2048 normals it was 685 MB (site 859 of 1024 MB), close to the GitHub Pages limit. Opt-in only.
+- **Web budgets** (interior 250 MB / 900 draw calls / 120 Mpix, etc.) are starting points calibrated on one scene.
+- **Black-share limit 0.15** of the measured gate is calibrated on Serre_GRP01 only (capped black share 0.095 Preview,
+  0.108 Production, judged good by eye; uncapped 0.27 would have failed it).
+- **A Preview test bake reports noise 0**, so `noise_max` 0.08 bites only at Medium quality or above.
+- **Blockiness** on small-tile atlases (1.3-1.5) is the tile and gutter pattern, not compression; the earlier reading of
+  Serre's 1.59 / 1.41 as DXT evidence is not conclusive on its own (UE_TO_WEBXR, "Known caveat").
+- Foliage wind does not move merged foliage or WebGPU (`?post=`) materials; a live shadow light sees the resting pose.
+
 ## 2026-12-11: bake audit v2
 
 Plan: [PLAN_BAKE_AUDIT.md](PLAN_BAKE_AUDIT.md) (context, decisions, findings). Usage: USER_GUIDE section 6.2 and 6.3.

@@ -70,6 +70,17 @@ Win64 + Android only), `Tools\editor\*.py` (headless editor scripts: VR setup an
 Projects use the plugin through a **directory junction** (`Tools\install-into-project.ps1`), so all three share one
 copy.
 
+## Working loop for a baked scene (Twinmotion intake, then the web export)
+
+Close the project's editor, then `tm-step.ps1 -Step all` (USER_GUIDE 6.2). The order matters:
+- **Audit before bake.** `audit` (after `lighting`) applies the safe fixes and fails only on "Fix in the source"; a failure
+  costs minutes, a failed bake costs 20 min to 2 h. Never bake first and audit after.
+- **The measured gate is opt-in** (`intake.json` `"lighting": {"bake_gate": "measured"}`): `all` then runs `testbake` and
+  `testbake_gate` before `bake` and stops when the Preview lightmaps are over the profile's `test_bake` limits. Off by
+  default; `testbake` and `bakelayers` are never part of `all`.
+- `bake`, then `bakereport` (no editor), then `export-all.ps1` (its `audit` step scores the lightmaps), then optionally
+  `bakelayers` for light switches and scenarios.
+
 ## Rules specific to WebShip
 
 - **Editor-only plugin:** `TargetAllowList ["Editor"]`, Python content + ONE editor-only C++ module

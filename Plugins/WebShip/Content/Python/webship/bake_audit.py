@@ -18,7 +18,8 @@ import unreal
 from webship import bake_rules
 from webship import intake as _intake
 
-MAX_OVERLAP = 0.10        # old name: the threshold is now the profile's "overlap_max" (this value without a profile)
+MAX_OVERLAP = 0.10        # legacy name, unused: overlap is measured by bake_rules at the real lightmap resolution and judged
+                          # against the profile's "overlap_max" (bake_rules.OVERLAP_MAX_DEFAULT, 0.05, without a profile)
 CATEGORY_LABEL = bake_rules.CATEGORY_LABEL
 
 

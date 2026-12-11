@@ -1715,6 +1715,8 @@ def _stub(action: str, step: str):
     def fn(r: dict) -> None:
         raise NotImplementedError(f"bake action '{action}' arrives in step {step} of the bake audit plan")
     fn.stub = step
+    fn.__doc__ = (f"Not implemented: reported only. The '{action}' action is a stub (planned for step {step}); "
+                  "implemented() is False for it, apply_safe never runs it, and its rows stay in the report as information.")
     fn.__name__ = f"act_{action}"
     return fn
 

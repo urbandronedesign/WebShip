@@ -22,11 +22,20 @@ WebShip makes two different web outputs. They are easy to confuse.
 If a page opens in the headset as a flat window with no ENTER VR, check first that it's the three.js viewer.
 
 ```
+Twinmotion / Datasmith import
+  └─ tm-step: plan ... lighting ─► AUDIT (fixes + fails on "fix in the source") ─► [testbake + testbake_gate] ─► bake ─► bakereport
+                                                                                   (opt-in measured gate)
 Unreal map (baked)                         <Project>\WebShip\three\
   ├─ collision  ──►  collision.glb/.json      walk, teleport, start point
-  ├─ lit scene  ──►  scene.glb ──compress──►  scene_c/ (KTX2 + meshopt; every file < 100 MB, site < 1 GB; opt-in scene_c_hd/ for desktops)
+  ├─ gltf       ──►  scene.glb + scene.json   lit scene with the baked lightmaps
+  ├─ denoise    ──►  scene.glb (+ scene_raw.glb)  lightmaps denoised + dilated
+  ├─ audit      ──►  lightmap_audit.json      scores the lightmaps (reports\bake_quality.md)
   ├─ probes     ──►  probes.json              reflections, mirrors
-  └─ lights     ──►  lights.json              lights not baked into the lightmaps
+  ├─ lights     ──►  lights.json (+ sky.hdr, effects.json)  lights not baked into the lightmaps, the sky, particle anchors
+  ├─ tour       ──►  tour.json                Twinmotion cameras as tour stops
+  ├─ compress   ──►  scene_c/ (KTX2 + meshopt; every file < 100 MB, site < 1 GB; opt-in scene_c_hd/ for desktops)
+  └─ shots      ──►  shots/<date>/            headless screenshots for the visual regression check (optional)
+tm-step -Step bakelayers (after the export) ──►  scene_c/layers.json + scene_c/layers/   light switches + lighting scenarios
 <Project>\WebShip\variants.json               grabbable objects + variant menu (optional)
           │
           ├─► this PC / local network: serve_https.py  ──►  https://<PC address>:8960/   (section 5)
@@ -78,6 +87,8 @@ All lines should say `OK` (Open Image Denoise is optional: a warning only).
      tighten per project with intake `lighting.test_bake.black_share_max`. The noise limit (0.08) only bites with
      `test_bake.quality` Medium or above: a Preview test bake reports noise 0.
    - Then **Build ▸ Build Lighting Only** (Production quality for the final one), or `tm-step.ps1 -Step bake`.
+     After a bake, `tm-step.ps1 -Step bakereport` (no editor) reads the bake's log into `reports\bake_report.md`
+     (result, Lightmass time, lightmap sizes, meshes Lightmass warned about); `-Step all` runs it by itself.
      Save afterwards. Compress Lightmaps must stay **off** for the web (the audit turns it off): the exporter reads the
      lightmaps back from the GPU, so compression blocks would end up in the web scene.
 4. **Place a PlayerStart** where the visitor should appear, facing the way they should look. VR starts there.
@@ -97,8 +108,26 @@ E:\UE5Projects\WebShip\Tools\three\export-all.ps1 -Project E:\UE5Projects\<Proje
 ```
 
 - Map: `-Map`, else the project's Game Default Map.
-- One step only: `-Only collision,gltf,audit,probes,lights,compress` (e.g. `-Only gltf,audit,compress` after a re-bake).
+- One step only: `-Only collision,gltf,denoise,audit,probes,lights,tour,compress,shots` (e.g. `-Only gltf,denoise,audit,compress` after a re-bake).
 - Time: a few minutes. Vol3: collision 156 s, lit scene 117 s, probes 11 s, lights 12 s, compress 36 s.
+
+**The steps, in order, and what each writes** (all under `<Project>\WebShip\three\` unless noted):
+
+| Step | What it does | Writes |
+| --- | --- | --- |
+| `collision` | Walkable and solid geometry | `collision.glb`, `collision.json` |
+| `gltf` | The lit scene with the baked lightmaps (and, when the editor module is built, each lightmap's directional term) | `scene.glb`, `scene.json` |
+| `denoise` | Open Image Denoise on the lightmap atlases plus chart dilation (dilation only without the denoiser; off with `"web": {"denoise": false}`) | `scene.glb` rewritten, the export kept as `scene_raw.glb` |
+| `audit` | Scores the baked lightmaps (waste, black share, noise, clipping, seams) | `lightmap_audit.json`, `WebShip\reports\bake_quality.md` |
+| `probes` | Reflection captures and planar mirrors | `probes.json` |
+| `lights` | Lights that are not in the lightmaps, the sky, the Twinmotion effect anchors | `lights.json`, `sky.hdr`, `effects.json` (copied from the Effects step) |
+| `tour` | The map's cameras and the PlayerStart as tour stops (cameras outside the scene are skipped) | `tour.json` |
+| `compress` | KTX2 + meshopt, instancing, draw-call merge, distance culling of small props, quality tiers and budget check | `scene_c/` (and `scene_c_hd/`, `scene_c.json`, `manifest.json`) |
+| `shots` | Optional, needs Chrome and `puppeteer-core`: headless screenshots at the start and the tour stops, to compare two exports | `shots\<date>\*.png`, `shots.json` |
+
+Light switches and lighting scenarios are **not** an export step: after the export, `tm-step.ps1 -Step bakelayers`
+bakes the layers on a copy of the map and writes `scene_c\layers.json` and `scene_c\layers\` (USER_GUIDE 6.2).
+The audit and the lights need no layers: the viewer shows its normal lighting without them.
 
 **Check the result:** `<Project>\WebShip\three\ExportReport.txt` has one line per step, and every one must say `PASS`.
 Logs: `<Project>\Saved\WebShip\Logs\three-*.log`.
@@ -108,6 +137,12 @@ Logs: `<Project>\Saved\WebShip\Logs\three-*.log`.
 texels, black areas, noise, clipping, seams, and compression blockiness, per mesh and overall, with the 20 worst of each.
 A FAIL there does not stop the export; it means the scorer could not run. How to read the numbers: USER_GUIDE
 section 6.3, "The measured loop". A scene that looks black or blotchy: open this report before re-baking.
+
+**Known caveat: blockiness on small atlases.** The report's *blockiness* column is meant to reveal compressed
+lightmaps (4 x 4 blocks). On atlases made of small tiles it reads 1.3 to 1.5 whatever the compression setting, because the tile
+and gutter pattern of the atlas itself puts light steps on the block grid. That is **not** DXT compression: do not read it as evidence of compression, and do not re-bake because of it
+alone. To know whether the world compresses its lightmaps, read the `compress-lightmaps` row of the bake audit
+report: it reads the setting itself (and the audit turns it off).
 
 ## 4. Look at it on this PC
 

@@ -1,12 +1,41 @@
 # Plan: bake audit v2 (an automated, measured scene audit for light-baking quality)
 
-Status: **Phase 1 merged 2026-12-11** (steps 0 to 6). Phase 2 (viewer, compression, effects) has its own entries in
-the plan file named at the end. What the operator does with it: [USER_GUIDE.md](USER_GUIDE.md) section 6.2 and 6.3.
+Status: **Phase 1 merged 2026-12-11** (steps 0 to 6). Phase 2 (viewer, compression, effects) merged the same day; its
+track list is in the plan file named at the end, what shipped is in the status table below. What the operator does with it: [USER_GUIDE.md](USER_GUIDE.md) section 6.2 and 6.3.
 What state it is in: [HANDOFF.md](HANDOFF.md), "2026-12-11: bake audit v2".
 Measured gate (`bake_gate.py`, step `testbake_gate`, opt-in `"lighting": {"bake_gate": "measured"}`): **implemented
 2026-12-11**; it enforces the profiles' `test_bake` black-share and noise limits before the Production bake. Black share is a covered-texel-weighted mean with each node's weight capped at 2 %
 of the total (uncapped, one dark-undersided structure carried 43 % of Serre's weight: 0.274 vs 0.108 capped); the
 report lists the 10 biggest black areas.
+
+## Status (2026-12-11)
+
+"Gate" is what was run beyond the unit tests. **unknown** = nothing is recorded.
+
+| Step | Commit | Gate result |
+| --- | --- | --- |
+| 0 API spike | `00106ec` | Notes only ([notes/bake-audit-spike-2026-12-11.md](notes/bake-audit-spike-2026-12-11.md)) |
+| 1 bake log, `bakereport` | `d126fa6` | Unit tests; on a real log: unknown |
+| 2 rule engine | `6ad4714` | Unit tests on recorded facts (Serre fixture) |
+| 3 UV rules, xatlas regeneration | `95a0e18`, `1f9809b`, `5e4d72e` | Regen gate on a Rock_5 copy: 1155 to 52 charts, utilisation 0.012 to 0.371 |
+| 3 test bake (copy, save, check) | `f61e033`, `dd1849f` | Serre_GRP01 end to end, about 8 min; SUITE_1: Preview bake 2 min 40 s, export over 40 min |
+| 4a `lightmap_audit.mjs` | `5ae1300` | Node tests; measured Serre's lightmaps (blockiness caveat in UE_TO_WEBXR) |
+| 4b measured loop (`export-all` audit, `-Compare`) | `d28eee1` | Serre_GRP01: ran; numbers in the HANDOFF |
+| 5a scene rules | `b8044a9` | Unit tests; Blueprint-built components fixed in `4d37918`, `78c0047` |
+| 5b density bands, texel budget | `4cb60f9` | Serre_GRP01: 233 structure components raised |
+| 6b `audit` in `all`, menu, panel | `43fcece`, `34ade8f` | Serre_GRP01 `all` ran: 123 fixes; `Tests/test_m5_menu.py` needs the editor (not re-run in this pass) |
+| 6c docs | `6e9ac89`, this pass | `verify`-style checks: greps only |
+| Audit outcome rules (volumetric fallback, overlap rejected) | `ef21785`, `6afdafb` | Serre_GRP01 `all` had stopped on exactly these cases; the re-run and the visual result: unknown |
+| Measured gate (`testbake_gate`) | `fd9ee51` | Unit tests; calibrated on Serre_GRP01 only; never failed a real run: unknown |
+| Phase 2: bake presets, light layers, scenarios | `f4728da`, `8343185`, `8f58fe9` | `bakelayers` on Serre_GRP01, 21 min; browser: unknown |
+| Phase 2: lightmaps (directional, denoise, probes) | `fcea10f`, `f8d0d47`, `acf5afb`, `617a190` | Serre_GRP01 export; denoise noise median 0.0010 to 0; browser and headset: unknown |
+| Phase 2: size (encoding, merge, cull, tiers) | `1ff9da2`, `6238525`, `105380e`, `af1ebcb` | Serre_GRP01 compress numbers in THREE_VIEWER; browser and headset: unknown |
+| Phase 2: viewer features (quality, tour, loading, photo, glass, wind) | `4a4ba20`, `47217de`, `445f3bc`, `2c4170b`, `9ea1f90` | Unit tests and headless smokes; browser and headset: unknown |
+| Phase 2: effects, materials | `743613d`, `2786133`, `fefbed8`, `2903944` | Unit tests; Niagara library not authored; headset: unknown |
+| Phase 2: visual regression gate | `1b5cf9d`, `c0d4cf1` | Two runs of one export: SSIM 1.000 |
+
+Not built: the `fix_mirrored` and `lod_uv_copy` actions (reported only). Open: a re-baked Serre_GRP01 judged by eye and on
+the headset. Details: [HANDOFF.md](HANDOFF.md), "State on 2026-12-11".
 
 ## Context
 
@@ -114,8 +143,8 @@ Changed: `bake_audit.py` (now a facade over the engine), `check.py`, `lighting.p
 decisions from the rules), `profiles.py` and `Templates/Profiles/*.json` (`"bake"`), `menu.py`, `panel.py`,
 `panel_build.py`, `toolsets.py`, `Tools/tm-step.ps1`, `Tools/three/export-all.ps1`.
 
-## Phase 2 (not documented here)
+## Phase 2
 
-Viewer adaptive quality, texture encoding by distance, Twinmotion effects (particles) and the rest are planned in
+Viewer adaptive quality, texture encoding by distance, Twinmotion effects (particles) and the rest were planned in
 the plan file `i-need-an-automated-stateless-moonbeam-of-c3be708a-1437-4d46-b2b7-9e312ca1564c.md` (the session plans
-folder), section "Phase 2". Each step lands with its own documentation when it ships.
+folder), section "Phase 2". Each step landed with its own documentation: THREE_VIEWER.md (viewer, keys, URL parameters), USER_GUIDE.md (operator), UE_TO_WEBXR.md (the path).

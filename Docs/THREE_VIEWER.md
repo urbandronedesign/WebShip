@@ -41,7 +41,7 @@ All exports are **read-only** on the project and land in `<Project>\WebShip\thre
 **`Tools\three\export-all.ps1`**, which you can also run by hand:
 
 ```powershell
-Tools\three\export-all.ps1 -Project <dir> [-Map /Game/...] [-Only collision,gltf,denoise,audit,probes,lights,compress,shots] [-Serve] [-Quest]
+Tools\three\export-all.ps1 -Project <dir> [-Map /Game/...] [-Only collision,gltf,denoise,audit,probes,lights,tour,compress,shots] [-Serve] [-Quest]
 Tools\three\export-all.ps1 -Project <dir> -ServeOnly [-Quest | -Lan] [-Port 8960]
 ```
 
@@ -88,6 +88,9 @@ glTF exporter sees. The collision export and `compress.mjs` read the same block:
 | `grass_keep` | 0.15 | Share of the grass instances kept, play zone only, at their lightest real LOD |
 | `play_plant_lod` | 2 | LOD of impostor plants in the play zone; outside it they export as their impostor cards |
 | `texture_cap` | 2048 | Largest texture side after compression (`--cap` wins) |
+| `instance_min` | 4 | Fewest copies of a mesh under one parent that `compress.mjs` turns into one `EXT_mesh_gpu_instancing` node (`--instance-min` wins) |
+| `near_radius_m` | 20 | Radius around the start point, in metres, within which geometry counts as "near" in `scene_c/manifest.json` (the loading screen's near-first figures; `--near-m` wins) |
+| `file_limit_mb`, `site_limit_mb` | 100, 1024 | The GitHub Pages limits `compress.mjs` checks after the write (a published file, the whole site); exit 3 when over. `--file-limit-mb` / `--site-limit-mb` win |
 | `normal_cap` | 1024 | Same for normal maps of far materials (`--normal-cap` wins) |
 | `uastc_near` | true | Colour maps of materials drawn inside the play zone (`zones.play` shrunk by `zones.play_margin_m`, prep's culling margin) are UASTC (RDO, zstd) instead of ETC1S: sharper, about 4x larger. A texture shared with a far material counts as near |
 | `uastc_materials` | `[]` | Material name globs (`*`, `?`, case-insensitive) forced to UASTC and to the near normal cap, wherever they are: floors, counters |
@@ -295,7 +298,7 @@ triangles, fps, position, probes), the debug keys below and the "n/a" options.
 | R | Back to the start |
 | F | Pick up / drop what you look at (grabbables) |
 | T | All grabbed objects back in place |
-| V | Variant menu (releases the mouse; click a button). Tabs: Options, Tour, Lights, Lighting, **Glass** (tint presets), **Photo** |
+| V | Variant menu (releases the mouse; click a button). Tabs: Options, Tour, Lights, Scenes, **Glass** (tint presets), **Photo** |
 | K | Photo mode: a still of the current view as a PNG (default 3840 x 2160) + a share link with a QR code (section 8) |
 | 1 / 2 / 3 / 5 | Collision view: shaded / wireframe / walkable in green / normal colours |
 | 4 | Hide the ceiling above you |
@@ -364,7 +367,6 @@ Combine with `&`, e.g. `?xrscale=0.8&mirrors=0`.
 | `glass=<preset>` | none (the material's own look) | A glass tint preset from `Templates\Glass\presets.json`: `clear`, `light_grey`, `bronze`, `blue_green`, `dark` (or the label, `Blue-green`). Any value other than `real` / `clear` is read as a preset id; an unknown one is ignored. Chosen later in the menu's Glass tab; the choice survives a variant or lighting scenario switch (section 8) |
 | `lights=<group>:<w>,...` | every group 1 | Light switches (with `scene_c/layers.json`): initial weight 0..1 (or `50%`) per lamp group, by name or id; `all:<w>` sets every group. Entries without `:` are ignored, so `lights=0` keeps its meaning above |
 | `scene=<id>` | the real bake | Lighting scenario to start in (with `scene_c/layers.json` "scenarios"): a preset id (`golden_hour`, `night`) or its label (`Golden hour`); `base` or the real bake's label = the real bake. Unknown: the real bake, and the console lists the scenarios |
-| `shadow=<px>` | 4096 | Sun shadow map size |
 | `post=gtao,ssr,ssgi` | none | Switch to WebGPURenderer with those effects (desktop only; no VR) |
 | `strength=<x>` | effect default | Post effect strength |
 | `foveation=<0..1>` | 0.5, adaptive 0.3-1.0 | WebXR fixed foveation (1 = strongest). Giving it pins the value: no adaptation |
@@ -377,6 +379,7 @@ Combine with `&`, e.g. `?xrscale=0.8&mirrors=0`.
 | `snap=<deg>` | 45 | VR: snap turn angle |
 | `vignette=<0..1>` | 0.85 | VR: comfort vignette strength while moving (0 = off) |
 | `tour=auto\|0\|<n>` | stops listed | `auto`: play the tour in a loop until any key, click or wheel (`dwell=<s>` per stop, default 8); `0`: no tour UI; `<n>`: open at stop n |
+| `dwell=<s>` | 8 | With `tour=auto`: seconds spent at each stop |
 | `fx=0\|rain\|snow\|rain,snow` | effects.json only | `0`: no particle effects. `rain` / `snow`: add the scene-wide weather around the visitor (Twinmotion keeps it in the scene settings, not as an actor: nothing exports it yet) |
 | `pos=x,y,z` / `dir=x,y,z` | start point | Camera position (placed on the floor) and look direction, glTF metres. Used for headless screenshots |
 | `yaw=<deg>` / `pitch=<deg>` | start direction | Look direction in degrees: yaw 0 looks along -Z and positive turns left, pitch 0 is level and positive looks up (clamped to +-89). With `pos=` (the feet), this is the share link photo mode writes; they win over `dir=`. A part that isn't a number is ignored, the others still apply |
@@ -427,6 +430,12 @@ and the Lightmass bake already has the bounce and AO.
 | `variants.js` | Variant groups, material swaps that keep the lightmap, 3D canvas-button menu; tabs Options / Tour / Lights |
 | `glass.js` | Glass tint presets: recognition, the pure `applyPreset`, the controller + the hook `lightmap.js` calls for every glass material it makes (`setGlassHook`) |
 | `photo.js` | Photo mode: offscreen render, CPU tone map, PNG, the share link + QR (`drawQr` of `loading.js`); `pose.js`: the pure `?pos= ?yaw= ?pitch=` encode / decode / `shareUrl` |
+| `lightmap_decode.js` | UE's HQ lightmap decode shared by `lightmap.js` (GLSL), `lightmap_node.js` (TSL) and the tests (a JS twin); no three.js import |
+| `loading.js` | Loading screen: byte-exact progress aggregator, overlay (title, thumbnail, bar, step), VR progress panel, the "Open on the Quest" QR code (section 4) |
+| `particles.js` | GPU particle library for the Twinmotion effects of `effects.json` (one instanced quad batch per effect, simulated in the shader); `?fx=` |
+| `quality.js` | Adaptive quality + perf HUD (Quest first): fixed foveation and pixel ratio follow the measured frame time; `?foveation=` `?adapt=` `?hz=` `?debug=1` |
+| `tour.js` | Guided tour from `tour.json`: keys 1-9 / N / P, the Tour page of the menu, `?tour=` `?dwell=`; a jump fades through black and places the visitor on the floor |
+| `pose.js` | Camera pose in the URL: the pure `?pos= ?yaw= ?pitch=` encode / decode and the photo share link (used by `main.js` and `photo.js`) |
 | `light_layers.js` + `light_layers_plan.js` | Light switches: loads `scene_c/layers.json`, binds the base + up to K layer lightmaps per material, the switches (shared uniforms), lamp shades and live lamps; lighting scenarios (`setScenario`: swaps the base under the same layers, `initialScenario` for `?scene=`); `light_layers_plan.js` is the pure part (`?lights=` / `?scene=` parsing, K-slot plan, per-node choice, sampler room, instance rows, a scenario's lights and base slot) |
 
 ### Tools (`Tools\three\`)
@@ -437,6 +446,8 @@ and the Lightmass bake already has the bounce and AO.
 | `serve_https.py` | The same server over HTTPS on all interfaces, for the Quest Browser without adb (`--project`, `--port`, `--cert`/`--key`); makes a per-PC self-signed certificate (section 2) |
 | `cull_small.mjs` | Distance-cull policy of `compress.mjs`: size class and `extras.wsCullDistance` per small static node, and the nodes it leaves alone |
 | `web_tiers.mjs` | Quality tiers (`compress.mjs`): the encoding key that decides which textures the two tiers share, the file sharing (`../scene_c/` URIs) and the per-profile budget check |
+| `texture_policy.mjs` | Per-texture KTX2 encoding policy of `compress.mjs` (near / far, UASTC / ETC1S, caps, `near_colour_mb` budget, mip filter); pure, tested on an in-memory scene |
+| `merge_static.mjs` | Draw-call merge of `compress.mjs`: static nodes per material + lightmap texture + grid cell become one world-space mesh (section 1, "Draw-call merge") |
 | `compress.mjs` + `epic_lightmaps.mjs` | glTF-Transform compression that keeps the UE lightmap extension and the lightmap UVs |
 | `extract_layer.mjs <Project> <id> [--png]` / `--finish` | Light layers: a layer export's lightmaps to `scene_c\layers\<id>\lm_<k>.ktx2` (UASTC, mips, like compress) + `scene_c\layers\<id>.json` (per node key); `--finish` writes `scene_c\layers.json` |
 | `inspect_textures.mjs <glb>` | Texture bytes by slot (base colour, normal, lightmap, ...) |

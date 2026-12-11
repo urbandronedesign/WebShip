@@ -22,6 +22,11 @@ import { VRButton } from 'three/addons/webxr/VRButton.js';
 
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
 
+// native app build (Tools/three/native: webxr-to-native, no browser): set by the bundle's banner. Everything is
+// bundled (no CDN), and there's no HTML drawn, so VR starts at launch through offerSession instead of the button.
+const NATIVE = !!globalThis.WS_NATIVE;
+const BASIS_PATH = NATIVE ? 'basis/' : 'https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/libs/basis/';
+
 const hud = document.getElementById('hud');
 const cross = document.getElementById('cross');
 const params = new URLSearchParams(location.search);
@@ -407,7 +412,7 @@ async function main() {
   }
   if (sceneFile) {
     hud.textContent = 'Loading the lit scene…';
-    const ktx2 = new KTX2Loader().setTranscoderPath('https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/libs/basis/')
+    const ktx2 = new KTX2Loader().setTranscoderPath(BASIS_PATH)
       .detectSupport(renderer);
     const sl = new GLTFLoader().setKTX2Loader(ktx2).setMeshoptDecoder(MeshoptDecoder);
     const sg = await sl.loadAsync('scene/' + sceneFile, ev => {
@@ -506,7 +511,8 @@ async function main() {
                     vignette: params.get('vignette') != null ? Number(params.get('vignette')) : undefined });
     if (params.get('foveation')) renderer.xr.setFoveation(Number(params.get('foveation')));
     if (params.get('xrscale')) renderer.xr.setFramebufferScaleFactor(Number(params.get('xrscale')));
-    const vrb = VRButton.createButton(renderer, { optionalFeatures: ['hand-tracking'] });
+    const vrb = NATIVE ? null : VRButton.createButton(renderer, { optionalFeatures: ['hand-tracking'] });
+    if (vrb) {
     document.body.appendChild(vrb);
     setTimeout(() => Object.assign(vrb.style, { top: '10px', bottom: 'auto', left: 'auto', right: '10px' }), 0);
     // VRButton's own texts don't say what to do: rewrite them (it sets them asynchronously)
@@ -516,6 +522,7 @@ async function main() {
       const t = vrTexts[vrb.textContent.trim()];
       if (t) { vrb.textContent = t; vrb.title = 'This browser has no VR headset. On a Meta Quest, open the same link in the Browser app and press ENTER VR.'; }
     }).observe(vrb, { childList: true, characterData: true, subtree: true });
+    }
     renderer.xr.addEventListener('sessionstart', () => {
       if (deskHeld) deskGrab();
       look.unlock();
@@ -568,6 +575,13 @@ async function main() {
     if (e) { renderer.toneMappingExposure = e; console.log(`[webship] auto exposure ${e.toFixed(2)}`); }
   }
   if (skyTex && params.get('skykey') !== '0') skyKey();
+  if (NATIVE && xr) {
+    // the app is VR only: offer the session at launch (the host grants it, xr.autoEnter), and quit when it ends
+    const init = { optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking', 'layers'] };
+    const go = s => { s.addEventListener('end', () => window.close()); return renderer.xr.setSession(s); };
+    (navigator.xr.offerSession ? navigator.xr.offerSession('immersive-vr', init) : navigator.xr.requestSession('immersive-vr', init))
+      .then(go).catch(e => console.error('[webship] XR session refused', e));
+  }
   window.__app = { THREE, scene, rig, camera, renderer, walker, grab, variants, xr, collider };
   window.__ready = true;
 

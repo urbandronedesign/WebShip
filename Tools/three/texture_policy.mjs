@@ -10,12 +10,15 @@
 //                          most near meshes first (a merged mesh counts its sources), then most pixels (uastc_materials
 //                          are kept and count first)
 //   mip_filter      lanczos4  ktx "--mipmap-filter" (lanczos = lanczos4)
+//   alpha_uastc     true   colour maps that carry a cut-out (PNG base colour of an alphaMode MASK material: foliage cards)
+//                          are UASTC near or far, outside near_colour_mb (counted apart: alphaUastcMB). ETC1S codes alpha
+//                          as a second low-quality slice: leaf edges block and crawl under the alpha test.
 // A texture shared by a near and a far material is near. A lightmap is never near or far (UASTC, full size, no RDO).
 import { listTextureSlots } from '@gltf-transform/functions';
 
 export const POLICY_DEFAULTS = {
   uastc_near: true, uastc_materials: [], etc1s_quality: 255, uastc_rdo: 2,
-  normal_cap: 1024, near_colour_mb: 120, mip_filter: 'lanczos4',
+  normal_cap: 1024, near_colour_mb: 120, mip_filter: 'lanczos4', alpha_uastc: true,
 };
 // class id -> label, in the order of the report
 export const CLASSES = {
@@ -135,6 +138,9 @@ export function classifyTextures(doc, zonesBox, webCfg = {}, opts = {}) {
     const k = Math.min(1, texCap / Math.max(sz[0], sz[1]));
     return Math.ceil(sz[0] * k / 4) * 4 * Math.ceil(sz[1] * k / 4) * 4;
   };
+  // a colour map with a cut-out: the exporter writes a base colour PNG only when its baked alpha is not constant, and
+  // MASK means the alpha is tested (a BLEND material's alpha is a smooth ramp, ETC1S copes)
+  const cutout = (t, mats) => t.getMimeType() === 'image/png' && mats.some(m => m.getAlphaMode() === 'MASK' && m.getBaseColorTexture() === t);
   for (const t of root.listTextures()) {
     if (lm.has(t)) { out.set(t, { cls: 'lightmap', mode: 'uastc', cap: null, rdo: false, reason: 'lightmap' }); continue; }
     const mats = [...materialsOf(t)];
@@ -145,7 +151,9 @@ export function classifyTextures(doc, zonesBox, webCfg = {}, opts = {}) {
     if (slots.length && slots.every(s => s === 'normalTexture')) {
       out.set(t, { cls: near ? 'normal_near' : 'normal_far', mode: 'uastc', cap: near && cfg.normal_cap_near != null ? Number(cfg.normal_cap_near) : cfg.normal_cap,
         rdo: true, reason: pinned ? 'pinned' : near ? 'near' : 'far' });
-    } else if (pinned) out.set(t, { cls: 'colour_pinned', mode: 'uastc', cap: null, rdo: true, reason: 'pinned', users, bytes: estBytes(t) });
+    } else if (cfg.alpha_uastc && cutout(t, mats)) out.set(t, { cls: near ? 'colour_near' : 'colour_far', mode: 'uastc', cap: null,
+      rdo: true, reason: 'alpha cut-out', alpha: true, users, bytes: estBytes(t) });
+    else if (pinned) out.set(t, { cls: 'colour_pinned', mode: 'uastc', cap: null, rdo: true, reason: 'pinned', users, bytes: estBytes(t) });
     else if (near && cfg.uastc_near) out.set(t, { cls: 'colour_near', mode: 'uastc', cap: null, rdo: true, reason: 'near', users, bytes: estBytes(t) });
     else out.set(t, { cls: near ? 'colour_near' : 'colour_far', mode: opts.colorFar === 'uastc' ? 'uastc' : 'etc1s',
       cap: null, rdo: true, reason: near ? 'near (uastc_near off)' : 'far', users, bytes: estBytes(t) });
@@ -155,7 +163,7 @@ export function classifyTextures(doc, zonesBox, webCfg = {}, opts = {}) {
   let used = 0;
   // opts.budgetAll (the desktop tier, compress.mjs tiers): the far colour maps that are UASTC count in the budget too; they rank
   // last (no near mesh draws them), so the near ones keep their UASTC first
-  const near = [...out].filter(([, p]) => p.cls === 'colour_pinned' || (p.cls === 'colour_near' && p.mode === 'uastc') ||
+  const near = [...out].filter(([, p]) => !p.alpha).filter(([, p]) => p.cls === 'colour_pinned' || (p.cls === 'colour_near' && p.mode === 'uastc') ||
       (opts.budgetAll && p.cls === 'colour_far' && p.mode === 'uastc'))
     .sort((a, b) => (b[1].cls === 'colour_pinned') - (a[1].cls === 'colour_pinned') || b[1].users - a[1].users || b[1].bytes - a[1].bytes);
   out.demoted = [];
@@ -165,6 +173,8 @@ export function classifyTextures(doc, zonesBox, webCfg = {}, opts = {}) {
     out.demoted.push(t);
   }
   out.nearUastcMB = used / 1e6;
+  out.alphaUastcMB = [...out].filter(([, p]) => p.alpha).reduce((n, [, p]) => n + p.bytes, 0) / 1e6;
+  out.alphaCount = [...out].filter(([, p]) => p.alpha).length;
   return out;
 }
 

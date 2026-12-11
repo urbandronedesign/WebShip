@@ -100,6 +100,7 @@ glTF exporter sees. The collision export and `compress.mjs` read the same block:
 | `normal_cap_near` | = `normal_cap` | Largest side of the normal maps of near materials. Not set: same as `normal_cap` (no automatic upsizing); set it higher to opt in |
 | `near_colour_mb` | 120 | Budget of the near UASTC colour set (pixels x 1 byte). Beyond it the textures drawn by the fewest near meshes (then the smallest) fall back to ETC1S; `uastc_materials` are kept and count first |
 | `mip_filter` | `lanczos4` | Filter that builds the mip chain of every KTX2 (`lanczos` = `lanczos4`; also `mitchell`, `kaiser`, `box`...) |
+| `alpha_uastc` | `true` | Colour maps with a cut-out (the PNG base colour of an alpha-tested material: foliage cards) are UASTC near or far, outside `near_colour_mb`; `false` = the near / far rules (ETC1S codes alpha as a second low-quality slice: leaf edges block) |
 | `merge_cell_m` | 8 | Draw-call merge cell (`compress.mjs`, `--merge-cell-m` wins; 0 or not a number = off), capped at the automatic probes' cell (2-6 m; without `collision.json`: 6 m) |
 | `merge_max_verts` | 65536 | Most vertices per merged mesh (above 65535: 32-bit indices) |
 | `merge_shared_max_verts` | 1000 | (`--merge-shared-max-verts` wins) Shared geometry (a mesh several nodes draw, or one model under several materials) is merged only up to this many vertices per primitive: merging copies it per use |
@@ -128,7 +129,8 @@ Also:
 - **Collision** leaves foliage out.
 - **Texture encoding** (`compress.mjs`, policy in `texture_policy.mjs`): lightmaps UASTC full size without RDO; normal maps
   UASTC capped at `normal_cap_near` / `normal_cap`; colour maps UASTC when near (or pinned by `uastc_materials`), ETC1S
-  when far or over the `near_colour_mb` budget. "Near" = a mesh using the material has bounds that meet the play zone shrunk by its margin (instanced meshes: any instance).
+  when far or over the `near_colour_mb` budget; colour maps with a cut-out (alpha-tested foliage) UASTC everywhere
+  (`alpha_uastc`, printed apart by compress). "Near" = a mesh using the material has bounds that meet the play zone shrunk by its margin (instanced meshes: any instance).
   Every KTX2 carries its full mip chain (`ktx --generate-mipmap`, filter `mip_filter`), and the viewer sets maximum
   anisotropy on colour and normal maps. `compress.mjs` prints the count and MB per class and stores them in
   `scene_c.json` (`textureClasses`); `inspect_textures.mjs` shows the codec (ETC1S / UASTC), supercompression and mip

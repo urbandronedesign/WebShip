@@ -19,6 +19,7 @@ import time
 
 import unreal
 
+from webship import foliage_alpha as _alpha
 from webship import intake as _intake
 from webship import materials_features as _features
 
@@ -46,7 +47,9 @@ SCALARS = {"RoughnessAmount": 1.0, "RoughnessMin": 0.0, "MetallicAmount": 0.0, "
            "IndexOfRefraction": 1.5}
 # master-only parameters: kept out of SCALARS, which also decides what is copied from Twinmotion instances (a Twinmotion
 # ClearCoatAmount 0.75 must not land on every opaque instance)
-FEATURE_DEFAULTS = {"ClearCoatAmount": 1.0, "ClearCoatRoughness": 0.05, "ClothAmount": 1.0}
+FEATURE_DEFAULTS = {"ClearCoatAmount": 1.0, "ClearCoatRoughness": 0.05, "ClothAmount": 1.0,
+                    # M_WS_Foliage: opacity mask from ColorMap.A instead of OpacityMap.R (color_alpha sets it)
+                    "UseColorAlpha": 0.0}
 VECTORS = {"TintColor": (1, 1, 1, 1), "UVOffsetAndScale": (0, 0, 1, 1), "LuminanceFilter": (1, 1, 1, 1),
            "FuzzColor": (1, 1, 1, 1)}
 # Twinmotion master (root name) -> WebShip master; StdOpaque goes to Masked when it uses an opacity map
@@ -274,7 +277,17 @@ def _build_master(name: str) -> unreal.Material:
         g.link(g.tex("AmbientOcclusionMap", uv, srgb=False), "R", ao, "B")
         g.link(g.scalar("AmbientOcclusionAmount"), "", ao, "Alpha")
         g.out(ao, "", P.MP_AMBIENT_OCCLUSION)
-    if opacity == "mask":
+    if opacity == "mask" and name == "M_WS_Foliage":
+        # Twinmotion foliage cuts its leaves out of the colour map's alpha unless UseOpacityMap is on, and those
+        # instances carry no OpacityMap (Docs/VEGETATION.md, cause 3): mask = lerp(OpacityMap.R, ColorMap.A,
+        # UseColorAlpha). A scalar lerp, not a static switch: one shader for every instance, and the glTF exporter bakes
+        # the mask into the base colour's alpha either way. color_alpha() sets UseColorAlpha per instance.
+        mask = g.node(unreal.MaterialExpressionLinearInterpolate)
+        g.link(g.tex("OpacityMap", uv, srgb=False), "R", mask, "A")
+        g.link(color, "A", mask, "B")
+        g.link(g.scalar("UseColorAlpha"), "", mask, "Alpha")
+        g.out(mask, "", P.MP_OPACITY_MASK)
+    elif opacity == "mask":
         g.out(g.tex("OpacityMap", uv, srgb=False), "R", P.MP_OPACITY_MASK)
     elif opacity == "opacity":
         # Twinmotion decals: the opacity map only when UseOpacityMap is on (12 of Desert's 41), otherwise the color
@@ -512,6 +525,66 @@ def roughness_floor(content_root: str = "/Game", floor: float | None = None) -> 
     return out
 
 
+def _color_alpha_stats(tex, cache: dict, folder: str) -> dict | None:
+    """tga_alpha statistics of a texture's SOURCE pixels (exported as TGA; the asset registry's HasAlphaChannel tag
+    reads False headless). Cached per texture path for the run."""
+    import os
+    key = tex.get_path_name()
+    if key in cache:
+        return cache[key]
+    fn = os.path.join(folder, tex.get_name() + ".tga")
+    task = unreal.AssetExportTask()
+    for k, v in (("object", tex), ("filename", fn), ("automated", True), ("prompt", False), ("replace_identical", True),
+                 ("exporter", unreal.TextureExporterTGA())):
+        task.set_editor_property(k, v)
+    stats = None
+    if unreal.Exporter.run_asset_export_task(task) and os.path.exists(fn):
+        with open(fn, "rb") as f:
+            stats = _alpha.tga_alpha(f.read())
+        os.remove(fn)
+    cache[key] = stats
+    return stats
+
+
+def color_alpha(content_root: str = "/Game") -> dict:
+    """Set UseColorAlpha on every M_WS_Foliage instance under content_root: 1 when its OpacityMap is generic and its
+    colour map's alpha is a real cut-out (foliage_alpha.use_color_alpha), else 0. Idempotent: an instance whose value
+    is already right is not touched or saved. Returns {"on": n, "off": n, "changed": [names], "unread": [textures]}."""
+    import os
+    import tempfile
+    folder = os.path.join(tempfile.gettempdir(), "webship_color_alpha")
+    os.makedirs(folder, exist_ok=True)
+    reg = unreal.AssetRegistryHelpers.get_asset_registry()
+    cache: dict = {}
+    out = {"on": 0, "off": 0, "changed": [], "unread": []}
+    for a in reg.get_assets_by_class(unreal.TopLevelAssetPath("/Script/Engine", "MaterialInstanceConstant")):
+        if not str(a.package_name).startswith(content_root):
+            continue
+        mi = a.get_asset()
+        root = _root(mi)
+        if root is None or root.get_name() != "M_WS_Foliage":
+            continue
+        om = MEL.get_material_instance_texture_parameter_value(mi, "OpacityMap")
+        cm = MEL.get_material_instance_texture_parameter_value(mi, "ColorMap")
+        stats = None
+        if _alpha.opacity_map_is_generic(om.get_path_name() if om else None) and cm is not None:
+            stats = _color_alpha_stats(cm, cache, folder)
+            if stats is None and cm.get_name() not in out["unread"]:
+                out["unread"].append(cm.get_name())
+        want = 1.0 if _alpha.use_color_alpha(om.get_path_name() if om else None, stats) else 0.0
+        out["on" if want else "off"] += 1
+        if abs(MEL.get_material_instance_scalar_parameter_value(mi, "UseColorAlpha") - want) < 1e-4:
+            continue
+        MEL.set_material_instance_scalar_parameter_value(mi, "UseColorAlpha", want)
+        MEL.update_material_instance(mi)
+        unreal.EditorAssetLibrary.save_loaded_asset(mi, False)
+        out["changed"].append(f"{mi.get_name()}: UseColorAlpha {int(want)}"
+                              + (f" ({cm.get_name()}: {stats['cut_share']:.0%} cut)" if want and stats else ""))
+    unreal.log(f"WebShip materials: UseColorAlpha on {out['on']} foliage instances, off {out['off']}, "
+               f"{len(out['changed'])} changed, {len(cache)} colour maps read")
+    return out
+
+
 def run(world=None) -> dict:
     """Step 5 for the intake: convert, then survey and report."""
     from webship import survey as _survey
@@ -521,6 +594,7 @@ def run(world=None) -> dict:
     before = _survey.survey(world)
     result = convert()
     result["roughness_floor"] = roughness_floor()
+    result["color_alpha"] = color_alpha()
     zones = _zones.get(world)
     after = _survey.survey(world, center=_zones.center(world, zones))
     seconds = round(time.time() - t0, 1)
@@ -531,6 +605,12 @@ def run(world=None) -> dict:
     lines += [f"- {k}: {v}" for k, v in sorted(result["converted"].items())]
     if result["skipped"]:
         lines += ["", "## Not converted (unknown Twinmotion master)", ""] + [f"- {s}" for s in result["skipped"]]
+    ca = result["color_alpha"]
+    lines += ["", "## Foliage cut-out from the colour map's alpha (UseColorAlpha)", "",
+              f"On for {ca['on']} M_WS_Foliage instances, off for {ca['off']} (a real OpacityMap, or a colour map "
+              f"without a cut-out: bark, branches); {len(ca['changed'])} changed by this run."]
+    if ca["unread"]:
+        lines.append("Colour maps whose pixels could not be read (left off): " + ", ".join(ca["unread"][:20]))
     text = "\n".join(lines) + "\n\n" + _survey.to_markdown(after, "Survey after materials").replace("# Survey", "## Survey", 1)
     report = _intake.write_report("materials", text)
     data = _intake.load_intake()

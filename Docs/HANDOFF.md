@@ -3,6 +3,14 @@
 Read this first when resuming. The approved plan is in [PLAN.md](PLAN.md). Background knowledge from the earlier
 manual work is in `E:\UE5Projects\webproject\RUNBOOK.md` (§1–13) and `E:\UE5Projects\webproject\CLAUDE.md`.
 
+## State on 2026-12-12
+
+**Foliage cut-out fixed (VEGETATION.md cause 3).** `M_WS_Foliage` masks with the colour map's alpha when
+`UseColorAlpha` is on; the materials step sets it (`materials.color_alpha`, `webship/foliage_alpha.py`, idempotent).
+Serre re-run (materials step + export): 124 instances on; scene.glb MASK materials with alpha 0 -> 124 of 197, scene_c
+0 -> 50 (UASTC, `"web" alpha_uastc`); scene_c 242.8 -> 252.9 MB. Next: impostors step on Serre (cards were captured
+with the old mask), coverage-preserving alpha mips (far grass thins).
+
 ## State on 2026-12-11
 
 **Lightmap density equalisation (2026-12-12, uncommitted).** `webship/lightmap_density.py`, step `density` (not in `all`, after audit), menu Light baking > Equalise lightmap density: measures each component as the Lightmap Density view colours it (engine formula, validated 9/9 + 4/4 against the view's pixels), solves resolutions for the ideal (20 texels/m), repacks, budget loop, flags collapsed / uneven UVs (regen offered), then sets intake `lighting.density_sizing: "view"` so audit / lighting keep the sizes. SUITE_1 copy after audit: 591 components blue 258 / green 331 / red 2 -> 22 / 569 / 0, CPU Preview bake Success. The GPU "lighting needs rebuild" was the lighting preset re-applied after the bake, not the runner. PLAN_BAKE_AUDIT "Density equalisation".

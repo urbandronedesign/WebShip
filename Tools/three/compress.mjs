@@ -10,6 +10,7 @@
 //   normal maps                         UASTC (+ RDO flag, ignored by ktx for normals), capped: normal_cap (normal_cap_near opts in)
 //   colour maps, near the play zone     UASTC + RDO (intake "web" uastc_near, uastc_materials), capped texture_cap
 //   colour maps, far                    ETC1S (default quality 255) or UASTC (--color), capped texture_cap
+//   colour maps with a cut-out          UASTC near or far (foliage cards: alpha-tested PNG base colour; "web" alpha_uastc)
 // near = used by a mesh whose bounds meet intake "zones".play; a texture shared with a far material is near.
 // The policy is texture_policy.mjs (keys documented there and in Docs/THREE_VIEWER.md). Every KTX2 carries its mip chain
 // (toktx --generate-mipmap, filter "web" mip_filter).
@@ -294,6 +295,7 @@ if (startPoint) {
 const policy = classifyTextures(doc, intakeZones, webCfg, { colorFar: colorMode, cap });
 console.log(`near colour UASTC: ~${policy.nearUastcMB.toFixed(0)} MB estimated (near_colour_mb ${numOr(webCfg.near_colour_mb, POLICY_DEFAULTS.near_colour_mb)}); ` +
   `${policy.demoted.length} textures demoted to ETC1S: over the near_colour_mb budget (fewest near meshes / smallest first)`);
+if (policy.alphaCount) console.log(`alpha cut-out colour UASTC: ${policy.alphaCount} textures, ~${policy.alphaUastcMB.toFixed(0)} MB estimated before zstd (outside near_colour_mb; "web" alpha_uastc false = ETC1S)`);
 const filter = mipFilter(webCfg.mip_filter);
 const rdoLambda = numOr(webCfg.uastc_rdo, POLICY_DEFAULTS.uastc_rdo), etc1sQ = numOr(webCfg.etc1s_quality, POLICY_DEFAULTS.etc1s_quality);
 const TAG = '__ws_';

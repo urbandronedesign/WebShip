@@ -146,3 +146,31 @@ test('near_colour_mb: a merged mesh (extras.wsSources) counts as the nodes it re
   p = byName(doc, classifyTextures(doc, ZONES, { near_colour_mb: 1.3 }, { cap: 1024 }));
   assert.equal(p.merged.mode, 'etc1s'); assert.equal(p.two.mode, 'uastc');
 });
+
+test('alpha cut-out colour (PNG base colour of a MASK material) is UASTC near or far, outside near_colour_mb', () => {
+  const doc = new Document(), buf = doc.createBuffer(), sc = doc.createScene();
+  const mk = (name, x, mime, alphaMode) => {
+    // a JPEG: SOI, a 16-byte APP0, a baseline SOF0 of 1000 x 1000 (what Texture.getSize walks)
+    const jpg = new Uint8Array([0xFF, 0xD8, 0xFF, 0xE0, 0, 16, ...new Array(14).fill(0),
+      0xFF, 0xC0, 0, 17, 8, 0x03, 0xE8, 0x03, 0xE8, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1, 0xFF, 0xD9]);
+    const tex = doc.createTexture(name).setMimeType(mime).setImage(mime === 'image/jpeg' ? jpg : png(1, 1000));
+    const mat = doc.createMaterial(name).setBaseColorTexture(tex).setAlphaMode(alphaMode);
+    const pos = doc.createAccessor().setType('VEC3').setBuffer(buf).setArray(new Float32Array([x, 0, x, x + 1, 0, x, x + 1, 0, x + 1]));
+    sc.addChild(doc.createNode(name).setMesh(doc.createMesh(name).addPrimitive(doc.createPrimitive().setAttribute('POSITION', pos).setMaterial(mat))));
+  };
+  mk('leafFar', 50, 'image/png', 'MASK');               // a palm card outside the play zone
+  mk('leafNear', 2, 'image/png', 'MASK');
+  mk('jpegMask', 60, 'image/jpeg', 'MASK');             // no alpha in the file: the exporter found a constant mask
+  mk('blend', 70, 'image/png', 'BLEND');                // smooth alpha: ETC1S is fine
+  mk('nearOpaque', 3, 'image/png', 'OPAQUE');
+  let m = classifyTextures(doc, ZONES, { near_colour_mb: 0 }, { cap: 1024 });
+  let p = byName(doc, m);
+  assert.equal(p.leafFar.mode, 'uastc'); assert.equal(p.leafFar.cls, 'colour_far'); assert.equal(p.leafFar.alpha, true);
+  assert.equal(p.leafNear.mode, 'uastc'); assert.equal(p.leafNear.cls, 'colour_near');
+  assert.equal(p.jpegMask.mode, 'etc1s'); assert.equal(p.blend.mode, 'etc1s');
+  assert.equal(p.nearOpaque.mode, 'etc1s');             // budget 0: demoted, the cut-outs are not
+  assert.equal(m.alphaCount, 2); assert.ok(Math.abs(m.alphaUastcMB - 2.0) < 0.01);
+  assert.equal(m.nearUastcMB, 0);                        // the cut-outs do not eat the near budget
+  p = byName(doc, classifyTextures(doc, ZONES, { alpha_uastc: false }, { cap: 1024 }));
+  assert.equal(p.leafFar.mode, 'etc1s'); assert.equal(p.leafNear.mode, 'uastc');   // off: back to near / far rules
+});

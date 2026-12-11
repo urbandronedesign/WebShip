@@ -83,13 +83,29 @@ Hue toward UE's 42 and saturation toward 0.67 is the direction. The "leaf light 
    3 cm behind itself and shadowed itself, lit side included; (b) under the shadowed baked sun (the default) there was
    no light through the leaf (the 0.35 wrap existed only for the unshadowed fill sun). Those leaves were lit by the
    probes' SH alone, mostly sky: grey-blue (other foliage at hue 113, saturation 0.08 looking toward the sun).
-3. **The leaf opacity is lost (quality, UE and web alike; not verified in the editor).** `M_WS_Foliage` takes its
-   opacity mask from `OpacityMap.R`, but the Twinmotion foliage instances set no OpacityMap (the effective value is the
-   generic `T_Generic_M`) and carry their cut-out in the colour map's alpha (`T_*_BC` sources are BGRA8 with
-   `HasAlphaChannel`). So the mask is constant, the exporter writes the colour map as JPEG without alpha (190 of the
-   197 MASK materials in scene.glb), and leaf cards render as whole quads with the dilated padding around each leaf
-   (visible on the big palm cards and the fig; the UE reference shows the same blocky canopy). The padding colour also
-   enters the mean colour of a card.
+3. **The leaf opacity was lost (FIXED 2026-12-12, UE and web).** Verified in the editor (headless, read-only): every
+   one of Serre's 244 `M_WS_Foliage` instances from Twinmotion had an effective OpacityMap of `T_Generic_M` (209 foliage,
+   a 1x1 RGB texture) or the master's white placeholder (7 `M_TMGrass` grass instances), except the 28 billboards
+   (`T_Billboard_Opacity`). The colour maps are BGRA8 with a real cut-out (palm `T_TropicalPalm_BC` 77 % of the texels
+   below the 1/3 clip, banana 18 %, boxwood 38 %, tall grass 91 %), while the asset registry's `HasAlphaChannel` tag reads
+   False on all of them (it comes from platform data), so it cannot decide. The Twinmotion source says why: in the
+   `.udatasmith`, 209 `M_TMStdFoliage` instances carry `UseMask 1, UseOpacityMap 0` and no OpacityMap (Twinmotion then
+   masks with the colour alpha), 28 carry `UseOpacityMap 1` + an OpacityMap; `M_TMGrass` is BLEND_MASKED with no opacity
+   parameter at all. Fix: `M_WS_Foliage` opacity mask = lerp(OpacityMap.R, ColorMap.A, `UseColorAlpha`) (a scalar, one
+   shader); the materials step's `materials.color_alpha` sets it per instance (generic OpacityMap and a colour map whose
+   source alpha cuts at least 0.1 % of the texels, read from a TGA export of the source; `webship/foliage_alpha.py`,
+   `Tests/test_foliage_alpha.py`), idempotent (a second run changed 0). Serre: on for 124 instances (117 foliage + 7
+   grass), off for 167 (bark, branches and a few leaf meshes with RGB colour maps, billboards, 47 impostor cards). The glTF
+   exporter (SIMPLE bake) then bakes the mask into the base colour's alpha by itself: **scene.glb 0 -> 124 of the 197 MASK
+   materials with a cut-out alpha** (PNG), **scene_c 0 -> 50 of 99** (KTX2 UASTC RGBA; compress dedups and merges).
+   `texture_policy.mjs` keeps a cut-out colour map UASTC near or far, outside `near_colour_mb` (`"web" alpha_uastc`):
+   50 textures, 14.2 MB as KTX2. Cost: scene.glb 514.7 -> 552.6 MB (PNG instead of JPEG), scene_c 242.8 -> 252.9 MB
+   (textures 149.2 -> 159.3 MB: the cut-outs no longer use the near budget, so 42 more near colour maps got UASTC), site
+   273.3 -> 282.9 MB. Draw calls and triangles unchanged (402 / 2.87 M at the start view). Shots:
+   `<Project>\WebShip\three\shots\20261212-0035` (start view; before = `20261211-2313`); the palm view leaves are cut
+   out (fronds, fig and fern silhouettes), and more sun reaches the floor through the canopy (the shadow map is
+   alpha-tested too). Open: the far grass thins out (alpha in the mips falls under the clip: plan 6, coverage-preserving
+   mips), and the impostor cards were captured with the old constant mask (re-run the impostors step, then export).
 4. **Plant ambient is the open room's.** The probes sit 1.2 m above the floor in open cells; nothing darkens the inside
    of a canopy or the underside of a bush (no AO, no sky visibility). Some plants' SH is blue (boxwood b/r 1.5).
 5. **Grass is bright rather than off-hue** (hue 64-68, saturation equal to its texture's 0.27-0.31 at v 0.7): sunlit
@@ -123,12 +139,12 @@ Effort: S < 1 day, M 1-3 days, L a week or more. Quest cost: per-pixel cost on t
 
 | # | Item | Value | Effort | Quest cost | Where |
 |---|---|---|---|---|---|
-| 1 | **Leaf opacity from the colour map's alpha**: `M_WS_Foliage` opacity = lerp(ColorMap.A, OpacityMap.R, UseOpacityMap) as the decal master already does; re-run the materials step and the export (the exporter then keeps PNG with alpha), check the cut-out in the editor first | very high: real leaf silhouettes instead of quads, in UE too | S (+ a re-export) | none (alpha test is already on) | export (materials.py) |
+| 1 | **DONE 2026-12-12 (cause 3).** **Leaf opacity from the colour map's alpha**: `M_WS_Foliage` opacity = lerp(ColorMap.A, OpacityMap.R, UseOpacityMap) as the decal master already does; re-run the materials step and the export (the exporter then keeps PNG with alpha), check the cut-out in the editor first | very high: real leaf silhouettes instead of quads, in UE too | S (+ a re-export) | none (alpha test is already on) | export (materials.py) |
 | 2 | **Occluded plant ambient**: probe SH per instance (today `probes.js` gives one SH per *mesh* at its bounds centre: an InstancedMesh of grass spread over the greenhouse gets one value) times a sky-visibility factor from the ground lightmap sampled under the plant's base (shadow of the canopy and roof already baked there), then UE's capture mixing so the reflection follows it and `leafspec` goes away | high: dark inner canopies, no sky veil, plants sit in their light | M | one uniform per instance, nothing per pixel | viewer (+ the base positions from the export) |
 | 3 | **Foliage shading term**: wrap diffuse + a view-dependent transmission lobe toward the sun (`pow(saturate(dot(V, -L)), n)`), thickness from the alpha / a mask; replaces today's constant 0.35 through-light | high under a low sun (the UE reference's glowing fronds) | S-M | a few ALU per pixel | viewer |
 | 4 | **Canopy normals**: per-plant spherical / bent normals from the instance pivot blended with the card normal, so a tree reads as a volume and its shadowed side darkens | high on trees and bushes | M | none per pixel (vertex) | viewer |
 | 5 | **Per-instance colour variation + inner-canopy darkening**: a small hue / value jitter from the instance id, and a gradient from the pivot (height or distance) as cheap AO | medium-high: breaks the cloned look of 16,932 instances | S | negligible | viewer |
-| 6 | **Alpha quality**: alpha-to-coverage with MSAA in WebXR (the Quest supports it); coverage-preserving alpha mipmaps (scale each mip's alpha so the alpha-test coverage matches the top mip, in `compress.mjs`) so far leaves don't thin out; UASTC for near foliage colour + alpha (ETC1S alpha blocks) | high once item 1 brings the alpha back | M | A2C cheap with MSAA on; UASTC costs download (about 4x ETC1S) | viewer + compress |
+| 6 | **Alpha quality**: alpha-to-coverage with MSAA in WebXR (the Quest supports it); coverage-preserving alpha mipmaps (scale each mip's alpha so the alpha-test coverage matches the top mip, in `compress.mjs`) so far leaves don't thin out; UASTC for foliage colour + alpha (done: `alpha_uastc`); coverage-preserving mips now matter most (far grass thins out since item 1) | high once item 1 brings the alpha back | M | A2C cheap with MSAA on; UASTC costs download (about 4x ETC1S) | viewer + compress |
 | 7 | **Impostors for the web**: the far plants are full meshes today (impostors are UE-only). Octahedral (hemi-octahedral) impostors with normal + depth atlases and a dithered cross-fade, rendered under the baked light; plus spatially clustered `InstancedMesh` so frustum culling works (one InstancedMesh's bounding sphere spans the whole greenhouse and never culls) | high for frame time; medium for the look | L | saves vertex work and overdraw at range | export + viewer |
 | 8 | **Quest budget**: overdraw / alpha test is the limiter on tile GPUs: budget foliage layers, grass density by distance, fixed foveation | needed before a Quest sign-off | M | the point of it | viewer (+ intake `grass_keep`) |
 | 9 | **Grass tone**: compare against a UE view of the same grass before changing anything (cause 5) | unknown | S | none | measure first |

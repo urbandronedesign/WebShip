@@ -644,6 +644,7 @@ How the viewer works (local run, desktop and Quest controls, URL parameters, `va
 | Twinmotion: "Please select the root folder of your Unreal Engine project" | The export folder needs a `Content` subfolder: use the folder WebShip put on the clipboard and go **inside** it. |
 | Materials grey or with no texture after Materials | The WebShip master materials didn't compile: run `py "E:/UE5Projects/WebShip/Tools/editor/tm_fix_masters.py"` in the editor; it says what failed. |
 | Decals missing | Run the Materials step again (WebShip ≥ 2026-11-12 handles Twinmotion decal opacity). |
+| Leaves and grass drawn as whole rectangles (cards) | Run the Materials step again, then the export (WebShip ≥ 2026-12-12 cuts Twinmotion foliage out of its colour map's alpha; `reports\materials.md` says how many plants it switched on). Then the Impostors step, so the far plant cards are captured with their leaves cut out. |
 | A tm-step says "editor is open" | Headless steps write the map: close the project's editor first. |
 | A tm-step says "another headless step is still running" | A stopped step can keep running in the background: wait, or end `UnrealEditor-Cmd.exe` in the Task Manager. |
 | Can't select or move furniture (one big object per area) | The map was optimized in place. Set `"prep_stage": "edit"` and restore the map from `Saved\WebShipBackup\before_optimize` (see 6.2, edit map and ship map). |

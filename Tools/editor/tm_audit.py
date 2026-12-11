@@ -5,9 +5,12 @@ belong to the edit map like the lighting step's; the ship step re-makes <map>_Sh
 travel with it and a second audit of the ship copy would only repeat the findings.
 
 1. audit(deep=True)  2. every row whose action is implemented is applied (bake_rules.apply_safe; the gate rows are
-never actions)  3. a quick re-audit, so the report shows what REMAINS  4. save the map, record intake "steps"."audit"
-5. log WEBSHIP_AUDIT PASS, or FAIL when "fail" rows remain: those are DCC-side problems (Fix in the source) and the
-owner's rule is that only they stop the run. Any exception is a FAIL with the traceback on one line.
+never actions); a mesh regen_uvs cannot lay out goes volumetric instead (bake_rules.fallback_rows: no error)
+3. a quick re-audit, so the report shows what REMAINS, with the fallback rows of step 2 carried into it
+(bake_rules.with_carried: a re-audit cannot see them)  4. save the map, record intake "steps"."audit"
+5. log WEBSHIP_AUDIT PASS / FAIL by bake_rules.audit_outcome: FAIL only on "fail" rows (DCC-side problems, Fix in
+the source) or a real action error, the owner's rule being that only they stop the run (Serre_GRP01 2026-12-11
+stopped on three meshes the volumetric lightmap handles). Any exception is a FAIL with the traceback on one line.
 """
 
 import time
@@ -26,25 +29,29 @@ try:
         applied = bake_rules.apply_safe(world, first["rows"], "WebShip: bake audit fixes")
     except Exception as e:  # noqa: BLE001 - the others were applied: still save and report, then FAIL below
         apply_error = str(e)
+    # apply_safe raised: its count is lost, the rows still say what ran (fallbacks are part of it either way)
+    fallbacks = bake_rules.fallback_count(first["rows"])
     # audited again IN FULL (a quick pass skips the lightmap-UV read, so UV findings would vanish from the report and
     # from the gate); it rewrites bake_audit.md, so the report is the POST-fix one. Nothing applied: the first one is.
-    result = bake_audit.audit(world, deep=True) if applied else first
+    # an instancer-only fallback changes nothing (applied and fallbacks 0) but its rows were rewritten (warn, why):
+    # the report must say so too
+    carried = bake_rules.carried_rows(first["rows"])
+    changed = applied or fallbacks or bool(carried)
+    result = bake_audit.audit(world, deep=True) if changed else first
     path = bake_audit.report_path()
+    if carried:
+        result = bake_rules.with_carried(result, first["rows"])
+        bake_rules.write_report(world.get_path_name().split(".")[0], result, path)
     unreal.EditorLoadingAndSavingUtils.save_map(world, world.get_path_name().split(".")[0])
     remaining = result["by_severity"]
     fails = result["fails"]
     data = intake.load_intake()
     data.setdefault("steps", {})["audit"] = {
-        "done": time.strftime("%Y-%m-%d %H:%M"), "applied": applied, "remaining_by_severity": remaining,
-        "fails": [r["label"] or r["mesh_name"] for r in fails]}
+        "done": time.strftime("%Y-%m-%d %H:%M"), "applied": applied, "fallbacks": fallbacks,
+        "remaining_by_severity": remaining, "fails": [r["label"] or r["mesh_name"] for r in fails],
+        "error": apply_error}
     intake.save_intake(data)
-    if apply_error:
-        unreal.log_error(f"WEBSHIP_AUDIT FAIL {applied} fixes applied, then: {apply_error}; report {path}")
-    elif fails:
-        names = ", ".join(str(r["label"] or r["mesh_name"]) for r in fails[:3])
-        unreal.log_error(f"WEBSHIP_AUDIT FAIL {len(fails)} source-side problems (Fix in the source): {names}; report {path}")
-    else:
-        unreal.log(f"WEBSHIP_AUDIT PASS {applied} fixes, {remaining.get('warn', 0)} warn, "
-                   f"{remaining.get('info', 0)} info remain; report {path}")
+    passed, line = bake_rules.audit_outcome(applied, fallbacks, apply_error, result, path)
+    (unreal.log if passed else unreal.log_error)(line)
 except Exception:
     unreal.log_error("WEBSHIP_AUDIT FAIL " + traceback.format_exc().replace("\n", " | "))

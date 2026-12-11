@@ -196,3 +196,26 @@ tiny (0, 0 %)}, stretch 1.48 -> 2.85, real overlap unchanged (0.9 %), 0.5 s; sav
 the reloaded asset reads the same facts (build settings: generate_lightmap_u_vs False, src = dst = channel 3,
 min 64). xatlas alone had left 1,000 sub-texel charts: the generator choice by resolution is what makes the repair
 work. Still to see in a bake: whether a 52-chart layout at 64 px lights the rock without seams (step 7).
+
+## Fallback, not failure (2026-12-11, after Serre_GRP01's tm-step all)
+
+The audit step stopped the run: "WEBSHIP_AUDIT FAIL 0 fixes applied, then: 3 of 13 bake changes failed (10 applied)".
+Kids_Game_P7Z (85,717 triangles at 64) and Group_2_2 (32) stayed collapsed after PatchBuilder (46 % / 100 % tiny);
+Kids_Game_S25 (68,672 triangles) came back from the write with 68,654 (18 degenerate triangles dropped) and the strict
+count check restored and raised. Effects / start / vr / bake never ran. The owner's rule (PLAN_BAKE_AUDIT.md) is that
+only what the source must fix stops the run, so:
+* collapsed after regen (`UVCollapsed`) -> `_collapse_fallback`: the mesh's plain components get `volumetric`, applied
+  in the same `run_actions` (`fallback_rows`, appended to the rows, `fallback_applied` on those that ran), severity
+  warn, reason "... charts cannot fit a lightmap at <res>: lit by the volumetric lightmap"; instancers stay warn with
+  no action (Lightmass ignores Force volumetric on them); "fail" + raise only for a row that covers no component
+  (no `targets`). The rules now give every regen row its `targets` (component, kind) and `lightmap_max`.
+* pre-check: LOD0 triangles over lightmap_max^2 / 2 -> the same fallback without generating (at 1024 that is over
+  524,288 triangles: none of Serre's three meshes, which take the regen-then-fallback path).
+* `write_check`: material slots equal, at most 0.1 % triangles dropped (`TRI_DROP_MAX`, none added); the count is in
+  `metrics.dropped_tris` and the reason.
+* tm_audit: `audit_outcome` decides; PASS "<n> fixes, <m> fallbacks (volumetric), <k> warn, <i> info remain", FAIL only
+  on "fail" rows or a real action error. The post-fix report keeps the fallback rows (`with_carried`: once volumetric
+  they leave the UV rules), labelled "Force volumetric lightmap (fallback)"; it is rebuilt whenever there are any,
+  even when only an instancer fell back (nothing applied), and a re-audit row on the same (rule, component) is
+  dropped (a fallen-back instancer stays lightmapped, so the re-audit fires on it again). A component another row
+  already made volumetric in the same run still counts as a fallback (once). Not yet run in Unreal.

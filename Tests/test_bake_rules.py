@@ -427,6 +427,315 @@ def test_regen_metrics_carry_the_generator():
         bake_rules._REGEN_DONE.clear()
 
 
+# ---- the volumetric fallback (Serre_GRP01, tm-step all, 2026-12-11: "3 of 13 bake changes failed" stopped the run on
+# Kids_Game_P7Z and Group_2_2, collapsed after PatchBuilder, and Kids_Game_S25, 18 degenerate triangles dropped by the
+# write). Only what the source must fix stops the run: a collapsed mesh goes volumetric, a 0.1 % drop is accepted.
+
+_S = lambda ov, tiny: {"uv-overlap": ov, "uv-islands-tiny": tiny, "uv-range": 0.0, "uv-stretch": 2.0}  # noqa: E731
+
+
+def _collapsed(res, info):
+    info["tried"] = [{"generator": "patchbuilder", "patches": n, "islands": 1000, "tiny_share": 0.46}
+                     for n in (64, 32)]
+    raise bake_rules.UVCollapsed("still collapsed at 64 (...): fix in the source")
+
+
+class _Comp:
+    def __init__(self, name):
+        self.name = name
+
+
+def _fallback_row(rule, mesh, kinds, res_list=(64,), lightmap_max=1024):
+    """A mesh-level regen row as _grouped_rows makes it: one target per component (kind single / inst)."""
+    comps = [_Comp(f"C{n}") for n in range(len(kinds))]
+    cfs = [{"label": f"Kid_{n}", "mesh_name": mesh.name, "instances": 1, "res": res_list[-1], "_mesh": mesh,
+            "_component": c} for n, c in enumerate(comps)]
+    r = bake_rules.row(cfs[0], 0, rule, "bad_uvs", "warn", "both", "collapsed lightmap layout", "regen_uvs",
+                       {"limit": 0.4, "mesh_res": list(res_list), "lightmap_max": lightmap_max})
+    r["targets"] = [bake_rules._target(n, cf, k) for n, (cf, k) in enumerate(zip(cfs, kinds))]
+    return r, comps
+
+
+def test_regen_collapsed_falls_back_to_volumetric():
+    """(a) Kids_Game_P7Z: collapsed after PatchBuilder 64 then 32 -> its plain components go volumetric in the same
+    run, warn, no aggregate error; the instancer covering the same mesh stays warn without action; the report labels
+    them "(fallback)" under the UV category."""
+    mesh = _FakeMesh("Kids_Game_P7Z", tris=85717)
+    log, undo = _regen_harness({64: _S(0.0, 0.9)}, {64: _S(0.0, 0.9)}, regen=_collapsed)
+    try:
+        r, comps = _fallback_row("uv-islands-tiny", mesh, ["single", "single", "inst"])
+        r2, _ = _fallback_row("uv-range", mesh, ["single"])           # the same mesh, a second hard rule, on the
+        r2["component"] = r2["targets"][0]["_component"] = comps[1]   # component r's fallback already made volumetric
+        vol = []
+        rows = [r, r2]
+        n = bake_rules.dispatch(rows, {"regen_uvs": bake_rules.act_regen_uvs,
+                                       "volumetric": lambda x: vol.append(x["component"])})
+        assert vol == comps[:2] and n == 2, (vol, n)            # each plain component once (r2's is deduped)
+        assert [x[0] for x in log] == ["measure", "regen"], log  # one regen try for the mesh, no retry for r2
+        assert bake_rules.fallback_count(rows) == 2
+        assert len(rows) == 4 and all(x["severity"] == "warn" and x["fallback"] for x in rows), rows
+        a, b, c = r, rows[2], rows[3]
+        assert (a["action"], b["action"], c["action"]) == ("volumetric", "volumetric", None)
+        assert (a["component"], b["component"], c["component"], r2["component"]) == tuple(comps) + (comps[1],)
+        assert "PatchBuilder 64 patches then PatchBuilder 32 patches" in a["reason"], a["reason"]
+        assert a["reason"].endswith("cannot fit a lightmap at 64: lit by the volumetric lightmap"), a["reason"]
+        assert "an instancer" in c["reason"] and "Force volumetric" in c["reason"], c["reason"]
+        assert b["category"] == c["category"] == "bad_uvs" and b["rule"] == "uv-islands-tiny"
+        assert r2["action"] == "volumetric" and r2["fallback"] and not r2.get("fallback_applied")   # deduped
+        with tempfile.TemporaryDirectory() as d:
+            res = {"rows": rows, "summary": "", "by_severity": {}, "fails": bake_rules.gate(rows)}
+            text = Path(bake_rules.write_report("/Game/M", res, os.path.join(d, "a.md"))).read_text(encoding="utf-8")
+        assert "## Broken lightmap UVs: 4 (Force volumetric lightmap (fallback), none possible (instanced))" in text, text
+        assert "| Kid_1 | Kids_Game_P7Z | uv-islands-tiny (warn) |" in text and "Nothing." in text, text
+    finally:
+        undo()
+        bake_rules._REGEN_DONE.clear()
+
+
+def test_regen_precheck_too_dense_goes_volumetric():
+    """(b) More LOD0 triangles than lightmap_max^2 / 2: even PATCH_MIN patches are sub-texel on the biggest map the
+    density target gives, so no generator is tried (and nothing measured): straight to the fallback."""
+    mesh = _FakeMesh("Dense", tris=40000)                            # 256^2 / 2 = 32,768
+    log, undo = _regen_harness({64: _S(0.0, 0.9)}, {64: _S(0.0, 0.9)})
+    try:
+        r, comps = _fallback_row("uv-islands-tiny", mesh, ["single"], lightmap_max=256)
+        vol = []
+        n, failures = bake_rules.run_actions([r], {"regen_uvs": bake_rules.act_regen_uvs,
+                                                   "volumetric": lambda x: vol.append(x["component"])})
+        assert (n, failures, vol) == (1, [], comps), (n, failures, vol)
+        assert log == [], log                                       # no measure, no regen
+        assert r["action"] == "volumetric" and r["severity"] == "warn", r
+        assert "40,000 triangles: their charts cannot fit a lightmap even at 256 x 256" in r["reason"], r["reason"]
+    finally:
+        undo()
+        bake_rules._REGEN_DONE.clear()
+    # just under: regenerated as usual
+    log, undo = _regen_harness({64: _S(0.0, 0.9)}, {64: _S(0.0, 0.1)})
+    try:
+        r, _ = _fallback_row("uv-islands-tiny", _FakeMesh("Ok", tris=32768), ["single"], lightmap_max=256)
+        bake_rules.act_regen_uvs(r)
+        assert ("regen", 64) in log and r["action"] == "regen_uvs" and not r.get("fallback"), log
+    finally:
+        undo()
+        bake_rules._REGEN_DONE.clear()
+
+
+def test_write_check_tolerates_dropped_degenerates():
+    """(c) Kids_Game_S25: 68,672 -> 68,654 triangles (the write drops degenerate ones) is the same look; slots must
+    match exactly; more than 0.1 % dropped (or any added) is a change."""
+    wc = bake_rules.write_check
+    assert wc(["A", "B"], 68672, ["A", "B"], 68654) == (18, None)
+    assert wc(["A"], 100000, ["A"], 99950) == (50, None)            # 0.05 %
+    assert wc(["A"], 100000, ["A"], 100000) == (0, None)
+    assert wc(["A"], 100000, ["A"], 99000)[1] and wc(["A"], 100, ["A"], 101)[1]
+    assert wc(["A", "B"], 100, ["B", "A"], 100)[1] == "changed its material slots"
+    # metrics + reason when a regen kept a drop
+    def ok(res, info):
+        info.update(generator="patchbuilder", patches=64, dropped_tris=50,
+                    tried=[{"generator": "patchbuilder", "patches": 64, "islands": 60, "tiny_share": 0.1}])
+    log, undo = _regen_harness({64: _S(0.0, 0.9)}, {64: _S(0.0, 0.1)}, regen=ok)
+    try:
+        bake_rules._REGEN_DONE.clear()
+        r = _uvrow("uv-islands-tiny", _FakeMesh("S25", tris=100000), [64], 0.4)
+        bake_rules.act_regen_uvs(r)
+        assert r["metrics"]["dropped_tris"] == 50 and "the write dropped 50 degenerate triangles" in r["reason"], r
+    finally:
+        undo()
+        bake_rules._REGEN_DONE.clear()
+
+
+def _write_harness(before, after):
+    """regen_lightmap_uvs itself with Unreal faked: the write leaves `after` triangles; a restore writes the original
+    back. Returns (mesh, writes, undo)."""
+    import sys as _sys
+    import types
+    writes = []
+
+    class Settings:
+        def __init__(self, props=None):
+            self.props = dict(props or {"generate_lightmap_u_vs": True})
+
+        def get_editor_property(self, k):
+            return self.props.get(k)
+
+        def set_editor_property(self, k, v):
+            self.props[k] = v
+
+    class Mesh(_FakeMesh):
+        def __init__(self):
+            super().__init__("S25", before)
+            self.build, self.ch, self.slots = Settings(), 1, ["Body", "Glass"]
+
+        def get_num_triangles(self, lod):
+            return after if writes and writes[-1] == "new" else before
+
+        def get_editor_property(self, k):
+            return self.ch
+
+        def set_editor_property(self, k, v):
+            self.ch = v
+
+    class Lib:
+        @staticmethod
+        def get_lod_build_settings(mesh, lod):
+            return Settings(mesh.build.props)
+
+        @staticmethod
+        def set_lod_build_settings(mesh, lod, s):
+            mesh.build = Settings(s.props)
+
+    class FakeUnreal:
+        class GeometryScript_UVs:
+            @staticmethod
+            def set_num_uv_sets(dm, n):
+                pass
+
+        class GeometryScript_MeshQueries:
+            @staticmethod
+            def get_num_uv_sets(dm):
+                return 4
+
+    orig = (bake_rules.unreal, bake_rules._read_source_lod0, bake_rules._write_lod0, bake_rules._generate_lightmap_uvs,
+            bake_rules._slot_names, _sys.modules.get("webship.prep"))
+    prep = types.ModuleType("webship.prep")
+    prep._mesh_lib = lambda: Lib
+    _sys.modules["webship.prep"] = prep
+    bake_rules.unreal = FakeUnreal
+    reads = iter(["orig", "copy"])                      # the original kept for restore(), then the one rewritten
+    bake_rules._read_source_lod0 = lambda m: next(reads)
+    bake_rules._write_lod0 = lambda m, dm: writes.append("new" if dm == "copy" else "orig")
+    bake_rules._generate_lightmap_uvs = lambda dm, ch, res, tris, k, info: info.update(generator="xatlas")
+    bake_rules._slot_names = lambda m: list(m.slots)
+
+    def undo():
+        (bake_rules.unreal, bake_rules._read_source_lod0, bake_rules._write_lod0, bake_rules._generate_lightmap_uvs,
+         bake_rules._slot_names, p) = orig
+        if p is None:
+            _sys.modules.pop("webship.prep", None)
+        else:
+            _sys.modules["webship.prep"] = p
+    return Mesh(), writes, undo
+
+
+def test_regen_write_keeps_a_small_drop_and_restores_a_big_one():
+    """(c) through regen_lightmap_uvs: 0.05 % dropped -> kept, info["dropped_tris"]; 1 % -> original written back,
+    raises."""
+    mesh, writes, undo = _write_harness(100000, 99950)
+    try:
+        info = {}
+        bake_rules.regen_lightmap_uvs(mesh, 64, 2, info)
+        assert writes == ["new"] and info["dropped_tris"] == 50, (writes, info)
+    finally:
+        undo()
+    mesh, writes, undo = _write_harness(100000, 99000)
+    try:
+        info = {}
+        try:
+            bake_rules.regen_lightmap_uvs(mesh, 64, 2, info)
+            raise AssertionError("no error")
+        except RuntimeError as e:
+            assert "changed its triangle count by -1,000" in str(e) and "100,000 -> " in str(e), e
+        assert writes == ["new", "orig"] and mesh.ch == 1 and mesh.build.props["generate_lightmap_u_vs"], writes
+        assert "dropped_tris" not in info
+    finally:
+        undo()
+
+
+def test_regen_collapsed_instancer_only_stays_warn():
+    """(d) A collapsed mesh used only by prep's instancers: Lightmass ignores Force volumetric on instanced
+    components, so nothing can be done here: warn, no action, no error, nothing counted. The rules hand regen rows
+    their targets (kind) and lightmap_max."""
+    mesh = _FakeMesh("Rock_5", tris=13998)
+    log, undo = _regen_harness({64: _S(0.0, 0.9)}, {64: _S(0.0, 0.9)}, regen=_collapsed)
+    try:
+        r, _ = _fallback_row("uv-islands-tiny", mesh, ["inst"])
+        rows = [r]
+        vol = []
+        n, failures = bake_rules.run_actions(rows, {"regen_uvs": bake_rules.act_regen_uvs,
+                                                    "volumetric": lambda x: vol.append(x)})
+        assert (n, failures, vol, len(rows)) == (0, [], [], 1), (n, failures, vol, rows)
+        assert r["action"] is None and r["severity"] == "warn" and r["fallback"], r
+        assert "an instancer" in r["reason"] and bake_rules.fallback_count(rows) == 0
+        assert bake_rules.gate(rows) == []
+    finally:
+        undo()
+        bake_rules._REGEN_DONE.clear()
+    rock = next(x for x in bake_rules.audit(ctx())["rows"] if x["label"] == "WS_Inst_Rock_5"
+                and x["rule"] == "uv-islands-tiny")
+    assert [t["kind"] for t in rock["targets"]] == ["inst"] and rock["metrics"]["lightmap_max"] == int(
+        CFG.get("lightmap_max") or 1024), rock
+
+
+def test_audit_outcome():
+    """(e) tm_audit's PASS / FAIL: FAIL on a real action error or "fail" rows; warns (fallbacks included) PASS, the
+    fallbacks counted apart from the fixes. with_carried keeps the applied pass' fallback / escalated rows."""
+    w = bake_rules.row({"label": "W", "mesh_name": "M", "instances": 1, "res": 64}, 1, "uv-islands-tiny", "bad_uvs", "warn", "both", "", None)
+    f = bake_rules.row({"label": "F", "mesh_name": "T", "instances": 1, "res": 64}, 2, "degenerate-tris", "uv_layout", "fail", "both", "", None)
+    i = bake_rules.row({"label": "I", "mesh_name": "S", "instances": 1, "res": 64}, 3, "small", "small", "info", "both", "", "volumetric")
+    res = lambda rows: {"rows": rows, "by_severity": {s: sum(1 for r in rows if r["severity"] == s)  # noqa: E731
+                                                      for s in bake_rules.SEVERITIES}, "fails": bake_rules.gate(rows)}
+    ok, line = bake_rules.audit_outcome(12, 3, None, res([w, i]), "r.md")
+    assert ok and line == "WEBSHIP_AUDIT PASS 9 fixes, 3 fallbacks (volumetric), 1 warn, 1 info remain; report r.md"
+    ok, line = bake_rules.audit_outcome(12, 3, None, res([w, f]), "r.md")
+    assert not ok and line.startswith("WEBSHIP_AUDIT FAIL 1 source-side problems (Fix in the source): F;"), line
+    ok, line = bake_rules.audit_outcome(10, 0, "3 of 13 bake changes failed (10 applied): ...", res([w]), "r.md")
+    assert not ok and line.startswith("WEBSHIP_AUDIT FAIL 10 fixes applied, then: 3 of 13"), line
+    # carried: the applied pass' fallback rows join the re-audit (their components left the UV rules); nothing else
+    fb = dict(w, label="FB", mesh_name="P7Z", action="volumetric", fallback=True, fallback_applied=True, index=9)
+    merged = bake_rules.with_carried(res([w, i]), [fb, f, w])
+    assert [r["label"] for r in merged["rows"]] == ["I", "W", "FB"], merged["rows"]     # report (category) order
+    assert merged["by_severity"] == {"fail": 0, "warn": 2, "info": 1} and merged["fails"] == []
+    assert bake_rules.audit_outcome(5, 1, None, merged, "r.md")[1].startswith("WEBSHIP_AUDIT PASS 4 fixes, 1 fallbacks")
+
+
+def test_with_carried_instancer_only_fallback():
+    """tm_audit with ONLY an instancer fallback (applied 0, fallbacks 0): the report is still rebuilt from
+    with_carried, and the re-audit's row on that instancer (it stays lightmapped, so the UV rule fires again with
+    regen_uvs) is replaced by the carried one, not listed twice."""
+    cf = {"label": "WS_Inst_Rock_5", "mesh_name": "Rock_5", "instances": 40, "res": 64, "_component": _Comp("ISM")}
+    fb = bake_rules.row(cf, 7, "uv-islands-tiny", "bad_uvs", "warn", "both", "collapsed; an instancer", None)
+    fb["fallback"] = True
+    first = {"rows": [fb]}
+    assert bake_rules.carried_rows(first["rows"]) == [fb] and bake_rules.fallback_count(first["rows"]) == 0
+    again = bake_rules.row(dict(cf, _component=_Comp("ISM, re-read")), 7, "uv-islands-tiny", "bad_uvs", "warn",
+                           "both", "collapsed lightmap layout", "regen_uvs")
+    other = bake_rules.row(dict(cf, label="Other", _component=_Comp("other")), 8, "uv-islands-tiny", "bad_uvs", "warn", "both", "", "raise_res")
+    same_obj = bake_rules.row(dict(cf, _component=fb["component"]), None, "uv-islands-tiny", "bad_uvs", "info",
+                              "both", "", None)
+    rerun = {"rows": [again, other, same_obj], "by_severity": {}, "fails": []}
+    merged = bake_rules.with_carried(rerun, first["rows"])
+    assert [r["label"] for r in merged["rows"]] == ["Other", "WS_Inst_Rock_5"], merged["rows"]
+    assert merged["rows"][1] is fb and merged["by_severity"] == {"fail": 0, "warn": 2, "info": 0}, merged
+    ok, line = bake_rules.audit_outcome(0, 0, None, merged, "r.md")
+    assert ok and line.startswith("WEBSHIP_AUDIT PASS 0 fixes, 0 fallbacks (volumetric), 2 warn"), line
+
+
+def test_fallback_rows_describe_their_own_component():
+    """Rows after the first drop the mesh-level aggregates; a component already made volumetric this run (another
+    rule's row) still counts as a fallback, once."""
+    mesh = _FakeMesh("Kids_Game_P7Z", tris=85717)
+    log, undo = _regen_harness({64: _S(0.0, 0.9)}, {64: _S(0.0, 0.9)}, regen=_collapsed)
+    try:
+        r, comps = _fallback_row("uv-islands-tiny", mesh, ["single", "single"])
+        r["metrics"].update(components=2, instances_total=2, res_min=64, res_max=64)
+        det = bake_rules.row({"label": "Kid_1", "instances": 1, "res": 64, "_component": comps[1]}, 1, "detailed",
+                             "detailed", "warn", "both", "", "volumetric")
+        rows = [det, r]
+        vol = []
+        n, failures = bake_rules.run_actions(rows, {"regen_uvs": bake_rules.act_regen_uvs,
+                                                    "volumetric": lambda x: vol.append(x["component"])})
+        assert (n, failures, vol) == (2, [], [comps[1], comps[0]]), (n, failures, vol)
+        second = rows[2]
+        assert second["fallback_applied"] and bake_rules.fallback_count(rows) == 2, rows
+        assert not {"components", "instances_total", "res_min", "res_max", "mesh_res"} & set(second["metrics"])
+        assert "components" in r["metrics"] and second["label"] == "Kid_1"
+    finally:
+        undo()
+        bake_rules._REGEN_DONE.clear()
+
+
+
+
 def test_uv_rules_quiet_without_facts():
     """A fixture recorded before step 3 (no UV facts, a 128-grid overlap): every new rule stays quiet, nothing raises."""
     d = json.loads(FIXTURE.read_text(encoding="utf-8"))

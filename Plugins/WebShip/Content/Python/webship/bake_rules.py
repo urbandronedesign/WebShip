@@ -837,8 +837,11 @@ def rule_bad_uvs(ctx: Ctx) -> list:
             rule, reason, metrics = p
             act = "regen_uvs" if rule == "uv-overlap" else (None if inst else "volumetric")
             if rule == "uv-overlap":
-                metrics = dict(metrics, mesh_res=_pack_res(ctx, cf["mesh_key"]) or [cf["res"]])
-            out.append(row(cf, i, rule, "bad_uvs", "warn", "both", reason, act, metrics))
+                metrics = dict(metrics, mesh_res=_pack_res(ctx, cf["mesh_key"]) or [cf["res"]], **_regen_extras(ctx))
+            r = row(cf, i, rule, "bad_uvs", "warn", "both", reason, act, metrics)
+            if act == "regen_uvs":
+                r["targets"] = [_target(i, cf, "inst" if inst else "single")]
+            out.append(r)
     return out
 
 
@@ -909,6 +912,19 @@ HARD_UV_RULES = ("uv-overlap", "uv-range", "uv-islands-tiny")   # regen_uvs may 
 _SEV_RANK = {"fail": 0, "warn": 1, "info": 2}
 
 
+def _target(i: int, cf: dict, kind: str) -> dict:
+    """What a regen_uvs row needs of one component it covers, should the mesh go volumetric instead (act_regen_uvs'
+    fallback): row()'s keys, without the MeshFacts (rows are plain data, test_round_trip compares them)."""
+    return {"index": i, "kind": kind, **{k: cf.get(k) for k in ("_actor", "_component", "_mesh", "mesh_name",
+                                                                  "instances", "res")}, "label": cf.get("label") or ""}
+
+
+def _regen_extras(ctx: Ctx) -> dict:
+    """Metrics every regen_uvs row carries: lightmap_max, the biggest map the density target ever gives (act_regen_uvs
+    goes volumetric without trying when the mesh is too dense even there)."""
+    return {"lightmap_max": int(ctx.cfg.get("lightmap_max") or 1024)}
+
+
 def _grouped_rows(ctx: Ctx, rule: str, category: str, fire) -> list:
     """Rows of a per-component UV check, deduplicated: fire(cf, kind) -> (severity, reason, action, metrics) | None.
     A mesh-level outcome (no action, regen_uvs) is ONE row per mesh, on its first component (Select still works),
@@ -920,20 +936,25 @@ def _grouped_rows(ctx: Ctx, rule: str, category: str, fire) -> list:
         kind = _uv_checked(cf, ctx)
         f = fire(cf, kind) if kind else None
         if f:
-            hits.setdefault(cf["mesh_key"], []).append((i, cf, f))
+            hits.setdefault(cf["mesh_key"], []).append((i, cf, f, kind))
     out = []
     for key, lst in hits.items():
         n = len(lst)
         suffix = f" (x {n} components)" if n > 1 else ""
         mesh_level = [h for h in lst if h[2][2] not in COMPONENT_ACTIONS]
         if mesh_level:
-            i, cf, (_sev, reason, act, m) = mesh_level[0]
+            i, cf, (_sev, reason, act, m), _kind = mesh_level[0]
             sev = min((h[2][0] for h in mesh_level), key=_SEV_RANK.get)
             res = [int(h[1]["res"] or 0) for h in mesh_level]
             m = dict(m, components=len(mesh_level),
                      instances_total=sum(int(h[1]["instances"] or 0) for h in mesh_level), res_min=min(res), res_max=max(res), mesh_res=_pack_res(ctx, key) or res)
-            out.append(row(cf, i, rule, category, sev, "both", reason + suffix, act, m))
-        for i, cf, (sev, reason, act, m) in lst:
+            if act == "regen_uvs":
+                m.update(_regen_extras(ctx))
+            r = row(cf, i, rule, category, sev, "both", reason + suffix, act, m)
+            if act == "regen_uvs":           # every component it covers: the volumetric fallback needs them all
+                r["targets"] = [_target(h[0], h[1], h[3]) for h in mesh_level]
+            out.append(r)
+        for i, cf, (sev, reason, act, m), _kind in lst:
             if act in COMPONENT_ACTIONS:
                 out.append(row(cf, i, rule, category, sev, "both", reason + suffix, act, m))
     return out
@@ -1265,7 +1286,25 @@ def regen_pack_res(tris: int, resolutions: list) -> tuple:
 
 
 class UVCollapsed(RuntimeError):
-    """Every generator tried left the layout collapsed at the packing resolution: nothing was written."""
+    """Every generator tried left the layout collapsed at the packing resolution (or the mesh is too dense for any
+    map lightmap_max allows, act_regen_uvs' pre-check): nothing was written."""
+
+
+# The write drops degenerate triangles: Serre_GRP01's Kids_Game_S25 came back with 68,654 of its 68,672 (18 fewer,
+# 0.03 %), the old strict "triangles equal" check restored it and stopped the run (tm-step all, 2026-12-11). Zero-area
+# triangles bake nothing (rule_degenerate_tris), so losing them changes no look; more than this share is a real change.
+TRI_DROP_MAX = 0.001
+
+
+def write_check(slots: list, tris: int, slots_after: list, tris_after: int) -> tuple:
+    """(dropped triangles, None) when a rewritten LOD0 still looks the same: the material slots EQUAL (names, order),
+    at most TRI_DROP_MAX of the triangles gone and none added; else (dropped, why)."""
+    dropped = int(tris) - int(tris_after)
+    if list(slots_after) != list(slots):
+        return dropped, "changed its material slots"
+    if dropped < 0 or dropped > tris * TRI_DROP_MAX:
+        return dropped, f"changed its triangle count by {-dropped:+,} (more than {TRI_DROP_MAX:.1%} dropped, or added)"
+    return dropped, None
 
 
 def _uv_tries_text(info: dict) -> str:
@@ -1338,10 +1377,12 @@ def regen_lightmap_uvs(mesh, res: int, min_texels: float = 2, info: dict | None 
     UVCollapsed, the asset untouched; `info` gets the tries, generator and patch count), the build told not to
     generate lightmap UVs over them (generate_lightmap_u_vs False, src = dst = that channel,
     set ONCE, before the write: each set_lod_build_settings rebuilds the mesh), written back to LOD0. Its look does
-    not change: the material slots and the triangle count are checked equal before / after. Other LODs keep their
+    not change: write_check (material slots equal, at most TRI_DROP_MAX of the triangles dropped by the write: the
+    degenerate ones; info["dropped_tris"] gets the count). Other LODs keep their
     UVs (lod_uv_copy). Nothing is saved here. Returns restore(why): puts the original source mesh, build settings
     and lightmap index back, then raises RuntimeError(why). Raises (after restoring) when a step did not take."""
     from webship import prep
+    info = info if info is not None else {}
     lib = prep._mesh_lib()                    # writes: synchronous builds, so the re-read sees the rebuilt mesh
     uvf = unreal.GeometryScript_UVs
     orig_dm = _read_source_lod0(mesh)
@@ -1362,7 +1403,7 @@ def regen_lightmap_uvs(mesh, res: int, min_texels: float = 2, info: dict | None 
     dm = _read_source_lod0(mesh)
     if unreal.GeometryScript_MeshQueries.get_num_uv_sets(dm) <= ch:
         uvf.set_num_uv_sets(dm, ch + 1)
-    _generate_lightmap_uvs(dm, ch, res, tris, min_texels, info if info is not None else {})
+    _generate_lightmap_uvs(dm, ch, res, tris, min_texels, info)
     try:
         s = lib.get_lod_build_settings(mesh, 0)
         s.set_editor_property("generate_lightmap_u_vs", False)
@@ -1377,9 +1418,11 @@ def regen_lightmap_uvs(mesh, res: int, min_texels: float = 2, info: dict | None 
     if got.get_editor_property("generate_lightmap_u_vs") or \
             mesh.get_editor_property("light_map_coordinate_index") != ch:
         restore(f"regen_uvs: {mesh.get_name()} still generates its lightmap UVs / uses another channel")
-    if _slot_names(mesh) != slots or mesh.get_num_triangles(0) != tris:
-        restore(f"regen_uvs: {mesh.get_name()} changed its material slots or triangles ({slots} / {tris:,} -> "
-                f"{_slot_names(mesh)} / {mesh.get_num_triangles(0):,})")
+    slots_after, tris_after = _slot_names(mesh), int(mesh.get_num_triangles(0))
+    dropped, bad = write_check(slots, tris, slots_after, tris_after)
+    if bad:
+        restore(f"regen_uvs: {mesh.get_name()} {bad} ({slots} / {tris:,} -> {slots_after} / {tris_after:,})")
+    info["dropped_tris"] = dropped
     return restore
 
 
@@ -1389,9 +1432,16 @@ def act_regen_uvs(r: dict) -> None:
     smallest, regen_pack_res), then re-measure at every one of those resolutions on the rebuilt mesh. Saved only
     when the metric the first row fired on got lower; otherwise, or when the save fails (read-only, outside /Game),
     the original is put back and it raises. Each row then gets its outcome: the generator and patch count in its
-    metrics ("generator", "patches", "uv_tries", "pack_res") and reason; a hard rule (HARD_UV_RULES) still over its
-    limit at some resolution turns "fail" (fix in the source), and so does every generator leaving the layout
-    collapsed (UVCollapsed: nothing written; raises). A mesh that failed makes its other rows raise the same error
+    metrics ("generator", "patches", "uv_tries", "pack_res", "dropped_tris") and reason; a hard rule (HARD_UV_RULES)
+    still over its limit at some resolution turns "fail" (fix in the source).
+    Every generator leaving the layout collapsed (UVCollapsed: nothing written) is NOT a stop (the owner's rule,
+    Docs/PLAN_BAKE_AUDIT.md: only what the source must fix stops the run): Serre_GRP01's Kids_Game_P7Z (85,717
+    triangles at 64, 46 % tiny after PatchBuilder 64 then 32) and Group_2_2 (100 % tiny at 32) have no lightmap layout
+    at any sane size, and the old audit's answer for such dense objects (Twinmotion's people) was the volumetric
+    lightmap. So _collapse_fallback: plain components -> volumetric (run_actions applies it right away), instancers
+    -> warn without action; "fail" + raise only for a row that covers no component. Pre-check: more triangles than
+    lightmap_max^2 / PATCH_TRI_TEXELS (even PATCH_MIN patches sub-texel on the biggest map the density target gives)
+    -> the same fallback without generating anything. A mesh that failed makes its other rows take the same outcome
     without a retry."""
     mesh, m = r["mesh"], r["metrics"]
     key = mesh.get_path_name()
@@ -1402,6 +1452,11 @@ def act_regen_uvs(r: dict) -> None:
         info: dict = {}
         try:
             tris = int(mesh.get_num_triangles(0))
+            top = int(m.get("lightmap_max") or 0)
+            if top and tris > top * top / PATCH_TRI_TEXELS:
+                info.update(tris=tris, too_dense=top)
+                raise UVCollapsed(f"{tris:,} triangles: no layout fits even {top} x {top} (lightmap_max): "
+                                  "not regenerated")
             pack, raised = regen_pack_res(tris, resolutions)
             info.update(pack_res=pack, tris=tris, raised_from=resolutions[0] if raised else None)
             before = _uv_scores(MeshFacts(key, mesh), resolutions, k)
@@ -1414,19 +1469,26 @@ def act_regen_uvs(r: dict) -> None:
                 restore(f"cannot save {key} (read-only or outside /Game): original kept")
             done = {"after": after}
         except Exception as e:  # noqa: BLE001 - recorded: the mesh's other rows skip the retry
+            info.pop("dropped_tris", None)    # the write was undone (no improvement / cannot save): nothing dropped
             done = {"error": f"{type(e).__name__}: {e}", "collapsed": isinstance(e, UVCollapsed)}
         done["info"] = info
         _REGEN_DONE[key] = done
     info = done["info"]
     m.update(generator=info.get("generator"), patches=info.get("patches"), uv_tries=info.get("tried") or [],
              pack_res=info.get("pack_res"))
+    if "dropped_tris" in info:
+        m["dropped_tris"] = info["dropped_tris"]
     if "error" in done:
         if done["collapsed"] and r["rule"] in HARD_UV_RULES:
+            if _collapse_fallback(r, info):
+                return
             r["severity"] = "fail"
             r["reason"] += (f"; regenerating the lightmap UVs left them collapsed ({_uv_tries_text(info)}): "
                             "fix in the source")
         raise RuntimeError(f"regen_uvs on {mesh.get_name()}: {done['error']}")
     r["reason"] += f"; lightmap UVs regenerated ({_uv_tries_text(info)})"
+    if info.get("dropped_tris"):
+        r["reason"] += f"; the write dropped {info['dropped_tris']:,} degenerate triangles"
     lim = m.get("limit")
     if r["rule"] in HARD_UV_RULES and lim is not None:
         over = {res: v[r["rule"]] for res, v in done["after"].items() if v.get(r["rule"]) is not None
@@ -1435,6 +1497,55 @@ def act_regen_uvs(r: dict) -> None:
             r["severity"] = "fail"
             at = ", ".join(f"{v:.3g} at {res}" for res, v in sorted(over.items()))
             r["reason"] += f"; still over after regenerating the lightmap UVs ({at}): fix in the source"
+
+
+def _collapse_fallback(r: dict, info: dict) -> bool:
+    """A collapsed (or too dense) mesh's row -> its fallback, False when it covers no component (targets, set by the
+    rules: row-built rows without them stay "fail"). r["fallback"] = "volumetric" when one of its components is a
+    plain one (run_actions applies it to each: fallback_rows), else "none" (instancers only: Lightmass ignores Force
+    volumetric on instanced components, Serre_GRP01 2026-12-09, so nothing can be done here). Severity "warn" either
+    way: the bake runs, the object is lit, just not by its own map."""
+    targets = r.get("targets") or []
+    if not targets:
+        return False
+    if info.get("too_dense"):
+        top = info["too_dense"]
+        r["fallback_why"] = (f"{info.get('tris', 0):,} triangles: their charts cannot fit a lightmap even at {top} "
+                             f"x {top} (lightmap_max), not regenerated")
+    else:
+        r["fallback_why"] = (f"regenerating the lightmap UVs left them collapsed ({_uv_tries_text(info)}): their "
+                             f"charts cannot fit a lightmap at {info.get('pack_res')}")
+    r["severity"] = "warn"
+    r["fallback"] = "volumetric" if any(t["kind"] == "single" for t in targets) else "none"
+    return True
+
+
+FALLBACK_PLAIN = ": lit by the volumetric lightmap"
+# the first component's / the mesh row's aggregates (_grouped_rows): a fallback row on another component gets its own
+_MESH_LEVEL_METRICS = ("instances", "res", "components", "instances_total", "res_min", "res_max", "mesh_res")
+FALLBACK_INST = (": an instancer, and Lightmass ignores Force volumetric on instanced components, so it keeps this "
+                 "lightmap (re-export the mesh from the source for a clean bake)")
+
+
+def fallback_rows(r: dict) -> list:
+    """One row per component a fallen-back regen row covers (r["targets"]), r itself standing for the first: plain ->
+    action "volumetric", instancer -> no action, both "warn", fallback True (the report labels them "(fallback)"),
+    category and rule kept (they stay under their UV group)."""
+    base = r["reason"]
+    m = {k: v for k, v in r["metrics"].items() if k not in _MESH_LEVEL_METRICS}
+    out = []
+    for n, t in enumerate(r["targets"]):
+        plain = t["kind"] == "single"
+        why = f"{base}; {r['fallback_why']}" + (FALLBACK_PLAIN if plain else FALLBACK_INST)
+        if n == 0:
+            fr = r
+            r.update(actor=t["_actor"], component=t["_component"], label=t.get("label") or r["label"], reason=why,
+                     index=t["index"])
+        else:
+            fr = row(t, t["index"], r["rule"], r["category"], "warn", r["scope"], why, None, m)
+        fr["action"], fr["severity"], fr["fallback"] = ("volumetric" if plain else None), "warn", True
+        out.append(fr)
+    return out
 
 
 def act_set_min_lightmap_res(r: dict) -> None:
@@ -1489,25 +1600,59 @@ def implemented(action: str | None, actions: dict | None = None) -> bool:
     return fn is not None and not hasattr(fn, "stub")
 
 
+def _row_key(r: dict, action: str) -> tuple:
+    return id(r["component"]) if r["component"] is not None else r.get("index"), action
+
+
 def run_actions(rows: list, actions: dict | None = None) -> tuple:
     """Run each row's action once per component (and action); a failing row doesn't stop the next ones. Skips rows
-    without an implemented action and "fail" rows (fixed in the source, see gate()). Returns (n changed,
+    without an implemented action and "fail" rows (fixed in the source, see gate()). An action may hand its row a
+    fallback instead of failing (act_regen_uvs on a collapsed mesh: r["fallback"]): its fallback_rows() run their own
+    action right away (volumetric, deduped like any row; fallback_applied True on those that ran), are APPENDED to
+    `rows` (the report shows them: carried_rows) and are no failure. Returns (n changed, fallbacks included;
     [(label, rule, error)]). No Unreal here: tests pass recording callables as `actions`."""
     actions = actions or ACTIONS
     _REGEN_DONE.clear()
-    done, n, failures = set(), 0, []
-    for r in rows:
+    done, ok, credited, n, failures, extra = set(), set(), set(), 0, [], []
+    for r in list(rows):
         if r["severity"] == "fail" or not implemented(r["action"], actions):
             continue
-        key = (id(r["component"]) if r["component"] is not None else r.get("index"), r["action"])
+        key = _row_key(r, r["action"])
         if key in done:
             continue
         done.add(key)
         try:
             actions[r["action"]](r)
-            n += 1
         except Exception as e:  # noqa: BLE001 - collected, reported once at the end
             failures.append((r["label"], r["rule"], f"{type(e).__name__}: {e}"))
+            continue
+        if not r.get("fallback"):
+            ok.add(key)
+            n += 1
+            continue
+        for fr in fallback_rows(r):     # nothing was written by the action itself: only the fallbacks count
+            if fr is not r:
+                extra.append(fr)
+            if not implemented(fr["action"], actions):
+                continue
+            fkey = _row_key(fr, fr["action"])
+            if fkey in done:
+                # already made volumetric this run (e.g. rule_detailed's row): the component IS lit by the volumetric
+                # lightmap, so it counts as a fallback (moved out of the fixes, n unchanged), once per component
+                if fkey in ok and fkey not in credited:
+                    fr["fallback_applied"] = True
+                    credited.add(fkey)
+                continue
+            done.add(fkey)
+            try:
+                actions[fr["action"]](fr)
+                fr["fallback_applied"] = True
+                ok.add(fkey)
+                credited.add(fkey)
+                n += 1
+            except Exception as e:  # noqa: BLE001 - a fallback that didn't take is a real failure
+                failures.append((fr["label"], fr["rule"], f"{type(e).__name__}: {e}"))
+    rows.extend(extra)
     return n, failures
 
 
@@ -1552,6 +1697,60 @@ def gate(rows: list) -> list:
     return [r for r in rows if r["severity"] == "fail"]
 
 
+def fallback_count(rows: list) -> int:
+    """Components a run made volumetric as a fallback (fallback_rows that ran): part of run_actions' n."""
+    return sum(1 for r in rows if r.get("fallback_applied"))
+
+
+def carried_rows(first_rows: list) -> list:
+    """Rows of an APPLIED pass a re-audit cannot reproduce, so a post-fix report keeps them: the fallback rows (once
+    Force volumetric their components leave the UV rules; an instancer's says why it was left). Not the rows
+    act_regen_uvs turned "fail" after a SAVED regen (still over at some resolution): the re-audit measures the saved
+    mesh at the resolution each component now has (the density rule may have moved it to the one packed for), which
+    is the truer answer, and it is the re-audit's gate that decides."""
+    return [r for r in first_rows if r.get("fallback")]
+
+
+def _same_target(a: dict, b: dict) -> bool:
+    """Same rule on the same component: its index in the Ctx (collect's order is the level's, stable between two audits
+    of one map), or the same component object."""
+    if a["rule"] != b["rule"]:
+        return False
+    if a.get("index") is not None and a.get("index") == b.get("index"):
+        return True
+    return a.get("component") is not None and a.get("component") == b.get("component")
+
+
+def with_carried(result: dict, first_rows: list) -> dict:
+    """result (a re-audit) with carried_rows(first_rows) merged in, sorted in report order; by_severity and fails
+    recomputed. A re-audit row on a carried row's (rule, component) is dropped: an instancer that fell back stays
+    lightmapped, so the re-audit fires on it again (advice regen_uvs) and the report would list it twice."""
+    carried = carried_rows(first_rows)
+    rows = [r for r in result["rows"] if not any(_same_target(r, c) for c in carried)] + carried
+    order = list(CATEGORY_LABEL)
+    rows.sort(key=lambda r: (order.index(r["category"]) if r["category"] in order else len(order), -r["texels"]))
+    return dict(result, rows=rows, by_severity={s: sum(1 for r in rows if r["severity"] == s) for s in SEVERITIES},
+                fails=gate(rows))
+
+
+def audit_outcome(applied: int, fallbacks: int, apply_error: str | None, result: dict, report: str) -> tuple:
+    """(passed, the WEBSHIP_AUDIT line) of the intake's audit step (Tools/editor/tm_audit.py). The owner's rule
+    (Docs/PLAN_BAKE_AUDIT.md): only what the source must fix stops the run, so FAIL on a real action error (one
+    dispatch() raised: a fallback is not one) or on "fail" rows (gate); warns and infos PASS, the fallbacks counted
+    apart from the fixes (Serre_GRP01 2026-12-11 stopped on three collapsed / re-written meshes that the volumetric
+    lightmap or a 0.1 % tolerance handle)."""
+    fails = result.get("fails") or []
+    sev = result.get("by_severity") or {}
+    if apply_error:
+        return False, f"WEBSHIP_AUDIT FAIL {applied} fixes applied, then: {apply_error}; report {report}"
+    if fails or sev.get("fail"):
+        names = ", ".join(str(r["label"] or r["mesh_name"]) for r in fails[:3])
+        return False, (f"WEBSHIP_AUDIT FAIL {len(fails) or sev.get('fail')} source-side problems (Fix in the "
+                       f"source): {names}; report {report}")
+    return True, (f"WEBSHIP_AUDIT PASS {applied - fallbacks} fixes, {fallbacks} fallbacks (volumetric), "
+                  f"{sev.get('warn', 0)} warn, {sev.get('info', 0)} info remain; report {report}")
+
+
 def audit(ctx: Ctx) -> dict:
     t0 = time.time()
     rows = [r for rule in RULES for r in rule(ctx)]
@@ -1569,6 +1768,14 @@ def audit(ctx: Ctx) -> dict:
             "world_facts": ctx.world_facts, "cfg": ctx.cfg}
 
 
+def _action_label(r: dict) -> str:
+    """ACTION_LABEL, "(fallback)" on act_regen_uvs' fallback rows (fallback_rows): the advice was regen_uvs, the
+    mesh could not take it."""
+    if r.get("fallback"):
+        return ACTION_LABEL[r["action"]] + " (fallback)" if r["action"] else "none possible (instanced)"
+    return ACTION_LABEL.get(r["action"], r["action"])
+
+
 def _cell(s) -> str:
     return str(s).replace("|", "/").replace("\n", " ")
 
@@ -1582,12 +1789,12 @@ def write_report(world_name: str, result: dict, path: str) -> str:
         sel = [r for r in rows if r["category"] == cat]
         if not sel:
             continue
-        acts = sorted({r["action"] for r in sel}, key=lambda a: (a is None, a or ""))
-        advice = ", ".join(ACTION_LABEL.get(a, a) for a in acts)
+        advice = ", ".join(dict.fromkeys(_action_label(r) for r in sorted(
+            sel, key=lambda r: (r["action"] is None, r["action"] or "", bool(r.get("fallback"))))))
         lines += [f"## {label}: {len(sel)} ({advice})", "",
                   "| Actor | Mesh | Rule | Why | Lightmap texels | Action |", "| --- | --- | --- | --- | --- | --- |"]
         lines += [f"| {_cell(r['label'] or '(level)')} | {_cell(r['mesh_name'])} | {r['rule']} ({r['severity']}) | "
-                  f"{_cell(r['reason'])} | {r['texels']:,} | {ACTION_LABEL.get(r['action'], r['action'])} |"
+                  f"{_cell(r['reason'])} | {r['texels']:,} | {_action_label(r)} |"
                   for r in sel[:200]]
         if len(sel) > 200:
             lines.append(f"| ... {len(sel) - 200} more | | | | | |")

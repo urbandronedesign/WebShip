@@ -348,3 +348,14 @@ name tests for double-siding, the clear-glass recognition, opacity or roughness 
 top. When it is absent (an older export, a glTF from somewhere else, a material WebShip does not treat as glass), the
 viewer's heuristics apply as before. A material is therefore handled by **one** rule set, never both: in particular, a
 pane already exported `doubleSided` must not also be duplicated or flipped by the viewer.
+
+**Viewer side: done** (three.js viewer, `Tools\three\viewer\transparency.js` `glassRule` / `glassMarker`, `lightmap.js`
+`makeClearGlass`; Docs/THREE_VIEWER.md section 8 "Transparency"). A marked material is drawn from the marker alone: its
+`double_sided` (two-sided in **one** draw, never duplicated; false = one-sided), its `opacity` (no cap: the film's 0.42
+as UE draws it), its `fresnel` as UE's `lerp(opacity, 1, Fresnel(5, 0) x fresnel)` and nothing else on top (the pane's light weighed by
+that alpha, as UE blends a translucent surface), the glTF
+`roughnessFactor`, F0 = 0.08 x `specular` at the marker's `ior`, black (UE's realtime glass is black with `GlassDiffuse`
+0; `tint` is kept for the Glass tab's presets). Without the marker, the heuristics as before; `?glassmarker=0` ignores it
+for a before / after on one export. compress.mjs keeps `extras.webship_glass` and `KHR_materials_ior` (glTF-Transform's
+dedup compares extras, so two materials differing only in the marker stay apart; merge_static.mjs never merges
+materials and leaves BLEND ones alone).

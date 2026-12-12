@@ -82,7 +82,10 @@ renderer.localClippingEnabled = true;
 // screen-space reflections (ssr.js): ?ssr=0|1 (default: on for the desktop tier, off for the Quest tier = a headset,
 // phone or software renderer, ?tier= forces it), ?ssrq=half|full; decided before any material is made (lightmap.js).
 // ?glass=old: the glass as before (transparency.js). Both WebGL only (?post= has its own SSR).
+// ?glassmarker=0: ignore the export's glass marker (extras.webship_glass) and draw its glass by the heuristics (a
+// before / after on one export; ?glass=old ignores it too)
 GLASS_OPTS.old = params.get('glass') === 'old';
+GLASS_OPTS.marker = params.get('glassmarker') !== '0';
 if (!WGPU) {
   let gpu0 = '';
   try { const x = renderer.getContext().getExtension('WEBGL_debug_renderer_info'); gpu0 = x ? renderer.getContext().getParameter(x.UNMASKED_RENDERER_WEBGL) : ''; } catch { /* optional */ }

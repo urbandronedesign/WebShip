@@ -396,7 +396,8 @@ Combine with `&`, e.g. `?xrscale=0.8&mirrors=0`.
 | `lights=0` | on | No unbaked lights |
 | `ssr=0\|1` | on for the desktop tier, off for the Quest tier | Screen-space reflections (WebGL path; section 8 "Screen-space reflections"): on smooth surfaces (roughness below 0.6, not foliage) the probe reflection is replaced by what the screen shows where a ray finds it, the probe kept where it doesn't. The tier is the DEVICE's (a headset, phone or software renderer = Quest; `?tier=quest\|hd` forces it). `1` forces it on (also on the Quest tier), `0` off. Never in a WebXR session (the march is skipped), never with `?post=` (its own SSR) |
 | `ssrq=half\|full` | `full` | SSR quality: `half` marches against a half-resolution history with at most 32 steps instead of 64 (see the cost table in section 8) |
-| `glass=old` | | The glass as before the transparency fixes of 2026-12-12 (section 8 "Transparency"): single-sided, the constant 0.08 dimming at every angle, the narrower glass rule, three's own transparent sort. `ssr=0&glass=old` is the viewer before SSR |
+| `glass=old` | | The glass as before the transparency fixes of 2026-12-12 (section 8 "Transparency"): single-sided, the constant 0.08 dimming at every angle, the narrower glass rule, three's own transparent sort, the export's glass marker ignored. `ssr=0&glass=old` is the viewer before SSR |
+| `glassmarker=0` | on | Ignore the export's glass marker (`extras.webship_glass`, section 8 "Transparency") and draw that glass by the heuristics, as the viewer did before the marker: a before / after on one export |
 | `glass=real\|clear` | `clear` in a headset, `real` on the desktop | Materials with `KHR_materials_transmission`: `real` keeps three's transmission pass, `clear` replaces it by the clear-glass look (opacity + Fresnel, no full-screen pass) |
 | `glass=<preset>` | none (the material's own look) | A glass tint preset from `Templates\Glass\presets.json`: `clear`, `light_grey`, `bronze`, `blue_green`, `dark` (or the label, `Blue-green`). Any value other than `real` / `clear` is read as a preset id; an unknown one is ignored. Chosen later in the menu's Glass tab; the choice survives a variant or lighting scenario switch (section 8) |
 | `lights=<group>:<w>,...` | every group 1 | Light switches (with `scene_c/layers.json`): initial weight 0..1 (or `50%`) per lamp group, by name or id; `all:<w>` sets every group. Entries without `:` are ignored, so `lights=0` keeps its meaning above |
@@ -468,7 +469,7 @@ and the Lightmass bake already has the bounce and AO.
 | `lights.js` | Adds Stationary / Movable lights from `lights.json` (sun with shadows, spots, points; rect lights not yet) |
 | `post.js` | GTAO / SSR / SSGI pipelines (WebGPU only) |
 | `ssr.js` | Screen-space reflections on the WebGL path (`?ssr=`, `?ssrq=`): the switches per tier (`ssrOptions`), the march (GLSL, run inside the lit materials where the probe reflection is), the pipeline (`createSSR`: offscreen MSAA target, history, canvas copy), the ACES inverse of the history pass; pure weights and helpers for the tests (`tests\ssr.test.mjs`) |
-| `transparency.js` | Glass and blended materials (`?glass=old`): the clear-glass rule, the pane's Fresnel alpha, the world-distance transparent sort, the per-mesh single pass of flat double-sided panes (`tests\transparency.test.mjs`) |
+| `transparency.js` | Glass and blended materials (`?glass=old`, `?glassmarker=0`): the export's glass marker and the precedence rule (`glassRule`), the clear-glass heuristics, the pane's Fresnel alpha (heuristic and marker), the world-distance transparent sort, the per-mesh single pass of flat double-sided panes (`tests\transparency.test.mjs`, `tests\glass_marker.test.mjs`) |
 | `xr.js` | WebXR: rig on `local-floor`, controllers, hands, pinch, teleport arc, stick walking (capsule walker), snap / smooth turn, comfort vignette, grab and menu input |
 | `lod.js` | Distance culling: wraps the nodes carrying `extras.wsCullDistance` in a `THREE.LOD` once the frozen sun shadow map has been rendered; `shadowState`, `installLod` |
 | `grab.js` | Grabbables: matching, pick, drop with a ballistic fall against "solid", reset |
@@ -638,8 +639,9 @@ headset also replaces any transmission material by that look (`?glass=real` keep
 `glass.js`, a test keeps the two equal); a project that wants its own list puts a copy at `<project>\WebShip\three\glass_presets.json`
 (served as `scene/glass_presets.json`) and that file wins. **What counts as glass:** a material with
 `KHR_materials_transmission` (desktop, real mode), or one the viewer drew as clear glass (`userData.wsGlass`: UE's
-translucent glass, recognised by `lightmap.js` as a see-through low-roughness material), or any glTF material with
-`extras.wsGlass`. The exporter writes no extras of its own, so for a stock export it is the second rule that decides; the
+translucent glass, marked by the export's `extras.webship_glass` or recognised by `lightmap.js` as a see-through
+low-roughness material), or any glTF material with `extras.webship_glass` or `extras.wsGlass`. The export marks every
+`M_WS_Glass` instance; for an older export it is the heuristic recognition that decides; the
 **Glass** tab appears only when the scene has such a material (always under `?debug=1`). With transmission the preset sets
 colour, attenuation colour and distance, roughness (and a 2 cm thickness when the material has none). Without it (the
 clear look, always on a headset) only colour + opacity apply: the colour is the tint x opacity because the clear look blends
@@ -751,6 +753,35 @@ on Serre_GRP01 (143 glass meshes: the greenhouse film `plastic_serre6`, bottles,
   edges are alpha-to-coverage cut-outs (opaque pass, `foliage.js`), not blended, so the sort does not concern them.
 - *Cost:* the sort is CPU only (about 150 blended draws on Serre's start view); the Fresnel is a few ALU in the glass
   fragment; the double-sided non-flat glass adds a draw each (26 on Serre's start view). All of it applies on the Quest.
+- *The export's glass marker (source of truth).* An export from the current plugin carries `extras.webship_glass` v1
+  (plus `doubleSided` and `KHR_materials_ior`) on every material of its glass master (Docs/UE_TO_WEBXR.md section 9).
+  **When it is there it is the only rule for that material** (`transparency.js` `glassRule` returns `'marker'`); every
+  bullet above is the fallback for a material without it (an older export, a glTF from elsewhere), unchanged.
+  `?glassmarker=0` (and `?glass=old`) ignore the marker for a before / after on one export. From the marker:
+  - *Sides:* `double_sided` true = two-sided in **one** draw (`forceSinglePass` on the material: the contract says one
+    sheet of triangles, so no flatness test and never two passes); false = one-sided (a slab or back-to-back panes keep
+    their own back faces). The viewer never adds sides of its own to a marked pane.
+  - *Opacity:* the marker's (the film 0.42, clear glass 0.05), no 0.08 cap. UE now draws the same value, and measured
+    against UE's renders of the marked export the film does not read too dense: the brightness through the glass,
+    relative to the interior in the same frame, is 1.01 in the viewer vs 0.99 in UE looking at the west wall (1.29 with
+    the heuristics' 0.08), 1.60 vs 1.55 north-west and up (1.76), 1.43 vs 1.13 north (1.64). The skies differ (the
+    viewer's HDRI backdrop vs UE's sky), so the absolute means are not comparable.
+  - *Fresnel:* UE's own `lerp(opacity, 1, Fresnel(5, 0) x fresnel)` and nothing added (no `2F / (1 + F)` floor), and UE's
+    blend: the pane's light is weighed by that alpha. With the heuristics' unweighted reflection the 0.42 film mirrored
+    the (dark) interior over the sky UE shows through it (in_west 1.12 instead of 0.99 above).
+  - *Colour, roughness, F0:* black (UE's realtime glass is black, `GlassDiffuse` 0; the marker's `tint` only reaches the
+    bake, and the Glass tab's presets treat a marked material as glass), the glTF `roughnessFactor` (not the marker's
+    pre-map scalar: Serre's `MI_GlassSide` 0.498, not 1.0), F0 = 0.08 x `specular` at the marker's `ior` (three's
+    `specularColor` 2.0 for Twinmotion's specular 1.0 at ior 1.5).
+  - *Water:* Serre's pool water uses the glass master, so it carries the marker (opacity 0.3, roughness 1). It is drawn
+    as that glass: black at 0.3 with a rough probe reflection and no SSR (roughness above 0.6), which still reads as dark
+    water; the heuristics did not treat it as glass at all (roughness 1, not named glass).
+  - compress.mjs keeps the marker and `KHR_materials_ior` (glTF-Transform's dedup compares extras: two materials differing
+    only in the marker stay apart; merge_static.mjs never merges materials and leaves BLEND ones alone).
+  Checked on six views (start, inside toward the west, north and north-west walls, the glass-wall grazing view,
+  outside): Serre's live export (no marker) renders pixel-identical to the viewer before the marker, and the marked
+  export with `?glassmarker=0` within 1 level of 255. Start view draw calls 449 -> 434 with the marker (the film's
+  single pass).
 
 **Photo mode (K, or the menu's Photo tab).** One still of the current view: rendered into an offscreen half-float target
 (4x MSAA where the browser allows), with the live scene, pose, field of view and exposure; the pixels are read back and tone
@@ -969,7 +1000,10 @@ textures and geometries.
   hit test, the cone + grazing mip, the ACES inverse against three's own chunk, the three internals the pipeline relies on,
   and the shader wiring: `?ssr=0` materials carry no trace of the march, an SSR material is exactly that text + the march)
   and `tests\transparency.test.mjs` (the glass rule, the pane alpha, the sort order incl. a pane centred behind the camera
-  on a three scene, the flat-pane flags per mesh, the wiring with and without `?glass=old`): no browser.
+  on a three scene, the flat-pane flags per mesh, the wiring with and without `?glass=old`) and `tests\glass_marker.test.mjs`
+  (the export's glass marker: read and cleaned, the precedence rule both ways, UE's Fresnel opacity, the material wiring
+  with and without the marker and with `?glassmarker=0`, no double-siding twice, the Glass tab, and the marker +
+  `KHR_materials_ior` through compress.mjs's dedup and write): no browser.
 - **Glass presets, photo, pose:** `tests\glass_photo.test.mjs` (pose encode / decode / share link, preset application on a
   material-like object, the presets file against the built-in list, the photo file name + sizes + tone map): no browser.
 - **Quality tiers and budgets:** `tests\tiers.test.mjs` (the tier choice by user agent / GPU / `?tier=`, the budget check and the

@@ -1,7 +1,8 @@
 // Glass tint presets (Plugins/WebShip/Templates/Glass/presets.json; a project may carry its own copy as
 // <scene>/glass_presets.json). The recognised glass is
 //   * a material the viewer turned into the clear-glass look (lightmap.js makeClearGlass / material_features.js
-//     toClearGlass: userData.wsGlass), or a loaded one marked with extras.wsGlass (GLTFLoader puts extras in userData), or
+//     toClearGlass: userData.wsGlass), or a loaded one marked with extras.wsGlass or with the export's own glass marker
+//     extras.webship_glass (Docs/UE_TO_WEBXR.md section 9; GLTFLoader puts extras in userData), or
 //   * a material that still has KHR_materials_transmission (the desktop keeps real transmission).
 // A preset is applied to both kinds, to the materials of the scene and to every material made afterwards (variant or
 // lighting scenario switches rebuild them: lightmap.js calls the hook), so the choice survives a switch.
@@ -53,7 +54,7 @@ export function presetFromParam(value, presets) {
 }
 
 export function isGlass(m) {
-  return !!m && (!!(m.userData && m.userData.wsGlass) || m.transmission > 0);
+  return !!m && (!!(m.userData && (m.userData.wsGlass || m.userData.webship_glass)) || m.transmission > 0);
 }
 
 const rgb = c => (c ? [c.r, c.g, c.b] : null);

@@ -53,15 +53,16 @@ WebShip fonctionne sous **Windows 10 ou 11** avec **Unreal Engine 5.9**.
 | Quoi | Obligatoire ? | Pourquoi |
 | --- | --- | --- |
 | Unreal Engine 5.9 (Epic Games Launcher) | obligatoire | Les plugins sont compilés pour cette version |
+| [Git](https://git-scm.com) | obligatoire | L'installateur et les mises à jour de la boîte à outils |
 | [Node.js](https://nodejs.org) 20 ou plus récent (LTS) | obligatoire | L'export web : compression, traitement des lightmaps, serveur de prévisualisation local |
 | [7-Zip](https://www.7-zip.org) | obligatoire une fois | Le script d'installation s'en sert pour décompresser l'outil de compression de textures |
 | Carte NVIDIA RTX, 8 Go ou plus | recommandé | Bake rapide sur la carte graphique. Sans elle, WebShip calcule sur le processeur (plus lent) |
 | Visual Studio 2022 avec **Game development with C++** | recommandé | Le premier bake GPU (environ 2 minutes, une seule fois), l'APK Quest Unreal, la recompilation des plugins pour une autre version du moteur |
 | Google Chrome | facultatif | Captures d'écran de l'export et cartes d'imposteurs de la végétation |
-| Twinmotion 2025 ou plus récent | facultatif | Partir d'une scène Twinmotion ou SketchUp |
+| Twinmotion 2026.2 (2025.2 fonctionne aussi) | facultatif | Partir d'une scène Twinmotion ou SketchUp |
 | Android SDK, NDK et JDK 21 | facultatif | Uniquement pour l'APK Quest Unreal. La page web n'en a pas besoin |
 
-### Installer la boîte à outils (une fois par PC)
+### Installer sur une machine (une fois par PC)
 
 1. Téléchargez la boîte à outils, `WebShip-<version>-UE<engine>-Toolkit.zip`, depuis la page des versions (Releases) du
    dépôt WebShip. Elle contient les deux plugins (déjà compilés), le dossier `Tools` et la documentation.
@@ -69,20 +70,45 @@ WebShip fonctionne sous **Windows 10 ou 11** avec **Unreal Engine 5.9**.
    **OK**. Sans cela, Windows peut refuser d'exécuter les scripts.
 3. **Décompressez-le** dans un chemin court et durable, par exemple `C:\WebShip`. Chaque projet pointe vers ce dossier :
    ne le laissez pas dans Téléchargements et ne le déplacez pas ensuite.
-4. **Lancez le script d'installation** dans PowerShell :
+4. **Lancez l'installateur** dans un PowerShell administrateur (il copie le plugin dans le dossier du moteur) :
 
    ```powershell
-   powershell -ExecutionPolicy Bypass -File C:\WebShip\Tools\setup-pc.ps1
+   powershell -ExecutionPolicy Bypass -File C:\WebShip\Tools\install\Install-WebShip.ps1
    ```
 
-Il vérifie Node.js et Chrome, puis installe les paquets three.js, le compresseur de textures (KTX-Software) et le
-débruiteur de lightmaps (Open Image Denoise). Chaque ligne indique **OK**, **WARN** (facultatif, absent) ou **FAIL**
-(obligatoire, absent, avec la marche à suivre). Il se termine par `WEBSHIP_SETUP PASS`. Vous pouvez le relancer à tout
-moment ; `-CheckOnly` fait le bilan sans rien télécharger.
+Il affiche une ligne par vérification, `[ OK ]`, `[WARN]` (facultatif, absent), `[FAIL]` (obligatoire, absent, avec la
+marche à suivre) ou `[TODO]` (à faire par vous), et se termine par `WEBSHIP_INSTALL PASS` ou `WEBSHIP_INSTALL FAIL`.
+Relancez-le quand vous voulez : il saute ce qui est fait. `-CheckOnly` fait le bilan sans rien changer, `-Role BuildNode`
+prépare un nœud de calcul, `-Update` remplace le plugin du moteur par une version plus récente, `-SkipWinget` n'installe
+rien avec winget.
 
-Autres téléchargements de la page des versions : `WebShip-<version>-UE<engine>.zip` contient le plugin d'éditeur seul
-(les entrées d'export, de bake et de build échouent alors, car elles ont besoin du dossier `Tools`), et
-`WebShipXR-<version>-UE<engine>.zip` le plugin VR de l'APK Quest Unreal (déjà inclus dans la boîte à outils).
+Ce qu'il fait, dans cet ordre :
+
+1. Vérifie Windows 11, la carte NVIDIA RTX (8 Go ou plus) et son pilote, et 100 Go d'espace disque libre.
+2. Cherche **Unreal Engine 5.9** et **Twinmotion**. Il ne les installe jamais : installez-les depuis l'Epic Games Launcher
+   (ouvrez Twinmotion une fois et connectez-vous) ; s'ils manquent, la ligne le dit.
+3. Installe avec winget ce qui manque : Git, Node.js LTS, 7-Zip, Google Chrome, Android platform-tools.
+4. Vérifie la boîte à outils (`Tools\webship.ps1`).
+5. Copie le plugin dans `Plugins\Marketplace\WebShip` du dossier du moteur et note sa version. Seule une boîte à outils
+   de version (release) contient le plugin compilé.
+6. Lance `Tools\setup-pc.ps1` : les paquets three.js, le compresseur de textures (KTX-Software) et le débruiteur de
+   lightmaps (Open Image Denoise).
+7. Indique l'état du correctif GPU Lightmass (construit au premier bake GPU).
+8. Nœud de calcul seulement : vérifie Docker Desktop et affiche les étapes du compte à ouverture de session automatique
+   (il ne change aucun réglage de connexion).
+9. Écrit `%ProgramData%\WebShip\machine.json` (les dossiers du moteur, des projets et des données de ce PC : les scripts
+   y prennent leurs valeurs par défaut), crée `C:\WebShipData` (`inbox`, `jobs`, `out`, `machines`) et le **rapport de
+   machine**.
+
+**Le rapport de machine** est `C:\WebShipData\machines\<ordinateur>.html` : versions (WebShip, Unreal, Twinmotion,
+Node.js, GPU et pilote), chemins et espace libre, PASS ou FAIL par ligne. `index.html` dans le même dossier liste tous les
+rapports qui s'y trouvent : un coup d'œil dit si tous les PC ont les mêmes versions.
+
+**Sans scripts**, faites la même chose à la main, dans le même ordre : la procédure pas à pas est la section « By hand »
+de `Docs/INSTALL.md` dans le dépôt. Autres téléchargements de la page des versions : `WebShip-<version>-UE<engine>.zip`
+contient le plugin d'éditeur seul (les entrées d'export, de bake et de build échouent alors, car elles ont besoin du
+dossier `Tools`), et `WebShipXR-<version>-UE<engine>.zip` le plugin VR de l'APK Quest Unreal (déjà inclus dans la boîte à
+outils).
 
 ### Ajouter WebShip à un projet
 
@@ -108,7 +134,7 @@ destinataire installe WebShip lui aussi.
 ### Mettre à jour et désinstaller
 
 - **Mise à jour :** fermez tous les éditeurs qui utilisent WebShip, renommez l'ancien dossier (`C:\WebShip-old`),
-  décompressez la nouvelle version au même endroit, relancez `setup-pc.ps1`. Les projets la prennent en compte sans
+  décompressez la nouvelle version au même endroit, relancez `Install-WebShip.ps1 -Update`. Les projets la prennent en compte sans
   rien refaire ; leurs réglages et exports restent dans le dossier `WebShip` de chaque projet.
 - **Désinstaller d'un projet :** `install-into-project.ps1 -Project <dossier> -Uninstall` (éditeur fermé). Seul le
   lien est supprimé, jamais vos fichiers.

@@ -42,10 +42,60 @@ are not compiled, so Visual Studio is required.
 | NVIDIA RTX graphics card, 8 GB or more | Fast light baking on the GPU (GPU Lightmass). Without one, WebShip bakes on the CPU, which is much slower on big scenes |
 | Visual Studio 2022 with **Game development with C++** | Building WebShip's fixed GPU Lightmass on the first GPU bake (about 2 minutes, once per engine install), rebuilding the plugins for another engine build, and the native Quest app |
 | Google Chrome | Automatic screenshots of the web export, and plant stand-in cards for distant vegetation |
-| Twinmotion 2025.2 | Starting from a Twinmotion scene (USER_GUIDE chapter 6) |
+| Twinmotion 2026.2 (2025.2 also works) | Starting from a Twinmotion scene (USER_GUIDE chapter 6) |
 | Android SDK, NDK and JDK 21, and the engine's Android support | The native Quest app only: [ANDROID_QUEST_SETUP.md](ANDROID_QUEST_SETUP.md). The three.js page needs none of this: the Quest Browser opens it |
 
-## 3. Install the toolkit (once per PC)
+## 3. Install on a machine (once per PC)
+
+Unzip the toolkit first (steps 1-3 of "By hand" below: download, **unblock**, unzip to a short path such as `C:\WebShip`),
+then run the installer from an **administrator** PowerShell (the engine plugin goes into the engine's folder):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File C:\WebShip\Tools\install\Install-WebShip.ps1
+```
+
+It is safe to run again at any time: it skips what is already done. Options:
+
+| Option | Meaning |
+| --- | --- |
+| `-CheckOnly` | Report only: changes nothing (no copy, no download, no folder). Missing required tools show as `[FAIL]` |
+| `-Role Workstation` (default) / `-Role BuildNode` | A build node also needs Twinmotion and Docker, and prints the auto-logon steps |
+| `-Update` | Replace the engine plugin with this toolkit's when this one is newer |
+| `-SkipWinget` | Do not install anything with winget; report what is missing |
+| `-EngineDir`, `-DataRoot`, `-ProjectsRoot`, `-WebShipRoot` | Where the engine, the shared data (default `C:\WebShipData`), new projects (default `C:\WebShipProjects`) and the toolkit are |
+
+One line per check: `[ OK ]`, `[WARN]` (optional, missing), `[FAIL]` (required, missing: it says what to do) or
+`[TODO]` (something only you can do). The last line is `WEBSHIP_INSTALL PASS` or `WEBSHIP_INSTALL FAIL`
+(exit code 0 or 1). A log goes to `<DataRoot>\machines\install-<computer>-<date>.log`.
+
+**What it does, in order** (the same steps as "By hand"):
+
+| Step | What |
+| --- | --- |
+| 0 | Checks Windows 11, the NVIDIA card (RTX, 8 GB or more) and driver, and 100 GB of free disk |
+| 1 | Looks for **Unreal Engine 5.9** and **Twinmotion** (the Epic launcher's list and the standard folders). It never installs them: when missing, it says what to install |
+| 2 | Installs with winget what is missing: Git, Node.js LTS, 7-Zip, Google Chrome, Android platform-tools |
+| 3 | Checks the toolkit (`Tools\webship.ps1`) |
+| 4 | Copies the plugin to `<Engine>\Plugins\Marketplace\WebShip` and writes `.webship-version`. Only from a release toolkit (compiled plugin); a git checkout skips it. The WebXR project template travels with the plugin |
+| 5 | Runs `Tools\setup-pc.ps1` (npm packages, KTX-Software, Open Image Denoise) |
+| 6 | Reports the state of the GPU Lightmass patch (it is built on the first GPU bake, never by the installer) |
+| 7 | Build node only: checks Docker Desktop and prints the auto-logon steps (changes no logon setting) |
+| 8 | Writes `%ProgramData%\WebShip\machine.json`, creates `<DataRoot>\inbox`, `jobs`, `out`, `machines`, and writes the **machine report** |
+
+**The machine report.** `<DataRoot>\machines\<computer>.html` (and `.json`) lists this PC's versions (WebShip,
+Unreal, Twinmotion, Node.js, GPU and driver), paths and free space, PASS or FAIL per line. `index.html` in the same
+folder is the **fleet page**: one row per machine report there, so "is every PC on the same versions?" is one look. Point
+`data_root` at a shared folder to collect the whole team's. Rewrite it any time with
+`<Engine>\Binaries\ThirdParty\Python3\Win64\python.exe C:\WebShip\Plugins\WebShip\Content\Python\webship\doctor.py --machine`.
+
+**`machine.json`** holds every path that belongs to one PC (engine, Twinmotion, new-projects folder, data folder,
+`max_editors`, `gpus`). The scripts read their defaults from it, so `tm-intake.ps1` puts new projects in `projects_root`
+without `-Projects`. An explicit parameter always wins; without the file the defaults apply. Edit it by hand if a path
+changes.
+
+### By hand (when scripts are not allowed)
+
+The same steps, in the same order.
 
 1. **Download** `WebShip-<version>-UE<engine>-Toolkit.zip`.
 2. **Unblock it** before unzipping. Windows marks downloaded files, and some scripts and DLLs then refuse to run.
@@ -56,23 +106,52 @@ are not compiled, so Visual Studio is required.
    ```
 
 3. **Unzip it** to a short path that you'll keep. The zip holds one `WebShip` folder: extracted to `C:\`, it gives
-   `C:\WebShip`, the path used on this page. Every project links to this folder, so don't leave it in Downloads or
-   move it later.
-4. **Run the setup script** in PowerShell:
+   `C:\WebShip`, the path used on this page. Don't leave it in Downloads or move it later.
+4. **Step 0, check the machine:** Windows 11; `nvidia-smi` shows an RTX card with 8 GB or more; at least 100 GB free.
+5. **Step 1, Unreal Engine 5.9 and Twinmotion:** in the Epic Games Launcher install Unreal Engine **5.9.0** and, to start
+   from a `.tm` file, Twinmotion **2026.2**; open Twinmotion once and sign in.
+6. **Step 2, the tools:** install Git, Node.js 20 or newer (LTS), 7-Zip, Google Chrome and the Android platform-tools,
+   from their sites or with winget:
 
    ```powershell
-   powershell -ExecutionPolicy Bypass -File C:\WebShip\Tools\setup-pc.ps1
+   winget install --id Git.Git --exact
+   winget install --id OpenJS.NodeJS.LTS --exact
+   winget install --id 7zip.7zip --exact
+   winget install --id Google.Chrome --exact
+   winget install --id Google.PlatformTools --exact
    ```
 
-   It checks Node.js and Chrome, and installs the rest:
-   - the three.js packages, in `Tools\three\node_modules`;
-   - KTX-Software 4.4.2, the texture compressor;
-   - Open Image Denoise 2.5.1, the lightmap denoiser.
+7. **Step 3, the toolkit** is the folder you unzipped: check that `C:\WebShip\Tools\webship.ps1` exists.
+8. **Step 4, the engine plugin:** copy `C:\WebShip\Plugins\WebShip` to
+   `C:\Program Files\Epic Games\UE_5.9\Engine\Plugins\Marketplace\WebShip` (administrator; skip it when
+   `Plugins\WebShip\Binaries\Win64` is empty). Create a file `.webship-version` in the copy holding the plugin's
+   version (the `VersionName` in `WebShip.uplugin`, for example `0.3.0`).
+9. **Step 5, the viewer tools:** `powershell -ExecutionPolicy Bypass -File C:\WebShip\Tools\setup-pc.ps1`. It checks
+   Node.js and Chrome, and installs the three.js packages, KTX-Software 4.4.2 and Open Image Denoise 2.5.1 (SHA-256
+   checked, unpacked into `%LOCALAPPDATA%\WebShip`, nothing added to the system). Each line says OK, WARN or FAIL. It ends
+   with `WEBSHIP_SETUP PASS`; run it again at any time. `-CheckOnly` reports without downloading.
+10. **Step 6, GPU Lightmass:** nothing to do. The fixed GPU baker is built on the first GPU bake (Visual Studio with
+    **Game development with C++**, about 2 minutes, once per engine install).
+11. **Step 7, build node only:** install Docker Desktop and start it once. Create a local, non-administrator Windows
+    account for the batch; sign in once, open Twinmotion and sign in; set automatic sign-in for it (`netplwiz`, or
+    Sysinternals Autologon, which stores the password encrypted); set the screen never to turn off and the PC never to
+    sleep; no lock screen on wake-up.
+12. **Step 8, `machine.json` and the report:** create `C:\WebShipData` with the folders `inbox`, `jobs`, `out`, `machines`.
+    Write `%ProgramData%\WebShip\machine.json` as UTF-8 **without** a BOM (Notepad's "UTF-8" is fine, PowerShell's
+    `Set-Content -Encoding UTF8` is not):
 
-   Both tools are downloaded from their official GitHub releases, checked against a fixed SHA-256 and unpacked into
-   `%LOCALAPPDATA%\WebShip`, with nothing added to the system. Each line says OK, WARN (optional, missing) or FAIL
-   (required, missing, with what to do). It ends with `WEBSHIP_SETUP PASS`. Run it again at any time; it skips what
-   is already there. `-CheckOnly` reports without downloading.
+    ```json
+    {
+      "role": "workstation",
+      "webship_root": "C:\\WebShip",
+      "engine_dir": "C:\\Program Files\\Epic Games\\UE_5.9\\Engine",
+      "projects_root": "C:\\WebShipProjects",
+      "data_root": "C:\\WebShipData"
+    }
+    ```
+
+    Every key is optional (`role` is `workstation` or `buildnode`). Then write the report with the `doctor.py --machine`
+    command above and open `C:\WebShipData\machines\<computer>.html`.
 
 ## 4. Add WebShip to a project
 
@@ -83,7 +162,7 @@ Twinmotion's export dialog, then:
 C:\WebShip\Tools\tm-intake.ps1 -Tm D:\Scenes\MyScene.tm -Projects D:\UnrealProjects
 ```
 
-`-Projects` is the folder the new project goes into (default `E:\UE5Projects`). See USER_GUIDE chapter 6.
+`-Projects` is the folder the new project goes into (default: `projects_root` in `machine.json`, else `C:\WebShipProjects`). See USER_GUIDE chapter 6.
 
 **An existing Unreal project:** close its editor, then:
 
@@ -114,7 +193,7 @@ restart the editor.
 1. Close every editor that uses WebShip.
 2. Rename your current folder (for example `C:\WebShip` → `C:\WebShip-old`).
 3. Unblock the new toolkit and unzip it to the same place (`C:\`, so it becomes `C:\WebShip` again), then run
-   `Tools\setup-pc.ps1` again.
+   `Tools\install\Install-WebShip.ps1 -Update` (from an administrator PowerShell). By hand: repeat steps 4, 8 and 9 above.
 
 The projects' links point at the path, so they pick up the new version with nothing to redo. Your projects'
 WebShip settings and exports stay in each project's own `WebShip` folder, which an update doesn't touch. When the
@@ -139,7 +218,7 @@ baker); remove it with `cmd /c rmdir "D:\UnrealProjects\MyProject\Plugins\GPULig
 | No WebShip menu, and the Output Log says the plugin's module could not be loaded | The plugins were built for another engine version. Open the project and accept the offer to rebuild (needs Visual Studio), or download the release for your engine version |
 | "Tools/webship.ps1 not found" when using a menu entry | The plugin was installed from the plugin-only zip. Install the toolkit and link the project to it (section 4) |
 | A script window flashes and closes, or says it's "not digitally signed" | The zip wasn't unblocked: `Get-ChildItem C:\WebShip -Recurse \| Unblock-File`, then try again |
-| The export's compress step fails on `ktx` | Run `Tools\setup-pc.ps1` again, and check that its KTX-Software line says OK |
+| The export's compress step fails on `ktx` | Run `Tools\install\Install-WebShip.ps1` (or `Tools\setup-pc.ps1`) again, and check that its KTX-Software line says OK |
 | The GPU bake falls back to the CPU | The bake's output says why (no RTX card, Visual Studio missing, scene too big for the card, or the GPU bake failed). USER_GUIDE, "Bake backend: GPU first" |
 | The engine isn't in `C:\Program Files\Epic Games\UE_5.9` | Pass `-EngineDir "D:\Epic\UE_5.9\Engine"` to the scripts |
 

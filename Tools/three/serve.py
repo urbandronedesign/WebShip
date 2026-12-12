@@ -7,6 +7,7 @@
 The viewer loads three.js and three-mesh-bvh from cdn.jsdelivr.net (pinned versions), so the browser needs internet.
 """
 import argparse
+import json
 import re
 import functools
 import http.server
@@ -14,6 +15,13 @@ import os
 import sys
 
 VIEWER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "viewer")
+# publish_files.json: what the viewer reads (the one list the site, the native app and this server share): the scene
+# files that may fall back to another copy (variants.json: the project's WebShip/ copy) and those that may be absent
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "publish_files.json"), encoding="utf-8") as _f:
+    _PF = json.load(_f)
+FALLBACK = {f["name"]: f["fallback"] for f in _PF["scene"]["files"] if f.get("fallback")}
+OPTIONAL = [f["name"] for f in _PF["scene"]["files"] if not f.get("required")] + \
+    [f["name"] for f in _PF["page"]["files"]] + ["impostors.json", "layers.json"]
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -32,9 +40,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if any(x in ("..", ".") or ":" in x for x in parts):
                 return os.path.join(self.scene_dir, "__refused__")
             p = os.path.join(self.scene_dir, *parts)
-            # the project's variants.json (WebShip/, shared with the Unreal APK) unless WebShip/three has its own
-            if parts == ["variants.json"] and not os.path.isfile(p):
-                p = os.path.join(os.path.dirname(self.scene_dir), "variants.json")
+            # publish_files.json fallback: the project's variants.json (WebShip/, shared with the Unreal APK) or
+            # thumb.jpg unless WebShip/three has its own, as make_site and the native build copy them
+            if len(parts) == 1 and parts[0] in FALLBACK and not os.path.isfile(p):
+                p = os.path.normpath(os.path.join(self.scene_dir, FALLBACK[parts[0]]))
             return p
         return super().translate_path(path)
 
@@ -44,8 +53,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     # Requests the browser makes on its own and that may 404 harmlessly (not part of the viewer).
     HARMLESS_404 = ("/favicon.ico", "/sw.js", "/wasm-cache.json", "/apple-touch-icon", "/.well-known/")
-    # optional project files the viewer tolerates the absence of (the same list as tests/visual/shots.mjs): a 404 is not a problem
-    OPTIONAL_404 = re.compile(r"(/site\.json|/(effects|tour|lights|probes|variants|glass_presets|credits)\.json)$")
+    # optional project files the viewer tolerates the absence of (publish_files.json, as tests/visual/shots.mjs): a 404 is not a problem
+    OPTIONAL_404 = re.compile("/(" + "|".join(re.escape(n) for n in OPTIONAL) + ")$")
     verbose = False
 
     def log_message(self, fmt, *args):

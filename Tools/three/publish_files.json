@@ -1,0 +1,75 @@
+{
+  "about": "What the three.js viewer reads, and so what every package of it must carry: the GitHub Pages site (webship/three.py make_site), the native Quest app (native/build.mjs), the local preview (serve.py) and the screenshot gate (tests/visual/shots.mjs). ONE list for all of them: tests/publish_files.test.mjs scans the viewer's sources and fails when it reads a path this file does not account for.",
+  "scene": {
+    "about": "Copied from <Project>/WebShip/three/ into the package's scene/ folder (the viewer fetches 'scene/<name>'). required: the viewer stops without it. fallback: where the file is taken from when WebShip/three/ has none, relative to WebShip/three/.",
+    "files": [
+      { "name": "collision.json", "required": true },
+      { "name": "collision.glb", "required": true },
+      { "name": "scene_c.glb", "why": "the old single-file compressed scene, when scene_c/ is absent" },
+      { "name": "lights.json" },
+      { "name": "sky.hdr", "why": "lights.json sky.hdri (lights_export.py always names the dome's copy sky.hdr)" },
+      { "name": "probes.json" },
+      { "name": "variants.json", "fallback": "../variants.json", "why": "the project's variants.json (WebShip/, shared with the Unreal APK) unless WebShip/three/ has its own" },
+      { "name": "glass_presets.json", "why": "the project's own glass tints (glass.js), optional" },
+      { "name": "effects.json" },
+      { "name": "tour.json" },
+      { "name": "credits.json" },
+      { "name": "thumb.jpg", "fallback": "../thumb.jpg", "why": "the loading screen's picture, named by site.json" }
+    ],
+    "dirs": [
+      { "name": "scene_c", "why": "compress.mjs: scene.gltf + .bin parts + tex/, manifest.json, layers.json + layers/ (lighting layers and scenario folders), impostors.json + impostors/" },
+      { "name": "scene_c_hd", "why": "the desktop tier (opt-in); a headset never loads it, but the site serves it to desktops" }
+    ],
+    "never": ["scene.glb", "scene_raw.glb", "collision_raw.glb", "scene_before_coef1.glb"]
+  },
+  "page": {
+    "about": "Written next to index.html by the packager, not copied from the export.",
+    "files": [
+      { "name": "site.json", "why": "the loading screen's title (intake.json name, else the project folder's name) and thumb (scene/thumb.jpg when there is one)" }
+    ]
+  },
+  "native": {
+    "about": "Written only into the native app's folder (native/build.mjs): what the web page takes from a CDN.",
+    "dirs": [
+      { "name": "basis/", "why": "the KTX2 transcoder (three's libs/basis from node_modules)" },
+      { "name": "profiles/", "why": "the WebXR input profiles (controller + hand models, viewer/native.js BUNDLED_PROFILES)" }
+    ]
+  },
+  "viewer_reads": {
+    "about": "Every path literal in Tools/three/viewer/*.js that names something the viewer loads, and the served path it resolves to. publish_files.test.mjs: each literal it finds must be here, each entry here must still be in the sources, and each served path must be carried by the lists above (or be dev only / not a load).",
+    "paths": [
+      { "literal": "scene/collision.json", "served": "scene/collision.json" },
+      { "literal": "scene/collision.glb", "served": "scene/collision.glb" },
+      { "literal": "scene_c/scene.gltf", "served": "scene/scene_c/scene.gltf" },
+      { "literal": "scene_c.glb", "served": "scene/scene_c.glb" },
+      { "literal": "scene.glb", "served": "scene/scene.glb", "dev": "?raw=1 / the last fallback of a local preview; never published" },
+      { "literal": "scene/scene_c/manifest.json", "served": "scene/scene_c/manifest.json" },
+      { "literal": "scene/${m[1]}/manifest.json", "served": "scene/scene_c/manifest.json" },
+      { "literal": "${hd.dir}/scene.gltf", "served": "scene/scene_c_hd/scene.gltf" },
+      { "literal": "scene/scene_c/", "served": "scene/scene_c/" },
+      { "literal": "scene/", "served": "scene/" },
+      { "literal": "scene/lights.json", "served": "scene/lights.json" },
+      { "literal": "scene/probes.json", "served": "scene/probes.json" },
+      { "literal": "scene/variants.json", "served": "scene/variants.json" },
+      { "literal": "scene/glass_presets.json", "served": "scene/glass_presets.json" },
+      { "literal": "scene/effects.json", "served": "scene/effects.json" },
+      { "literal": "scene/tour.json", "served": "scene/tour.json" },
+      { "literal": "scene/credits.json", "served": "scene/credits.json" },
+      { "literal": "layers.json", "served": "scene/scene_c/layers.json" },
+      { "literal": "layers/", "served": "scene/scene_c/layers/" },
+      { "literal": ".ktx2", "served": "scene/scene_c/layers/", "not_a_load": "an extension test on a layer file name" },
+      { "literal": "impostors.json", "served": "scene/scene_c/impostors.json" },
+      { "literal": "site.json", "served": "site.json" },
+      { "literal": "basis/", "served": "basis/", "native": true },
+      { "literal": "profiles/generic-hand/", "served": "profiles/", "native": true },
+      { "literal": "${slug}_${d}-${t}.png", "served": "", "not_a_load": "photo.js: the name of a downloaded still" }
+    ],
+    "data": [
+      { "from": "lights.json sky.hdri", "served": "scene/sky.hdr" },
+      { "from": "a lighting scenario's lights.json (layers.json scenarios[].lights) and its sky", "served": "scene/scene_c/layers/" },
+      { "from": "scene.gltf buffers / images", "served": "scene/scene_c/" },
+      { "from": "impostors.json atlases", "served": "scene/scene_c/impostors/" },
+      { "from": "site.json thumb", "served": "scene/thumb.jpg" }
+    ]
+  }
+}

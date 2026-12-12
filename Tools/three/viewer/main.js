@@ -44,14 +44,16 @@ import { createPhoto, VR_SIZE } from './photo.js';
 import { SSR_OPTS, ssrOptions, createSSR } from './ssr.js';
 import { GLASS_OPTS, transparentSortFor } from './transparency.js';
 import { decodePose } from './pose.js';
+import { NATIVE_PATHS, PAGE_FEATURES, XR_OPTIONAL_FEATURES, nativeUa, nativeControllerProfiles } from './native.js';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
 
 // native app build (Tools/three/native: webxr-to-native, no browser): set by the bundle's banner. Everything is
 // bundled (no CDN), and there's no HTML drawn, so VR starts at launch through offerSession instead of the button.
+// native.js: everything else the app must do differently to look like the Quest Browser (and why).
 const NATIVE = !!globalThis.WS_NATIVE;
-const BASIS_PATH = NATIVE ? 'basis/' : 'https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/libs/basis/';
+const BASIS_PATH = NATIVE ? NATIVE_PATHS.basis : 'https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/libs/basis/';
 
 const hud = document.getElementById('hud');
 const loading = createLoading();      // overlay + byte progress (loading.js)
@@ -81,6 +83,11 @@ if (post) {
 }
 renderer.setSize(innerWidth, innerHeight);
 renderer.localClippingEnabled = true;
+// the GPU's name (WEBGL_debug_renderer_info; '' under WebGPU) and the user agent every device test below reads: the
+// browser's own, or in the native app the host's with the headset it really is (native.js nativeUa: Quest 2 vs 3)
+let GPU = '';
+if (!WGPU) try { const gl = renderer.getContext(), x = gl.getExtension('WEBGL_debug_renderer_info'); GPU = x ? gl.getParameter(x.UNMASKED_RENDERER_WEBGL) : ''; } catch { /* optional */ }
+const UA = NATIVE ? nativeUa(navigator.userAgent, GPU) : navigator.userAgent;
 // screen-space reflections (ssr.js): ?ssr=0|1 (default: on for the desktop tier, off for the Quest tier = a headset,
 // phone or software renderer, ?tier= forces it), ?ssrq=half|full; decided before any material is made (lightmap.js).
 // ?glass=old: the glass as before (transparency.js). Both WebGL only (?post= has its own SSR).
@@ -89,9 +96,7 @@ renderer.localClippingEnabled = true;
 GLASS_OPTS.old = params.get('glass') === 'old';
 GLASS_OPTS.marker = params.get('glassmarker') !== '0';
 if (!WGPU) {
-  let gpu0 = '';
-  try { const x = renderer.getContext().getExtension('WEBGL_debug_renderer_info'); gpu0 = x ? renderer.getContext().getParameter(x.UNMASKED_RENDERER_WEBGL) : ''; } catch { /* optional */ }
-  const tier0 = foliageTier({ ua: navigator.userAgent, gpu: gpu0, query: params.get('tier'), native: NATIVE,
+  const tier0 = foliageTier({ ua: UA, gpu: GPU, query: params.get('tier'), native: NATIVE,
     coarse: typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches });
   const o = ssrOptions(params.get('ssr'), params.get('ssrq'), { tier: tier0 });
   Object.assign(SSR_OPTS, { on: o.on, half: o.half });
@@ -109,7 +114,7 @@ if (!WGPU && !GLASS_OPTS.old) renderer.setTransparentSort(transparentSortFor(cam
 // the visitor: on the desktop the rig stays at the origin (camera = world); in WebXR it is the floor under the
 // visitor and the headset moves the camera inside it (xr.js)
 // adaptive quality + perf HUD (quality.js): ?hz= ?adapt=0 ?xrscale= ?foveation=; VR HUD sprite rides the camera
-const quality = createQuality(renderer, { THREE, camera, hud: () => DEBUG, hudEl: document.getElementById('perf'),
+const quality = createQuality(renderer, { THREE, camera, ua: UA, hud: () => DEBUG, hudEl: document.getElementById('perf'),
   hz: Number(params.get('hz')) || 0, adapt: params.get('adapt') !== '0', webgpu: !!WGPU,
   xrscale: params.get('xrscale'), foveation: params.has('foveation') ? Number(params.get('foveation')) : undefined });
 const rig = new THREE.Group();
@@ -408,7 +413,7 @@ function setBackdrop(data, tex) {
   if (backdrop) { scene.remove(backdrop); backdrop.geometry.dispose(); backdrop.material.dispose(); backdrop = null; }
   const p = backdropParams(data.sky, { param: params.get('backdrop'), far: camera.far });
   if (p) {
-    const headset = NATIVE || /OculusBrowser|Quest/i.test(navigator.userAgent);
+    const headset = NATIVE || /OculusBrowser|Quest/i.test(UA);
     backdrop = makeBackdrop(GroundedSkybox, tex, p, headset ? BACKDROP_RES.headset : BACKDROP_RES.desktop);
     scene.add(backdrop);
     syncBackdrop(backdrop, scene);
@@ -510,7 +515,7 @@ function scaleExposure(k) {
 async function captureAllProbes() {
   hud.textContent = `Capturing ${probes.length} reflection probes…`;
   withoutMirrors(() => captureProbes(renderer, scene, probes, { WGPU,
-    size: probeSizeFor({ param: params.get('probesize'), vr: NATIVE || /OculusBrowser|Quest/i.test(navigator.userAgent) }),
+    size: probeSizeFor({ param: params.get('probesize'), vr: NATIVE || /OculusBrowser|Quest/i.test(UA) }),
     hidden: [collider, walkable, viewLights] }));
   probesCaptured = true;
   useProbes(litEntries, probes, makeMat, true);
@@ -687,9 +692,7 @@ async function main() {
   if (sceneFile === 'scene_c/scene.gltf' && !params.get('file')) {
     let hd = null;
     try { const r = await fetch('scene/scene_c/manifest.json'); if (r.ok) hd = ((await r.json()).tiers || {}).hd || null; if (hd && !/^[\w-]+$/.test(hd.dir || '')) hd = null; } catch { /* optional */ }
-    let gpu = '';
-    try { const gl = renderer.getContext && renderer.getContext(), x = gl && gl.getExtension && gl.getExtension('WEBGL_debug_renderer_info'); gpu = x ? gl.getParameter(x.UNMASKED_RENDERER_WEBGL) : ''; } catch { /* WebGPU: no WebGL context */ }
-    const t = chooseTier({ ua: navigator.userAgent, gpu, query: params.get('tier'), hasHd: !!(hd && hd.dir), native: NATIVE,
+    const t = chooseTier({ ua: UA, gpu: GPU, query: params.get('tier'), hasHd: !!(hd && hd.dir), native: NATIVE,
       coarse: typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches });
     console.log(`[webship] tier ${t.tier}: ${t.why}`);
     if (t.tier === 'hd') { sceneFile = `${hd.dir}/scene.gltf`; }
@@ -770,12 +773,12 @@ async function main() {
       const n = addCanopyToScene(sg.scene, THREE, { isPlant: isFoliage, skip: isMergedMesh });
       console.log(`[webship] canopy normals: ${n} leaf geometries, ${(performance.now() - t0).toFixed(0)} ms`);
     }
-    applyMaterialFeatures(sg.scene, { params, headset: NATIVE || /OculusBrowser|Quest/i.test(navigator.userAgent) });   // clearcoat / sheen floors; transmission -> clear glass on a headset
+    applyMaterialFeatures(sg.scene, { params, headset: NATIVE || /OculusBrowser|Quest/i.test(UA) });   // clearcoat / sheen floors; transmission -> clear glass on a headset
     // light switches through baked lighting layers (light_layers.js; scene_c/layers.json, absent = none; ?lights=Name:0.5)
     // the layers' lightmaps load on the first switch when the switches start as the bake had its lamps (light_layers.js;
     // ?lights=baked asks for that); at start otherwise, and for ?scene= or ?layers=eager (A/B). probeFor: materials
     // remade after the probe capture keep their probe
-    const layers = await loadLightLayers({ url: sideUrl, gltf: sg, entries: litEntries, make: makeMat, ktx2, quest: NATIVE || /OculusBrowser|Quest/i.test(navigator.userAgent), param: params.get('lights'), maxTextures: WGPU ? 16 : renderer.capabilities.maxTextures, maxTextureSize: WGPU ? 8192 : renderer.capabilities.maxTextureSize, reserve: shadowReserve(lightData, { bakedSun: params.get('sunshadow') !== '0' }) + (scenarioSun && sunShadowed ? 1 : 0) + (SSR_OPTS.on ? 1 : 0),
+    const layers = await loadLightLayers({ url: sideUrl, gltf: sg, entries: litEntries, make: makeMat, ktx2, quest: NATIVE || /OculusBrowser|Quest/i.test(UA), param: params.get('lights'), maxTextures: WGPU ? 16 : renderer.capabilities.maxTextures, maxTextureSize: WGPU ? 8192 : renderer.capabilities.maxTextureSize, reserve: shadowReserve(lightData, { bakedSun: params.get('sunshadow') !== '0' }) + (scenarioSun && sunShadowed ? 1 : 0) + (SSR_OPTS.on ? 1 : 0),
       probeFor: () => (probesOn ? pickProbe : () => null), eager: !!scen || params.get('layers') === 'eager', bakeLights: mainLights });
     start = scenarioStart(layers && scen ? scen.id : null);
     sg.scene.traverse(o => { if (o.isMesh) o.raycast = () => {}; });   // walking and teleport use the collision
@@ -869,10 +872,13 @@ async function main() {
                     onFall: () => { flash('fell out of the model: back to start'); xr.teleportTo(startPos); } },
                   { move: params.get('move') || 'both', turn: params.get('turn') || 'snap',
                     snapDeg: Number(params.get('snap')) || undefined,
-                    vignette: params.get('vignette') != null ? Number(params.get('vignette')) : undefined });
+                    vignette: params.get('vignette') != null ? Number(params.get('vignette')) : undefined,
+                    // the app: controller + hand models from its own files (no CDN), Touch Plus on a Quest 3 (native.js)
+                    native: NATIVE ? { profiles: NATIVE_PATHS.profiles, hands: NATIVE_PATHS.hands,
+                                       controllerProfiles: nativeControllerProfiles(GPU) } : null });
     if (params.get('foveation')) renderer.xr.setFoveation(Number(params.get('foveation')));
     if (params.get('xrscale')) renderer.xr.setFramebufferScaleFactor(Number(params.get('xrscale')));
-    const vrb = NATIVE ? null : VRButton.createButton(renderer, { optionalFeatures: ['hand-tracking'] });
+    const vrb = NATIVE ? null : VRButton.createButton(renderer, { optionalFeatures: PAGE_FEATURES });
     if (vrb) {
     document.body.appendChild(vrb);
     setTimeout(() => Object.assign(vrb.style, { top: '10px', bottom: 'auto', left: 'auto', right: '10px' }), 0);
@@ -967,9 +973,7 @@ async function main() {
   // The foliage budget follows the DEVICE's tier (grass_thin.js foliageTier: a headset, phone or software renderer = quest,
   // a desktop GPU = hd; ?tier= forces it), not the scene tier loaded (an export without an HD tier loads scene_c/ everywhere).
   // ?grassthin=0 off, ?grassthin=<k> on at any tier with every distance x k (VEGETATION.md item 8).
-  let vegGpu = '';
-  try { const gl = !WGPU && renderer.getContext(), x = gl && gl.getExtension('WEBGL_debug_renderer_info'); vegGpu = x ? gl.getParameter(x.UNMASKED_RENDERER_WEBGL) : ''; } catch { /* optional */ }
-  const fTier = foliageTier({ ua: navigator.userAgent, gpu: vegGpu, query: params.get('tier'), native: NATIVE,
+  const fTier = foliageTier({ ua: UA, gpu: GPU, query: params.get('tier'), native: NATIVE,
     coarse: typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches });
   const thinOpts = grassThinOptions(params.get('grassthin'), { tier: fTier });
   if (visual && !WGPU && vegParser && (params.get('imp') !== '0' || params.get('clusters') !== '0' || thinOpts.on)) {
@@ -985,7 +989,8 @@ async function main() {
   }
   if (NATIVE && xr) {
     // the app is VR only: offer the session at launch (the host grants it, xr.autoEnter), and quit when it ends
-    const init = { optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking', 'layers'] };
+    // (the VRButton's features + the page's, native.js: 'layers' = the projection layer + multiview, as in the browser)
+    const init = { optionalFeatures: XR_OPTIONAL_FEATURES };
     const go = s => { s.addEventListener('end', () => window.close()); return renderer.xr.setSession(s); };
     (navigator.xr.offerSession ? navigator.xr.offerSession('immersive-vr', init) : navigator.xr.requestSession('immersive-vr', init))
       .then(go).catch(e => console.error('[webship] XR session refused', e));
@@ -993,7 +998,7 @@ async function main() {
   tour = await createTour({ renderer, camera, rig, collider, menu: variants, walker: () => walker, xr: () => xr, flash,
                             walk: () => { if (mode !== 'walk') setMode('walk'); }, scaleExposure }, params);   // ?tour=auto|0|<n>, ?dwell=<s>
   const particles = await createParticles({ scene, renderer, camera, fx: params.get('fx'),   // ?fx=0 off, ?fx=rain|snow weather
-    isVR: NATIVE || /OculusBrowser|Quest/i.test(navigator.userAgent),
+    isVR: NATIVE || /OculusBrowser|Quest/i.test(UA),
     irradianceAt: probes.some(p => p.sh) ? createIrradianceField(probes, { collider }).irradianceAt : null });
   // ?overdraw=1 (alpha-tested, kept fragments) | all (every foliage fragment): the foliage overdraw view (overdraw.js), desktop
   if (visual && !WGPU && overdrawMode(params.get('overdraw'))) overdraw = createOverdraw(renderer, scene, camera, { mode: overdrawMode(params.get('overdraw')) });

@@ -54,8 +54,9 @@ are not compiled, so Visual Studio is required.
    Unblock-File "$env:USERPROFILE\Downloads\WebShip-0.2.0-UE5.9.0-Toolkit.zip"
    ```
 
-3. **Unzip it** to a short path that you'll keep, for example `C:\WebShip`. Every project links to this folder, so
-   don't put it in Downloads or move it later.
+3. **Unzip it** to a short path that you'll keep. The zip holds one `WebShip` folder: extracted to `C:\`, it gives
+   `C:\WebShip`, the path used on this page. Every project links to this folder, so don't leave it in Downloads or
+   move it later.
 4. **Run the setup script** in PowerShell:
 
    ```powershell
@@ -111,7 +112,8 @@ restart the editor.
 
 1. Close every editor that uses WebShip.
 2. Rename your current folder (for example `C:\WebShip` → `C:\WebShip-old`).
-3. Unblock and unzip the new toolkit to the same path, `C:\WebShip`, then run `Tools\setup-pc.ps1` again.
+3. Unblock the new toolkit and unzip it to the same place (`C:\`, so it becomes `C:\WebShip` again), then run
+   `Tools\setup-pc.ps1` again.
 
 The projects' links point at the path, so they pick up the new version with nothing to redo. Your projects'
 WebShip settings and exports stay in each project's own `WebShip` folder, which an update doesn't touch. When the

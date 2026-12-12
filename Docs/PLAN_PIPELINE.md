@@ -253,7 +253,7 @@ A Twinmotion plugin (no SDK), macOS / Linux build nodes, cloud render farms, the
 | D1 | Pinned Twinmotion version for automation | **2026.2**; the driver always opens a **copy** of the `.tm` (2026.2 upgrades a 2025.2 file when it saves); 2025.2 (the S1 version) kept as the second supported version |
 | D2 | Template kind | **Blueprint-only + WebShip as an engine plugin** (no Visual Studio on workstations) |
 | D3 | Build node(s) | One dedicated RTX machine with an auto-logon local account to start; add nodes later (same installer) |
-| D4 | GPU Lightmass patch | **Ship it prebuilt** in the toolkit (no VS anywhere); build-from-source stays as fallback |
+| D4 | GPU Lightmass patch | **Prebuilt, but only on the studio share**: the patched DLL is compiled from Epic's engine source, and the UE EULA lets engine-derived code go to other licensees, not to the public. So the public GitHub release keeps building it on first use (Visual Studio), and the installer copies a prebuilt one from `data_root` when the studio has put it there (found 2026-12-12, revising the earlier "ship it in the toolkit") |
 | D5 | Unreal install | Epic Launcher on each PC (simplest, licence-clean); a studio Installed Build from the NAS only if machines are many |
 | D6 | Shared storage | `machine.json` `data_root`: a local folder by default (`C:\WebShipData\{inbox,jobs,out,machines}`); point it at a NAS share when the team has one, nothing else changes |
 | D7 | Notifications | **None** for now (a webhook URL in `machine.json` can be added later) |

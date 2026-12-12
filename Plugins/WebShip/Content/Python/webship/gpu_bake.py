@@ -1,10 +1,21 @@
-"""GPU Lightmass bake backend (intake.json "lighting": {"backend": "gpu"}; default "cpu" = CPU Lightmass, unchanged).
+"""GPU Lightmass bake backend. intake.json "lighting" "backend": absent or "auto" = GPU first (GPU Lightmass when this
+machine can, CPU Lightmass otherwise, and CPU again when the GPU bake fails); "gpu" / "cpu" force one (forced "gpu"
+never falls back: it fails as before).
 
 Plain Python at import (no unreal): tm-step.ps1 and the tests call it with the engine's python.exe.
 
     python gpu_bake.py settings <ProjectDir> <Quality>     -> one JSON line: the GPU Lightmass settings for that bake
     python gpu_bake.py args                                -> the editor arguments the GPU bake needs (one per line)
-    python gpu_bake.py backend <ProjectDir>                -> cpu | gpu (intake.json "lighting" "backend")
+    python gpu_bake.py backend <ProjectDir>                -> auto | cpu | gpu (intake.json "lighting" "backend")
+    python gpu_bake.py auto <ProjectDir> <EngineDir> <WebShipRoot>
+                                                           -> one JSON line: requested, backend (cpu | gpu), reason, gpu
+    python gpu_bake.py preflight <ProjectDir> <Quality> <Map>
+                                                           -> "PREFLIGHT {verdict (gpu | reduced | cpu | unknown),
+                                                              reason, overrides, estimate}", then the settings JSON
+                                                              (for_project + the reductions) on the last line
+    python gpu_bake.py classify <LogFile> [timeout]        -> "<class>: <reason>" of a failed GPU bake session
+    python gpu_bake.py record <ProjectDir> <step> k=v ...  -> intake.json "bake_backend" "<step>" (what baked, and why)
+    python gpu_bake.py vram <ProjectDir> k=v ...           -> one line appended to WebShip/reports/gpu_vram.jsonl
     python gpu_bake.py ensure <ProjectDir>                 -> DefaultEngine.ini set for GPU Lightmass (PROJECT_INI)
     python gpu_bake.py patch <EngineDir> <Dest>            -> the engine's GPU Lightmass source, fixed (PATCHES below)
     python gpu_bake.py stamp <EngineDir>                   -> the build stamp (patch_stamp): a mismatch rebuilds
@@ -77,6 +88,10 @@ BASE = {
     # tiles per editor tick while the viewport is not realtime (the runner turns realtime off). Epic's default is 8;
     # 32 measured faster on the RTX 5090 with no stall (an unresponsive editor does not matter headless).
     "tile_passes_in_full_speed_mode": 32,
+    # the GPU working set of surface lightmap tiles, in tiles per side (Epic's default 55 = 3025 tiles = 1096 MB, logged
+    # "LightmapTilePool created with 1095.94MB" on SUITE_1). The one surface-lightmap allocation a setting bounds: see
+    # "The size preflight" below. Written explicitly so the preflight's reduction (REDUCED) is a plain override.
+    "lightmap_tile_pool_size": 55,
 }
 
 # Editor arguments for the GPU bake session (no change to the project's files):
@@ -95,7 +110,7 @@ EDITOR_ARGS = [
     "[/Script/Engine.RendererSettings]:r.SkinCache.CompileShaders=True",
 ]
 
-BACKENDS = ("cpu", "gpu")
+BACKENDS = ("auto", "cpu", "gpu")
 
 # The project's own settings for GPU Lightmass (Config/DefaultEngine.ini), written when the backend is "gpu" so that the
 # owner opening the project normally and pressing Build > GPU Lightmass gets a working setup too (without them the
@@ -267,11 +282,11 @@ def patch_source(engine_dir: str, dest: str) -> str:
 
 
 def backend(lighting: dict | None) -> str:
-    """intake.json "lighting" "backend": "cpu" (default) or "gpu". Anything else raises: a typo must not quietly fall
-    back to a 30-minute CPU bake."""
-    b = ((lighting or {}).get("backend") or "cpu").lower()
+    """intake.json "lighting" "backend" as REQUESTED: "auto" (the default, key absent: GPU first, see decide_auto),
+    "cpu" or "gpu" (forced). Anything else raises: a typo must not quietly pick a backend."""
+    b = ((lighting or {}).get("backend") or "auto").lower()
     if b not in BACKENDS:
-        raise ValueError(f'intake.json "lighting" "backend" is "{b}": use "cpu" or "gpu"')
+        raise ValueError(f'intake.json "lighting" "backend" is "{b}": use "auto", "cpu" or "gpu"')
     return b
 
 
@@ -319,6 +334,395 @@ def for_project(project_dir: str, quality: str) -> dict:
     return resolve(quality, pgpu, (intake.get("lighting") or {}).get("gpu"))
 
 
+# ------------------------------------------------------------------------------------------------ backend "auto"
+# The owner's rule (2026-12-12): GPU first for every project, and a bake never just dies. "auto" (the default) picks GPU
+# Lightmass when this machine can run WebShip's fixed plugin, CPU Lightmass otherwise, always with a one-line reason;
+# tm-step then falls back to CPU when the GPU bake fails at run time (classify_failure). "gpu" forces it (no fallback:
+# a failure fails the step, as before) and "cpu" forces CPU.
+# What "can" means, each a reason the auto choice prints when it is missing:
+# - an NVIDIA RTX card (nvidia-smi): GPU Lightmass needs DXR hardware ray tracing (EDITOR_ARGS), and its memory must be
+#   known for the size preflight. Other vendors' DXR cards may well work: force "gpu" to try them.
+# - MIN_VRAM_MB of video memory: below it the editor's own use leaves the bake nothing (EDITOR_BASELINE_MB).
+# - the engine's GPULightmass plugin source (it is what gets patched), and either the patched build already there with
+#   a matching stamp, or the MSVC toolchain to build it (Install-GpuLightmass).
+MIN_VRAM_MB = 8192
+SMI_QUERY = "name,memory.total,memory.used,memory.free,driver_version"
+
+
+def parse_nvidia_smi(text: str) -> list[dict]:
+    """`nvidia-smi --query-gpu=<SMI_QUERY> --format=csv,noheader,nounits` -> [{name, total_mb, used_mb, free_mb,
+    driver}], one per card. Lines that do not parse (an error message, "[N/A]") are skipped."""
+    out = []
+    for line in (text or "").splitlines():
+        f = [x.strip() for x in line.split(",")]
+        if len(f) < 4:
+            continue
+        try:
+            out.append({"name": f[0], "total_mb": int(float(f[1])), "used_mb": int(float(f[2])),
+                        "free_mb": int(float(f[3])), "driver": f[4] if len(f) > 4 else ""})
+        except ValueError:
+            continue
+    return out
+
+
+def query_gpus(run=None) -> list[dict]:
+    """The NVIDIA cards (parse_nvidia_smi), [] when there is no nvidia-smi or it fails. run: a test hook,
+    (argv) -> stdout text."""
+    import subprocess
+    argv = ["nvidia-smi", f"--query-gpu={SMI_QUERY}", "--format=csv,noheader,nounits"]
+    try:
+        text = run(argv) if run else subprocess.run(argv, capture_output=True, text=True, timeout=20,
+                                                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return parse_nvidia_smi(text)
+
+
+def bake_gpu(gpus: list[dict]) -> dict | None:
+    """The card the bake runs on: the RTX card with the most memory (the editor's D3D12 adapter is the discrete card;
+    a laptop's iGPU is not listed by nvidia-smi). None without one."""
+    rtx = [g for g in gpus if "RTX" in g["name"].upper()]
+    return max(rtx, key=lambda g: g["total_mb"]) if rtx else None
+
+
+def msvc_available(run=None) -> bool:
+    """Visual Studio's C++ x64 tools present (vswhere), as Install-GpuLightmass checks before RunUAT BuildPlugin."""
+    import subprocess
+    vswhere = os.path.join(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
+                           "Microsoft Visual Studio", "Installer", "vswhere.exe")
+    argv = [vswhere, "-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+            "-property", "installationPath"]
+    try:
+        text = run(argv) if run else subprocess.run(argv, capture_output=True, text=True, timeout=30,
+                                                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return bool((text or "").strip())
+
+
+def fixed_build_dir(webship_root: str) -> str:
+    """Where Install-GpuLightmass builds the fixed plugin (tm-step.ps1: <WebShip>/Intermediate/WebShipGPULightmass)."""
+    return os.path.join(webship_root, "Intermediate", "WebShipGPULightmass", "GPULightmass")
+
+
+def fixed_build_ready(webship_root: str, engine_dir: str) -> bool:
+    """The fixed plugin is built for THIS engine and patch: its DLL exists and its stamp equals patch_stamp (what
+    Install-GpuLightmass compares; a mismatch means a rebuild, which needs MSVC)."""
+    pkg = fixed_build_dir(webship_root)
+    if not os.path.isfile(os.path.join(pkg, "Binaries", "Win64", "UnrealEditor-GPULightmass.dll")):
+        return False
+    try:
+        with open(os.path.join(pkg, PATCH_MARK), encoding="utf-8-sig") as f:
+            return f.read().strip() == patch_stamp(engine_dir)
+    except OSError:
+        return False
+
+
+def project_build_ready(project_dir: str, engine_dir: str) -> bool:
+    """The project's Plugins/GPULightmass (Install-GpuLightmass' junction to the fixed build) carries this engine's and
+    patch's stamp: the panel's view of fixed_build_ready (it does not know where the WebShip checkout is)."""
+    pkg = os.path.join(project_dir, "Plugins", "GPULightmass")
+    try:
+        with open(os.path.join(pkg, PATCH_MARK), encoding="utf-8-sig") as f:
+            stamp = f.read().strip()
+    except OSError:
+        return False
+    return stamp == patch_stamp(engine_dir) and os.path.isfile(
+        os.path.join(pkg, "Binaries", "Win64", "UnrealEditor-GPULightmass.dll"))
+
+
+def engine_plugin_present(engine_dir: str) -> bool:
+    return os.path.isfile(os.path.join(engine_dir, "Plugins", "Experimental", "GPULightmass", "GPULightmass.uplugin"))
+
+
+def decide_auto(gpu: dict | None, engine_plugin: bool, build_ready: bool, msvc: bool) -> tuple[str, str]:
+    """("gpu" | "cpu", one-line reason). Pure: the inputs are the machine checks above."""
+    if gpu is None:
+        return "cpu", ("no NVIDIA RTX card found (nvidia-smi): GPU Lightmass needs hardware ray tracing and a known "
+                       "video memory size; force \"gpu\" to try another DXR card")
+    if gpu["total_mb"] < MIN_VRAM_MB:
+        return "cpu", f"{gpu['name']} has {gpu['total_mb']} MB of video memory (< {MIN_VRAM_MB} MB for an editor and a bake)"
+    if not engine_plugin:
+        return "cpu", "this engine has no GPULightmass plugin (Engine/Plugins/Experimental/GPULightmass)"
+    if not build_ready and not msvc:
+        return "cpu", ("WebShip's fixed GPU Lightmass is not built for this engine and Visual Studio's C++ tools (MSVC) "
+                       "are not installed to build it")
+    return "gpu", (f"{gpu['name']}, {gpu['total_mb'] // 1024} GB; fixed GPU Lightmass "
+                   + ("built" if build_ready else "to build (MSVC found, about 2 min once)"))
+
+
+def auto_choice(project_dir: str, engine_dir: str, webship_root: str, run=None) -> dict:
+    """tm-step's backend choice: {requested, backend, reason, gpu}. Forced values pass through with their own reason;
+    "auto" runs the machine checks (nvidia-smi, the build stamp, vswhere only when the build is not ready)."""
+    requested = backend(_read_json(os.path.join(project_dir, "WebShip", "intake.json")).get("lighting"))
+    gpu = bake_gpu(query_gpus(run))
+    if requested != "auto":
+        return {"requested": requested, "backend": requested, "reason": f'forced by intake.json "lighting" "backend": '
+                f'"{requested}"', "gpu": gpu}
+    ready = fixed_build_ready(webship_root, engine_dir)
+    b, why = decide_auto(gpu, engine_plugin_present(engine_dir), ready, ready or msvc_available(run))
+    return {"requested": "auto", "backend": b, "reason": why, "gpu": gpu}
+
+
+# ------------------------------------------------------------------------------------------------ the size preflight
+# How much video memory a GPU Lightmass Full Bake takes, read from the 5.9 plugin source (Engine/Plugins/Experimental/
+# GPULightmass/Source/GPULightmass/Private; line numbers in Docs/PLAN_BAKE_AUDIT.md "GPU first: auto, preflight,
+# fallback"). What it shows:
+# - SURFACE LIGHTMAPS DO NOT SCALE VIDEO MEMORY. A Full Bake feeds at most 128 tiles a frame (LightmapRenderer.cpp
+#   NumWorkPerFrame, non-realtime) into a working set of LightmapTilePoolSize^2 tiles (5 RGBA32F layers of 68 x 68, LRU,
+#   evicting), and every converged tile is read back to the CPU (FTileDataLayer, Oodle-compressed past 65536 layers,
+#   "4 gig"). So the lightmap texel total costs CPU RAM and time, not VRAM: its GPU share is the pool (a setting), the
+#   scratch pool (sized by the tiles in flight, capped at 64 x 64 tiles) and, at the very end, the applied textures.
+# - The irradiance cache is a FIXED 576 MB (4 M records x 2 buffers + a 16 M-entry hash table, IrradianceCaching.cpp),
+#   allocated whether bUseIrradianceCaching is on or not (Scene.cpp builds it in the constructor and again on every
+#   revision): turning the cache off frees nothing (and darkens interiors).
+# - The volumetric lightmap is the part that scales with the scene: bricks of 5^3 voxels (4^3 cells + padding) over the
+#   importance volume at the detail cell size, refined near geometry (VolumetricLightmap.cpp: display layers 33 B a
+#   voxel, plus validity and the brick request buffers; accumulation is a fixed 2048-brick batch). Only a coarser cell
+#   size shrinks it, which changes the result: not a same-quality lever.
+# - The ray-tracing scene: one BLAS per unique mesh LOD that has a lightmap (StaticMesh.cpp: a lightmap per LOD, halved
+#   per level), shared by its instances, plus one TLAS entry per instance (LightmapRenderer.cpp SetupFromSceneRenderState,
+#   ProcessBuildRequests(bBuildAll)). The engine owns these buffers; their size per triangle is the driver's.
+# - On top: the editor itself (shaders, viewport, texture streaming), which the in-session check measures instead.
+# Coefficients marked "measured" come from the SUITE_1 log; the others are first guesses TO BE CALIBRATED from
+# WebShip/reports/gpu_vram.jsonl (tm-step samples nvidia-smi during every GPU bake and appends the peak there).
+TILE_POOL_MB_PER_TILE = 1095.94 / 55 ** 2     # measured: "LightmapTilePool created with 1095.94MB" at the default 55
+SCRATCH_MB = 54.0          # source: ceil(sqrt(255 tiles in flight))^2 x 68^2 x 3 RGBA32F layers (12 x 12 logged on SUITE_1)
+IRRADIANCE_CACHE_MB = 576.0                   # measured: "Irradiance cache initialized with 576.00MB" (fixed)
+IRRADIANCE_CACHE_COPIES = 2   # a new cache is built (MakeUnique) before the old one is released: briefly two (logged twice)
+VLM_BYTES_PER_BRICK = 125 * (4 + 6 * 4 + 4 + 1) + 125 + 32   # display layers + validity + 2 request buffers (source)
+VLM_ACCUMULATION_MB = 1280 * 40 * 5 * 129 / 2 ** 20           # the fixed 2048-brick RGBA32F batch (source)
+VLM_REFINED_SHARE = 0.25   # TO CALIBRATE: share of the finest-level bricks the voxelization keeps (geometry near cells)
+RT_BYTES_PER_TRIANGLE = 100          # TO CALIBRATE: BLAS + its vertex / index buffers, per unique mesh triangle
+RT_BYTES_PER_INSTANCE = 512          # TO CALIBRATE: TLAS entry, transform, GPU-scene instance data, SBT share
+LOD_TRIANGLE_SHARE = 0.5             # TO CALIBRATE: each further LOD's triangles as a share of the one before
+APPLY_BYTES_PER_TEXEL = 8            # TO CALIBRATE: the applied lightmap + shadow map textures (uncompressed upper bound)
+EDITOR_BASELINE_MB = 4096            # TO CALIBRATE: the editor with the map open, DX12 + ray tracing, before the bake
+HEADROOM_MB, HEADROOM_SHARE = 1024, 0.08   # kept free: WDDM pages a full card to system RAM (a crawl, then a TDR)
+LIGHTMAP_MIN_SIZE = 32               # StaticMesh.cpp: a lower LOD's lightmap is halved per level, but never under 32
+
+# Step (a), "too big": what bounds memory WITHOUT changing what is baked. The tile pool is the one setting the source
+# shows sizing an allocation (LightmapTilePoolSize, "Increasing this number increases GPU memory usage"): 55 -> 32 tiles
+# a side frees ~725 MB and stays 4x the 255 tiles a frame can have in flight (an evicted tile restarts its samples, so
+# the pool must not be near that). Fewer tile passes a tick (Epic's 8 instead of BASE's 32) frees no memory but makes
+# each GPU frame 4x shorter, which is what a Windows TDR (2 s) watches. The bake gets slower, never different.
+REDUCED = {"lightmap_tile_pool_size": 32, "tile_passes_in_full_speed_mode": 8}
+
+
+def _lod_tri_factor(lods) -> float:
+    n = max(1, int(lods or 1))
+    return sum(LOD_TRIANGLE_SHARE ** i for i in range(n))
+
+
+def _lod_texels(res: int, lods) -> int:
+    """Texels of one component's lightmaps over its LODs (StaticMesh.cpp: LOD i is res / 2^i, at least 32)."""
+    if res <= 0:
+        return 0
+    n = max(1, int(lods or 1))
+    return sum((max(res >> i, LIGHTMAP_MIN_SIZE) if i else res) ** 2 for i in range(n))
+
+
+def vlm_cells(box, cell_cm: float) -> int:
+    """Detail cells of the importance volume (VolumetricLightmap.cpp FullGridSize: trunc(2 x extent / cell) + 1 a side)."""
+    if not box or not cell_cm:
+        return 0
+    (x0, y0, z0), (x1, y1, z1) = box
+    n = 1
+    for a, b in ((x0, x1), (y0, y1), (z0, z1)):
+        n *= int(abs(b - a) / cell_cm) + 1
+    return n
+
+
+def scene_numbers(components: list[dict], meshes: dict, importance_boxes: list | None, cell_cm: float | None,
+                  map_name: str = "") -> dict:
+    """The preflight's inputs from component and mesh facts (bake_rules' CompFacts / MeshFacts shape: instances, mobility,
+    lightmap_type, instanced, res, mesh_key, bounds; meshes: key -> {num_tris, lods}). Movable components are not in GPU
+    Lightmass' scene (it registers static-lighting components only)."""
+    comps = [c for c in components if (c.get("mobility") or "static") != "movable" and c.get("mesh_key")]
+    lit = [c for c in comps if c.get("instanced") or c.get("lightmap_type") != "volumetric"]
+    keys = {c["mesh_key"] for c in comps}
+    tris = 0
+    for k in keys:
+        m = meshes.get(k) or {}
+        tris += int(m.get("num_tris") or 0) * _lod_tri_factor(m.get("lods"))
+    texels = sum(int(c.get("instances") or 1) * _lod_texels(int(c.get("res") or 0), (meshes.get(c["mesh_key"]) or {})
+                                                                .get("lods")) for c in lit)
+    box = None
+    for b in importance_boxes or []:
+        (a0, a1) = b
+        box = (list(a0), list(a1)) if box is None else ([min(box[0][i], a0[i]) for i in range(3)],
+                                                       [max(box[1][i], a1[i]) for i in range(3)])
+    if box is None:          # no importance volume: the engine bounds the scene's geometry (Scene.cpp GatherImportanceVolumes)
+        for c in comps:
+            if c.get("bounds"):
+                o, e = c["bounds"][:3], c["bounds"][3:]
+                lo, hi = [o[i] - e[i] for i in range(3)], [o[i] + e[i] for i in range(3)]
+                box = (lo, hi) if box is None else ([min(box[0][i], lo[i]) for i in range(3)],
+                                                    [max(box[1][i], hi[i]) for i in range(3)])
+    cell = float(cell_cm or 0) or None
+    return {"map": map_name, "components": len(comps), "lightmapped_components": len(lit),
+            "instances": sum(int(c.get("instances") or 1) for c in comps), "unique_meshes": len(keys),
+            "unique_triangles": int(tris), "lightmap_texels": int(texels), "importance_box": box,
+            "vlm_cell_cm": cell, "vlm_cells": vlm_cells(box, cell) if cell else 0}
+
+
+def scene_from_facts(facts: dict) -> dict:
+    """scene_numbers from a bake_rules facts JSON (facts_to_json / Tests/fixtures/bake_facts_*.json)."""
+    cell = ((facts.get("world_facts") or {}).get("lightmass") or {}).get("volumetric_lightmap_detail_cell_size")
+    return scene_numbers(facts.get("components") or [], facts.get("meshes") or {},
+                         facts.get("importance_volume_bounds"), cell or 200.0, facts.get("world", ""))
+
+
+def estimate(scene: dict, cfg: dict, total_mb: int, in_session: bool = False) -> dict:
+    """Peak video memory of a GPU Lightmass Full Bake of `scene` with settings `cfg`, in MB, term by term, from the
+    model above. in_session: measured from inside the editor that bakes (its own use is already in nvidia-smi's
+    "used", so EDITOR_BASELINE_MB is left out). The BLAS term stays in either way: the editor builds a mesh's ray-tracing
+    geometry only when it is drawn, GPU Lightmass builds them all (ProcessBuildRequests(bBuildAll))."""
+    mb = 2 ** 20
+    pool = int(cfg.get("lightmap_tile_pool_size") or 55)
+    cells = int(scene.get("vlm_cells") or 0)
+    bricks = int(cells / 64 * (1 + 1 / 64 + 1 / 4096) * VLM_REFINED_SHARE)
+    terms = {
+        "editor": 0.0 if in_session else float(EDITOR_BASELINE_MB),
+        "ray_tracing_blas": scene.get("unique_triangles", 0) * RT_BYTES_PER_TRIANGLE / mb,
+        "ray_tracing_instances": scene.get("instances", 0) * RT_BYTES_PER_INSTANCE / mb,
+        "tile_pool": pool * pool * TILE_POOL_MB_PER_TILE,
+        "scratch": SCRATCH_MB,
+        "irradiance_cache": IRRADIANCE_CACHE_MB * IRRADIANCE_CACHE_COPIES,
+        "volumetric_lightmap": (bricks * VLM_BYTES_PER_BRICK + cells / 64 * 4 * 2) / mb + VLM_ACCUMULATION_MB,
+        "applied_lightmaps": scene.get("lightmap_texels", 0) * APPLY_BYTES_PER_TEXEL / mb,
+    }
+    headroom = max(HEADROOM_MB, HEADROOM_SHARE * total_mb)
+    return {"need_mb": round(sum(terms.values()) + headroom), "headroom_mb": round(headroom),
+            "terms_mb": {k: round(v, 1) for k, v in terms.items()}, "vlm_bricks": bricks, "tile_pool": pool,
+            "in_session": in_session}
+
+
+def plan(scene: dict | None, cfg: dict, gpu: dict | None, in_session: bool = False) -> dict:
+    """The preflight decision, in the owner's order: fits -> "gpu"; fits with REDUCED (same quality, slower) ->
+    "reduced"; else "cpu". No scene numbers yet (a first GPU bake of this map) -> "unknown": the bake session runs the
+    same check from the live map before it launches. Returns {verdict, reason, overrides, estimate, free_mb}."""
+    if gpu is None:
+        return {"verdict": "unknown", "reason": "no NVIDIA card to measure (nvidia-smi)", "overrides": {},
+                "estimate": None, "free_mb": None}
+    free = gpu["free_mb"]
+    if not scene:
+        return {"verdict": "unknown", "reason": "no scene numbers for this map yet (the bake session measures them)",
+                "overrides": {}, "estimate": None, "free_mb": free}
+    full = estimate(scene, cfg, gpu["total_mb"], in_session)
+    if full["need_mb"] <= free:
+        return {"verdict": "gpu", "reason": f"needs ~{full['need_mb']} MB of {free} MB free",
+                "overrides": {}, "estimate": full, "free_mb": free}
+    red_cfg = dict(cfg)
+    red_cfg.update(REDUCED)
+    red = estimate(scene, red_cfg, gpu["total_mb"], in_session)
+    if red["need_mb"] <= free:
+        return {"verdict": "reduced", "reason": (f"needs ~{full['need_mb']} MB of {free} MB free; with the tile pool at "
+                f"{REDUCED['lightmap_tile_pool_size']} and {REDUCED['tile_passes_in_full_speed_mode']} tile passes a "
+                f"tick ~{red['need_mb']} MB (same quality, slower)"), "overrides": dict(REDUCED), "estimate": red,
+                "free_mb": free}
+    big = max(red["terms_mb"].items(), key=lambda kv: kv[1])
+    return {"verdict": "cpu", "reason": (f"too big for this card: ~{red['need_mb']} MB needed even reduced, {free} MB "
+            f"free (largest: {big[0]} ~{big[1]:.0f} MB)"), "overrides": dict(REDUCED), "estimate": red, "free_mb": free}
+
+
+def scene_file(project_dir: str) -> str:
+    """The last measured scene numbers (written by the bake session, read by the next preflight)."""
+    return os.path.join(project_dir, "WebShip", "reports", "gpu_scene.json")
+
+
+def write_json(path: str, data) -> None:
+    """UTF-8, no BOM (PowerShell 5.1's Set-Content -Encoding UTF8 writes one and breaks other readers)."""
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=1, default=str)
+        f.write("\n")
+    os.replace(tmp, path)
+
+
+def preflight(project_dir: str, quality: str, map_path: str, run=None) -> dict:
+    """tm-step's check before it opens the bake editor: plan() on the map's last measured numbers (gpu_scene.json, only
+    when it is this map) against the card's free memory now. Returns plan() + "settings": for_project(quality) with the
+    plan's overrides applied (what WEBSHIP_GPU_SETTINGS carries to the session)."""
+    cfg = for_project(project_dir, quality)
+    scene = _read_json(scene_file(project_dir))
+    if scene.get("map") != map_path:
+        scene = None
+    p = plan(scene, cfg, bake_gpu(query_gpus(run)))
+    cfg.update(p["overrides"] if p["verdict"] in ("reduced", "cpu") else {})
+    p["settings"] = cfg
+    return p
+
+
+# ------------------------------------------------------------------------------------------------ the runtime fallback
+# What a failed GPU bake session left in its log, so tm-step can say why it falls back to CPU (and the owner can tell a
+# too-big scene from a driver reset). Strings from the 5.9 source: D3D12Util.cpp TerminateOnOutOfMemory ("Out of video
+# memory trying to allocate a rendering resource", Fatal) and DumpActiveBreadcrumbs ("GPU crash detected" with the
+# DXGI_ERROR_DEVICE_* reason); a GPU Lightmass crash is a plain "Fatal error" / access violation; the runner's own
+# lines (Tools/editor/tm_bake_gpu.py) are WEBSHIP_GPU_BAKE FAIL / TOOBIG. First match wins, in this order.
+FAILURE_PATTERNS = [
+    ("toobig", ("WEBSHIP_GPU_BAKE TOOBIG",)),
+    ("out_of_memory", ("Out of video memory", "E_OUTOFMEMORY", "TerminateOnOutOfMemory")),
+    ("device_lost", ("GPU crash detected", "DXGI_ERROR_DEVICE_REMOVED", "DXGI_ERROR_DEVICE_HUNG",
+                     "DXGI_ERROR_DEVICE_RESET", "D3D Device Removed")),
+    ("crash", ("Fatal error:", "EXCEPTION_ACCESS_VIOLATION", "=== Critical error: ===", "Unhandled Exception")),
+    ("runner", ("WEBSHIP_GPU_BAKE FAIL",)),
+]
+
+
+def classify_failure(log_text: str, timed_out: bool = False) -> tuple[str, str]:
+    """(class, reason) of a GPU bake session that did not pass. Classes: toobig, out_of_memory, device_lost, crash,
+    runner (the runner's own FAIL: stall, timeout, an exception), timeout (tm-step stopped a hung editor), no_saved
+    (the editor ended without a SAVED line and without any of the above)."""
+    lines = (log_text or "").splitlines()
+    for cls, pats in FAILURE_PATTERNS:
+        for line in lines:
+            if any(p in line for p in pats):
+                msg = line.split("]", 2)[-1].strip() if line.startswith("[") else line.strip()
+                return cls, msg[:300]
+    if timed_out:
+        return "timeout", "the editor did not exit in time and was stopped"
+    return "no_saved", "the editor ended without WEBSHIP_GPU_BAKE SAVED (no error line in the log)"
+
+
+def record_backend(project_dir: str, step: str, rec: dict) -> dict:
+    """intake.json "bake_backend" "<step>" = rec + "at": which backend produced the lightmaps of the last bake / testbake
+    / bakelayers run, what was requested and why (bakereport copies the "bake" one into bake_last)."""
+    path = os.path.join(project_dir, "WebShip", "intake.json")
+    data = _read_json(path)
+    rec = dict(rec)
+    rec["at"] = __import__("time").strftime("%Y-%m-%d %H:%M")
+    data.setdefault("bake_backend", {})[step] = rec
+    write_json(path, data)
+    return rec
+
+
+def record_vram(project_dir: str, rec: dict) -> str:
+    """Append one measured GPU bake (peak nvidia-smi memory.used during the session, the card, the estimate) to
+    WebShip/reports/gpu_vram.jsonl: the calibration data for the coefficients above."""
+    path = os.path.join(project_dir, "WebShip", "reports", "gpu_vram.jsonl")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(json.dumps(rec, sort_keys=True, default=str) + "\n")
+    return path
+
+
+def _kv(args: list[str]) -> dict:
+    """k=v command-line pairs (PowerShell 5.1 mangles quotes inside a JSON argument, so tm-step passes these). Numbers
+    stay strings unless they parse as int."""
+    out = {}
+    for a in args:
+        k, _s, v = a.partition("=")
+        if not k:
+            continue
+        try:
+            out[k] = int(v)
+        except ValueError:
+            out[k] = v
+    return out
+
+
 # ------------------------------------------------------------------------------------------------ inside Unreal
 def _enum(cls_name: str, value: str):
     import unreal
@@ -357,6 +761,45 @@ def apply(settings_obj, cfg: dict, world=None) -> dict:
     return done
 
 
+def scene_from_world(world) -> dict:
+    """scene_numbers of the loaded map, read the cheap way (no DynamicMesh copy: triangles and LOD counts from the
+    static mesh, resolution as bake_rules.comp_facts reads it). Runs in the bake session before launch()."""
+    import unreal
+    comps, meshes = [], {}
+    for actor in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.Actor):
+        for c in actor.get_components_by_class(unreal.StaticMeshComponent):
+            m = c.static_mesh
+            if not m:
+                continue
+            key = m.get_path_name()
+            if key not in meshes:
+                try:
+                    meshes[key] = {"num_tris": m.get_num_triangles(0), "lods": m.get_num_lods()}
+                except Exception:  # noqa: BLE001 - a mesh without render data counts as nothing, not an error
+                    meshes[key] = {"num_tris": 0, "lods": 1}
+            mob = c.get_editor_property("mobility")
+            override = bool(c.get_editor_property("override_light_map_res"))
+            res = c.get_editor_property("overridden_light_map_res") if override else m.get_editor_property("light_map_resolution")
+            inst = isinstance(c, unreal.InstancedStaticMeshComponent)
+            origin, extent, _r = unreal.SystemLibrary.get_component_bounds(c)
+            comps.append({"mesh_key": key, "instanced": inst, "instances": c.get_instance_count() if inst else 1,
+                          "mobility": "movable" if mob == unreal.ComponentMobility.MOVABLE else "static",
+                          "lightmap_type": "volumetric" if c.get_editor_property("lightmap_type") ==
+                          unreal.LightmapType.FORCE_VOLUMETRIC else "default", "res": int(res),
+                          "bounds": [origin.x, origin.y, origin.z, extent.x, extent.y, extent.z]})
+    boxes = []
+    for v in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.LightmassImportanceVolume):
+        o, e = v.get_actor_bounds(False)
+        boxes.append(([o.x - e.x, o.y - e.y, o.z - e.z], [o.x + e.x, o.y + e.y, o.z + e.z]))
+    cell = None
+    try:
+        cell = world.get_world_settings().get_editor_property("lightmass_settings").get_editor_property(
+            "volumetric_lightmap_detail_cell_size")
+    except Exception:  # noqa: BLE001
+        pass
+    return scene_numbers(comps, meshes, boxes, cell or 200.0, world.get_path_name().split(".")[0])
+
+
 def _main(argv: list[str]) -> int:
     if argv and argv[0] == "args":
         print("\n".join(EDITOR_ARGS))
@@ -376,6 +819,32 @@ def _main(argv: list[str]) -> int:
         return 0
     if len(argv) >= 2 and argv[0] == "backend":
         print(backend(_read_json(os.path.join(os.path.abspath(argv[1]), "WebShip", "intake.json")).get("lighting")))
+        return 0
+    if len(argv) >= 4 and argv[0] == "auto":
+        print(json.dumps(auto_choice(os.path.abspath(argv[1]), os.path.abspath(argv[2]), os.path.abspath(argv[3]))))
+        return 0
+    if len(argv) >= 4 and argv[0] == "preflight":
+        # two lines: "PREFLIGHT {plan}" for the message and the fallback decision, then the settings JSON alone (the last
+        # line: what tm-step hands the session in WEBSHIP_GPU_SETTINGS, never round-tripped through PowerShell's JSON)
+        p = preflight(os.path.abspath(argv[1]), argv[2], argv[3])
+        settings = p.pop("settings")
+        print("PREFLIGHT " + json.dumps(p, default=str))
+        print(json.dumps(settings))
+        return 0
+    if len(argv) >= 2 and argv[0] == "classify":
+        try:
+            with open(argv[1], encoding="utf-8", errors="replace") as f:
+                text = f.read()
+        except OSError:
+            text = ""
+        cls, why = classify_failure(text, timed_out="timeout" in argv[2:])
+        print(f"{cls}: {why}")
+        return 0
+    if len(argv) >= 3 and argv[0] == "record":
+        print(json.dumps(record_backend(os.path.abspath(argv[1]), argv[2], _kv(argv[3:]))))
+        return 0
+    if len(argv) >= 2 and argv[0] == "vram":
+        print(record_vram(os.path.abspath(argv[1]), _kv(argv[2:])))
         return 0
     print(__doc__)
     return 2

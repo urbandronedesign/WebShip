@@ -14,10 +14,15 @@
     lighting   post-process, sun/sky (exteriors: dynamic, no bake), bake volume (interiors)  (webship\lighting.py)
                intake.json "lighting": {"hdri": true} = HDRI sky dome + sky light (baked only; webship\hdri.py)
     bake       interiors only: Lightmass bake, CPU, Production (30+ min); -Quality Preview|Medium|High|Production overrides
-               intake.json "lighting": {"backend": "gpu"} = GPU Lightmass instead (bake, testbake, bakelayers): a GUI
-               editor window opens for the bake (ray tracing needs a renderer) and closes itself; the first GPU bake
-               builds WebShip's fixed GPU Lightmass plugin and writes DX12 / SM6 / ray tracing into DefaultEngine.ini
-               (webship\gpu_bake.py, Tools\editor\tm_bake_gpu.py; Docs\PLAN_BAKE_AUDIT.md "GPU Lightmass backend")
+               GPU FIRST (bake, testbake, bakelayers): intake.json "lighting" "backend" absent or "auto" = GPU Lightmass
+               when this machine can (an RTX card, the fixed plugin built or MSVC to build it), else CPU, with the reason
+               printed; a size preflight first (reduced settings, or CPU when the scene is too big for the card), and a
+               GPU bake that fails (crash, out of video memory, device removed, timeout, no proof) is re-baked on CPU,
+               same map and quality. "gpu" forces GPU (no fallback), "cpu" forces CPU. What baked is recorded in
+               intake.json "bake_backend". A GPU bake opens a GUI editor window (ray tracing needs a renderer) that
+               closes itself; the first one builds WebShip's fixed GPU Lightmass plugin and writes DX12 / SM6 / ray
+               tracing into DefaultEngine.ini (webship\gpu_bake.py, Tools\editor\tm_bake_gpu.py; Docs\PLAN_BAKE_AUDIT.md
+               "GPU Lightmass backend" and "GPU first")
     bakereport reads the bake's editor log (no editor): result, Lightmass time, lightmap atlases, meshes whose lightmap
                UVs overlap -> reports\bake_report.md + intake.json "bake_last"                  (webship\bake_log.py)
                and the oracle line: the meshes Lightmass warned on that the audit did not fix or send to the
@@ -133,17 +138,67 @@ function Invoke-Scorer([string] $ExtraArgs = "", [switch] $Needed) {
     return [bool]($line -and $line -match "WEBSHIP_LMAUDIT PASS")
 }
 
-# The bake backend: intake.json "lighting": {"backend": "cpu" | "gpu"} (default cpu). Read by webship\gpu_bake.py, which
-# raises on anything else (a typo must not quietly become a 30-minute CPU bake).
+# The bake backend (webship\gpu_bake.py auto_choice): intake.json "lighting" "backend" absent / "auto" = GPU first (GPU
+# Lightmass when this machine can: an RTX card, the engine's plugin, the fixed build or MSVC to build it), "gpu" / "cpu"
+# forced. Returns {requested, backend (cpu | gpu), reason, gpu}. A typo raises in gpu_bake.py (no JSON line): thrown here.
 function Get-BakeBackend {
     $py = Join-Path $EngineDir "Binaries\ThirdParty\Python3\Win64\python.exe"
     $gb = Join-Path $PSScriptRoot "..\Plugins\WebShip\Content\Python\webship\gpu_bake.py"
     $prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
-    $o = @(& $py $gb backend (Split-Path $uproject) 2>&1 | ForEach-Object { "$_" })
+    # the WebShip checkout: Install-GpuLightmass builds the fixed plugin into its Intermediate folder
+    $o = @(& $py $gb auto (Split-Path $uproject) $EngineDir (Split-Path $PSScriptRoot) 2>&1 | ForEach-Object { "$_" })
     $ErrorActionPreference = $prevEap
-    $b = ($o | Select-Object -Last 1).Trim()
-    if ($b -notin @("cpu", "gpu")) { throw "intake.json lighting.backend: $($o -join ' ')" }
-    return $b
+    $line = $o | Where-Object { $_ -like "{*" } | Select-Object -Last 1
+    if (-not $line) { throw "intake.json lighting.backend: $($o -join ' ')" }
+    $bk = $line | ConvertFrom-Json
+    Write-Host ("   bake backend: {0} Lightmass ({1}{2})" -f $bk.backend.ToUpper(), $(if ($bk.requested -eq "auto") { "auto: " } else { "" }), $bk.reason)
+    return $bk
+}
+
+# The card's memory in use now (nvidia-smi, MB; the busiest card when there are several), $null without nvidia-smi.
+# Sampled during a GPU bake: the peak goes to WebShip\reports\gpu_vram.jsonl, the calibration data of the size preflight.
+function Get-VramUsedMb {
+    if (-not (Get-Command nvidia-smi -ErrorAction SilentlyContinue)) { return $null }
+    $prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+    $o = @(& nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits 2>$null | ForEach-Object { "$_".Trim() })
+    $ErrorActionPreference = $prevEap
+    $m = $o | Where-Object { $_ -match '^\d+$' } | ForEach-Object { [int]$_ } | Measure-Object -Maximum
+    if ($m.Count) { return [int]$m.Maximum }
+    return $null
+}
+
+# Which backend produced the lightmaps, recorded in intake.json "bake_backend" "<step>" (gpu_bake.record_backend; bakereport
+# copies the "bake" one into bake_last). k=v arguments: PS 5.1 mangles the quotes of a JSON argument to a native program.
+function Save-BakeBackend([string] $StepName, $Bk, [string] $Used, [string] $Quality, [string] $MapPath) {
+    $py = Join-Path $EngineDir "Binaries\ThirdParty\Python3\Win64\python.exe"
+    $gb = Join-Path $PSScriptRoot "..\Plugins\WebShip\Content\Python\webship\gpu_bake.py"
+    $kv = @("requested=$($Bk.requested)", "chosen=$($Bk.backend)", "used=$Used", "quality=$Quality", "map=$MapPath",
+            "reason=$(("$($Bk.reason)") -replace '"', "'")")
+    $fb = ""
+    if ($Used -eq "cpu" -and $Bk.backend -eq "gpu") { $fb = ("$script:GpuFail") -replace '"', "'"; $kv += "fallback=$fb" }
+    $prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+    & $py $gb record (Split-Path $uproject) $StepName @kv 2>&1 | Out-Null
+    $ErrorActionPreference = $prevEap
+    Write-Host ("WEBSHIP_BAKE_BACKEND {0}: lightmaps baked by {1} Lightmass (requested {2}{3})" -f $StepName, $Used.ToUpper(), $Bk.requested, $(if ($fb) { "; GPU fell back: $fb" } else { "" }))
+}
+
+# GPU first: the GPU bake when the backend choice is gpu; returns "gpu" when it produced the lightmaps, "cpu" when the
+# caller must bake on CPU (chosen, or the fallback: $script:GpuFail says why). Forced "gpu" never falls back: exit 1.
+# Any throw on the GPU route (the plugin build, the project settings, another GPU bake on the card) is a fallback reason
+# too: the owner's rule is that a bake never just dies.
+function Invoke-GpuFirst([string] $MapPath, [string] $Quality, [string] $What, $Bk) {
+    if ($Bk.backend -ne "gpu") { return "cpu" }
+    $r = "FAIL"
+    $script:GpuFail = ""
+    try { $r = @(Invoke-GpuBake $MapPath $Quality $What -Forced:($Bk.requested -eq "gpu"))[-1] }
+    catch { $script:GpuFail = "setup: $($_.Exception.Message)" }
+    if ($r -eq "PASS") { return "gpu" }
+    if ($Bk.requested -eq "gpu") {
+        Write-Host "WebShip ${What}: GPU Lightmass failed ($script:GpuFail). The backend is forced to gpu (intake.json lighting.backend): no CPU fallback." -ForegroundColor Red
+        exit 1
+    }
+    Write-Host "WebShip ${What}: GPU Lightmass did not produce the lightmaps ($script:GpuFail). Falling back to CPU Lightmass, same map, quality $Quality." -ForegroundColor Yellow
+    return "cpu"
 }
 
 # GPU Lightmass bake of one map (webship\gpu_bake.py, Tools\editor\tm_bake_gpu.py). Not a commandlet: GPU Lightmass needs a
@@ -231,7 +286,10 @@ function Open-GpuEditor([string] $MapPath) {
     Write-Host "WEBSHIP_GPUOPEN PASS: the $name editor is opening with GPU Lightmass. In the WebShip panel: Audits & Baking > Bake lighting."
 }
 
-function Invoke-GpuBake([string] $MapPath, [string] $Quality, [string] $What = "GPU bake") {
+# -Forced: the backend is forced to gpu, so a scene the size preflight finds too big bakes anyway (reduced settings).
+# On "FAIL", $script:GpuFail holds "<class>: <reason>" (gpu_bake.classify_failure) for the CPU fallback's message.
+function Invoke-GpuBake([string] $MapPath, [string] $Quality, [string] $What = "GPU bake", [switch] $Forced) {
+    $script:GpuFail = ""
     # one GPU editor at a time on this machine (it takes the whole card; a second one would fight for VRAM)
     $other = Get-CimInstance Win32_Process -Filter "Name='UnrealEditor.exe'" | Where-Object { $_.CommandLine -like "*tm_bake_gpu.py*" }
     if ($other) { throw "A GPU Lightmass bake is already running (UnrealEditor pid $($other.ProcessId -join ', ')): one at a time." }
@@ -248,12 +306,23 @@ function Invoke-GpuBake([string] $MapPath, [string] $Quality, [string] $What = "
     $ensLine = $ens | Where-Object { $_ -match "^WEBSHIP_GPU_SETTINGS" } | Select-Object -Last 1
     if (-not $ensLine) { throw "GPU Lightmass project settings: $($ens -join ' ')" }
     Write-Host "   $ensLine"
+    # the settings come from the size preflight (gpu_bake.preflight): for_project's, plus the reductions when the map's
+    # last measured numbers (WebShip\reports\gpu_scene.json) do not fit the card's free memory now. Two lines: PREFLIGHT
+    # {plan} then the settings JSON. "cpu" = too big even reduced: not even opened (unless forced); the session runs the
+    # same check again on the live map before it launches (Tools\editor\tm_bake_gpu.py _preflight).
     $prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
-    $settings = @(& $py $gb settings $proj $Quality 2>&1 | ForEach-Object { "$_" })
+    $settings = @(& $py $gb preflight $proj $Quality $MapPath 2>&1 | ForEach-Object { "$_" })
     $setCode = $LASTEXITCODE
     $edArgs = @(& $py $gb args 2>&1 | ForEach-Object { "$_" })
     $ErrorActionPreference = $prevEap
     if ($setCode -ne 0 -or -not ($settings[-1] -like "{*")) { throw "GPU Lightmass settings: $($settings -join ' ')" }
+    $pfLine = $settings | Where-Object { $_ -like "PREFLIGHT *" } | Select-Object -Last 1
+    $pf = if ($pfLine) { $pfLine.Substring(10) | ConvertFrom-Json } else { $null }
+    if ($pf) { Write-Host "   size preflight: $($pf.verdict): $($pf.reason)" }
+    if ($pf -and $pf.verdict -eq "cpu" -and -not $Forced) {
+        $script:GpuFail = "toobig: $($pf.reason)"
+        return "FAIL"
+    }
     $log = Join-Path $proj "Saved\Logs\$name.log"
     $built = Join-Path $proj ("Content\" + $MapPath.Substring(6).Replace("/", "\") + "_BuiltData.uasset")
     $timeoutMin = 240
@@ -263,18 +332,48 @@ function Invoke-GpuBake([string] $MapPath, [string] $Quality, [string] $What = "
     Write-Host "== $What ($MapPath, $Quality, GPU Lightmass: an editor window opens and closes itself) ..."
     $t = Get-Date
     $env:WEBSHIP_GPU_MAP = $MapPath; $env:WEBSHIP_GPU_SETTINGS = $settings[-1]; $env:WEBSHIP_GPU_TIMEOUT_MIN = "$timeoutMin"
+    if ($Forced) { $env:WEBSHIP_GPU_FORCED = "1" }
+    # the card's memory, sampled every 5 s while the editor runs: the peak (minus the card before) is what the bake took,
+    # recorded below for the size preflight's calibration (another program's use shows up too: "before" says how much)
+    $vBefore = Get-VramUsedMb
+    $vPeak = $vBefore
+    $timedOut = $false
     try {
         $p = Start-Process -FilePath $gui -ArgumentList $all -PassThru
         # the runner has its own timeout; this one is for a hung process (driver reset, a modal dialog)
-        if (-not $p.WaitForExit(($timeoutMin + 20) * 60 * 1000)) {
-            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-            Write-Host "WebShip ${What}: the editor did not exit in $($timeoutMin + 20) min; stopped (pid $($p.Id))." -ForegroundColor Red
-            return "FAIL"
+        $deadline = (Get-Date).AddMinutes($timeoutMin + 20)
+        while (-not $p.WaitForExit(5000)) {
+            $u = Get-VramUsedMb
+            if ($null -ne $u -and ($null -eq $vPeak -or $u -gt $vPeak)) { $vPeak = $u }
+            if ((Get-Date) -gt $deadline) {
+                Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+                Write-Host "WebShip ${What}: the editor did not exit in $($timeoutMin + 20) min; stopped (pid $($p.Id))." -ForegroundColor Red
+                $timedOut = $true
+                break
+            }
         }
-    } finally { Remove-Item Env:WEBSHIP_GPU_SETTINGS, Env:WEBSHIP_GPU_TIMEOUT_MIN -ErrorAction SilentlyContinue }
+    } finally { Remove-Item Env:WEBSHIP_GPU_SETTINGS, Env:WEBSHIP_GPU_TIMEOUT_MIN, Env:WEBSHIP_GPU_FORCED -ErrorAction SilentlyContinue }
+    # the calibration record (gpu_vram.jsonl): before / peak from nvidia-smi, the session's own estimate from its PREFLIGHT line
+    $sessionPf = if (Test-Path $log) { Select-String -Path $log -Pattern "WEBSHIP_GPU_BAKE PREFLIGHT \{" | Select-Object -Last 1 } else { $null }
+    $sessionNeed = if ($sessionPf -and $sessionPf.Line -match '"need_mb": (\d+)') { $Matches[1] } else { "" }
+    $sessionFree = if ($sessionPf -and $sessionPf.Line -match '"free_mb": (\d+)') { $Matches[1] } else { "" }
+    if ($null -ne $vPeak) {
+        Write-Host ("   WEBSHIP_GPU_VRAM peak {0} MB, {1} MB over the card before the session (in-session estimate {2} MB)" -f $vPeak, ($vPeak - $vBefore), $(if ($sessionNeed) { $sessionNeed } else { "n/a" }))
+        $prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+        & $py $gb vram $proj "map=$MapPath" "quality=$Quality" "what=$What" "before_mb=$vBefore" "peak_mb=$vPeak" "session_free_mb=$sessionFree" "session_need_mb=$sessionNeed" "prelaunch_need_mb=$(if ($pf -and $pf.estimate) { $pf.estimate.need_mb })" "verdict=$(if ($pf) { $pf.verdict })" "minutes=$([int]((Get-Date) - $t).TotalMinutes)" "timed_out=$timedOut" 2>&1 | Out-Null
+        $ErrorActionPreference = $prevEap
+    }
+    if ($timedOut) {
+        Remove-Item Env:WEBSHIP_GPU_MAP -ErrorAction SilentlyContinue
+        $prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+        $script:GpuFail = (@(& $py $gb classify $log timeout 2>&1 | ForEach-Object { "$_" }) | Select-Object -Last 1)
+        $ErrorActionPreference = $prevEap
+        return "FAIL"
+    }
     if (-not (Test-Path $log)) {
         Remove-Item Env:WEBSHIP_GPU_MAP -ErrorAction SilentlyContinue
         Write-Host "WebShip ${What}: the editor wrote no log ($log): it did not start." -ForegroundColor Red
+        $script:GpuFail = "no_log: the editor did not start"
         return "FAIL"
     }
     # the fixed plugin, not the engine's (which crashes): the session must have loaded the project copy
@@ -284,9 +383,14 @@ function Invoke-GpuBake([string] $MapPath, [string] $Quality, [string] $What = "
     $lines = @(Select-String -Path $log -Pattern "WEBSHIP_GPU_BAKE (SAVED|FAIL|STATS)|LogGPULightmass: Total lighting time" | ForEach-Object { $_.Line -replace '^\[[^\]]*\]\[[^\]]*\]', '' })
     $lines | ForEach-Object { Write-Host "   $_" }
     $fresh = (Test-Path $built) -and ((Get-Item $built).LastWriteTime -gt $t)
-    if (($lines -match "WEBSHIP_GPU_BAKE FAIL") -or -not ($lines -match "WEBSHIP_GPU_BAKE SAVED") -or -not $fresh) {
+    if (($lines -match "WEBSHIP_GPU_BAKE (FAIL|TOOBIG)") -or -not ($lines -match "WEBSHIP_GPU_BAKE SAVED") -or -not $fresh) {
         Remove-Item Env:WEBSHIP_GPU_MAP -ErrorAction SilentlyContinue
-        Write-Host ("WebShip ${What}: failed (no WEBSHIP_GPU_BAKE SAVED, a FAIL line, or no fresh {0}). Log: {1}" -f $built, $log) -ForegroundColor Red
+        # why, from the log (gpu_bake.classify_failure: toobig, out_of_memory, device_lost, crash, runner, no_saved):
+        # read now, before the verify session below would rotate this log away
+        $prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+        $script:GpuFail = (@(& $py $gb classify $log 2>&1 | ForEach-Object { "$_" }) | Select-Object -Last 1)
+        $ErrorActionPreference = $prevEap
+        Write-Host ("WebShip ${What}: failed ({0}; no WEBSHIP_GPU_BAKE SAVED, a FAIL line, or no fresh {1}). Log: {2}" -f $script:GpuFail, $built, $log) -ForegroundColor Red
         Write-Host "  A crash leaves a report in $(Join-Path $proj 'Saved\Crashes')." -ForegroundColor Red
         return "FAIL"
     }
@@ -300,7 +404,9 @@ function Invoke-GpuBake([string] $MapPath, [string] $Quality, [string] $What = "
     } finally { Remove-Item Env:WEBSHIP_GPU_MAP, Env:WEBSHIP_GPU_BAKE_LIT -ErrorAction SilentlyContinue }
     $v = Select-String -Path $log -Pattern "WEBSHIP_GPU_VERIFY (PASS|FAIL)" | Select-Object -Last 1
     if (-not $v -or $v.Line -notmatch "WEBSHIP_GPU_VERIFY PASS") {
-        Write-Host "WebShip ${What}: the lightmaps did not load back from disk: $(if ($v) { $v.Line -replace '^\[[^\]]*\]\[[^\]]*\]', '' } else { 'no WEBSHIP_GPU_VERIFY line' }). Log: $log" -ForegroundColor Red
+        $vText = if ($v) { $v.Line -replace '^\[[^\]]*\]\[[^\]]*\]', '' } else { 'no WEBSHIP_GPU_VERIFY line' }
+        Write-Host "WebShip ${What}: the lightmaps did not load back from disk: $vText. Log: $log" -ForegroundColor Red
+        $script:GpuFail = "verify: $vText"
         return "FAIL"
     }
     Write-Host ("   {0}" -f ($v.Line -replace '^\[[^\]]*\]\[[^\]]*\]', ''))
@@ -421,12 +527,13 @@ if ($Step -eq "testbake") {
     }
     # 1) the copy (headless, no renderer)
     Invoke-TestBakeStep "copy the map" @("-run=pythonscript", "-script=$scripts/tm_testbake.py", "-nullrhi") "WEBSHIP_TESTBAKE_COPY PASS" "WEBSHIP_TESTBAKE_COPY FAIL"
-    # 2) bake the copy: the bake step's command (or its GPU Lightmass backend), other map and quality
-    if ((Get-BakeBackend) -eq "gpu") {
-        if (@(Invoke-GpuBake $copyMap $quality "bake the copy")[-1] -ne "PASS") { exit 1 }
-    } else {
+    # 2) bake the copy: GPU first (the bake step's rule: Invoke-GpuFirst), CPU when chosen or when the GPU bake failed
+    $bk = Get-BakeBackend
+    $used = @(Invoke-GpuFirst $copyMap $quality "bake the copy" $bk)[-1]
+    if ($used -ne "gpu") {
         Invoke-TestBakeStep "bake the copy ($quality)" @("-run=resavepackages", "-buildlighting", "-quality=$quality", "-map=$($copyMap.Split('/')[-1])", "-allowcommandletrendering") "Success - " "Failure - |error code: -?[1-9]"
     }
+    Save-BakeBackend "testbake" $bk $used $quality $copyMap
     # ResavePackages says Success when it finds no map at all (SUITE_1, 2026-12-11: an unsaved copy): the proof is the built data
     $copyBuilt = Join-Path $proj ("Content\" + $copyMap.Substring(6).Replace("/", "\") + "_BuiltData.uasset")
     if (-not (Test-Path $copyBuilt)) { Write-Host "WebShip testbake: the bake left no $copyBuilt on disk: nothing was baked." -ForegroundColor Red; exit 1 }
@@ -481,9 +588,12 @@ if ($Step -eq "bakelayers") {
     $log = Join-Path $proj "Saved\Logs\$name.log"
     $layersOut = Join-Path $proj "WebShip\three\layers"
     $copyBuilt = Join-Path $proj ("Content\" + $copyMap.Substring(6).Replace("/", "\") + "_BuiltData.uasset")
-    $backend = Get-BakeBackend
+    # GPU first, per layer (Invoke-GpuFirst); after a fallback the remaining layers bake on CPU (no second failed GPU try
+    # per layer), and the layers baked before it on GPU are named: mixed backends light a little differently
+    $script:LayerBk = Get-BakeBackend
+    $script:LayerGpuDone = @()
     $tAll = Get-Date
-    Write-Host "WebShip bakelayers: $name, $copyMap at $quality quality, $backend Lightmass (the real map is not touched; the copy stays on disk)"
+    Write-Host "WebShip bakelayers: $name, $copyMap at $quality quality, $($script:LayerBk.backend) Lightmass first (the real map is not touched; the copy stays on disk)"
     function Invoke-LayerStep([string] $What, [string[]] $EdArgs, [string] $Pass, [string] $Fail) {
         Write-Host "== $What ..."
         $t = Get-Date
@@ -507,10 +617,16 @@ if ($Step -eq "bakelayers") {
         if ($Scenario) { $env:WEBSHIP_SCENARIO = $Scenario }
         try { Invoke-LayerStep "${Id}: copy + light state" @("-run=pythonscript", "-script=$scripts/tm_layers.py", "-nullrhi") "WEBSHIP_LAYERS PASS" "WEBSHIP_LAYERS FAIL" }
         finally { Remove-Item Env:WEBSHIP_LAYER, Env:WEBSHIP_SCENARIO -ErrorAction SilentlyContinue }
-        # 2) bake the copy: the bake step's command (or its GPU Lightmass backend), the copy, the quality above
-        if ($backend -eq "gpu") {
-            if (@(Invoke-GpuBake $copyMap $quality "${Id}: bake")[-1] -ne "PASS") { exit 1 }
-        } else {
+        # 2) bake the copy: GPU first (Invoke-GpuFirst), CPU when chosen or after a GPU failure, the quality above
+        $used = @(Invoke-GpuFirst $copyMap $quality "${Id}: bake" $script:LayerBk)[-1]
+        if ($used -eq "gpu") { $script:LayerGpuDone += $Id }
+        else {
+            if ($script:LayerBk.backend -eq "gpu") {
+                # the fallback: CPU from here on; record it, and say which layers are GPU-baked
+                Save-BakeBackend "bakelayers" $script:LayerBk "cpu" $quality $copyMap
+                if ($script:LayerGpuDone.Count) { Write-Host "WebShip bakelayers: layers $($script:LayerGpuDone -join ', ') were baked on GPU, the rest on CPU (they light slightly differently: re-run bakelayers with intake.json lighting.backend cpu for one backend)." -ForegroundColor Yellow }
+                $script:LayerBk = [pscustomobject]@{ requested = $script:LayerBk.requested; backend = "cpu"; reason = "GPU fell back on layer ${Id}: $script:GpuFail"; gpu = $null }
+            }
             Invoke-LayerStep "${Id}: bake ($quality)" @("-run=resavepackages", "-buildlighting", "-quality=$quality", "-map=$($copyMap.Split('/')[-1])", "-allowcommandletrendering") "Success - " "Failure - |error code: -?[1-9]"
         }
         # ResavePackages says Success when it finds no map at all (SUITE_1, 2026-12-11): the proof is the built data
@@ -553,6 +669,7 @@ if ($Step -eq "bakelayers") {
     $line = $o | Where-Object { $_ -match "WEBSHIP_LAYERS_INDEX (PASS|FAIL)" } | Select-Object -Last 1
     if ($line) { Write-Host $line } else { Write-Host "WEBSHIP_LAYERS_INDEX FAIL no result line: $($o | Select-Object -Last 3)" }
     if (-not ($line -and $line -match "WEBSHIP_LAYERS_INDEX PASS")) { exit 1 }
+    if ($script:LayerBk.backend -eq "gpu") { Save-BakeBackend "bakelayers" $script:LayerBk "gpu" $quality $copyMap }
     "bakelayers: {0} bakes in {1:N0} min. The viewer switches them on the menu's Lights page (V), or ?lights=<group>:0,<group>:0.5" -f (1 + $ids.Count + $scen.Count), ((Get-Date) - $tAll).TotalMinutes
     if ($scen.Count) { "Lighting scenarios: the menu's Scenes page, or ?scene=<id> ({0})" -f (@($scen | ForEach-Object { $_.id }) -join ", ") }
     exit 0
@@ -616,12 +733,13 @@ switch ($Step) {
         # quality: -Quality, else intake.json "lighting": "bake_quality", else Medium for "bake": "fast", else Production
         $quality = if ($Quality) { $Quality } elseif ($intakeJson.lighting.bake_quality) { $intakeJson.lighting.bake_quality } elseif ($intakeJson.lighting.bake -eq "fast") { "Medium" } else { "Production" }   # "quest" and "final": Production
         Write-Host "WebShip bake: quality $quality"
-        if ((Get-BakeBackend) -eq "gpu") {
-            # GPU Lightmass: its own editor session and PASS rule (Invoke-GpuBake); the CPU path below is unchanged
-            $t0 = Get-Date
-            $ok = @(Invoke-GpuBake $map $quality "bake")[-1] -eq "PASS"
+        # GPU first (Invoke-GpuFirst): GPU Lightmass in its own editor session and PASS rule (Invoke-GpuBake); when the
+        # choice is CPU, or the GPU bake failed and the backend is not forced, the CPU path below runs, unchanged
+        $bakeBk = Get-BakeBackend
+        $t0 = Get-Date
+        if (@(Invoke-GpuFirst $map $quality "bake" $bakeBk)[-1] -eq "gpu") {
+            Save-BakeBackend "bake" $bakeBk "gpu" $quality $map
             "bake (GPU Lightmass) took {0:N0} min. Next: -Step bakereport" -f ((Get-Date) - $t0).TotalMinutes
-            if (-not $ok) { exit 1 }
             exit 0
         }
         $args2 =@("-run=resavepackages", "-buildlighting", "-quality=$quality", "-map=$($map.Split('/')[-1])", "-allowcommandletrendering")
@@ -650,3 +768,5 @@ if (-not (Select-String -Path $log -Pattern $pass -Quiet)) {
     Write-Host "  A crash leaves a report in $(Join-Path (Split-Path $uproject) 'Saved\Crashes'). Run the step again." -ForegroundColor Red
     exit 1
 }
+# the CPU bake passed: record it (chosen, forced, or the fallback after a failed GPU bake: $script:GpuFail says why)
+if ($Step -eq "bake" -and $bakeBk) { Save-BakeBackend "bake" $bakeBk "cpu" $quality $map }

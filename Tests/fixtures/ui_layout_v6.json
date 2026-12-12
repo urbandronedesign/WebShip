@@ -2916,10 +2916,11 @@
      "valign": null,
      "props": {
       "options": [
+       "Auto (GPU first)",
        "CPU Lightmass",
        "GPU Lightmass"
       ],
-      "selected": "CPU Lightmass"
+      "selected": "Auto (GPU first)"
      },
      "typeface": "Regular",
      "font_size": 10

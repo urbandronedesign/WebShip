@@ -57,6 +57,21 @@ and the vegetation plan are what is left.
 SUITE_1 copy the owner looks at), `results\`, `logs\`, `density_shots\`. Serre_GRP01's material backup from the cut-out
 fix is in the session scratchpad only.
 
+## 2026-12-12: GPU first (branch `feat/gpu-auto-backend`, not merged, not run in an editor)
+
+The owner: "GPU in priority; if the project is very big we need a solution". `"lighting" "backend"` absent / `"auto"` is
+now the default: GPU Lightmass when the PC can (RTX card, the fixed plugin built or MSVC to build it), a size preflight
+(the map's triangles, instances and volumetric lightmap against the card's free memory: fits, fits with a smaller tile
+pool, or CPU), and a CPU re-bake of the same map and quality when the GPU bake fails (out of video memory, device lost,
+crash, timeout, no proof). `"gpu"` / `"cpu"` force one; forced GPU never falls back. What baked is in `intake.json`
+`"bake_backend"` and Bake report. The panel's Bake card gained **Auto (GPU first)** (added at run time to the built panel).
+Read in the engine source and written down in PLAN_BAKE_AUDIT "GPU first": surface lightmaps do not scale video memory
+(a fixed tile pool, read back to the CPU), the irradiance cache is a fixed 576 MB whether it is on or not, the volumetric
+lightmap and the ray-tracing geometry are what grows; splitting a bake per sub-level would leave light leaks at the
+seams and overwrite the one volumetric lightmap, so it is not built. **Next:** run it on SUITE_1 and Serre_GRP01 (auto,
+a forced TOOBIG, a forced failure), then calibrate the model's constants from `WebShip/reports/gpu_vram.jsonl` (tm-step
+logs every GPU bake's peak video memory there).
+
 ## 2026-12-12: the automatic HDRI backdrop (branch work, not merged)
 
 A scene with no HDRI (no Twinmotion sky extracted, no preset, no custom `.hdr`, not `"sky": "engine"`) now gets a

@@ -36,6 +36,7 @@ report lists the 10 biggest black areas.
 | 3e regen judged at the baked res, pack res stepping, bakereport oracle line; tiny rows stay informational | `796a848` | No overlap measure matched the engine (best worst-case error 30.8 points on seven meshes, notes "3e"); the engine's warning does not follow the tiny share (14 tables at 100 % tiny baked silent), so the density-sized tiny rows stay information; the likelier source of the remaining warnings is the LODs' lightmap UVs (`lod_uv_copy`, not built). Gate on copies: regen judged at 32, two meshes collapse to the volumetric fallback, one rewritten and re-read; the engine's number: unknown (no bake) |
 | 3f `lod_uv_copy` (LOD0's lightmap UVs projected onto the LODs) and `lod-uv-follow` on every lightmapped multi-LOD mesh, one row per mesh | this commit | Gate on copies of six Serre_GRP01 meshes, saved and re-read in a new process: Rock_5 LOD1/2 99 % / 97 % off LOD0's layout to 1.3 % / 1.2 % (seam slivers), LOD3 100 % to 26 %; Cabinet_028 and DishCabinet01Washer LODs to 0.05-0.2 %, overlap unchanged at 0.03 %; Kids_Game_P7Z refused before the write (7-11 % of the surface would collapse: its LOD0 is collapsed); Bridge_01's LODs already followed; a forced post-write failure was undone by a reload from disk, exactly. Reduction-generated LODs (settings-only path): not met, untested. The engine's number after the copy: unknown (no bake) |
 | GPU Lightmass backend (`"lighting": {"backend": "gpu"}`), engine crash fixed in a project-level plugin copy | in this tree | SUITE_1 copy: Preview and Production GPU bakes end to end through tm-step, 2672/2672 components lightmapped, reloaded from disk; bakereport parses the GPU run. Serre_GRP01 and the headset: unknown. Section "GPU Lightmass backend" |
+| GPU first: `"backend"` auto by default, size preflight (reduced settings or CPU), CPU fallback on any GPU failure, what baked recorded | branch `feat/gpu-auto-backend` | Unit tests (`Tests/test_gpu_bake.py`) and parse / compile checks only; no editor run (the card was busy). Section "GPU first" |
 
 Not built: the `fix_mirrored` action (reported only). Open: a re-baked Serre_GRP01 judged by eye and on
 the headset. Details: [HANDOFF.md](HANDOFF.md), "State on 2026-12-11".
@@ -132,8 +133,8 @@ when the numbers are right.
 ## GPU Lightmass backend (2026-12-11)
 
 The owner reversed the old "CPU only" decision: GPU Lightmass is a second bake backend, chosen per project with
-`intake.json` `"lighting": {"backend": "gpu"}` (default `"cpu"`, unchanged). Operator view: USER_GUIDE 6.2 "GPU
-Lightmass backend". Code: `webship/gpu_bake.py` (settings, quality table, project settings, the engine fix),
+`intake.json` `"lighting": {"backend": "gpu"}` (default `"cpu"` on 2026-12-11; since 2026-12-12 the default is `"auto"`,
+GPU first: section "GPU first" below). Operator view: USER_GUIDE 6.2 "Bake backend: GPU first" and "GPU Lightmass". Code: `webship/gpu_bake.py` (settings, quality table, project settings, the engine fix),
 `Tools/editor/tm_bake_gpu.py` (the bake session), `Tools/editor/tm_bake_gpu_verify.py` (the proof from disk),
 `Tools/tm-step.ps1` `Install-GpuLightmass` / `Invoke-GpuBake` (bake, testbake, bakelayers), `bake_log.py` (GPU runs).
 
@@ -237,6 +238,98 @@ Deleting the settings actor and saving only the map + `_BuiltData` are fine. Re-
 **Open:** the GPU atlas area (166 atlases against CPU's 21 clusters: measured on the export, 65 % of the allocated texels are empty, GPU Lightmass packs a fixed 32 nodes per 1024 atlas);
 the lightmap scores of the GPU bake (export stopped, see the table); the volumetric lightmap with 0 bricks (CPU: 3, both
 near empty on this map); a GPU bake on Serre_GRP01 (the scene GPU is for); the visual side by side (not made).
+
+## GPU first: auto, preflight, fallback (2026-12-12)
+
+The owner's rule: GPU Lightmass is the priority backend for every project, and a project too big for the card (or a
+GPU bake that fails) must still get its lightmaps. `"lighting" "backend"` absent or `"auto"` is now the default; `"gpu"`
+and `"cpu"` force one (a typo still raises). Operator view: USER_GUIDE "Bake backend: GPU first". Code:
+`webship/gpu_bake.py` (`auto_choice`, `plan`, `classify_failure`, `record_backend`, `record_vram`), `Tools/tm-step.ps1`
+(`Get-BakeBackend`, `Invoke-GpuFirst`, `Invoke-GpuBake`, `Save-BakeBackend`, `Get-VramUsedMb`), `Tools/editor/tm_bake_gpu.py`
+(`_preflight`), `webship/panel.py` (the Bake card's Auto), `bake_log.py` (`backend_choice` in `bake_last`). Tests:
+`Tests/test_gpu_bake.py`. Not run in an editor yet (the card was busy with another project's bake when this was built).
+
+**The order, each step printed and recorded:**
+1. **Can this machine bake on GPU?** (`decide_auto`) An NVIDIA RTX card (nvidia-smi: hardware ray tracing and a known
+   memory size), at least 8 GB, the engine's GPULightmass source, and the fixed build with a matching stamp or MSVC to
+   build it. Otherwise CPU, with the reason ("no NVIDIA RTX card found", "... MSVC ... not installed", ...).
+2. **Does the map fit?** (`plan`) Before the editor opens, from the map's last measured numbers
+   (`WebShip/reports/gpu_scene.json`), against nvidia-smi's free memory now; and again inside the bake session on the
+   live map, before `launch()`, where the editor's own use is already counted. Fits: GPU. Fits only with the reductions
+   (step (a) below): GPU, reduced. Too big even reduced: CPU (the session writes `WEBSHIP_GPU_BAKE TOOBIG` and quits
+   without baking). Forced `"gpu"` bakes anyway, reduced.
+3. **Did the GPU bake work?** Any failure (TOOBIG, out of video memory, device removed / hung, a crash, the runner's own
+   stall or timeout, tm-step's hung-editor timeout, no SAVED line, no fresh `_BuiltData`, the verify from disk) re-bakes
+   the same map at the same quality on CPU, unless the backend is forced to `"gpu"` (then the step fails, as before).
+   The class and the log line come from `classify_failure`, read before the verify session rotates the log. A throw on
+   the GPU route (the plugin build, the project settings, another GPU bake on the card) falls back too.
+4. **Recorded:** `intake.json` `"bake_backend"` `"bake"` / `"testbake"` / `"bakelayers"`: requested, chosen, used,
+   reason, fallback, quality, map; `bakereport` copies the `"bake"` one into `bake_last.backend_choice` and the report's
+   "Backend choice" line, when it matches the log it parsed. tm-step prints `WEBSHIP_BAKE_BACKEND <step>: lightmaps
+   baked by GPU|CPU Lightmass`. bakelayers: after a fallback the remaining layers bake on CPU, and the layers already
+   baked on GPU are named (mixed backends light slightly differently).
+
+**What bounds GPU Lightmass' memory, from the 5.9 source** (`Engine/Plugins/Experimental/GPULightmass/Source/
+GPULightmass/Private/`):
+- **Surface lightmaps do not scale video memory.** A Full Bake generates at most 128 tiles of work a frame with the
+  viewport non-realtime (`LightmapRenderer.cpp:3733` `NumWorkPerFrame`), round-robins the pending requests down to
+  128-255 (`:1926`), and works them in a pool of `LightmapTilePoolSize`^2 tiles (`:227`, five RGBA32F layers of 68 x 68,
+  `:241-252`; LRU, evicting, `:2014-2040`). Converged tiles are read back to the CPU and kept there (`LightmapStorage.cpp:89`:
+  uncompressed up to 65536 tile layers, "4 gig", Oodle-compressed beyond). So the texel total costs CPU RAM and time,
+  not VRAM. The pool is the one allocation a setting sizes (`GPULightmassSettings.h:128-131`: "Increasing this number
+  increases GPU memory usage"); logged "LightmapTilePool created with 1095.94MB" at the default 55
+  (`LightmapTilePool.cpp:182`). The scratch pool is sized by the tiles in flight, capped at 64 x 64 tiles (`:2073-2082`).
+- **The irradiance cache is fixed:** 4 M records x 2 buffers + a 16 M-entry hash table (`IrradianceCaching.h:29`,
+  `IrradianceCaching.cpp:14-66`), 576 MB logged, built in the scene's constructor and rebuilt on every revision
+  whether `bUseIrradianceCaching` is on or not (`Scene/Scene.cpp:71`, `:1597-1601`; the new one is built before the old
+  is released, so briefly two). **Turning it off frees nothing**, so it is not a lever.
+- **The volumetric lightmap scales with the scene:** bricks of 5^3 voxels over the importance volume at the detail cell
+  size (`VolumetricLightmap.cpp:94-95`, `:152-168`), refined near geometry, 33 B a display voxel (`:36-69`) plus validity
+  and two request buffers; the accumulation batch is a fixed 2048 bricks (`VolumetricLightmap.h:17`, `:452-463`). Only a
+  coarser cell shrinks it, and that changes the result.
+- **Ray tracing:** a BLAS per unique mesh LOD (a lightmap per LOD, halved per level, `Scene/StaticMesh.cpp:53-57`),
+  shared by its instances, plus a TLAS entry per instance (`LightmapRenderer.cpp:666-810`); every pending BLAS is built
+  at setup (`:883` `ProcessBuildRequests(bBuildAll)`).
+- **Failure in the RHI:** out of video memory is a Fatal log line and an exit, no crash report (`D3D12RHI/Private/
+  D3D12Util.cpp:758-820`, "Out of video memory trying to allocate a rendering resource"); a removed / hung device logs
+  "GPU crash detected" with the DXGI reason (`:880-900`). Before either, WDDM pages a full card to system memory: the
+  bake crawls and a long GPU frame can trip the 2 s TDR.
+
+**The model** (`gpu_bake.estimate`; MB): editor baseline (pre-launch only) + unique triangles x 100 B + instances x
+512 B + pool^2 x 0.3623 + scratch 54 + irradiance cache 2 x 576 + volumetric (cells / 64 x refined share 0.25 x
+4282 B + indirection + 31.5) + lightmap texels x 8 B (applied textures) + headroom max(1024, 8 % of the card).
+Measured terms: the tile pool and the irradiance cache (SUITE_1 log). Everything else is a named constant marked
+**TO CALIBRATE**: `tm-step` samples nvidia-smi every 5 s during each GPU session and appends the peak, the card before
+the session and both estimates to `WebShip/reports/gpu_vram.jsonl` (line `WEBSHIP_GPU_VRAM peak ...`). What it says
+today, Production on the RTX 5090 (32 GB, 30.6 GB free):
+
+| Scene | Inputs | Estimate (pre-launch) | Verdict |
+| --- | --- | --- | --- |
+| Mini fixture (`bake_facts_mini.json`) | 19 meshes, 193 k triangles, 1023 instances, 2.6 M texels | 9.1 GB (4.1 editor, 2.6 headroom, 1.1 pool, 1.2 cache) | gpu |
+| Serre_GRP01 (`bake_facts_serre.json`) | 675 meshes, 14.1 M triangles (LODs included), 945 instances, 3.6 M texels, 100 cm cells | 10.4 GB (+1.3 BLAS) | gpu |
+| A synthetic site | 120 M triangles, 2 M instances, 1 km x 1 km x 100 m at 50 cm | 34.8 GB (BLAS 11.4, volumetric 13.2); 34.1 reduced | cpu |
+
+**(a) Same quality, less memory** (`REDUCED`): the tile pool 55 -> 32 tiles a side (-725 MB; 1024 tiles stays 4x the
+255 a frame can have in flight, because an evicted tile restarts its samples, `:2033-2038`), and 8 tile passes a tick
+instead of 32 (no memory, but GPU frames 4x shorter against the TDR). The bake is slower, never different. Not used:
+irradiance caching off (frees nothing, see above), first-bounce ray guiding (already off; on, it adds three pool layers),
+a coarser volumetric cell (changes the result).
+
+**(b) Splitting the bake: not built, because the lightmaps would not be correct.** The engine would let one bake a
+subset: only registered, visible components enter the scene (`GPULightmass.cpp:127-131`), and the apply step leaves
+the build data of hidden levels alone (`Scene/Scene.cpp:1903-1913`, "Do not touch invisible, normal levels") while
+invalidating the visible ones (`:1919-1933`). But (1) a hidden sub-level's geometry is not in the ray-tracing scene, so
+it casts no shadow and bounces no light into the part being baked: seams of light leaks and missing occlusion at every
+split; (2) the volumetric lightmap is stored once, keyed to the persistent level (`:1957-1961`), so each pass would
+overwrite the last with a volume lit without the hidden parts. WebShip's Datasmith maps are also single persistent
+levels with nothing to split along. When a scene is too big, CPU Lightmass (which sees the whole scene) is the answer.
+
+**(c) CPU Lightmass** for the rest: the same map, the same quality, through the unchanged CPU path.
+
+**Open:** run it in an editor (auto on SUITE_1 and Serre_GRP01, a forced TOOBIG, a forced failure falling back);
+calibrate the constants from `gpu_vram.jsonl`; whether a pool of 32 thrashes on a big scene (the bake time says);
+whether GPU first is worth it on small scenes (SUITE_1 Production: 5.5 min GPU against 45 s CPU, table above: the
+owner's rule stands, the numbers are there); non-NVIDIA DXR cards are CPU under auto (no memory query).
 
 ## Density equalisation (2026-12-12)
 

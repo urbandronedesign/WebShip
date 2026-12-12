@@ -816,6 +816,10 @@ def run(world=None) -> dict:
     result["roughness_floor"] = roughness_floor()
     result["color_alpha"] = color_alpha()
     result["glass"] = glass_rule(world)
+    # named materials -> a WebShip preset (intake.json "materials": {"assign": {...}}, matassign.py); after the glass
+    # rule, so a glass reassigned to an opaque preset is not touched by it
+    from webship import matassign as _assign
+    result["assign"] = _assign.apply(world, _assign.config(_intake.load_intake().get("materials")))
     zones = _zones.get(world)
     after = _survey.survey(world, center=_zones.center(world, zones))
     seconds = round(time.time() - t0, 1)
@@ -842,6 +846,13 @@ def run(world=None) -> dict:
         share = "no geometry" if d["share"] is None else f"{d['share']:.0%} single-faced"
         lines.append(f"- `{p.rsplit('.', 1)[-1]}`: {'two-sided' if d['two_sided'] else 'one-sided'}, {share} of {d['m2']} m2")
     lines += [f"- changed: {c}" for c in gl["changed"]]
+    asg = result["assign"]
+    if asg["assigned"] or asg["missing"]:
+        lines += ["", "## Reassigned materials (intake.json materials.assign)", ""]
+        lines += [f"- `{n}` -> {t}" for n, t in sorted(asg["assigned"].items())]
+        lines.append(f"{asg['meshes']} meshes and {asg['overrides']} component overrides re-pointed by this run.")
+        if asg["missing"]:
+            lines.append("Not used in the map (check the names): " + ", ".join(f"`{n}`" for n in asg["missing"]))
     text = "\n".join(lines) + "\n\n" + _survey.to_markdown(after, "Survey after materials").replace("# Survey", "## Survey", 1)
     report = _intake.write_report("materials", text)
     data = _intake.load_intake()

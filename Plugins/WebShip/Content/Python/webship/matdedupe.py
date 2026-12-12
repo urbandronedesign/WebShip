@@ -100,11 +100,10 @@ def _world_materials(world) -> list:
     return list(seen.values())
 
 
-def apply(world) -> list[str]:
-    alias = aliases(_world_materials(world))
-    if not alias:
-        return []
-    canon = {p: unreal.load_asset(c) for p, c in alias.items()}
+def repoint(world, canon: dict) -> tuple[int, int]:
+    """Re-point every static mesh slot and component override in the map whose material path is a key of canon
+    {material path: material object} to that material; changed meshes are saved. Returns (meshes, overrides).
+    Shared by apply (duplicates -> their original) and matassign (named materials -> a WebShip preset)."""
     meshes = {}
     overrides = 0
     for actor in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.Actor):
@@ -133,5 +132,13 @@ def apply(world) -> list[str]:
             mesh.set_editor_property("static_materials", new)
             unreal.EditorAssetLibrary.save_asset(path.split(".")[0], only_if_is_dirty=False)
             changed += 1
+    return changed, overrides
+
+
+def apply(world) -> list[str]:
+    alias = aliases(_world_materials(world))
+    if not alias:
+        return []
+    changed, overrides = repoint(world, {p: unreal.load_asset(c) for p, c in alias.items()})
     return [f"identical materials merged: {len(alias)} duplicates -> their {len(set(alias.values()))} originals "
             f"({changed} meshes, {overrides} overrides re-pointed)"]

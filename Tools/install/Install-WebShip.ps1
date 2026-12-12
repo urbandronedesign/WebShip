@@ -15,7 +15,8 @@
     4  engine plugin + template   <toolkit>\Plugins\WebShip -> <EngineDir>\Plugins\Marketplace\WebShip, only from a
                    release toolkit (compiled DLL present); .webship-version records the version for -Update
     5  viewer tools  Tools\setup-pc.ps1 (npm packages, KTX-Software, Open Image Denoise)
-    6  GPU Lightmass patch   reported only (webship\gpu_bake.py's own check); built on the first GPU bake
+    6  GPU Lightmass patch   checked (webship\gpu_bake.py's stamp); copied from <DataRoot>\gpulightmass when the studio
+                          shared a prebuilt one (decision D4), else built on the first GPU bake
     7  build node only   Docker Desktop (check), the auto-logon account (documented steps printed, nothing changed)
     8  machine.json (%ProgramData%\WebShip), <DataRoot>\{inbox,jobs,out,machines}, then the machine report
                    (doctor.py --machine -> <DataRoot>\machines\<host>.json, .html, index.html)
@@ -388,8 +389,19 @@ else {
     $pkg = Join-Path $Toolkit "Intermediate\WebShipGPULightmass\GPULightmass"
     $mark = Join-Path $pkg "WEBSHIP_GPULIGHTMASS_PATCH.txt"
     $built = (Test-Path -LiteralPath (Join-Path $pkg "Binaries\Win64\UnrealEditor-GPULightmass.dll")) -and (Test-Path -LiteralPath $mark) -and ((Get-Content -LiteralPath $mark -Raw).Trim() -eq "$stampOut".Trim())
+    # Decision D4: a prebuilt patch is shared on the studio's data_root (gpulightmass\GPULightmass, copied there from a
+    # machine that built it), never in the public release: it is compiled from Epic's engine source.
+    $shared = Join-Path $DataRoot "gpulightmass\GPULightmass"
+    $sharedMark = Join-Path $shared "WEBSHIP_GPULIGHTMASS_PATCH.txt"
+    $sharedOk = (Test-Path -LiteralPath (Join-Path $shared "Binaries\Win64\UnrealEditor-GPULightmass.dll")) -and (Test-Path -LiteralPath $sharedMark) -and ((Get-Content -LiteralPath $sharedMark -Raw).Trim() -eq "$stampOut".Trim())
     if ($built) { Say OK "GPU Lightmass patch" "fixed build ready for this engine ($pkg)" }
-    else { Say WARN "GPU Lightmass patch" "no fixed build for this engine yet: it is built once on the first GPU bake (needs Visual Studio with the C++ tools), or shipped prebuilt in the toolkit" }
+    elseif ($sharedOk -and $CheckOnly) { Say WARN "GPU Lightmass patch" "a real run copies the studio's prebuilt patch from $shared" }
+    elseif ($sharedOk) {
+        & robocopy $shared $pkg /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
+        if ($LASTEXITCODE -ge 8) { Say FAIL "GPU Lightmass patch" "robocopy failed (exit $LASTEXITCODE) copying $shared" }
+        else { Say OK "GPU Lightmass patch" "prebuilt patch copied from the studio share ($shared)" }
+    }
+    else { Say WARN "GPU Lightmass patch" "no fixed build for this engine yet: it is built once on the first GPU bake (needs Visual Studio with the C++ tools). To spare the other machines that, copy a built one to $shared (see Docs\INSTALL.md)" }
 }
 
 # ---------------------------------------------------------------- 7. build node

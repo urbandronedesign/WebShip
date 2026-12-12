@@ -6,12 +6,14 @@ bakelayers with intake.json "lighting": {"backend": "gpu"}). Log lines tagged WE
     environment: WEBSHIP_GPU_MAP       /Game/Maps/X, the map opened on the command line (default: intake ship_map, else map)
                  WEBSHIP_GPU_SETTINGS  JSON from webship/gpu_bake.py for_project (default: resolved here, Production)
                  WEBSHIP_GPU_TIMEOUT_MIN (default 240), WEBSHIP_GPU_STALL_MIN (default 30: no progress for that long)
+                 WEBSHIP_GPU_FORCED=1  backend forced to "gpu": a scene the preflight finds too big bakes anyway
 
 Why a GUI editor and a tick callback (measured on SUITE_1, 2026-12-11; Docs/PLAN_BAKE_AUDIT.md "GPU Lightmass backend"):
 GPU Lightmass needs a ray-tracing RHI, so no commandlet and no -nullrhi, and it advances one batch of tiles per editor
 tick (FGPULightmassModule::EditorTick). A script that waits in a loop would block the very tick that bakes. So this
 script only registers a Slate post-tick callback and returns; the callback is a small state machine:
-  check the map the command line opened -> configure (settings written and read back) -> launch -> poll until the bake
+  check the map the command line opened -> preflight (the live map's size against the card's free memory: TOOBIG
+  quits before baking, so tm-step bakes on CPU) -> configure (settings written and read back) -> launch -> poll until the bake
   stops -> (gpu_bake.bake_end: a stop it did not ask for is saved when the last poll was high or "Total lighting time"
   was logged) -> delete the plugin's settings actor -> save the map and its _BuiltData only -> count the components
   that got a built lightmap -> SAVED line -> quit the editor.
@@ -123,6 +125,40 @@ def _total_time_logged() -> bool:
     return False
 
 
+def _preflight(world, cfg):
+    """The size preflight on the LIVE map (gpu_bake "The size preflight"), before launch(): its numbers go to
+    WebShip/reports/gpu_scene.json (tm-step's next preflight reads them before it opens an editor at all), the card's
+    free memory is read now, inside the session that bakes (so the editor's own use is already counted). "reduced":
+    the plan's overrides go into cfg (same quality, smaller tile pool). "cpu": a TOOBIG line and quit without baking, so
+    tm-step falls back to CPU Lightmass; with the backend forced to "gpu" (WEBSHIP_GPU_FORCED=1) it bakes anyway,
+    reduced. A preflight that fails for itself never stops the bake (logged, then the bake runs as before)."""
+    from webship import gpu_bake
+    try:
+        scene = gpu_bake.scene_from_world(world)
+        proj = unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir())
+        gpu_bake.write_json(gpu_bake.scene_file(proj), scene)
+        p = gpu_bake.plan(scene, cfg, gpu_bake.bake_gpu(gpu_bake.query_gpus()), in_session=True)
+    except Exception:  # noqa: BLE001
+        _log("PREFLIGHT skipped: " + traceback.format_exc().replace("\n", " | "))
+        return "skipped"
+    est = p.get("estimate") or {}
+    _log("PREFLIGHT " + json.dumps({"verdict": p["verdict"], "reason": p["reason"], "need_mb": est.get("need_mb"),
+                                    "free_mb": p.get("free_mb"), "terms_mb": est.get("terms_mb"),
+                                    "unique_triangles": scene.get("unique_triangles"),
+                                    "instances": scene.get("instances"), "vlm_cells": scene.get("vlm_cells")},
+                                   sort_keys=True))
+    if p["verdict"] in ("reduced", "cpu"):
+        cfg.update(p["overrides"])
+    if p["verdict"] == "cpu":
+        if os.environ.get("WEBSHIP_GPU_FORCED") == "1":
+            _log(f"PREFLIGHT too big, baking anyway (backend forced to gpu), reduced: {p['reason']}")
+            return "forced"
+        unreal.log_error(f"{TAG} TOOBIG {p['reason']}")
+        _quit()
+        return "toobig"
+    return p["verdict"]
+
+
 def _rt_check():
     # r.RayTracing is read-only after startup: if the -ini override did not take, GPU Lightmass cannot start
     val = unreal.SystemLibrary.get_console_variable_int_value("r.RayTracing")
@@ -167,6 +203,8 @@ def _tick(_dt):
             if settings is None:
                 raise RuntimeError("the map has no GPU Lightmass settings actor (GPULightmassSubsystem.get_settings None)")
             s["cfg"] = _settings()
+            if _preflight(world, s["cfg"]) == "toobig":
+                return
             s["applied"] = gpu_bake.apply(settings, s["cfg"], world)
             _log("SETTINGS " + json.dumps({"quality": s["cfg"].get("quality"), **s["applied"]}, sort_keys=True))
             sub.set_realtime(False)               # the non-realtime workload factor: tiles per tick at full speed

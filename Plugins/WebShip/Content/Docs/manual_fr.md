@@ -1,0 +1,927 @@
+# Manuel d'utilisation de WebShip
+
+WebShip est un plugin d'éditeur pour Unreal Engine 5.9, pensé pour les architectes et les graphistes archviz. Il
+importe une scène Twinmotion, SketchUp ou Datasmith dans Unreal, la prépare (matériaux, végétation, effets, ciel et
+soleil, éclairage précalculé), puis la publie sous forme de visite interactive : une page web pour le navigateur de
+bureau et le navigateur du Meta Quest, une application Quest, ou les builds Unreal classiques.
+
+Ce manuel s'adresse à la personne qui prépare et présente la scène. Il indique où cliquer et où trouver les résultats.
+Tout se fait depuis le menu **WebShip**, le **panneau WebShip** ou quelques commandes PowerShell. Les libellés de
+l'interface sont en anglais : ils sont cités tels quels, avec leur sens en français entre parenthèses la première fois.
+
+## 1. Ce que fait WebShip
+
+WebShip est une chaîne d'étapes. Chaque étape écrit un court rapport, pour vérifier le résultat avant de continuer.
+
+```
+Twinmotion (.tm) ou SketchUp (.skp)
+   │  un seul export dans Twinmotion : File ▸ Export to Datasmith file
+   ▼
+Nouveau projet Unreal, scène importée            (WebShip crée le projet pour vous)
+   │  préparation : optimisation, matériaux, végétation, effets, ciel et soleil
+   ▼
+Précalcul de l'éclairage (GPU Lightmass d'abord, CPU en secours) + audit du bake
+   │
+   ├──► export three.js / WebXR ──► navigateur de bureau
+   │                             ──► Quest Browser (ENTER VR)
+   │                             ──► lien public (GitHub Pages)
+   │                             ──► application Quest native (APK construit depuis le même viewer)
+   │
+   └──► builds Unreal (voie historique) : APK Quest, build web (WebGPU, sans VR)
+```
+
+Quelle sortie choisir :
+
+| Sortie | Ce dont le visiteur a besoin | VR | Remarques |
+| --- | --- | --- | --- |
+| **Viewer three.js / WebXR** | un lien | oui, dans le Quest Browser | La voie recommandée. La lumière vient de votre bake Unreal. Quelques minutes d'export |
+| **Application Quest issue du viewer** | l'APK installé sur le casque | oui, démarre en VR | La même page empaquetée en application : ni navigateur, ni internet |
+| **APK Quest Unreal** | l'APK installé sur le casque | oui | Construit par Unreal. Builds plus longs |
+| **Build web Unreal** | un lien | jamais | WebGPU, Chrome ou Edge sur ordinateur uniquement |
+
+Ce qui passe depuis Twinmotion : la géométrie, les matériaux (textures, couleurs, répétitions), les caméras, les
+decals, la végétation, la date et le lieu qui placent le soleil, l'image du ciel, les points d'effets (feu, fumée, eau,
+pluie...). Ce qui ne passe pas : la météo, les saisons, le vent, les personnages et véhicules animés, l'étalonnage
+colorimétrique de Twinmotion. WebShip ajoute son propre soleil et son propre ciel.
+
+## 2. Installer WebShip
+
+WebShip fonctionne sous **Windows 10 ou 11** avec **Unreal Engine 5.9**.
+
+### Ce qu'il vous faut
+
+| Quoi | Obligatoire ? | Pourquoi |
+| --- | --- | --- |
+| Unreal Engine 5.9 (Epic Games Launcher) | obligatoire | Les plugins sont compilés pour cette version |
+| [Node.js](https://nodejs.org) 20 ou plus récent (LTS) | obligatoire | L'export web : compression, traitement des lightmaps, serveur de prévisualisation local |
+| [7-Zip](https://www.7-zip.org) | obligatoire une fois | Le script d'installation s'en sert pour décompresser l'outil de compression de textures |
+| Carte NVIDIA RTX, 8 Go ou plus | recommandé | Bake rapide sur la carte graphique. Sans elle, WebShip calcule sur le processeur (plus lent) |
+| Visual Studio 2022 avec **Game development with C++** | recommandé | Le premier bake GPU (environ 2 minutes, une seule fois), l'APK Quest Unreal, la recompilation des plugins pour une autre version du moteur |
+| Google Chrome | facultatif | Captures d'écran de l'export et cartes d'imposteurs de la végétation |
+| Twinmotion 2025 ou plus récent | facultatif | Partir d'une scène Twinmotion ou SketchUp |
+| Android SDK, NDK et JDK 21 | facultatif | Uniquement pour l'APK Quest Unreal. La page web n'en a pas besoin |
+
+### Installer la boîte à outils (une fois par PC)
+
+1. Téléchargez la boîte à outils, `WebShip-<version>-UE<engine>-Toolkit.zip`, depuis la page des versions (Releases) du
+   dépôt WebShip. Elle contient les deux plugins (déjà compilés), le dossier `Tools` et la documentation.
+2. **Débloquez le zip** avant de le décompresser : clic droit sur le zip ▸ **Propriétés** ▸ cochez **Débloquer** ▸
+   **OK**. Sans cela, Windows peut refuser d'exécuter les scripts.
+3. **Décompressez-le** dans un chemin court et durable, par exemple `C:\WebShip`. Chaque projet pointe vers ce dossier :
+   ne le laissez pas dans Téléchargements et ne le déplacez pas ensuite.
+4. **Lancez le script d'installation** dans PowerShell :
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File C:\WebShip\Tools\setup-pc.ps1
+   ```
+
+Il vérifie Node.js et Chrome, puis installe les paquets three.js, le compresseur de textures (KTX-Software) et le
+débruiteur de lightmaps (Open Image Denoise). Chaque ligne indique **OK**, **WARN** (facultatif, absent) ou **FAIL**
+(obligatoire, absent, avec la marche à suivre). Il se termine par `WEBSHIP_SETUP PASS`. Vous pouvez le relancer à tout
+moment ; `-CheckOnly` fait le bilan sans rien télécharger.
+
+Autres téléchargements de la page des versions : `WebShip-<version>-UE<engine>.zip` contient le plugin d'éditeur seul
+(les entrées d'export, de bake et de build échouent alors, car elles ont besoin du dossier `Tools`), et
+`WebShipXR-<version>-UE<engine>.zip` le plugin VR de l'APK Quest Unreal (déjà inclus dans la boîte à outils).
+
+### Ajouter WebShip à un projet
+
+- **Depuis une scène Twinmotion ou SketchUp :** WebShip crée le projet pour vous, plugin déjà relié (chapitre 4).
+- **Un projet Unreal existant :** fermez son éditeur, puis :
+
+```powershell
+C:\WebShip\Tools\install-into-project.ps1 -Project D:\Projects\MyProject
+```
+
+Le plugin est relié au projet par un lien (tous les projets partagent une seule copie, donc une mise à jour les touche
+tous) et activé pour l'éditeur seulement : il ne se retrouve jamais dans un build. Si vous transmettez le projet, son
+destinataire installe WebShip lui aussi.
+
+### Vérifier que tout fonctionne
+
+1. Ouvrez le projet. L'**Output Log** (journal de sortie) affiche `WebShip: toolsets registered`.
+2. Un menu **WebShip** apparaît dans la barre de menus de l'éditeur, et un bouton **WebShip** dans la barre d'outils du
+   Level Editor.
+3. **WebShip ▸ Setup ▸ Check setup (doctor)** (vérifier l'installation) liste chaque prérequis en OK, WARN ou FAIL.
+   Chaque ligne FAIL dit ce qui manque. Les lignes « three.js: ... » concernent l'export web.
+
+### Mettre à jour et désinstaller
+
+- **Mise à jour :** fermez tous les éditeurs qui utilisent WebShip, renommez l'ancien dossier (`C:\WebShip-old`),
+  décompressez la nouvelle version au même endroit, relancez `setup-pc.ps1`. Les projets la prennent en compte sans
+  rien refaire ; leurs réglages et exports restent dans le dossier `WebShip` de chaque projet.
+- **Désinstaller d'un projet :** `install-into-project.ps1 -Project <dossier> -Uninstall` (éditeur fermé). Seul le
+  lien est supprimé, jamais vos fichiers.
+
+## 3. WebShip dans l'éditeur Unreal
+
+### Le menu WebShip
+
+Le menu **WebShip** de la barre de menus compte sept sections. Chaque entrée a une infobulle qui explique son rôle.
+
+| Section | Entrées |
+| --- | --- |
+| **three.js / WebXR** | Export for three.js / WebXR (and preview) · Preview three.js in the browser · Preview three.js on Quest (Browser, WebXR) · Prepare web site folder (GitHub Pages)... |
+| **Light baking** (précalcul de l'éclairage) | Bake audit: what to keep out of the light bake · Apply bake audit advice · Open last bake audit report · Equalise lightmap density · Open lightmap quality report · Open bake report · Test bake (headless): copy the command · Lighting preset: (cinq préréglages) · Remove Twinmotion lighting... · Bake lighting now (in the editor) |
+| **Grab and variants** (saisie et variantes) | Make selected objects grabbable · Make selected objects not grabbable · Add variant group from selection (object + materials) · Undo last grab / variant change · Edit variants.json (rename groups, options, wildcards) |
+| **Setup** (configuration) | Open WebShip panel · New project from Twinmotion / SketchUp... · Check setup (doctor) · Rebuild panel (reset design) · Rebuild Niagara library |
+| **Meta Quest 3** | Set up project for Quest... · Set up VR for this map · Build Quest APK (Development) · Build Quest APK (Shipping) · Install and launch on Quest · Check Quest connection |
+| **Web** | Build web (Development) and play · Build web (Shipping) · Play last web build |
+| **Help** (aide) | Open output folder · Open WebShip guide |
+
+Les résultats courts s'affichent en notification dans un coin de l'éditeur, puis disparaissent. Les erreurs, et les
+résultats qui demandent une action (une commande à coller, un redémarrage), restent affichés dans une boîte de
+dialogue. Les actions longues montrent une barre de progression. Exports et builds tournent dans leur propre fenêtre de
+console : vous pouvez continuer à travailler dans l'éditeur.
+
+### Le panneau WebShip
+
+Ouvrez-le avec le bouton **WebShip** de la barre d'outils, ou **WebShip ▸ Setup ▸ Open WebShip panel**. C'est un onglet
+de l'éditeur, à ancrer où vous voulez, qui suit le thème de l'éditeur. L'action principale de chaque carte est le
+bouton mis en évidence. Un bouton grisé explique pourquoi au survol. La ligne d'état, en bas, signale quand un build
+tourne et quand il est terminé.
+
+| Onglet | Ce qu'il montre | Boutons |
+| --- | --- | --- |
+| **Setup** | Le projet, sa map, s'il est configuré pour le Quest ; une ligne d'état pour les outils Android, les outils web, le projet et le casque (vert OK, jaune avertissement, rouge bloque un build) | **Details**, **Check again**, **Set up project for Quest...**, **Open output folder** |
+| **WebXR (three.js)** | Le dernier export : taille, date, map, groupes de variantes, objets saisissables | **Export + preview**, **Preview in browser**, **Preview on Quest**, **Web site folder...** |
+| **Quest APK** | Le dernier APK Quest Unreal ; un choix Development / Shipping | **Build APK**, **Install and launch**, **Check connection** |
+| **Web** | Le dernier build web Unreal ; un choix Development / Shipping | **Build web**, **Play last build** |
+| **VR interaction** | Si l'APK Quest contient la saisie et les variantes à jour | **Make grabbable**, **Not grabbable**, **Add variant group**, **Edit variants.json**, **Set up VR** |
+| **Audits & Baking** | Cinq cartes : **Lighting** (éclairage), **Bake lighting** (avec ses **GPU Lightmass settings**), **Bake audit**, **Last bake** (dernier bake), **Test bake and lightmap quality** | **Apply lighting**, **Save settings**, **Reset to quality**, **Bake lighting**, **Run bake audit**, **Apply fixes**, **Open reports** |
+| **Guide** | Ce manuel, dans l'éditeur | aucun |
+
+L'onglet **Guide** affiche ce manuel. En haut de la page, le sélecteur **English / Français** change la langue.
+**WebShip ▸ Help ▸ Open WebShip guide** ouvre le panneau ; cliquez sur son onglet **Guide** pour lire le manuel.
+
+Quand une mise à jour de WebShip ajoute des éléments au panneau (par exemple la ligne **Backdrop** ou les réglages GPU
+Lightmass), un panneau construit auparavant ne les a pas encore : l'Output Log indique ce qui manque.
+**WebShip ▸ Setup ▸ Rebuild panel (reset design)** (reconstruire le panneau) les ajoute. Comme cela annule les
+retouches faites dans le designer UMG, une confirmation est demandée.
+
+### Où vont les fichiers
+
+| Dossier | Contenu |
+| --- | --- |
+| `<Project>\WebShip\intake.json` | Les réglages WebShip du projet (chapitre 13) |
+| `<Project>\WebShip\reports\` | Un rapport par étape : import, plan, matériaux, éclairage, audit du bake, rapport de bake, qualité des lightmaps, bakes de test |
+| `<Project>\WebShip\three\` | L'export web (`ExportReport.txt` liste chaque étape et son résultat) |
+| `<Project>\WebShip\variants.json` | Les objets saisissables et le menu des variantes |
+| `<Project>\Saved\WebShip\` | Journaux, dossier du site web, APK et builds web Unreal (**Open output folder**) |
+
+## 4. De Twinmotion ou SketchUp à Unreal
+
+Unreal ne lit pas les fichiers `.tm` et Twinmotion ne se pilote pas par script : vous lancez une fois l'exporteur de
+Twinmotion, WebShip fait le reste.
+
+### Créer le projet
+
+1. Lancez l'import : **WebShip ▸ Setup ▸ New project from Twinmotion / SketchUp...** depuis n'importe quel projet
+   équipé de WebShip, ou dans PowerShell :
+
+   ```powershell
+   C:\WebShip\Tools\tm-intake.ps1 -Tm "D:\Scenes\MyScene.tm" -Projects D:\Projects
+   ```
+
+   Sans `-Tm`, un sélecteur de fichier s'ouvre. `-Projects` est le dossier où créer le projet ; `-Name` lui donne un
+   autre nom.
+2. **Un modèle SketchUp** (`.skp`) : Twinmotion démarre vide, le chemin du modèle dans le presse-papiers. Cliquez sur
+   **Import**, collez avec **Ctrl+V**, **Open**, **Import**. Une fois l'import terminé, WebShip place le dossier d'export
+   dans le presse-papiers : passez à l'étape 3.
+3. Twinmotion ouvre la scène, le **dossier** d'export dans le presse-papiers. Dans Twinmotion, choisissez
+   **File ▸ Export to Datasmith file ▸ Standard**. Cliquez dans la barre d'adresse, collez (**Ctrl+V**), validez avec
+   Entrée (vous êtes alors dans le dossier), saisissez le nom du projet comme nom de fichier, **Save**.
+4. Patientez. WebShip détecte la fin de l'export, le vérifie (fichiers manquants, maillages énormes, decals, vitrages),
+   crée le projet Unreal, le compile (quelques minutes la première fois), importe la scène dans `/Game/Maps/<Name>` et
+   ouvre le rapport d'import.
+
+### La suite
+
+La préparation se fait par étapes, une commande chacune, éditeur du projet fermé (le chapitre 14 les liste). Le plus
+simple est de toutes les enchaîner :
+
+```powershell
+C:\WebShip\Tools\tm-step.ps1 -Project D:\Projects\MyScene -Step all
+```
+
+| Étape | Ce qu'elle fait pour vous |
+| --- | --- |
+| **Plan** | Détermine le type de scène (intérieur, extérieur, grand site, produit) et jusqu'où optimiser pour tenir les budgets. Lecture seule ; les raisons sont dans `plan.md` |
+| **Optimize** | Zones, niveaux de détail, maillages énormes allégés, matériaux identiques fusionnés, élagage de la végétation |
+| **Materials** | Les matériaux Twinmotion deviennent des matériaux WebShip légers aux mêmes textures et valeurs ; règle des vitrages ; vos réaffectations de matériaux (chapitre 5) |
+| **Impostors** | La végétation lointaine devient des cartes texturées (chapitre 8) |
+| **Lighting** | Ciel, soleil, exposition, volume de bake (chapitre 6) |
+| **Audit** | L'audit du bake, qui corrige ce qu'il peut corriger sans risque (chapitre 7) |
+| **Effects** | Feu, fumée, eau et météo placés d'après les points d'effets Twinmotion (chapitre 8) |
+| **Start** | Le point de départ, sous une caméra Twinmotion ou à l'endroit le plus dégagé du sol |
+| **VR** | Le mode de jeu Quest et la zone de téléportation |
+| **Ship** | Une copie optimisée de la map pour les builds, seulement si vous travaillez avec des objets séparés (chapitre 13, `prep_stage`) |
+| **Bake** et **Bake report** | Le précalcul de l'éclairage et son compte rendu (intérieurs ; les extérieurs ont un éclairage dynamique, sans bake) |
+
+`all` s'arrête à la première étape en échec ; corrigez le problème puis reprenez avec `-From <étape>`. Un intérieur
+demande environ 30 à 45 minutes, l'essentiel pour le bake.
+
+**Le type de scène.** Si WebShip se trompe, fixez-le vous-même dans `intake.json` : `"profile": "interior"` et
+`"profile_source": "user"`, puis relancez l'étape Plan. Un extérieur reçoit un éclairage dynamique (sans bake) ;
+indiquez `"profile": "interior"` pour précalculer un site classé en extérieur.
+
+**Contrôlez le rendu** dans l'éditeur : dans l'Outliner, clic droit sur une caméra Twinmotion ▸ **Pilot**.
+
+## 5. Matériaux et vitrages
+
+L'étape **Materials** remplace les lourds matériaux maîtres de Twinmotion par des matériaux WebShip légers qui gardent
+les mêmes textures, couleurs et répétitions. Une copie du contenu importé est d'abord conservée dans
+`<Project>\Saved\WebShipBackup\`. Le rapport `reports\materials.md` liste les changements.
+
+### Les vitrages
+
+Twinmotion modélise les vitrages comme de simples feuilles sans épaisseur. La règle des vitrages de WebShip leur rend
+l'aspect d'un vrai verre :
+
+- **Double face si nécessaire :** une vitre faite d'une seule feuille est dessinée des deux côtés, si bien qu'une paroi
+  vitrée ne disparaît plus vue de l'arrière. Un bloc de verre fermé reste simple face.
+- **Transparent :** le verre clair (non teinté) est limité à 15 % d'opacité ; un verre invisible (opacité 0) est
+  remonté à 5 %. Les verres teintés et l'eau gardent leur propre opacité.
+- **Des reflets de verre :** une réflexion d'intensité normale, qui augmente aux angles rasants sans devenir un miroir.
+- **Dans le bake :** le verre clair ne projette pas d'ombre, le verre foncé une ombre grise. Refaites le bake après un
+  changement.
+
+Le viewer web reçoit les mêmes informations : le verre y a le même aspect. Les visiteurs peuvent aussi y essayer des
+teintes de verre (chapitre 11). Pour modifier la règle sur un projet, éditez `"materials": {"glass": {...}}` dans
+`intake.json` (chapitre 13) : `two_sided` (`auto`, `all` ou `none`), `min_opacity`, `max_opacity`, `specular`,
+`fresnel`.
+
+### Un objet, un matériau : les préréglages de réaffectation
+
+Un objet Twinmotion ou SketchUp arrive souvent composé de plusieurs matériaux sans rapport : l'ossature d'une serre peut
+arriver en chrome miroir, en peinture carrosserie et en gris par défaut, si bien que ses montants paraissent blancs,
+verts ou noirs selon l'angle. Vous le réglez une fois pour toutes dans les réglages du projet, en réaffectant les
+matériaux par leur nom :
+
+```json
+"materials": {
+  "assign": {
+    "Silver": "white_aluminium",
+    "Car_paint_Black_Matte_2": "white_aluminium",
+    "Default_material": "white_aluminium"
+  }
+}
+```
+
+- Les **noms** à gauche sont ceux des matériaux tels qu'ils apparaissent dans le rapport Materials et dans l'export.
+- Les **cibles** sont un préréglage WebShip, ou le chemin d'un de vos matériaux (`/Game/...`) :
+
+| Préréglage | Aspect |
+| --- | --- |
+| `white_aluminium` | Métal laqué blanc (menuiserie, ossature) : identique sous tous les angles |
+| `brushed_aluminium` | Métal brossé brut |
+| `black_matte` | Noir mat |
+
+Chaque maillage et chaque surcharge de la map qui utilise un matériau nommé est réaffecté, à chaque passage de l'étape
+Materials : la correction survit donc à une nouvelle exécution. Une réimportation ramène les anciens matériaux, et le
+passage suivant de Materials les réaffecte. Un préréglage mal orthographié arrête l'étape avec un message, plutôt que de
+garder l'ancien matériau sans rien dire.
+
+## 6. Éclairage : ciel, HDRI, fond projeté et soleil
+
+### La carte Lighting
+
+Ouvrez l'onglet **Audits & Baking** du panneau. La première carte, **Lighting**, choisit le ciel et le soleil du
+prochain réglage d'éclairage :
+
+| Ligne | Choix |
+| --- | --- |
+| **Sky** (ciel) | **Automatic backdrop** (fond automatique, par défaut quand la scène n'apporte pas de ciel ; son libellé indique le préréglage choisi la dernière fois) · **Engine sky** (ciel du moteur) · un préréglage d'éclairage · **Twinmotion HDRI** (l'image de ciel de la scène, s'il y en a une) · **Poly Haven...** · **Custom .hdr...** (fichier personnel) |
+| **Backdrop** (fond projeté) | **Auto** · **Ground-projected** (projeté au sol) · **Plain dome** (simple dôme) |
+| **Sun** (soleil) | **Twinmotion date and site** (date et lieu Twinmotion) · **Aligned to the HDRI sun** (aligné sur le soleil de l'HDRI) · **Default** (par défaut) · **Hand-set (keep)** (réglé à la main, apparaît quand vous avez fixé le soleil dans `intake.json`) |
+| **Exposure (EV)** | Un nombre de -10 à 10 (plus haut = plus clair). Laissé tel quel, un nouveau ciel apporte sa propre exposition |
+| **Sky rotation (deg)** | Un angle ; vide = automatique (le ciel tourne pour que son soleil corresponde à celui de la scène) |
+
+Cliquez sur **Apply lighting**. Le réglage d'éclairage est rejoué sur la map ouverte (une seule annulation, la map est
+enregistrée) et la ligne **Current** indique ce qui a été utilisé. Seule une combinaison impossible est refusée, avec
+la raison (par exemple le soleil de la date quand la scène n'a ni date ni lieu). Faites ensuite le bake (chapitre 7) si
+la map est précalculée. Un extérieur en éclairage dynamique montre le changement immédiatement.
+
+### Les préréglages d'éclairage
+
+Cinq préréglages, chacun avec une image de ciel fournie (Poly Haven, CC0), son soleil, son exposition et ses lampes.
+Choisissez-en un dans la ligne **Sky**, ou via **WebShip ▸ Light baking ▸ Lighting preset: ...** :
+
+| Préréglage | Usage |
+| --- | --- |
+| **Day, partly cloudy** | Jour, partiellement nuageux : la lumière du quotidien |
+| **Day, clear sky** | Jour, ciel dégagé : soleil franc, ciel bleu |
+| **Overcast (soft, no hard shadows)** | Ciel couvert : lumière douce et homogène |
+| **Golden hour (low warm sun)** | Heure dorée : soleil bas et chaud, ombres longues |
+| **Night (Twinmotion lamps on)** | Nuit : pas de soleil, les lampes Twinmotion éclairent le bake |
+
+**Remove Twinmotion lighting...** (supprimer l'éclairage Twinmotion) efface les lampes, le soleil, la sky light, le
+brouillard et les volumes de post-process apportés par l'import (tout ce que WebShip n'a pas créé), en une seule
+annulation. À utiliser quand vous ne voulez que le ciel et le soleil de WebShip.
+
+### Une HDRI Poly Haven
+
+Choisissez **Sky ▸ Poly Haven...** puis **Apply lighting**. L'onglet **Guide** du panneau se transforme en galerie des
+HDRI de Poly Haven (toutes gratuites, CC0) : vignettes, champ de recherche (nom, mot-clé, auteur), filtre par catégorie
+et **Resolution** (1k, **2k** par défaut, 4k ; un fichier plus lourd donne un ciel plus net et un import plus lent).
+Cliquez sur une image : WebShip la télécharge dans `<Project>\WebShip\hdri\`, la vérifie, repère son soleil, ajoute le
+photographe à la page Credits du viewer, l'applique avec le soleil, l'exposition, la rotation et le fond de la carte, puis
+revient à l'onglet **Audits & Baking**. La ligne Sky affiche alors **Poly Haven: <nom> (2k)**.
+
+- Un fichier déjà téléchargé ne l'est pas une seconde fois.
+- Sans réseau, rien ne change et un message le signale. La liste est conservée 12 heures : une fois vue, elle reste
+  consultable hors ligne.
+- Quand le panneau est fermé, la galerie s'ouvre dans votre navigateur web.
+- Les images marquées **sky only** n'ont pas de sol sur la photo (les préréglages fournis sont de ce type).
+
+### Le fond projeté
+
+Le fond projeté (backdrop) plaque l'image du ciel sur le sol autour du bâtiment : la moitié basse de la photo devient
+un sol vu en perspective depuis la hauteur des visiteurs, au lieu d'une image à l'infini.
+
+- **Auto** (par défaut) : projeté pour une photo avec un vrai sol (la plupart des images Poly Haven, votre propre
+  fichier), pas pour une image de ciel seul, un préréglage ou le ciel Twinmotion. Le fond automatique est toujours
+  projeté.
+- **Ground-projected :** toujours (une image de ciel seul reçoit le sol synthétique de WebShip).
+- **Plain dome :** jamais.
+
+WebShip centre la projection sur le bâtiment principal et en trouve seul le rayon et la hauteur. Ces valeurs sont
+enregistrées dans `intake.json`, sous `"lighting"` ▸ `"backdrop"` ; modifiez-les là et le passage suivant garde les
+vôtres. Le viewer web affiche la même projection.
+
+### Le soleil
+
+- **Twinmotion date and site :** le soleil est orienté d'après la date, l'heure et le lieu géographique de la scène,
+  comme dans Twinmotion. Une date de nuit l'éteint. Si le fuseau horaire ou le nord sont faux, renseignez
+  `utc_offset_hours` ou `north_yaw` dans `"lighting"` (chapitre 13).
+- **Aligned to the HDRI sun :** le soleil suit celui qu'on voit dans l'image du ciel.
+- **Default :** le soleil par défaut de WebShip, à 40 degrés de hauteur.
+
+Le ciel tourne toujours pour placer son soleil sous celui de la scène. Pour l'orienter vous-même, saisissez un angle
+dans **Sky rotation (deg)**.
+
+## 7. Précalculer l'éclairage (bake)
+
+Sur le web et sur le Quest, il n'y a pas de lumière indirecte en temps réel : **toute la lumière douce et les rebonds
+viennent du bake**. Une map non précalculée s'exporte plate et sombre. Les lumières doivent être **Static** ou
+**Stationary** ; une lumière **Movable** n'est jamais précalculée.
+
+### Lancer le bake depuis le panneau
+
+Dans l'onglet **Audits & Baking**, carte **Bake lighting** :
+
+1. **Lightmass** : **Auto (GPU first)** (automatique, GPU d'abord ; par défaut), **CPU Lightmass** ou **GPU Lightmass**.
+2. **Quality** (qualité) : **Preview**, **Medium**, **High** ou **Production** (Production pour le bake final).
+3. Cliquez sur **Bake lighting**. La ligne au-dessus du bouton indique quel calculateur va tourner, et pourquoi.
+
+Comment décide **Auto** : GPU Lightmass quand ce PC a une carte NVIDIA RTX (8 Go ou plus), peut construire la copie
+corrigée de GPU Lightmass fournie par WebShip (Visual Studio, environ 2 minutes, une seule fois) et que la map tient dans
+la mémoire de la carte (un contrôle de taille). Sinon, CPU Lightmass. Si un bake GPU échoue (mémoire vidéo saturée,
+réinitialisation du pilote, plantage), la même map est recalculée sur le CPU à la même qualité, et le message dit
+pourquoi. Un bake ne s'arrête jamais sans solution.
+
+GPU Lightmass exige un éditeur ouvert avec lui. Si cet éditeur a été ouvert sans, **Bake lighting** propose
+d'enregistrer, de fermer et de rouvrir l'éditeur avec GPU Lightmass ; cliquez de nouveau sur **Bake lighting** à son
+retour. En mode **Auto**, répondre **No** lance plutôt le bake sur le CPU, ici. La première fois, les shaders Windows du
+projet se recompilent une fois (plusieurs minutes). **Enregistrez la map après un bake GPU.**
+
+**WebShip ▸ Light baking ▸ Bake lighting now (in the editor)** est la voie rapide : CPU, qualité Production, ici et
+maintenant. Éditeur fermé, `tm-step.ps1 -Step bake` fait la même chose sans fenêtre, GPU d'abord.
+
+### Les réglages GPU Lightmass
+
+Sous les listes Lightmass et Quality, la section **GPU Lightmass settings** montre les valeurs que le prochain bake GPU
+utilisera à la qualité choisie. Chaque ligne a une courte note qui dit ce qu'elle arbitre. La section est grisée quand
+**CPU Lightmass** est choisi.
+
+| Réglage | Ce qu'il arbitre | Intérieur (typique) | Extérieur (typique) |
+| --- | --- | --- | --- |
+| **GI samples** | Bruit de la lumière indirecte contre durée du bake | celui de la qualité (2048 et plus pour une pièce sombre et tachée) | celui de la qualité |
+| **Shadow samples** | Douceur des bords d'ombre | celui de la qualité | celui de la qualité |
+| **Irradiance cache** | On : rebonds plus clairs et plus rapides, léger biais | On | Off |
+| **Cache quality** | Moins de taches dans les coins sombres contre durée | 256 ou plus | (cache désactivé) |
+| **Cache cell size** | Plus petit : rebonds plus fins, moins de fuites, plus lent | 32 (16 pour les petites pièces) | (cache désactivé) |
+| **Corner rejection** | Plus haut : moins de fuites dans les angles, plus de bruit | 1 à 2 | (cache désactivé) |
+| **Leak prevention** | Empêche la lumière de fuir sous les murs ; plus de points brillants | On si la lumière fuit | Off |
+| **Ray guiding** | Les pièces éclairées par les fenêtres convergent plus vite | On pour les pièces éclairées par les fenêtres | Off |
+| **Denoiser** | Intel OIDN : propre ; Firefly removal only : garde le grain ; None : brut | Intel OIDN | Intel OIDN |
+| **Volumetric quality** | Lumière sur les objets mobiles et la végétation | celui de la qualité | celui de la qualité |
+| **Volumetric cell (cm)** | Vide : réglage du monde. Le diviser par deux peut coûter 8 fois plus de mémoire et de temps | vide | vide, ou 200 et plus sur un grand site |
+| **Compress lightmaps** | Auto : choix du bake. Off : pas d'artefacts en blocs, 4 fois plus lourd sur disque | Auto | Auto |
+
+- **Modifier une valeur la fige** (« Pinned » dans la note). Les quatre nombres d'échantillons sont figés pour la
+  qualité choisie seulement : Preview reste rapide après avoir augmenté Production. Les autres réglages sont figés pour
+  toutes les qualités. Ressaisir la valeur propre à la qualité la libère.
+- **Save settings** (ou **Bake lighting**) les écrit dans `intake.json` ; le bake sans fenêtre lit les mêmes valeurs.
+  Une valeur hors limites est refusée par un message unique qui nomme chaque case fautive, et rien n'est enregistré.
+- **Reset to quality** supprime d'un coup toutes vos valeurs figées.
+
+### L'audit du bake : vérifier avant de calculer
+
+Un bake Production prend de 20 minutes à 2 heures. L'audit du bake trouve en quelques minutes ce qui le rendrait lent ou
+laid : de l'herbe instanciée qui recevrait une lightmap par touffe, des canettes avec leur propre lightmap, des UV de
+lightmap qui se chevauchent ou sont cassées, des objets en miroir qui sortent noirs, des lightmaps compressées qui
+font des blocs sur le web.
+
+- **Run bake audit** (panneau) ou **WebShip ▸ Light baking ▸ Bake audit: what to keep out of the light bake** : liste
+  les problèmes, sélectionne les objets concernés et écrit `reports\bake_audit.md`. **Il ne modifie rien.**
+- **Apply fixes** ou **Apply bake audit advice** : applique les corrections sans risque (avec confirmation, une seule
+  annulation). Refaites ensuite le bake.
+- **Open reports** ou **Open last bake audit report** : chaque constat avec sa raison et la correction conseillée.
+
+Niveaux : `info` (bon à savoir), `warn` (rendu faux ou coût élevé ; WebShip corrige quand il le peut), `fail` (seul le
+**modèle source** peut le corriger). Les lignes `fail` figurent sous **Fix in the source** (à corriger à la source) : un
+objet en miroir (échelle négative), un maillage fait surtout de triangles dégénérés, des UV de lightmap qu'aucune
+régénération n'a pu réparer. Corrigez-les dans Twinmotion ou SketchUp, puis réimportez.
+
+Lancé comme étape **Audit** de `tm-step.ps1 -Step all`, l'audit applique lui-même toutes les corrections sans risque et
+n'arrête la chaîne que sur « Fix in the source », avant le long bake.
+
+**Equalise lightmap density** (égaliser la densité des lightmaps) règle la résolution de lightmap de chaque objet pour
+que la vue **Lightmap Density** d'Unreal l'affiche en vert (avec confirmation, une seule annulation). À utiliser après
+l'audit, avant le bake.
+
+### Rapports et bake de test
+
+| Rapport | Entrée de menu | Contenu |
+| --- | --- | --- |
+| `bake_report.md` | **Open bake report** | Résultat, durée Lightmass, tailles des lightmaps, maillages signalés par Lightmass |
+| `bake_quality.md` | **Open lightmap quality report** | L'usage des lightmaps : texels perdus, zones noires, bruit, effet de blocs, par maillage. Écrit à chaque export web |
+| `bake_audit.md` | **Open last bake audit report** | Les constats de l'audit |
+
+La carte **Last bake** du panneau affiche les mêmes informations (durée Lightmass, lightmaps, taille de l'asset
+BuiltData, chevauchement d'UV, avertissements restants du moteur) sans ouvrir de fichier.
+
+**Le bake de test** permet d'essayer des réglages vite : il calcule une **copie** de votre map en qualité Preview, la
+note et la conserve comme essai numéroté. Votre map n'est jamais modifiée. **WebShip ▸ Light baking ▸ Test bake
+(headless): copy the command** copie la commande dans le presse-papiers ; fermez l'éditeur et collez-la dans
+PowerShell. Changez un seul paramètre, refaites un bake de test, puis comparez deux essais avec
+`tm-step.ps1 -Project <dossier> -Step testbake -Compare 1,2`. La carte **Test bake and lightmap quality** montre le
+dernier essai. Quand les chiffres sont bons, lancez le bake Production.
+
+Pour faire du bake de test un contrôle obligatoire avant chaque bake Production, indiquez
+`"lighting": {"bake_gate": "measured"}` dans `intake.json` : `-Step all` s'arrête alors si les lightmaps Preview sont
+trop noires ou trop bruitées.
+
+## 8. Végétation, effets, interaction et interrupteurs
+
+### La végétation
+
+- **Les feuilles sont détourées** dans leurs cartes (d'après la transparence de la texture de couleur), côté Unreal
+  comme sur le web.
+- **Imposteurs :** l'étape **Impostors** donne à chaque plante de 5 000 triangles ou plus une version lointaine faite de
+  trois cartes croisées, texturées avec des rendus de la plante. C'est pour les builds Unreal ; l'export web a ses
+  propres imposteurs.
+- Sur le web, le soleil traverse les feuilles et chaque plante prend sa lumière ambiante là où elle se trouve (plus
+  sombre sous un couvert). Sur le Quest, l'herbe s'éclaircit avec la distance.
+- L'audit du bake garde l'herbe et les plantes instanciées hors des lightmaps : elles sont éclairées par la lightmap
+  volumétrique.
+
+### Les effets
+
+L'étape **Effects** lit les points d'effets Twinmotion et place un effet Niagara par point, pris dans la bibliothèque
+WebShip de 13 effets : feu, bougie, fumée, vapeur, jet d'eau, fontaine, cascade, brouillard, poussière, feuilles qui
+tombent, confettis, pluie, neige. Le feu et les bougies reçoivent aussi une petite lumière. Les effets sont copiés dans
+votre projet (**Content ▸ WebShip ▸ FX**) : versionnez-les avec le projet.
+
+- **Modifier un effet :** sélectionnez-le, **Details ▸ User Parameters** : `Colour`, `SpawnRate`, `Size` (mètres),
+  `Speed` (m/s).
+- **Votre propre système pour un type :** enregistrez-le sous `/Game/WebShip/FX/<le même nom>` (par exemple
+  `/Game/WebShip/FX/NS_Fire`) et relancez l'étape Effects ; WebShip ne le remplace jamais.
+- **WebShip ▸ Setup ▸ Rebuild Niagara library** reconstruit les 13 systèmes du plugin. Il refuse tant que la map
+  ouverte a des modifications non enregistrées.
+- Le viewer web dessine ses propres particules à partir des mêmes points.
+
+Ces effets sont un point de départ (de simples sprites ronds) : créez les vôtres quand un effet compte pour le projet.
+
+### Saisie et variantes
+
+Les visiteurs peuvent prendre de petits objets en main et changer de matériau depuis un menu. Le viewer web et l'APK
+Quest Unreal lisent le même fichier, `<Project>\WebShip\variants.json`. Réglez-le à partir de la sélection, avec
+**WebShip ▸ Grab and variants** ou l'onglet **VR interaction** du panneau :
+
+| Entrée de menu (bouton du panneau) | Mode d'emploi |
+| --- | --- |
+| **Make selected objects grabbable** (**Make grabbable**) | Rendre saisissable : sélectionnez des objets dans le viewport, cliquez |
+| **Make selected objects not grabbable** (**Not grabbable**) | Même chose en sens inverse. Un motif générique qui couvre aussi d'autres objets est conservé et nommé dans le message : éditez-le à la main |
+| **Add variant group from selection (object + materials)** (**Add variant group**) | Sélectionnez l'objet dans le viewport (le sol, un canapé) **et** les matériaux à proposer dans le Content Browser (Ctrl+clic). Si l'objet a plusieurs matériaux, sélectionnez aussi celui à remplacer. Recommencez sur la même surface pour ajouter des options |
+| **Undo last grab / variant change** | Rétablit le fichier tel qu'avant la dernière modification. Une seconde fois = rétablir |
+| **Edit variants.json (rename groups, options, wildcards)** (**Edit variants.json**) | Ouvre le fichier. S'il n'existe pas encore, propose un brouillon tiré de la map ouverte |
+
+Après une modification, **rechargez la prévisualisation web** : pas besoin de réexporter. Un matériau de variante qui
+n'est utilisé nulle part dans la map manque dans l'export web (son bouton affiche « n/a ») : posez-le sur n'importe quel
+objet de la map, même caché, enregistrez et réexportez. Pour l'APK Quest Unreal, lancez **Set up VR for this map**, puis
+le build.
+
+### Interrupteurs et ambiances lumineuses (viewer web)
+
+Dans le viewer web, les visiteurs peuvent allumer, éteindre ou graduer des groupes de lampes (menu **Lights**) et
+changer toute l'ambiance (menu **Scenes** : la même pièce à l'heure dorée ou de nuit). Il faut pour cela un bake
+supplémentaire par groupe de lampes et par ambiance, réalisé sur une copie de la map après l'export :
+
+```powershell
+C:\WebShip\Tools\tm-step.ps1 -Project D:\Projects\MyScene -Step bakelayers
+```
+
+- **Groupes de lampes :** nommez-les dans `intake.json`, par exemple `"lights": {"groups": {"Kitchen": ["Spot_Kitchen*"]}}`
+  (motifs sur le nom des lampes). Sans groupes, chaque lampe a son interrupteur (jusqu'à 8).
+- **Ambiances :** `"lighting": {"scenarios": ["golden_hour", "night"]}` (identifiants des préréglages : `day`, `clear`,
+  `overcast`, `golden_hour`, `night`).
+- Prévoyez du temps : un bake par groupe et par ambiance. `-Quality Preview` permet un premier essai rapide.
+
+### Visite guidée et crédits
+
+Les caméras Twinmotion (et les images Twinmotion qui n'ont pas de caméra dans l'export) deviennent les arrêts d'une
+visite guidée dans le viewer, chacun avec l'exposition et la balance des blancs de son image. Les modèles Sketchfab
+utilisés dans la scène et le ciel Poly Haven sont listés sur la page **Credits** du viewer, avec leur auteur et leur
+licence.
+
+## 9. Exporter pour le web et le Quest Browser (three.js / WebXR)
+
+Le viewer three.js / WebXR est une page web qui fonctionne dans un navigateur de bureau **et en VR dans le Quest
+Browser**, sans installation. Sa lumière est celle de votre bake Unreal.
+
+### Avant le premier export
+
+- La map est **précalculée** (chapitre 7) et enregistrée. Compress Lightmaps reste désactivé (l'audit du bake s'en
+  charge).
+- Un **PlayerStart** est placé là où le visiteur doit apparaître, orienté dans la bonne direction.
+- Le plugin **GeometryScripting** est activé dans le projet (Edit ▸ Plugins), pour l'export des collisions.
+- **WebShip ▸ Setup ▸ Check setup (doctor)** : les lignes « three.js: ... » sont à OK.
+
+### Exporter et prévisualiser sur l'ordinateur
+
+**WebShip ▸ three.js / WebXR ▸ Export for three.js / WebXR (and preview)**, ou **Export + preview** dans l'onglet
+**WebXR (three.js)** du panneau. WebShip enregistre, exporte la map ouverte dans sa propre fenêtre (quelques minutes :
+collisions, scène éclairée, reflets, lumières, visite, compression) et ouvre la scène dans votre navigateur.
+
+- **Vérifiez le résultat :** `<Project>\WebShip\three\ExportReport.txt` contient une ligne par étape ; toutes doivent
+  indiquer `PASS`.
+- **Revoir plus tard :** **Preview three.js in the browser** (**Preview in browser**). Fermer sa fenêtre arrête le
+  serveur local.
+- Corrigez d'abord sur l'ordinateur : c'est bien plus rapide que dans le casque.
+
+### Prévisualiser dans le Quest Browser
+
+Le Quest Browser ne propose **ENTER VR** que sur une page sécurisée. Deux façons de faire :
+
+- **Avec un câble ou adb en Wi-Fi :** **Preview three.js on Quest (Browser, WebXR)** (**Preview on Quest**). Dans le
+  casque : **Browser**, allez sur `http://localhost:8960/`, puis **ENTER VR**. Le casque doit avoir accepté
+  **Allow USB debugging** pour ce PC (chapitre 12).
+- **Par le réseau, sans câble :** dans PowerShell,
+  `C:\WebShip\Tools\three\export-all.ps1 -Project <dossier> -ServeOnly -Lan`. La fenêtre affiche une adresse du type
+  `https://<adresse du PC>:8960/`. Dans le casque : **Browser**, cette adresse, la page d'avertissement ▸ **Advanced** ▸
+  **Proceed**, puis **ENTER VR**. Le casque doit être sur le même réseau et avoir accès à internet. Si la page ne
+  s'ouvre pas, autorisez Python dans le pare-feu Windows pour les réseaux privés.
+
+Laissez la fenêtre ouverte pendant la présentation ; toute personne sur le même réseau peut ouvrir la scène tant qu'elle
+tourne.
+
+### Publier un lien public (GitHub Pages)
+
+**D'abord : cette scène peut-elle être publique ?** Tout ce qui est sur le site peut être téléchargé par n'importe qui :
+maillages, textures, lightmaps. Vos propres modèles ne posent pas de problème. Les packs Marketplace ou Fab, en
+général, si. Pour un projet client, demandez au client.
+
+1. **WebShip ▸ three.js / WebXR ▸ Prepare web site folder (GitHub Pages)...** (**Web site folder...**) copie le viewer
+   et l'export dans `<Project>\Saved\WebShip\Three-Site` et vérifie les limites de GitHub (100 Mo par fichier, 1 Go par
+   site). Rien n'est mis en ligne.
+2. Placez ce dossier dans un dépôt GitHub **public** et activez **Pages** (il faut Git et l'outil GitHub `gh`) :
+
+   ```powershell
+   cd D:\Projects\MyScene\Saved\WebShip\Three-Site
+   git init -b main
+   git add .
+   git commit -m "WebXR walkthrough"
+   gh repo create <account>/<repo> --public --source . --push
+   gh api -X POST "repos/<account>/<repo>/pages" -f "source[branch]=main" -f "source[path]=/"
+   ```
+
+3. Au bout d'une à deux minutes, ouvrez `https://<account>.github.io/<repo>/`. Dans le casque : **Browser**, ce lien,
+   **ENTER VR**. Sur l'écran de chargement, le bouton **Open on the Quest** affiche un QR code du lien.
+4. **Pour mettre à jour :** réexportez, refaites l'étape 1, puis `git add .`, `git commit -m "update"`, `git push`.
+
+N'utilisez pas Git LFS (Pages ne le sert pas). Trop lourd ? Réexportez avec une taille de texture plus faible
+(`"texture_cap"`, chapitre 13).
+
+### Des scènes plus légères ou plus nettes
+
+- **Niveaux de qualité :** `"web": {"tiers": true}` dans `intake.json` produit un jeu de textures plus net pour les
+  ordinateurs ; casques et téléphones gardent le jeu léger.
+- **Vignette :** placez un `thumb.jpg` dans `<Project>\WebShip\` pour l'afficher sur l'écran de chargement.
+
+## 10. L'application Quest construite depuis le viewer
+
+La page web, scène incluse, peut aussi devenir une application Quest ordinaire (APK) : ni navigateur, ni serveur, ni
+avertissement de certificat, ni internet, et elle démarre directement en VR. Elle est construite avec l'outil libre
+[webxr-to-native](https://github.com/Srile/webxr-to-native) et reste **identique à la version Quest Browser** : mêmes
+fichiers, même code, donc même lumière, mêmes menus, même saisie et mêmes déplacements. Cette voie est
+**expérimentale** : vérifiez toujours un build sur le casque avant de le distribuer.
+
+### Ce qu'il vous faut
+
+- Un export web terminé (chapitre 9).
+- **Docker Desktop** : webxr-to-native ne construit que sous Linux, le build tourne donc dans un conteneur Linux sur
+  votre PC. Sa préparation, une seule fois, télécharge plusieurs Go.
+- Le Quest en mode développeur, en USB, avec **Allow USB debugging** accepté, et `adb` (les outils de plateforme
+  Android).
+- Internet pour le premier build (il télécharge une fois les modèles de manettes et de mains).
+
+### Construire
+
+1. **Créez le dossier de l'application** (Windows) :
+
+   ```powershell
+   cd C:\WebShip\Tools\three
+   npm install
+   node native\build.mjs --project D:\Projects\MyScene --name "My scene"
+   ```
+
+   Il écrit `<Project>\WebShip\three\native\`. Options : `--package <id>` (l'identifiant de l'application : gardez le
+   même une fois installée), `--rate 90` (fréquence d'affichage), `--query "tour=auto"` (options de démarrage, comme
+   sur la page web).
+2. **Préparez le conteneur de build** une fois, puis **construisez l'APK** dedans : les commandes exactes sont dans la
+   documentation de WebShip, `Docs\THREE_NATIVE.md`, sections 3 et 4. Vous obtenez un APK signé pour les tests, adapté
+   à l'installation manuelle.
+
+### Installer et lancer
+
+```powershell
+adb install -r -g "D:\Projects\MyScene\WebShip\three\native\myscene.apk"
+```
+
+Dans le casque, l'application se trouve dans **Library ▸ Unknown sources** (sources inconnues). Les commandes sont
+celles de la page web (chapitre 11). Quitter la VR (bouton Meta ▸ Quit) ferme l'application.
+
+### Identique à la page web
+
+L'application répond à chaque question sur l'appareil exactement comme le Quest Browser (niveau de textures,
+végétation, reflets, verre, particules). Seules restent les différences inévitables : les fichiers viennent de
+l'application et non d'internet, il n'y a pas de bouton ENTER VR, quitter la VR ferme l'application, et le lien de
+partage d'une photo ne s'ouvre pas hors de l'application. Pour vérifier la parité, `node native\parity.mjs <Project>`
+calcule les mêmes vues avec la page web et avec le dossier de l'application et compare les images ; il échoue si elles
+diffèrent.
+
+## 11. Les commandes du viewer
+
+### Sur l'ordinateur
+
+Les visiteurs voient une page épurée avec un petit encadré **Controls (?)**. La touche **?** l'ouvre ou le ferme.
+
+| Touche | Action |
+| --- | --- |
+| clic | Capturer la souris (mode marche) ; dans le menu, cliquer sur un bouton |
+| W A S D (Z Q S D sur un clavier AZERTY), Maj, Espace | Se déplacer, courir, sauter |
+| Tab | Basculer entre marche et orbite |
+| E | Se téléporter là où l'on regarde |
+| R | Revenir au départ |
+| F | Prendre ou lâcher l'objet regardé |
+| T | Remettre en place tous les objets déplacés |
+| V | Ouvrir le menu : **Options** (variantes), **Tour** (visite), **Lights** (lampes), **Scenes** (ambiances), **Glass** (verre), **Photo**, **Credits** |
+| K | Photo : enregistre un PNG de la vue et affiche un lien et un QR code qui rouvrent la même vue |
+| 1 à 9, N, P | Visite guidée : aller à un arrêt, suivant, précédent |
+| `[` et `]` (`^` et `$` sur un clavier AZERTY) | Plus sombre, plus clair |
+
+Sur l'écran de chargement, **Open on the Quest** affiche le lien de la page en QR code pour le casque ou un téléphone.
+
+### Dans le casque
+
+Appuyez sur **ENTER VR** (en haut à droite). Vous démarrez au point de départ, au sol.
+
+| | Manettes | Mains |
+| --- | --- | --- |
+| Téléportation | Stick droit vers l'avant pour viser l'arc, relâcher pour y aller | Maintenir un pincement de la main droite (pouce contre index) pour viser, relâcher pour y aller |
+| Marche | Le stick gauche avance dans la direction du regard ; l'enfoncer pour courir | (téléportation) |
+| Rotation | Stick droit à gauche ou à droite : pas de 45° | Tourner le corps |
+| Saisie | Gâchette latérale (grip) près de l'objet ; relâcher pour le poser | Pincer près de l'objet ; relâcher pour le poser |
+| Menu | **X** (manette gauche) l'ouvre et le ferme ; viser et presser la gâchette pour appuyer sur un bouton | Un pincement de la main gauche l'ouvre et le ferme ; pincer sur un bouton |
+| Photo | Menu ▸ **Photo** ▸ **Take photo** | idem |
+
+L'arc de téléportation refuse les plafonds, les tables et les toits. Pendant un déplacement au stick, un vignettage
+sombre resserre les bords de la vue pour le confort.
+
+### Options dans le lien
+
+Ajoutez des options à l'adresse après `?`, reliées par `&`, par exemple `?tour=auto&glass=bronze` :
+
+| Option | Effet |
+| --- | --- |
+| `tour=auto` | Joue la visite guidée en boucle (`dwell=8` secondes par arrêt) |
+| `glass=bronze` | Démarre avec une teinte de verre : `clear`, `light_grey`, `bronze`, `blue_green`, `dark` |
+| `scene=night` | Démarre dans une ambiance lumineuse |
+| `lights=Kitchen:0` | Démarre avec un groupe de lampes éteint |
+| `exposure=1.5` | Luminosité fixe |
+| `turn=smooth` | Rotation continue en VR au lieu des pas de 45° |
+| `move=teleport` | VR : téléportation seule, pas de marche au stick |
+| `xrscale=0.8`, `mirrors=0` | Plus léger pour le casque si l'image saccade |
+| `debug=1` | Vue développeur : images par seconde, triangles, position (aussi la touche `²` d'un clavier AZERTY, accent grave sur un clavier QWERTY) |
+
+## 12. Les builds Unreal : APK Quest et web (voie historique)
+
+Avant le viewer three.js, WebShip livrait les scènes sous forme de builds Unreal. Ils restent disponibles, mais
+demandent plus d'outils et des builds plus longs ; préférez le viewer web et son application Quest, sauf si vous avez
+besoin du moteur de rendu d'Unreal.
+
+### Une fois par PC et par projet
+
+- **APK Quest :** Android SDK, NDK et JDK 21 (environ une heure d'installation), le support Android du moteur (Epic
+  Games Launcher ▸ Library ▸ 5.9 ▸ Options ▸ **Android**), Visual Studio 2022 avec C++. **Build web :** Emscripten.
+- **WebShip ▸ Meta Quest 3 ▸ Set up project for Quest...** (panneau : **Set up project for Quest...**) : ajoute les
+  plugins VR, les réglages d'empaquetage et de rendu Quest et le contenu des modèles VR. Redémarrez l'éditeur et
+  répondez **Yes** quand il propose de compiler.
+- Ouvrez la map sur laquelle l'application doit démarrer (ce doit être la Game Default Map du projet), réglez la
+  saisie et les variantes (chapitre 8), puis **Set up VR for this map** (ajoute un NavMesh pour la téléportation).
+  Relancez-le après chaque modification de `variants.json`.
+
+### Connexion du casque
+
+1. **Mode développeur**, une fois par casque : dans l'application mobile **Meta Horizon**, Appareils ▸ votre Quest ▸
+   Paramètres du casque ▸ **Mode développeur** activé, puis redémarrez le casque.
+2. Branchez un câble USB-C **de données** sur le PC, Quest Link désactivé, mettez le casque et acceptez
+   **Allow USB debugging ▸ Always allow**.
+3. **Check Quest connection** (panneau : **Check connection**) indique si le PC voit le casque.
+
+### Construire, installer, lancer
+
+| Entrée de menu (bouton du panneau) | Ce que vous obtenez |
+| --- | --- |
+| **Build Quest APK (Development)** / **(Shipping)** (**Build APK**) | Development a des journaux et une console ; Shipping est la version à distribuer |
+| **Install and launch on Quest** (**Install and launch**) | Installe le dernier APK en USB et le lance |
+| **Build web (Development) and play** / **Build web (Shipping)** (**Build web**) | La version web Unreal (WebGPU, Chrome ou Edge sur ordinateur, sans VR) |
+| **Play last web build** (**Play last build**) | Sert le dernier build web en local et l'ouvre |
+
+Les builds enregistrent d'abord votre travail et tournent dans leur propre fenêtre. Le premier build prend de 5 à
+15 minutes, les suivants de 1 à 5. Chacun se termine par un rapport (tailles, contrôles). Les résultats sont dans
+`<Project>\Saved\WebShip\` (**Open output folder**).
+
+## 13. Le fichier de réglages du projet (intake.json)
+
+Chaque projet garde ses réglages WebShip dans `<Project>\WebShip\intake.json`. L'import l'écrit, les cartes du panneau
+en modifient des parties, et chaque étape le lit. Éditez-le avec un éditeur de texte quand un chapitre vous y invite ;
+gardez un JSON valide (virgules, guillemets). Quand un réglage figure dans le fichier, WebShip conserve votre valeur
+aux passages suivants.
+
+### Un petit exemple
+
+```json
+{
+  "name": "Greenhouse",
+  "profile": "interior",
+  "profile_source": "user",
+  "start_camera": "Camera_Entrance",
+  "lighting": {
+    "preset": "golden_hour",
+    "backend": "gpu",
+    "bake_quality": "Production",
+    "scenarios": ["night"]
+  },
+  "materials": {
+    "assign": { "Silver": "white_aluminium" },
+    "glass": { "max_opacity": 0.12 }
+  },
+  "lights": { "groups": { "Kitchen": ["Spot_Kitchen*", "Pendant_*"] } },
+  "web": { "tiers": true, "texture_cap": 2048 }
+}
+```
+
+### Les clés que vous modifierez le plus souvent
+
+| Clé | Ce qu'elle règle |
+| --- | --- |
+| `name` | Le titre du projet sur l'écran de chargement du viewer |
+| `profile`, `profile_source` | Le type de scène (`interior`, `exterior`, `large_site`, `product`) ; `"profile_source": "user"` fait garder votre choix |
+| `start_camera` | La caméra Twinmotion sous laquelle la visite commence |
+| `start_point` | Un point de départ à vous (quand le point automatique tombe dans un meuble) |
+| `prep_stage` | `"edit"` : vous continuez à travailler sur une map aux objets séparés ; l'étape Ship crée la copie optimisée pour les builds. Relancez Ship après chaque modification |
+| `zones` | Tailles des zones de visite, intermédiaire et lointaine (extérieurs) |
+| `lighting` ▸ `preset`, `hdri`, `hdri_exposure`, `sun`, `hdri_rotation_deg` | Ciel et soleil (écrits par la carte **Lighting**) |
+| `lighting` ▸ `backdrop_mode`, `backdrop` | Le fond projeté : `auto`, `on`, `off` ; son centre, son rayon et sa hauteur |
+| `lighting` ▸ `utc_offset_hours`, `north_yaw` | Corriger le fuseau horaire du soleil et le nord du modèle |
+| `lighting` ▸ `backend`, `bake_quality`, `gpu` | Calculateur (`cpu`, `gpu` ; absent = Auto), qualité, vos valeurs GPU Lightmass figées (écrits par la carte **Bake lighting**) |
+| `lighting` ▸ `bake` | `"full"` (par défaut), `"fast"` (essai rapide : soleil et ciel seuls, qualité Medium) ou `"quest"` |
+| `lighting` ▸ `bake_gate`, `test_quality`, `test_bake` | Le contrôle mesuré, la qualité et les limites du bake de test |
+| `lighting` ▸ `scenarios` | Les ambiances lumineuses du viewer (chapitre 8) |
+| `materials` ▸ `assign`, `glass` | Réaffectation des matériaux et règle des vitrages (chapitre 5) |
+| `lights` ▸ `groups` | Les groupes de lampes des interrupteurs du viewer |
+| `web` ▸ `tiers`, `texture_cap`, `near_colour_mb` | Qualité et poids de l'export web |
+
+Les valeurs par défaut de chaque type de scène (budgets, tailles de zones, seuils du bake) viennent des profils du
+dossier `Templates\Profiles` du plugin : `interior`, `exterior`, `large_site`, `product`. Une clé du même nom dans
+`intake.json` les remplace pour un projet.
+
+## 14. Ligne de commande (tm-step.ps1, export-all.ps1)
+
+Tout ce que fait le menu peut aussi tourner sans l'éditeur, pour les travaux longs ou l'automatisation. Fermez
+l'éditeur du projet avant une étape `tm-step.ps1` (elles écrivent la map) ; l'export web peut tourner éditeur ouvert.
+Chaque étape écrit un rapport dans `<Project>\WebShip\reports\`.
+
+### tm-step.ps1 : une étape de préparation, ou toutes
+
+```powershell
+C:\WebShip\Tools\tm-step.ps1 -Project D:\Projects\MyScene -Step all
+C:\WebShip\Tools\tm-step.ps1 -Project D:\Projects\MyScene -Step all -From lighting
+C:\WebShip\Tools\tm-step.ps1 -Project D:\Projects\MyScene -Step bake -Quality Preview
+```
+
+| Option | Valeurs |
+| --- | --- |
+| `-Step` | `survey`, `plan`, `optimize`, `materials`, `impostors`, `lighting`, `audit`, `density`, `effects`, `bake`, `bakereport`, `start`, `vr`, `ship`, `testbake`, `testbake_gate`, `bakelayers`, `refshots`, `gpuopen`, `all` |
+| `-From` | Avec `all` : reprendre à cette étape après un échec |
+| `-Quality` | `Preview`, `Medium`, `High`, `Production` (pour `bake`, `testbake`, `bakelayers`) |
+| `-Compare` | Avec `testbake` : deux numéros d'essai, par exemple `1,2` (pas de bake, seulement la comparaison) |
+| `-EngineDir` | Quand Unreal n'est pas dans son dossier par défaut |
+
+`all` enchaîne plan, optimize, materials, impostors, lighting, audit, effects, start, vr, ship (seulement avec
+`prep_stage` à `edit`), bake et bakereport. Hors de `all` : `survey` (rapport seul), `density`, `testbake`,
+`testbake_gate` (sauf si le contrôle mesuré est activé), `bakelayers`, `refshots` et `gpuopen` (ouvre l'éditeur avec
+GPU Lightmass chargé). Une seule étape à la fois par projet.
+
+### export-all.ps1 : l'export web
+
+```powershell
+C:\WebShip\Tools\three\export-all.ps1 -Project D:\Projects\MyScene -Serve
+C:\WebShip\Tools\three\export-all.ps1 -Project D:\Projects\MyScene -ServeOnly -Lan
+```
+
+| Option | Rôle |
+| --- | --- |
+| `-Map /Game/...` | Une autre map. Par défaut : `ship_map` dans `intake.json`, sinon `map`, sinon la Game Default Map |
+| `-Only gltf,compress` | Seulement certaines étapes (`collision`, `gltf`, `denoise`, `audit`, `probes`, `lights`, `tour`, `compress`, `impostors`, `shots`) |
+| `-Serve` | Après l'export, l'ouvrir dans le navigateur |
+| `-ServeOnly` | Sans export : servir le dernier |
+| `-Quest` | Avec `-ServeOnly` : servir vers le casque par adb (`http://localhost:8960/`) |
+| `-Lan` | Avec `-ServeOnly` : servir en HTTPS sur le réseau, sans câble |
+| `-Port` | Un autre port que 8960 |
+
+### Autres scripts
+
+- `Tools\webship.ps1 -Target Quest -Project <dossier> -Config Shipping` : les builds Unreal (`-Target Web` ;
+  `-InstallOnly -Launch` installe le dernier APK).
+- `Tools\install-into-project.ps1`, `Tools\tm-intake.ps1`, `Tools\setup-pc.ps1` : chapitres 2 et 4.
+
+## 15. Dépannage
+
+| Symptôme | Que faire |
+| --- | --- |
+| Pas de menu **WebShip** | Lancez `install-into-project.ps1` pour le projet ; cherchez « WebShip: » dans l'Output Log. Les plugins ont peut-être été compilés pour une autre version du moteur : acceptez la recompilation (Visual Studio), ou téléchargez la version adaptée |
+| « Tools/webship.ps1 not found » depuis une entrée de menu | Le plugin vient du zip « plugin seul » : installez la boîte à outils et reliez-y le projet |
+| Une fenêtre de script s'ouvre et se ferme aussitôt, ou dit « not digitally signed » | Le zip n'a pas été débloqué : débloquez les fichiers du dossier WebShip et réessayez |
+| Les boutons du panneau ne font rien | Fermez l'onglet du panneau et rouvrez-le par **WebShip ▸ Setup ▸ Open WebShip panel** |
+| Une ligne ou un bouton décrit ici manque dans le panneau | **WebShip ▸ Setup ▸ Rebuild panel (reset design)** |
+| Twinmotion : « Please select the root folder of your Unreal Engine project » | Collez le dossier que WebShip a mis dans le presse-papiers et entrez **dans** ce dossier avant d'enregistrer |
+| Une étape dit « editor is open » | Fermez l'éditeur du projet ; les étapes sans fenêtre écrivent la map |
+| Une étape dit « another headless step is still running » | Attendez, ou terminez `UnrealEditor-Cmd.exe` dans le Gestionnaire des tâches |
+| Feuilles et herbe dessinées en rectangles | Relancez l'étape Materials, puis Impostors, puis l'export |
+| Verre invisible d'un côté, ou qui fait miroir | Relancez l'étape Materials, puis le bake et l'export |
+| Une ossature ou un objet montre plusieurs matériaux sans rapport | Réaffectez-les par leur nom dans `materials.assign` (chapitre 5), puis relancez Materials |
+| L'audit échoue avec « Fix in the source » | Ouvrez `bake_audit.md`, section **Fix in the source**. Objet en miroir : faites une vraie symétrie dans le logiciel source. Maillage abîmé : nettoyez-le ou remodélisez-le. Réimportez, puis `-Step all -From plan` |
+| Plafonds ou pièces noirs après un bake | Les lumières sont **Movable**, ou aucune lumière n'entre : passez-les en Static ou Stationary et refaites le bake |
+| Noir ou taché après la régénération des UV de lightmap par l'audit | L'ancien bake ne correspond plus : refaites le bake, puis l'export |
+| Intérieur tout sombre après l'étape Lighting | Ni lampe ni soleil à l'intérieur : ajoutez des lumières, ou augmentez **Exposure** dans la carte Lighting |
+| Le bake GPU est passé sur le CPU | Le message dit pourquoi : pas de carte RTX, Visual Studio absent, scène trop lourde pour la carte, ou échec du bake GPU |
+| Vous démarrez hors de la maison, ou dans un meuble | Relancez l'étape Start, ou renseignez `start_camera` / `start_point` dans `intake.json` |
+| Impossible de sélectionner un objet isolé (un gros objet par zone) | La map a été optimisée sur place : utilisez `"prep_stage": "edit"` (chapitre 13) |
+| L'export web échoue sur « gltf » | Lisez son journal dans `<Project>\Saved\WebShip\Logs\`. La map doit être précalculée |
+| Scène web noire ou grise | La map n'est pas précalculée : faites le bake, puis réexportez. Ou ajoutez `?exposure=1.5` à l'adresse |
+| Export web très long | Le précalcul des matériaux domine : fusionnez les matériaux identiques (`"prep": {"dedupe_materials": 1}`), puis relancez Optimize |
+| La page ne s'ouvre pas dans le casque | Même réseau ? Autorisez Python dans le pare-feu Windows pour les réseaux privés |
+| La page s'ouvre dans le casque mais sans ENTER VR | L'adresse commence par `http://` au lieu de `https://`, ou la page d'avertissement a été fermée au lieu d'être franchie (Advanced ▸ Proceed) |
+| Chargement bloqué dans le casque | Le casque a besoin d'internet (le viewer charge three.js en ligne) |
+| « port 8960 is already in use » | Une autre prévisualisation tourne encore : fermez sa fenêtre, ou utilisez `-Port 8962` |
+| Un bouton de variante affiche « n/a » | Son matériau n'est utilisé nulle part dans la map : posez-le sur un objet, enregistrez, réexportez |
+| « No Quest in adb devices » | Mode développeur désactivé, câble de charge seule, ou **Allow USB debugging** non accepté dans le casque |
+| L'application native reste noire | Lisez `adb logcat -s webxr-host` ; reconstruisez le dossier de l'application avec `build.mjs` |
+| Application native : manettes ou mains invisibles | Le premier build s'est fait hors ligne : construisez une fois avec internet |
+| Le build Quest Unreal échoue dans Gradle | Utilisez le JDK 21 (17 à 23 conviennent), pas le JDK 25 d'Android Studio. **Check setup (doctor)** |
+
+Tous les rapports et journaux sont dans `<Project>\WebShip\reports\` et `<Project>\Saved\WebShip\Logs\` ; lisez-les
+avant de changer des réglages.
+
+## 16. Glossaire
+
+| Terme | Sens |
+| --- | --- |
+| **APK** | Fichier d'application Android. Le Quest installe ses applications à partir d'APK |
+| **adb** | L'outil en ligne de commande d'Android qui dialogue avec le casque en USB ou en Wi-Fi |
+| **Bake** (précalcul) | Calculer à l'avance la lumière (rebonds et ombres douces compris) dans des textures, pour qu'elle ne coûte rien à l'affichage |
+| **Audit du bake** | Le contrôle d'une map par WebShip avant le bake : ce qui le rendrait lent ou laid, et comment le corriger |
+| **Backdrop** (fond projeté) | L'image du ciel projetée sur le sol autour du bâtiment |
+| **Datasmith** | Le format d'Epic pour faire passer une scène Twinmotion ou SketchUp dans Unreal |
+| **ENTER VR** | Le bouton du viewer qui lance la session VR dans le Quest Browser |
+| **GPU Lightmass / CPU Lightmass** | Les calculateurs d'éclairage d'Unreal, sur la carte graphique (rapide) ou sur le processeur |
+| **HDRI** | Photo à 360° d'un ciel avec de vraies valeurs de lumière, utilisée comme ciel et comme source de lumière |
+| **Imposteur** | Une version plate et texturée d'une plante lointaine, bien moins coûteuse à afficher |
+| **intake.json** | Le fichier de réglages WebShip du projet |
+| **Lightmap** | Texture qui contient la lumière précalculée d'une surface |
+| **UV de lightmap** | La façon dont une surface est dépliée sur sa lightmap ; les chevauchements donnent des taches sombres ou baveuses |
+| **Niagara** | Le système de particules d'Unreal (feu, fumée, pluie) |
+| **Poly Haven** | Une bibliothèque gratuite d'HDRI et de ressources sous licence CC0 |
+| **Profil** | Un type de scène (intérieur, extérieur, grand site, produit) avec ses budgets et ses seuils |
+| **Quest Browser** | Le navigateur web des casques Meta Quest ; il prend en charge WebXR |
+| **Installation manuelle** (sideloading) | Installer soi-même un APK, hors du Horizon Store |
+| **three.js** | La bibliothèque 3D JavaScript sur laquelle repose le viewer web de WebShip |
+| **Bake de test** | Un bake Preview rapide sur une copie de la map, noté par des chiffres |
+| **Variante** | Un matériau de rechange que le visiteur peut choisir dans le menu |
+| **Lightmap volumétrique** | Lumière précalculée stockée dans une grille 3D, utilisée pour les petits objets, la végétation et ce qui bouge |
+| **WebXR** | La norme web qui permet à une page de fonctionner en VR |
+| **webxr-to-native** | L'outil libre qui empaquette le viewer web en application Quest native |

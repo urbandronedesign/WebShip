@@ -27,6 +27,14 @@ for the rest. Everything below was measured; what was not is marked as such.
   keeps the cut-out (the colour map + alpha test), so its grass pixels measure coverage; a third render of the mask with
   every map sampled at level 0 only (no mips: aliased but unbiased) is the reference coverage.
 - Plan item 2 (2026-12-12, below): the same three views and method, stage `after2` (includes 6, 5 and 3), against `after3`.
+- Plan item 4 (2026-12-12, below): the same three views and method on the re-export of 2026-12-12 08:38, stages `base4`
+  (`?canopy=0`, so items 6, 5, 3, 2 on the new export) and `after4`. Plus a measure of **volume**: a third render of the
+  same camera gives each plant (a glTF mesh's non-bark foliage primitives, per instance) its own flat colour, cut-out
+  kept, everything else black as occluder. Each plant's pixels are split by the line through its projected canopy centre
+  (the bounds' centre of those primitives) perpendicular to the projected sun direction; **C = (L_sun - L_shade) /
+  (L_sun + L_shade)**, L = the mean linear luminance of the shot in that half. Plants with at least 3000 px and 600 px a
+  side; the view's figure is the pixel-weighted mean of its largest (up to 8) plants. 1 = the shade side black, 0 = flat,
+  negative = the shade half brighter (back-lit toward the sun).
 
 ## Measurements (Serre_GRP01)
 
@@ -278,6 +286,82 @@ grab.js keeps its load-time visibility; a lighting scenario re-evaluates the pro
 visibility. Lighting layers (lamps) are not in the floor reading (the base bake only). Not looked at on a Quest. The
 WebGPU path (`?post=`, `lightmap_node.js`) keeps the per-mesh SH and the full reflection.
 
+### Plan item 4 (2026-12-12; `viewer/canopy.js`, `lightmap.js`): canopy normals
+
+`?canopy=0` restores the item 2 look (measured: the same shader text, `tests/canopy_normals.test.mjs`; on screen
+`base4`). Viewer only, WebGL path; no re-export.
+
+- **The canopy** of a plant = the bounds of its leaf primitives in the mesh's local frame (a multi-primitive glTF mesh: the
+  union of its leaf primitives, so a tree with leaves + fruit has one canopy); per instance through the instance matrix.
+  Leaf = a foliage material (`isFoliage`) that is a cut-out or two-sided and whose name is not bark (`Bark`, `Trunk`,
+  `Branch`, `Stem`, `Root`): on Serre **every** foliage material is MASK + two-sided, bark included (97 of 97), so the flags
+  alone would have bent the trunks. Merged meshes (one bounds for many plants) are skipped.
+- **The normal**: the ellipsoid's, `(p - c) / h^2` (each half extent at least 1/4 of the largest), computed once at load
+  per geometry into a normalized Int8 vec3 attribute (`wsCanopyN`, 3 bytes a vertex; 100 leaf geometries on Serre), turned
+  to view space per vertex as three turns its own normal. In the fragment: `bent = normalize(mix(card, canopy, w))`, card =
+  the face-flipped vertex normal, then the normal map's detail is carried over by the shortest rotation card -> bent
+  (Rodrigues), so the relief keeps its full strength in every direction (adding the map's offset instead flattened the
+  relief along the bend: caught by the test).
+- **Weight per class**: trees, bushes, palms 0.6; grass 0 (measured: 0.3 with the clump's normal half toward world up moved
+  the grass by +0.01 in value and nothing else; blades have no volume to show); impostor cards and bark none.
+- **Only where the canopy faces the viewer**: `w x smoothstep(-0.1, 0.4, canopy . V)`. Measured without it first: in the
+  palm view (looking up into a tree toward the low sun), the far side's leaves, whose BACKS the viewer sees, became
+  sun-facing fronts: other foliage 133,127,91 · s0.31 v0.52 -> 173,165,135 · s0.22 v0.68, the tree pale and washed. With
+  the fade 135,128,91 · s0.32 v0.53. A looser fade (-0.3, 0.1) measured between (s0.30 v0.57, washing visible at the
+  bottom of that tree) for a little more volume (start C 0.44 instead of 0.38); not shipped.
+- **What sees the bent normal**: the probes' SH (bands 1-2 of the plant ambient, item 2: the point of it), the fill, and
+  the sun in three's directional loop (so also its small direct specular: three computes both from one normal).
+  **What keeps the card**: the light through the leaf (item 3; transmission is one thin leaf's angle to the sun, and with
+  the canopy normal the whole shade half would glow and undo the volume; the shadow map already says which leaves the sun
+  reaches) and the probe reflection (direction, the specular occlusion's N.V, three's energy terms): a glint is per leaf,
+  and the ellipsoid's grazing silhouette would put a Fresnel rim of sky around every tree, the veil item 2 took off.
+
+Volume, C per plant (definition above), `base4` (`?canopy=0`) -> `after4`:
+
+| view | plants (largest first) | C per plant, base4 | C per plant, after4 | weighted mean |
+|---|---|---|---|---|
+| start | `Growth_1_22`, `Growth_1_8`, `Growth_1_2` (trees) | 0.36, 0.16, 0.21 | 0.46, 0.30, 0.37 | **0.255 -> 0.379** |
+| far-grass | `Cat_palm_1_2`, `Growth_1_22`, `Tropical_palm_1_12`, `Growth_1_2`, `Growth_1_10`, `Tropical_palm_1_11` | 0.23, 0.41, -0.19, 0.12, 0.16, 0.07 | 0.17, 0.50, -0.20, 0.17, 0.19, 0.09 | 0.174 -> 0.165 |
+| palm (toward the sun) | 5 palms, 2 bananas | -0.10, 0.19, 0.25, -0.09, 0.03, -0.16, -0.27 | -0.13, 0.15, 0.38, 0.02, 0.01, -0.09, -0.22 | -0.015 -> 0.008 |
+
+Other weights (same method; `canopy=<k>` or the fade): w 0.8 start 0.417, far-grass 0.165, palm 0.011, grass value +0.02 to
++0.05 (its 0.8 too); without the view fade w 0.6 start 0.519, far-grass 0.250, palm 0.094 (and the wash above), w 0.4
+0.420 / 0.199 / 0.063.
+
+Regions at the pinned exposure (7.1295), `base4` -> `after4`:
+
+| region | base4 | after4 |
+|---|---|---|
+| start, palms | 128,134,78 · h66 s0.42 v0.53 | 123,130,71 · h67 s0.46 v0.51 |
+| start, other foliage | 122,108,66 · h45 s0.46 v0.48 | 117,103,59 · h46 s0.49 v0.46 |
+| start, grass | 138,138,85 · h60 s0.38 v0.54 | 138,138,85 · h60 s0.38 v0.54 |
+| palm view, palms | 94,96,56 · h64 s0.42 v0.38 | 92,96,54 · h65 s0.43 v0.38 |
+| palm view, other foliage | 133,127,91 · h52 s0.31 v0.52 | 135,128,91 · h51 s0.32 v0.53 |
+| far-grass view, palms | 89,94,49 · h66 s0.47 v0.37 | 87,92,47 · h66 s0.49 v0.36 |
+| far-grass view, other foliage | 118,107,68 · h48 s0.42 v0.46 | 118,108,66 · h49 s0.44 v0.46 |
+| far-grass view, grass | 129,130,79 · h61 s0.39 v0.51 | 129,130,79 · h61 s0.39 v0.51 |
+
+On screen: the trees of the start view get a darker shade side and lower crown and a brighter sun side (C +0.10 to +0.16
+per tree), the palm at the right of the start view a shaded left half; a little more saturation (+0.03) and a little
+darker on average (the shade side loses more than the sun side gains). The palms in the palm and far-grass views barely
+change: their fronds are long, thin and mostly seen edge-on or against the sun, where the fade hands them back to the
+card. The effect is modest by design; trees read as more of a volume in the start view, not dramatically so. The start
+view's auto exposure 6.89 -> 6.97. Draw calls and triangles unchanged (402 / 2.87 M at the start). Shots:
+`<Project>\WebShip\three\shots\20261212-vegplan\{base4,after4}\{start,palm,fargrass,auto}\00_start.png` (`auto` = the
+start view at its own exposure).
+
+Cost: one Int8 vec3 attribute per leaf vertex (Serre: 750,902 vertices in the leaf primitives of `scene_c`, 2.3 MB), computed at load in 34 ms (100 geometries); per vertex a
+mat3 and two normalisations; per leaf pixel a mix, a smoothstep and one rotation (about 20 ALU). One extra program per
+foliage variant (cache key `-cn`).
+
+Doubts: the measure splits a plant by a straight line through its bounds' centre, so a lopsided crown or a plant half
+hidden counts its visible part only; the palm view's plants sit across the sun direction and their C swings in sign with
+little meaning. Looking up from under a canopy is still the weak case (the fade helps; a looser fade washes it). Palm
+fronds: a palm's canopy is a flat wide disc, the ellipsoid gives the fronds' tips an outward normal, which is right, but
+the measured change is small. Direct specular follows the bent normal (not separated from three's RE_Direct). A plant
+moved by grab.js keeps its canopy (the attribute is in its own frame: correct). Not looked at on a Quest. The WebGPU path
+(`?post=`, `lightmap_node.js`) has no canopy normals (`?canopy` is forced off there).
+
 ### Plan item 7, export half (2026-12-12; `impostor_bake.mjs`, `viewer/impostor_math.js`, `viewer/instance_clusters.js`)
 
 The viewer does not draw these yet: this step writes the atlases and their contract, and gives the viewer the cluster
@@ -399,7 +483,7 @@ Effort: S < 1 day, M 1-3 days, L a week or more. Quest cost: per-pixel cost on t
 | 1 | **DONE 2026-12-12 (cause 3).** **Leaf opacity from the colour map's alpha**: `M_WS_Foliage` opacity = lerp(ColorMap.A, OpacityMap.R, UseOpacityMap) as the decal master already does; re-run the materials step and the export (the exporter then keeps PNG with alpha), check the cut-out in the editor first | very high: real leaf silhouettes instead of quads, in UE too | S (+ a re-export) | none (alpha test is already on) | export (materials.py) |
 | 2 | **DONE 2026-12-12 (above), partly: grass and inner plants sit in their shade, the palms' colour is not reached.** **Occluded plant ambient**: probe SH per instance (today `probes.js` gives one SH per *mesh* at its bounds centre: an InstancedMesh of grass spread over the greenhouse gets one value) times a sky-visibility factor from the ground lightmap sampled under the plant's base (shadow of the canopy and roof already baked there), then UE's capture mixing so the reflection follows it and `leafspec` goes away | high: dark inner canopies, no sky veil, plants sit in their light | M | one uniform per instance, nothing per pixel | viewer (+ the base positions from the export) |
 | 3 | **DONE 2026-12-12 (above).** **Foliage shading term**: wrap diffuse + a view-dependent transmission lobe toward the sun (`pow(saturate(dot(V, -L)), n)`), thickness from the alpha / a mask; replaces today's constant 0.35 through-light | high under a low sun (the UE reference's glowing fronds) | S-M | a few ALU per pixel | viewer |
-| 4 | **Canopy normals**: per-plant spherical / bent normals from the instance pivot blended with the card normal, so a tree reads as a volume and its shadowed side darkens | high on trees and bushes | M | none per pixel (vertex) | viewer |
+| 4 | **DONE 2026-12-12 (above): start-view trees' sun / shade contrast 0.26 -> 0.38, palms barely change.** **Canopy normals**: per-plant spherical / bent normals from the instance pivot blended with the card normal, so a tree reads as a volume and its shadowed side darkens | high on trees and bushes | M | none per pixel (vertex) | viewer |
 | 5 | **DONE 2026-12-12 (above).** **Per-instance colour variation + inner-canopy darkening**: a small hue / value jitter from the instance id, and a gradient from the pivot (height or distance) as cheap AO | medium-high: breaks the cloned look of 16,932 instances | S | negligible | viewer |
 | 6 | **DONE 2026-12-12 (above): far grass 36 -> 103 % of its coverage, -0.33 MB.** **Alpha quality**: alpha-to-coverage with MSAA in WebXR (the Quest supports it); coverage-preserving alpha mipmaps (scale each mip's alpha so the alpha-test coverage matches the top mip, in `compress.mjs`) so far leaves don't thin out; UASTC for foliage colour + alpha (done: `alpha_uastc`); coverage-preserving mips now matter most (far grass thins out since item 1) | high once item 1 brings the alpha back | M | A2C cheap with MSAA on; UASTC costs download (about 4x ETC1S) | viewer + compress |
 | 7 | **EXPORT HALF DONE 2026-12-12 (above): 24 species, 18.7 MB; the viewer half is next.** **Impostors for the web**: the far plants are full meshes today (impostors are UE-only). Octahedral (hemi-octahedral) impostors with normal + depth atlases and a dithered cross-fade, rendered under the baked light; plus spatially clustered `InstancedMesh` so frustum culling works (one InstancedMesh's bounding sphere spans the whole greenhouse and never culls) | high for frame time; medium for the look | L | saves vertex work and overdraw at range | export + viewer |

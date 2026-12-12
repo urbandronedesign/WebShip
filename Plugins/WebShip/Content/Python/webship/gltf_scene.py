@@ -212,6 +212,23 @@ def tag_foliage(path: str, world) -> dict:
     return {"tagged": n, "foliage_materials": len(names)}
 
 
+def tag_glass(path: str, world) -> dict:
+    """The thin-wall glass description for the viewer (Docs/UE_TO_WEBXR.md "Glass (thin walls)", the export contract):
+    every glTF material of an M_WS_Glass instance gets doubleSided as the instance draws, KHR_materials_ior from its
+    IndexOfRefraction (the exporter writes 1.0: the glass does not refract), and extras.webship_glass (version 1: thin,
+    double_sided, ior, tint, opacity, fresnel, roughness, specular). Matched by name, as tag_foliage."""
+    from webship import glass, materials
+    markers = materials.glass_markers(world)
+    if not markers:
+        return {"tagged": 0, "glass_materials": 0}
+    gltf = read_glb_json(path)
+    r = glass.patch_gltf(gltf, markers)
+    if r["tagged"]:
+        write_glb_json(path, gltf)
+    return {"tagged": r["tagged"], "glass_materials": len(markers),
+            "double_sided": sum(1 for m in markers.values() if m["double_sided"])}
+
+
 def export(world, out_dir: str | None = None, name: str = "scene") -> dict:
     t0 = time.time()
     # env WEBSHIP_THREE_OUT: another output folder (the test bake exports its copy of the map to WebShip/three/testbake,
@@ -256,6 +273,11 @@ def export(world, out_dir: str | None = None, name: str = "scene") -> dict:
     except Exception as e:                            # the sway is optional: never lose the export over it
         foliage = {"error": repr(e)}
         unreal.log_warning(f"WebShip: foliage tags skipped: {e!r}")
+    try:
+        glass_tags = tag_glass(path, world)
+    except Exception as e:                            # never lose the export over the extra data
+        glass_tags = {"error": repr(e)}
+        unreal.log_warning(f"WebShip: glass tags skipped: {e!r}")
     gltf = read_glb_json(path)
     ext = (gltf.get("extensions") or {}).get("EPIC_lightmap_textures") or {}
     lightmaps = ext.get("lightmaps") or gltf.get("lightmaps") or []
@@ -272,7 +294,7 @@ def export(world, out_dir: str | None = None, name: str = "scene") -> dict:
         "warnings": len(warnings), "errors": len(errors), "first_warnings": [str(w) for w in warnings[:15]],
         "seconds": round(time.time() - t0, 1), "exporter_seconds": round(t_exp, 1),
         "lightmaps_only": lm_only, "bake_mode": bake_mode, "mesh_data_materials": mesh_data,
-        "web_trim": trimmed, "directional_lightmaps": directional, "foliage_wind": foliage,
+        "web_trim": trimmed, "directional_lightmaps": directional, "foliage_wind": foliage, "glass": glass_tags,
     }
     if lightmaps:
         info["lightmap_example"] = lightmaps[0]
@@ -288,6 +310,9 @@ def export(world, out_dir: str | None = None, name: str = "scene") -> dict:
              f"{info['materials']} materials; {len(images)} images ({info['png_images']} PNG)",
              f"- Extensions: {', '.join(info['extensions_used'])}",
              _directional_line(directional),
+             f"- Glass (extras.webship_glass v1): {glass_tags.get('tagged', 0)} materials tagged"
+             + (f", {glass_tags.get('double_sided', 0)} of {glass_tags.get('glass_materials', 0)} instances two-sided"
+                if "error" not in glass_tags else f" ({glass_tags['error']})"),
              f"- Exporter: {len(errors)} errors, {len(warnings)} warnings",
              f"- Material baking: {bake_mode} ({len(gltf.get('materials', []))} materials in the file)",
              f"- {info['seconds']} s ({info['exporter_seconds']} s in the exporter)"]

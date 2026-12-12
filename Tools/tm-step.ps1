@@ -109,6 +109,16 @@ $uproject = if ($Project -like "*.uproject") { (Resolve-Path $Project).Path } el
     (Get-ChildItem (Resolve-Path $Project).Path -Filter *.uproject | Select-Object -First 1).FullName }
 if (-not $uproject) { throw "No .uproject in $Project" }
 $name = [IO.Path]::GetFileNameWithoutExtension($uproject)
+# The vr step builds the Unreal Quest app's game mode (WebShipXR classes). A project without WebShipXR (the WebXR
+# (WebShip) template: three.js route only) has nothing for it to do: skipped with the reason, never a failure.
+function Test-WebShipXR {
+    try { $u = Get-Content -LiteralPath $uproject -Raw -Encoding UTF8 | ConvertFrom-Json } catch { return $true }
+    return [bool](@($u.Plugins) | Where-Object { $_.Name -eq "WebShipXR" -and $_.Enabled })
+}
+if ($Step -eq "vr" -and -not (Test-WebShipXR)) {
+    Write-Host "WEBSHIP_VR SKIP: $name does not use the WebShipXR plugin (a WebXR project: the three.js viewer has its own VR). Apply the Quest profile to build the Unreal Quest app."
+    exit 0
+}
 # gpuopen (the panel's Bake card, GPU Lightmass, when the open editor has no GPU Lightmass): the panel saves and quits
 # the editor, this step waits for it to close, then prepares GPU Lightmass and opens the editor again with it loaded
 # (Install-GpuLightmass and the project settings, below: they are defined further down, so the step runs at the end).
@@ -437,6 +447,8 @@ if ($Step -eq "all") {
         $intake = Get-Content $intakePath -Raw -Encoding UTF8 | ConvertFrom-Json
         if ($s -eq "ship" -and $intake.prep_stage -ne "edit") {
             Write-Host "WebShip all: ship skipped (one map, optimized in place: intake.json has no `"prep_stage`": `"edit`")."; continue }
+        if ($s -eq "vr" -and -not (Test-WebShipXR)) {
+            Write-Host "WebShip all: vr skipped (no WebShipXR in this project: the three.js WebXR route needs no Unreal VR setup)."; continue }
         if ($s -in @("testbake", "testbake_gate", "bake", "bakereport") -and $intake.steps.lighting_setup.kind -eq "exterior-dynamic") {
             Write-Host "WebShip all: $s skipped (dynamic lighting: nothing to bake)."; continue }
         Write-Host ""

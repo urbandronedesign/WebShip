@@ -9,9 +9,9 @@
   written to WebShipReport.txt in the output folder.
 
 .EXAMPLE
-  .\webship.ps1 -Target Quest -Project E:\UE5Projects\ArchvizInteriorvol3 -Map /Game/ArchVizInteriorVol3/Maps/Interior -Config Shipping -Install -Launch
+  .\webship.ps1 -Target Quest -Project D:\Projects\MyProject -Map /Game/Maps/Interior -Config Shipping -Install -Launch
   .\webship.ps1 -Target Quest -Project ... -Config Shipping -InstallOnly -Launch   # reinstall the last APK
-  .\webship.ps1 -Target Web -Project ... -Map /Game/ArchVizInteriorVol3/Maps/Interior -Config Shipping -Serve
+  .\webship.ps1 -Target Web -Project ... -Map /Game/Maps/Interior -Config Shipping -Serve
   .\webship.ps1 -Target Web -Project ... -ServeOnly                                 # serve the last web build
 #>
 param(
@@ -29,7 +29,7 @@ param(
     [switch] $Serve,         # serve the build after it's made (engine serve.py) and open the browser
     [switch] $ServeOnly,     # skip the build, serve the last one
     [int] $Port = 8952,
-    [string] $EngineDir = "C:\Program Files\Epic Games\UE_5.9\Engine"
+    [string] $EngineDir                       # default: machine.json engine_dir
 )
 $ErrorActionPreference = "Stop"
 # UX audit F03: a failure prints one plain English line (and where), not a PowerShell stack trace
@@ -39,6 +39,8 @@ trap {
     Write-Host ("  (at {0} line {1})" -f (Split-Path -Leaf $_.InvocationInfo.ScriptName), $_.InvocationInfo.ScriptLineNumber) -ForegroundColor DarkGray
     exit 1
 }
+. (Join-Path $PSScriptRoot "install\machine.ps1")
+if (-not $EngineDir) { $EngineDir = (Get-WebShipMachine).engine_dir }
 if (-not (Test-Path -LiteralPath $Project)) { throw "Project not found: $Project. Pass the project folder or its .uproject file." }
 
 if ($Project -like "*.uproject") { $UProject = (Resolve-Path $Project).Path }

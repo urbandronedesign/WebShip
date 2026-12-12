@@ -9,8 +9,8 @@
 param(
     [string] $Tm,
     [string] $Name,
-    [string] $Projects = "E:\UE5Projects",
-    [string] $EngineDir = "C:\Program Files\Epic Games\UE_5.9\Engine"
+    [string] $Projects,                       # default: machine.json projects_root
+    [string] $EngineDir                       # default: machine.json engine_dir
 )
 $ErrorActionPreference = "Stop"
 # UX audit F03: a failure prints one plain English line (and where), not a PowerShell stack trace
@@ -20,6 +20,11 @@ trap {
     Write-Host ("  (at {0} line {1})" -f (Split-Path -Leaf $_.InvocationInfo.ScriptName), $_.InvocationInfo.ScriptLineNumber) -ForegroundColor DarkGray
     exit 1
 }
+
+. (Join-Path $PSScriptRoot "install\machine.ps1")
+$Machine = Get-WebShipMachine
+if (-not $Projects) { $Projects = $Machine.projects_root }
+if (-not $EngineDir) { $EngineDir = $Machine.engine_dir }
 
 if (-not $Tm) {
     Add-Type -AssemblyName System.Windows.Forms

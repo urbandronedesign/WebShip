@@ -204,6 +204,10 @@ Any mismatch = FAIL with a screenshot of the Twinmotion window attached to the r
 
 ## 5. Order, size and gates
 
+**Status (2026-12-12).** Built: **S1** done. **S2** done: the template builds headless; a project made from it loads WebShip from the engine; the plugin-template warning tile was replaced by a template in the engine's `Templates`; a Fab build mismatch (launcher-updated Fab vs the engine) was found and handled (installer warning, Fab off in the template). **W2** installer merged. **W3** driver merged (tested against a fake desktop; the live checklist is still pending). **W4** batch merged. First-run import (W1) merged. Operator docs (manual EN/FR, chapters 4, 14, 15) written.
+
+End-to-end batch on Serre: (result to be filled in)
+
 | # | Step | Size | Gate (who checks) |
 | --- | --- | --- | --- |
 | S1 | **Spike: Twinmotion unattended export** — DONE 2026-12-12: Serre exported with no hand on the mouse, identical to the manual export (W3 table). Left for step 3: locked screen / RDP, 2026.2, DPI | done | — |

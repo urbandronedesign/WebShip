@@ -51,6 +51,13 @@ fix is in the session scratchpad only.
 
 ## State on 2026-12-12
 
+**Reflections and glass on the web viewer (branch, not merged).** Owner decision "Desktop SSR, Quest probes": screen-space
+reflections on the desktop WebGL path (`ssr.js`, `?ssr=0|1`, `?ssrq=half|full`; the march runs inside the lit materials and
+replaces the probe's radiance where it hits, the probe stays the base) and glass fixes everywhere (`transparency.js`,
+`?glass=old` = before: double-sided panes, Fresnel dimming, the glass rule, the world-distance sort). Serre shots before /
+after in `shots\20261212-ssr\`; cost and look in THREE_VIEWER.md section 8. Not checked on a Quest (the glass part applies
+there).
+
 **Serre web size 283 -> 200 MB.** Committed 0dc381c. Near colour ranked by near meshes x world size, `near_colour_mb` default 60
 (Serre 20); normal maps capped by size (`normal_px_per_m` 256 default, Serre 128); `collision.glb` packed by compress
 (`collision_pack.mjs`, 37 -> 4.8 MB, walk test PASS) and the collision tolerance ladder now starts at the requested

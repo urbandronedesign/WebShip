@@ -19,8 +19,9 @@ export const SH_DC = 0.282095;               // LightMapAdd[1].w (the SH band-0 
 
 // directional: the real directional term where the export has it (main.js ?dirlm=0: the constant, for A/B)
 // leafLight: the baked sun through and onto both sides of foliage (lightmap.js WS_TRANSLUCENT; ?leaflight=0 off);
-// leafSpec: the probe reflection's strength on foliage without a lightmap (lightmap.js LEAF_SPEC; ?leafspec=<k>)
-export const LM_OPTS = { directional: true, leafLight: true, leafSpec: 0.25 };
+// leafSpec: an override of the probe reflection's strength on foliage without a lightmap (?leafspec=<k>; null = the default,
+// plant_ambient.js leafSpecFor: 1 with the plant ambient's capture mixing, the old 0.25 stopgap under ?plantamb=0)
+export const LM_OPTS = { directional: true, leafLight: true, leafSpec: null };
 
 export const hasDirectional = lm => !!(lm && Array.isArray(lm.lightmapScale1) && Array.isArray(lm.lightmapAdd1));
 

@@ -132,7 +132,7 @@ WebXR** (or the panel's **WebXR (three.js)** tab):
 
 - **Size.** Near colour textures are ranked by how large and how close they are: the biggest visible surfaces keep the high-quality format (UASTC), small props get the smaller one (ETC1S) first. `intake.json` `"web"`: `near_colour_mb` (default 60) is that budget, `normal_px_per_m` (default 256) sizes each normal map to its surface. The collision file is packed (Serre: 37 → 5 MB). Serre went from 283 to 200 MB. Every export checks that no object changed size on the way (the scale check) and stops if one did.
 - **Light switches.** The baked lamp layers load when you first flip a switch if the scene starts with its lamps as they were baked; otherwise they load at start. Add `?lights=baked` to the address to start with the lamps as baked (smaller first download).
-- **Plants.** Leaves are cut out of their cards (the colour texture's alpha, kept in the high-quality format), lit through the leaf by the sun, and the sky reflection on them is reduced. `?leaflight=0` and `?leafspec=1` show the old look for comparison. What is measured, fixed and planned: [VEGETATION.md](VEGETATION.md).
+- **Plants.** Leaves are cut out of their cards (the colour texture's alpha, kept in the high-quality format), lit through the leaf by the sun, and each plant takes its ambient light and its sky reflection from where it stands (darker under a canopy, read from the baked floor below it). `?leaflight=0` and `?plantamb=0` show the old look for comparison. What is measured, fixed and planned: [VEGETATION.md](VEGETATION.md).
 
 ## 1. Once per PC
 

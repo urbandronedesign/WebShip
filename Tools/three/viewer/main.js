@@ -26,6 +26,7 @@ import { shadowReserve, scenarioLights, lightsOn, exposureFactor, scenarioStart,
 import { installLod, shadowState } from './lod.js';
 import { createXR } from './xr.js';
 import { A2C, a2cWanted, guardShadowPass, LEAF_VAR_OPTS, leafVarOptions, addLeafDepth } from './foliage.js';
+import { PLANT_AMB_OPTS, plantAmbOptions, computePlantVisibility } from './plant_ambient.js';
 import { createTour } from './tour.js';
 import { loadCredits, creditsPage } from './credits.js';
 import { createQuality, chooseTier } from './quality.js';
@@ -465,9 +466,24 @@ async function captureAllProbes() {
   // the meshes without a lightmap: the probes' SH at each mesh for the sun / sky fill (probes.js); ?irr=0: the fill
   if (params.get('irr') !== '0') {
     await probeSH(renderer, probes);
-    const irr = attachIrradiance(litEntries, createIrradianceField(probes, { collider }), makeMat);
+    const field = createIrradianceField(probes, { collider });
+    // the plants' visibility from the baked floor under them (plant_ambient.js, VEGETATION.md item 2): once, at load
+    let plantVis = null, plantC0 = null, plantOpen = 1;
+    if (PLANT_AMB_OPTS.on && !WGPU) {
+      const t0 = performance.now();
+      const plants = [...new Set(litEntries.filter(e => !e.tex && isFoliage(e.src)).map(e => e.mesh))];
+      try {
+        const r = computePlantVisibility({ renderer, entries: litEntries, meshes: plants, field, probes });
+        if (r) { plantVis = r.vis; plantC0 = r.c0; plantOpen = r.open; console.log('[webship] plant ambient: visibility', JSON.stringify(r.stats)); }
+        else console.warn('[webship] plant ambient: no float read-back, off');
+      } catch (err) { console.warn('[webship] plant ambient failed, off', err); }
+      PLANT_AMB_OPTS.ms = performance.now() - t0;
+    }
+    const t1 = performance.now();
+    const irr = attachIrradiance(litEntries, field, makeMat, { plantVis, plantC0, plantOpen });
     irrOn = true;
-    console.log(`[webship] probe irradiance: ${probes.length} probes, ${irr.meshes.size} meshes`);
+    console.log(`[webship] probe irradiance: ${probes.length} probes, ${irr.meshes.size} meshes, ${(performance.now() - t1).toFixed(0)} ms` +
+      (plantVis ? ` (plant ambient: ${plantVis.size} plant meshes, visibility pass ${PLANT_AMB_OPTS.ms.toFixed(0)} ms)` : ''));
   }
 }
 function withoutMirrors(fn) {
@@ -671,7 +687,10 @@ async function main() {
     if (scenarioSun) { FILL.on = true; FILL.shadowedSun = sunShadowed; }
     LM_OPTS.directional = params.get('dirlm') !== '0';   // ?dirlm=0: UE's constant Directionality 0.6 (A/B)
     LM_OPTS.leafLight = params.get('leaflight') !== '0';   // ?leaflight=0: no sun through leaves, three's shadow offset
-    if (params.get('leafspec') !== null && Number(params.get('leafspec')) >= 0) LM_OPTS.leafSpec = Number(params.get('leafspec'));   // ?leafspec=1: three's full probe reflection on foliage
+    if (params.get('leafspec') !== null && Number(params.get('leafspec')) >= 0) LM_OPTS.leafSpec = Number(params.get('leafspec'));   // ?leafspec=<k>: the probe reflection on foliage x k, overriding the default
+    // ?plantamb=0: the plants' ambient as before item 2 (per-mesh SH, no floor visibility, probe reflection at 0.25); the
+    // WebGPU path (?post=, lightmap_node.js) does not have it
+    Object.assign(PLANT_AMB_OPTS, plantAmbOptions(WGPU ? '0' : params.get('plantamb')));
     // ?a2c=0: foliage cut-outs alpha-tested only. On with MSAA (the canvas's antialias, which three's WebXR layer copies)
     A2C.on = a2cWanted({ param: params.get('a2c'), webgpu: !!WGPU, antialias: !WGPU && (renderer.getContext().getContextAttributes() || {}).antialias });
     if (A2C.on) guardShadowPass(renderer);

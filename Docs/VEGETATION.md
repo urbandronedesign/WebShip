@@ -26,6 +26,7 @@ for the rest. Everything below was measured; what was not is marked as such.
   `before`, `after6`, `after5`, `after3` (each includes the earlier items), views `start`, `palm`, `fargrass`. The ID mask now
   keeps the cut-out (the colour map + alpha test), so its grass pixels measure coverage; a third render of the mask with
   every map sampled at level 0 only (no mips: aliased but unbiased) is the reference coverage.
+- Plan item 2 (2026-12-12, below): the same three views and method, stage `after2` (includes 6, 5 and 3), against `after3`.
 
 ## Measurements (Serre_GRP01)
 
@@ -115,6 +116,7 @@ Hue toward UE's 42 and saturation toward 0.67 is the direction. The "leaf light 
    coverage-preserving mips), and open: the impostor cards were captured with the old constant mask (re-run the impostors step, then export).
 4. **Plant ambient is the open room's.** The probes sit 1.2 m above the floor in open cells; nothing darkens the inside
    of a canopy or the underside of a bush (no AO, no sky visibility). Some plants' SH is blue (boxwood b/r 1.5).
+   Addressed by plan item 2 (a visibility per plant from the baked floor under it, below).
 5. **Grass is bright rather than off-hue** (hue 64-68, saturation equal to its texture's 0.27-0.31 at v 0.7): sunlit
    blades at the measured exposure, compressed by ACES. No UE view matches the grass views, so this is not judged.
 
@@ -135,7 +137,8 @@ merged copies included, or an `MI_Imp_*` card), under the shadowed baked sun:
 - **Shadow lookup on the sun's side** (`LEAF_SHADOW_GLSL`): the shadow normal offset is turned toward the sun, so it
   lands in front of the leaf on both faces. Same switch.
 - **Probe reflection at 0.25 on foliage** (`LM_OPTS.leafSpec`, `?leafspec=<k>`, 1 = as before). A measured stopgap for
-  cause 1, not a model: replace it when the plants get an occluded irradiance (plan 4), then UE's mixing can do it.
+  cause 1, not a model. Replaced by plan item 2 (below): the default is now 1 x UE's capture mixing per plant; the 0.25
+  comes back only with `?plantamb=0`, and `?leafspec=<k>` stays as an override.
 - Tests: `tests/foliage_light.test.mjs` (the foliage predicate, the shader wiring, untouched non-foliage / lightmapped
   materials).
 
@@ -218,6 +221,63 @@ deterministic / bounded / zero-mean, the AO attribute, A2C on / off and the shad
 Not covered: the WebGPU path (`?post=`, `lightmap_node.js`) keeps the old foliage look (no A2C, variation or new term).
 Nothing of 6b / 5 / 3 was looked at on a Quest.
 
+### Plan item 2 (2026-12-12; `viewer/plant_ambient.js`, `probes.js`, `lightmap.js`): occluded plant ambient
+
+`?plantamb=0` restores the `after3` look (measured: identical region means in all three views). Viewer only, no re-export.
+
+- **Probe SH per plant.** An `InstancedMesh` (Serre: 5 grass / weed / clover meshes of 507-508 instances, plus small
+  groups) used to get one SH, the mean of up to 64 of its instances. Each instance now gets its own band 0 (the mean
+  irradiance) from the probe grid; the mesh's SH keeps the shape (bands 1-2). One instanced `vec4` per plant
+  (`wsPlantAmb`: rgb = the instance's band 0 over the mesh's, clamped 0.25-4, x the visibility; a = the mixing weight); a
+  plain mesh gets the same as a uniform. 2756 plants in 207 meshes on Serre.
+- **Visibility from the baked floor.** From each plant's bounds (centre in x / z, 0.3 m above its lowest point) a ray
+  straight down finds the first lightmapped surface (three-mesh-bvh on the lightmapped meshes whose bounds the ray crosses;
+  per instance for instanced copies, per vertex entries for merged meshes); one Points draw decodes that texel of every
+  plant at once (UE's HQ decode with the directional term on the surface's normal) into a float target, read back once.
+  The ratio floor / (the probes' SH on the same surface, same normal) is divided by the same ratio measured under the
+  probes (they stand in open cells: the "open room"), clamped to [0.3, 1] (`PLANT_AMB.visMin`: no plant black; a dense
+  canopy still gets bounce the floor reading cannot see) and averaged with neighbours within 0.5 m. Serre: 2724 of 2756
+  plants hit a floor (the rest keep 1), the open ratio is 0.497 (median of 16 probes; the probes' own ratios spread 0.08 -
+  6.0: sun patches and tree shade under the "open" cells), visibility p10 0.41, median 1.0, 117 plants at the 0.3 floor.
+- **UE's capture mixing** on the probe reflection: weight = the plant's baked level over the capture's average brightness,
+  both band 0, faded in by roughness 0.1 -> 0.3 as UE; the baked level = probe band 0 x visibility x the open ratio
+  (the bake is about half the runtime probes' level here). Capped at 1. `leafspec` defaults to 1 (an override now).
+  Tried first: the mixing at the probes' level (no open ratio): the open plants' weight came out ~1, more sky veil than
+  the 0.25 stopgap (palm view palms saturation 0.42 -> 0.34); dropped.
+
+| region, pinned exposure | after3 | after2 (shipped) | `?plantamb=bake` |
+|---|---|---|---|
+| start, palms | 128,137,72 · h68 s0.47 v0.54 | 128,134,78 · h66 s0.42 v0.53 | 109,109,66 · h59 s0.40 v0.43 |
+| start, other foliage | 130,119,72 · h49 s0.44 v0.51 | 121,108,66 · h45 s0.46 v0.48 | 103,88,52 · h43 s0.50 v0.40 |
+| start, grass | 178,178,118 · h60 s0.34 v0.70 | 138,138,85 · h60 s0.38 v0.54 | 115,112,68 · h56 s0.41 v0.45 |
+| palm view, palms (UE 137,110,45 · h42 s0.67 v0.54) | 115,123,71 · h69 s0.42 v0.48 | 94,96,56 · h64 s0.42 v0.38 | 81,80,49 · h58 s0.40 v0.32 |
+| palm view, other foliage | 137,133,89 · h55 s0.35 v0.54 | 132,127,91 · h52 s0.31 v0.52 | 126,118,84 · h48 s0.33 v0.49 |
+| far-grass view, palms | 110,120,62 · h70 s0.48 v0.47 | 89,94,49 · h66 s0.47 v0.37 | 76,75,42 · h59 s0.45 v0.30 |
+| far-grass view, grass | 180,179,119 · h59 s0.34 v0.71 | 129,130,79 · h61 s0.39 v0.51 | 104,103,62 · h58 s0.41 v0.41 |
+| far grass (rect) | 171,170,108 · h60 s0.36 v0.67 | 137,139,87 · h62 s0.37 v0.54 | 118,115,70 · h57 s0.40 v0.46 |
+
+What it does on screen: the grass and the plants under trees and decks sit in their shade (grass value 0.70 -> 0.54 at the
+start view: the brightest, most washed region before), the inner bushes darken, the hue moves a few degrees warmer
+everywhere. What it does not do: **the palms do not get to UE's colour.** Hue 69 -> 64 (UE 42), saturation unchanged at
+0.42 (UE 0.67), and darker at the pinned exposure (v 0.48 -> 0.38). The fronds' texture itself is h63 s0.61, so UE's
+h42 is most likely the golden-hour sun (3200 K) outweighing the ambient on the fronds (not measured in UE); here the
+ambient (bluish probe SH) still dominates where the shadow map leaves the fronds unlit. `?plantamb=bake` (the plants' diffuse ambient at the bake's level
+too) goes further in hue (58) and darker; not the default: it changes the level of every plant at once, on one scene's
+calibration. The start view's auto exposure: 6.51 -> 6.89 (`bake`: not measured). Draw calls and triangles unchanged
+(402 / 2.87 M).
+
+Load-time cost (Serre, the RTX desktop, headless Chrome): the visibility pass 226 ms (rays incl. the BVH builds 90 ms,
+the GPU decode + read-back 12 ms, the probes' SH at 2746 floor points 118 ms), the per-instance values +5 ms (they reuse
+the band 0 the pass read; 47 -> 52 ms for the whole `attachIrradiance`). One `vec4` varying and a few ALU per foliage
+pixel; one extra instanced attribute per instanced plant mesh.
+
+Doubts: the open ratio rests on the probes' floors (16 points, spread 0.08-6.0); a scene whose probes all stand in shade
+would brighten every plant's visibility to 1, one with probes in sun patches would darken the plants. A tall plant reads
+the floor under its own canopy, so its crown gets its own shade (the palms above), not the sky it sees. A plant moved by
+grab.js keeps its load-time visibility; a lighting scenario re-evaluates the probes' part but keeps the real bake's
+visibility. Lighting layers (lamps) are not in the floor reading (the base bake only). Not looked at on a Quest. The
+WebGPU path (`?post=`, `lightmap_node.js`) keeps the per-mesh SH and the full reflection.
+
 ## Plan for the rest, ranked
 
 Effort: S < 1 day, M 1-3 days, L a week or more. Quest cost: per-pixel cost on the headset's tiled GPU.
@@ -225,7 +285,7 @@ Effort: S < 1 day, M 1-3 days, L a week or more. Quest cost: per-pixel cost on t
 | # | Item | Value | Effort | Quest cost | Where |
 |---|---|---|---|---|---|
 | 1 | **DONE 2026-12-12 (cause 3).** **Leaf opacity from the colour map's alpha**: `M_WS_Foliage` opacity = lerp(ColorMap.A, OpacityMap.R, UseOpacityMap) as the decal master already does; re-run the materials step and the export (the exporter then keeps PNG with alpha), check the cut-out in the editor first | very high: real leaf silhouettes instead of quads, in UE too | S (+ a re-export) | none (alpha test is already on) | export (materials.py) |
-| 2 | **Occluded plant ambient**: probe SH per instance (today `probes.js` gives one SH per *mesh* at its bounds centre: an InstancedMesh of grass spread over the greenhouse gets one value) times a sky-visibility factor from the ground lightmap sampled under the plant's base (shadow of the canopy and roof already baked there), then UE's capture mixing so the reflection follows it and `leafspec` goes away | high: dark inner canopies, no sky veil, plants sit in their light | M | one uniform per instance, nothing per pixel | viewer (+ the base positions from the export) |
+| 2 | **DONE 2026-12-12 (above), partly: grass and inner plants sit in their shade, the palms' colour is not reached.** **Occluded plant ambient**: probe SH per instance (today `probes.js` gives one SH per *mesh* at its bounds centre: an InstancedMesh of grass spread over the greenhouse gets one value) times a sky-visibility factor from the ground lightmap sampled under the plant's base (shadow of the canopy and roof already baked there), then UE's capture mixing so the reflection follows it and `leafspec` goes away | high: dark inner canopies, no sky veil, plants sit in their light | M | one uniform per instance, nothing per pixel | viewer (+ the base positions from the export) |
 | 3 | **DONE 2026-12-12 (above).** **Foliage shading term**: wrap diffuse + a view-dependent transmission lobe toward the sun (`pow(saturate(dot(V, -L)), n)`), thickness from the alpha / a mask; replaces today's constant 0.35 through-light | high under a low sun (the UE reference's glowing fronds) | S-M | a few ALU per pixel | viewer |
 | 4 | **Canopy normals**: per-plant spherical / bent normals from the instance pivot blended with the card normal, so a tree reads as a volume and its shadowed side darkens | high on trees and bushes | M | none per pixel (vertex) | viewer |
 | 5 | **DONE 2026-12-12 (above).** **Per-instance colour variation + inner-canopy darkening**: a small hue / value jitter from the instance id, and a gradient from the pivot (height or distance) as cheap AO | medium-high: breaks the cloned look of 16,932 instances | S | negligible | viewer |

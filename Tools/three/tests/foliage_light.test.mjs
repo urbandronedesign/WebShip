@@ -34,7 +34,7 @@ test('isFoliage: the wind tag (object, true, or a merged copy\'s false) or an im
 test('foliage without a lightmap: light through the leaf in the directional loop, shadow offset to the sun, probe at leafSpec', () => {
   const m = makeMaterial(leafSrc(), null, null, -1, probe, { id: 'leaf1', sh: sh9() });
   assert.equal(m.defines.WS_TRANSLUCENT, '');
-  assert.equal(m.envMapIntensity, LM_OPTS.leafSpec);
+  assert.equal(m.envMapIntensity, 1, 'the plant ambient\'s capture mixing replaces the 0.25 stopgap (tests/plant_ambient.test.mjs)');
   assert.match(m.customProgramCacheKey(), /-leaf/);
   const s = compile(m);
   // the transmission term sits in the directional loop only (once), after its RE_Direct

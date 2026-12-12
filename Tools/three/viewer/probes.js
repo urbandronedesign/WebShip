@@ -6,6 +6,7 @@
 // bounds centre, re-evaluated when it has moved more than 20 cm (grab.js). The Static sun's direct light and shadow
 // map stay as they are.
 import * as THREE from 'three';
+import { instanceAmbient, mixingWeight, PLANT_AMB_OPTS } from './plant_ambient.js';
 
 // SH of every captured probe: one read-back of the 6 faces each. From the small irradiance cube (p.irrRT, 32 px,
 // reflections.js captureProbes: ~1 ms, then released) when there is one, else from the reflection cube p.cubeRT
@@ -84,12 +85,50 @@ export function createIrradianceField(probes, { collider = null } = {}) {
 // updated in place). Through the meshes' onBeforeRender (both renderers call it): materials assigned later (grab.js
 // unbaking a picked object, variants.js, the P key) are swapped on their first frame, and a mesh that has moved more
 // than moveMin is re-evaluated. Only the meshes of `entries` are watched (every standard-material slot of the scene).
+// plantVis (plant_ambient.js computePlantVisibility, Docs/VEGETATION.md item 2): Map(mesh -> Float32Array, a visibility
+// per instance); plantC0: the band 0 per instance that pass already read (else evaluated here); plantOpen: the open room's
+// floor / probe ratio. Those meshes also get a per-plant vec4 (rgb = ambient scale: the instance's own band 0 over the mesh's,
+// x visibility; a = UE's capture mixing weight): `irr.amb` (a uniform's Vector4) for a plain mesh, `irr.ambInst` + the
+// instanced attribute wsPlantAmb for an InstancedMesh (its geometry is re-wrapped first: attributes shared, not copied).
 let active = null;
-export function attachIrradiance(entries, field, make, { moveMin = 0.2 } = {}) {
+export function attachIrradiance(entries, field, make, { moveMin = 0.2, plantVis = null, plantC0 = null, plantOpen = 1 } = {}) {
   const state = new Map(), box = new THREE.Box3(), c = new THREE.Vector3(), m = new THREE.Matrix4();
   const acc = new THREE.SphericalHarmonics3(), one = new THREE.SphericalHarmonics3();
+  // the per-plant vec4s (after the mesh's SH): one field evaluation per instance
+  const plantAmb = (mesh, st) => {
+    const vis = st.vis, c0m = st.sh.coefficients[0], pc0 = st.probe && st.probe.sh ? st.probe.sh.coefficients[0] : null;
+    // UE mixes with the BAKED irradiance (lightmap / volumetric lightmap) over the capture's average: the plant's baked level
+    // is its visibility x the open room's floor / probe ratio (plantOpen, plant_ambient.js), so the weight carries both.
+    // The diffuse SH keeps the probes' level unless bakeDiffuse (?plantamb=bake)
+    const kM = plantOpen, kD = PLANT_AMB_OPTS.bakeDiffuse ? plantOpen : 1;
+    if (!mesh.isInstancedMesh) {
+      st.irr.amb.set(vis[0] * kD, vis[0] * kD, vis[0] * kD, mixingWeight(c0m, pc0, vis[0] * kM));
+      return;
+    }
+    const a = st.attr.array;
+    if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+    const c0s = st.c0;                                  // the first time: the band 0 the visibility pass read (plantC0)
+    st.c0 = null;
+    for (let i = 0; i < st.attr.count; i++) {
+      if (c0s && Number.isFinite(c0s[3 * i])) one.coefficients[0].fromArray(c0s, 3 * i);
+      else {
+        mesh.getMatrixAt(i, m);
+        m.premultiply(mesh.matrixWorld);
+        mesh.geometry.boundingBox.getCenter(c).applyMatrix4(m);
+        field.irradianceAt(c, one);
+      }
+      const v = vis[i] ?? 1;
+      a.set([...instanceAmbient(one.coefficients[0], c0m, v * kD), mixingWeight(one.coefficients[0], pc0, v * kM)], 4 * i);
+    }
+    st.attr.needsUpdate = true;
+  };
   // an InstancedMesh (compress.mjs copies) may spread over the whole map: the mean of its instances' SH (up to 64)
   const evaluate = (mesh, sh) => {
+    evalSH(mesh, sh);
+    const st = state.get(mesh);
+    if (st && st.vis) plantAmb(mesh, st);
+  };
+  const evalSH = (mesh, sh) => {
     mesh.updateWorldMatrix(true, false);
     if (mesh.isInstancedMesh && mesh.count > 1) {
       acc.zero();
@@ -119,10 +158,21 @@ export function attachIrradiance(entries, field, make, { moveMin = 0.2 } = {}) {
       if (!a) continue;
       if (!st) {
         mesh.updateWorldMatrix(true, false);
-        st = { sh: new THREE.SphericalHarmonics3(), x: e[12], y: e[13], z: e[14] };
+        st = { sh: new THREE.SphericalHarmonics3(), x: e[12], y: e[13], z: e[14], probe: a.probe || null };
         st.irr = { id: mesh.uuid, sh: st.sh.coefficients };
-        evaluate(mesh, st.sh);
+        const vis = plantVis && plantVis.get(mesh);
+        if (vis) {
+          st.vis = vis;
+          st.c0 = (plantC0 && plantC0.get(mesh)) || null;
+          if (mesh.isInstancedMesh) {
+            mesh.geometry = shareGeometry(mesh.geometry);
+            st.attr = new THREE.InstancedBufferAttribute(new Float32Array(4 * mesh.instanceMatrix.count).fill(1), 4);
+            mesh.geometry.setAttribute(PLANT_AMB_ATTR, st.attr);
+            st.irr.ambInst = true;
+          } else st.irr.amb = new THREE.Vector4(1, 1, 1, 1);
+        }
         state.set(mesh, st);
+        evaluate(mesh, st.sh);
       }
       const mat = make(a.src, null, null, a.lmIndex, a.probe, st.irr);
       if (Array.isArray(mesh.material)) mesh.material[k] = mat; else mesh.material = mat;
@@ -138,6 +188,23 @@ export function attachIrradiance(entries, field, make, { moveMin = 0.2 } = {}) {
   active = { refresh: () => meshes.forEach(update), reevaluate: () => state.forEach((st, mesh) => evaluate(mesh, st.sh)),
              clear: () => state.forEach(st => st.sh.zero()), meshes: state };
   return active;
+}
+// the per-plant vec4 attribute (lightmap.js WS_PLANT_AMB_INST)
+export const PLANT_AMB_ATTR = 'wsPlantAmb';
+// a new BufferGeometry holding the same attributes / index (no copy): an instanced attribute added to it reaches this
+// mesh only, even when the glTF geometry is shared
+function shareGeometry(g) {
+  const n = new THREE.BufferGeometry();
+  n.setIndex(g.index);
+  for (const [k, v] of Object.entries(g.attributes)) n.setAttribute(k, v);
+  for (const [k, v] of Object.entries(g.morphAttributes)) n.morphAttributes[k] = v;
+  n.morphTargetsRelative = g.morphTargetsRelative;
+  g.groups.forEach(x => n.addGroup(x.start, x.count, x.materialIndex));
+  n.drawRange = { ...g.drawRange };
+  if (g.boundingBox) n.boundingBox = g.boundingBox.clone();
+  if (g.boundingSphere) n.boundingSphere = g.boundingSphere.clone();
+  n.name = g.name; n.userData = g.userData;
+  return n;
 }
 // after a bulk re-assignment (reflections.js useProbes): swap now rather than one frame later
 export function refreshIrradiance() { if (active) active.refresh(); }

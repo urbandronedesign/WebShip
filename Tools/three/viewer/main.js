@@ -28,6 +28,7 @@ import { createXR } from './xr.js';
 import { A2C, a2cWanted, guardShadowPass, LEAF_VAR_OPTS, leafVarOptions, addLeafDepth } from './foliage.js';
 import { PLANT_AMB_OPTS, plantAmbOptions, computePlantVisibility } from './plant_ambient.js';
 import { CANOPY_OPTS, canopyOptions, addCanopyToScene } from './canopy.js';
+import { installVegetation, impostorOptions, clustersOptions } from './impostors.js';
 import { createTour } from './tour.js';
 import { loadCredits, creditsPage } from './credits.js';
 import { createQuality, chooseTier } from './quality.js';
@@ -124,6 +125,8 @@ let contact = null;                                    // contact_shadow.js: blo
 let grab = null, variants = null, xr = null, deskHeld = null, pickProbe = () => null;
 let glass = null, photo = null;                   // glass.js tint presets, photo.js (K: a still + share link)
 let tour = null;                                  // tour.js: the camera stops of tour.json (no file = null)
+let veg = null;                                   // impostors.js: foliage clusters + impostors (null: none / WebGPU)
+let vegSide = null, vegKtx2 = null, vegParser = null;   // what the install needs from the scene load
 let start = scenarioStart(null), lightLayers = null;   // the load-time ?scene= switch (light_layers_plan.js)
 // lighting scenarios (applyScenarioLights): the scene's own lights.json, the baked sun light, the PMREM generator
 let mainLights = null, bakedSun = null, pm = null, irrOn = false, probesCaptured = false;
@@ -503,9 +506,10 @@ async function applyScenarioLights(scen, root, to, from) {
   // the baked sun's shadow map and the probes are redrawn below: every small prop drawn until the next frame has rendered
   // them (main loop: lodRelease), or they would be missing from both
   if (lod) { lod.hold(true); lodRelease = false; }
+  if (veg) veg.hold(true);                             // impostors.js: every plant as its mesh, every instance (no lists, no fade)
   const data = scen ? scenarioLights(mainLights, scen) : mainLights;
   root = scen ? root : 'scene/';
-  if (!data) { if (lod) lodRelease = true; return; }
+  if (!data) { if (lod) lodRelease = true; if (veg) veg.hold(false); return; }
   const t0 = performance.now();
   let skyNew = false;
   if (data.sky && skyTex && params.get('sky') !== '0') {
@@ -574,6 +578,7 @@ async function applyScenarioLights(scen, root, to, from) {
   console.log(`[webship] scenario lights: ${(performance.now() - t0).toFixed(0)} ms, of which ${probes.length} probes ` +
               `re-captured in ${msProbes.toFixed(0)} ms`);
   if (lod) lodRelease = true;
+  if (veg) veg.hold(false);                            // its lists wait for the redrawn shadow map by themselves (lod.js shadowState)
 }
 
 async function measureFill() {
@@ -699,6 +704,7 @@ async function main() {
     // ?canopy=0: the leaf cards' own normals (no canopy normal); ?canopy=<k> every class's weight, ?canopy=<leaf>,<grass>
     Object.assign(CANOPY_OPTS, canopyOptions(WGPU ? '0' : params.get('canopy')));
     const r = await applyEpicLightmaps(sg, makeMat);
+    vegSide = sideUrl; vegKtx2 = ktx2; vegParser = sg.parser;
     litEntries = r.entries;
     // the plants' height fraction for the inner-canopy darkening (foliage.js): one attribute per foliage geometry
     if (LEAF_VAR_OPTS.on && !WGPU) {                    // the WebGPU path (lightmap_node.js) does not read it
@@ -902,6 +908,19 @@ async function main() {
     console.warn('[webship] ?scene= switch failed: the real bake stays', e);
     if (probes.length && !probesCaptured) await captureAllProbes();
   });
+  // foliage clusters + impostors (impostors.js, VEGETATION.md item 7): after the probes' irradiance (the plants' own
+  // materials are the impostors' templates). ?clusters=0 one InstancedMesh per plant mesh as exported, ?imp=0 no impostors,
+  // ?imp=<k> every switch distance x k, ?impgrass=0|1 the grass species, ?impblend=1 the nearest frame only. WebGL only.
+  if (visual && !WGPU && vegParser && (params.get('imp') !== '0' || params.get('clusters') !== '0')) {
+    try {
+      veg = installVegetation({ scene, visual, parser: vegParser, entries: litEntries, ktx2: vegKtx2, sideUrl: vegSide,
+        opts: { imp: impostorOptions(params.get('imp'), { grass: params.get('impgrass'), blend: params.get('impblend') }),
+                clusters: clustersOptions(params.get('clusters')), irr: irrOn } });
+      veg.ready.then(() => console.log(`[webship] vegetation: ${veg.summary()} (clusters ${veg.stats.msClusters} ms, impostors ${veg.stats.msImpostors} ms` +
+        (veg.stats.skipped.length ? `; skipped ${veg.stats.skipped.map(x => x.id + ': ' + x.why).join('; ')}` : '') + ')'))
+        .catch(e => console.warn('[webship] impostors failed', e));
+    } catch (err) { console.warn('[webship] vegetation clusters failed, off', err); veg = null; }
+  }
   if (NATIVE && xr) {
     // the app is VR only: offer the session at launch (the host grants it, xr.autoEnter), and quit when it ends
     const init = { optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking', 'layers'] };
@@ -914,7 +933,7 @@ async function main() {
   const particles = await createParticles({ scene, renderer, camera, fx: params.get('fx'),   // ?fx=0 off, ?fx=rain|snow weather
     isVR: NATIVE || /OculusBrowser|Quest/i.test(navigator.userAgent),
     irradianceAt: probes.some(p => p.sh) ? createIrradianceField(probes, { collider }).irradianceAt : null });
-  window.__app = { THREE, scene, rig, camera, renderer, walker, grab, variants, xr, collider, lightLayers };
+  window.__app = { THREE, scene, rig, camera, renderer, walker, grab, variants, xr, collider, lightLayers, veg };
   window.__ready = true;
   loading.ready();                                     // fade from black into the start view, help collapsed
 
@@ -932,6 +951,7 @@ async function main() {
   };
 
   const clock = new THREE.Clock();
+  const vegEye = new THREE.Vector3();
   let frames = 0, fpsT = 0, fps = 0;
   renderer.setAnimationLoop(() => {
     const dt = Math.min(clock.getDelta(), 0.1);
@@ -945,6 +965,7 @@ async function main() {
     if (renderer.xr.isPresenting) {
       xr.update(dt);                                    // also steps the dropped objects
       if (contact) contact.update(dt);
+      if (veg) veg.update(renderer.xr.getCamera().getWorldPosition(vegEye), shadowState(renderer.shadowMap));   // the head
       renderer.render(scene, camera);
       if (frames === 0) console.log(`[webship] XR ${fps} fps, ${renderer.info.render.calls} draws`);
       return;
@@ -956,6 +977,7 @@ async function main() {
       if (walker.feet().y < b.min[1] - 10) { flash('fell out of the model: back to start'); resetToStart(); }
       walker.eye(camera.position);
     } else orbit.update();
+    if (veg) veg.update(camera.getWorldPosition(vegEye), shadowState(renderer.shadowMap));
     if (fx) fx.render(); else renderer.render(scene, camera);
     hud.style.display = DEBUG ? '' : 'none';           // visitors: no developer HUD (messages go to the toast)
     if (!DEBUG) return;
@@ -970,6 +992,7 @@ async function main() {
       (visual ? `<br>${view === 'scene' ? visualInfo : 'collision view'} (6) · exposure ${renderer.toneMappingExposure.toFixed(2)} ([ ])` : '') +
       (windMaterialCount() ? `<br>wind sway: ${windMaterialCount()} foliage materials (?wind=0 off)` : '') +
       (lod && lod.total ? `<br>distance culling: ${lod.culled()} of ${lod.total} small props hidden` : '') +
+      (veg ? `<br>vegetation: ${veg.summary()} (?clusters=0, ?imp=0)` : '') +
       (visual ? `<br>reflections: ${probesOn ? probes.length + ' local probes' : 'generic environment'} (P)` +
         (mirrors.length ? `, ${mirrors.length} planar mirror${mirrors.length > 1 ? 's' : ''} (M)` : '') +
         (unbaked && unbaked.added.length ? `<br>live lights: ${unbaked.added.join(', ')} ${unbaked.group.visible ? 'on' : 'off'} (L)` : '') : '') +

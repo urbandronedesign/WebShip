@@ -203,10 +203,24 @@ try:
     check("intake record", rec == {"id": "venice_sunset", "name": "Venice Sunset", "res": "2k", "sky_only": False,
                                    "url": "https://polyhaven.com/a/venice_sunset", "hdri": "WebShip/hdri/x_2k.hdr"}, rec)
 
+    # ---- the plan's guards: the id becomes a file name and the URL is fetched
+    bad_host = {"hdri": {"2k": {"hdr": {"url": "https://evil.example/x_2k.hdr", "size": 1, "md5": ""}}}}
+    plain_http = {"hdri": {"2k": {"hdr": {"url": "http://dl.polyhaven.org/x_2k.hdr", "size": 1, "md5": ""}}}}
+    ok_host = {"hdri": {"2k": {"hdr": {"url": "https://dl.polyhaven.org/x_2k.hdr", "size": 1, "md5": ""}}}}
+    def refused(aid, files):
+        try:
+            ph.download_plan(aid, files, "2k", dest)
+            return False
+        except ph.PolyHavenError:
+            return True
+    check("plan: a file off Poly Haven's hosts is refused", refused("x", bad_host) and refused("x", plain_http))
+    check("plan: an id that is not a plain name is refused", refused("../../x", ok_host) and refused("a b", ok_host))
+    check("plan: a Poly Haven host is accepted", not refused("x_y-1", ok_host))
+
     # ---- the gallery (no socket): list, choose, the job, finish
     proj = tmp / "gproj"
     hdr_body = body
-    files_for = {"hdri": {"2k": {"hdr": {"url": "https://dl.example/v_2k.hdr", "size": len(hdr_body),
+    files_for = {"hdri": {"2k": {"hdr": {"url": "https://dl.polyhaven.org/v_2k.hdr", "size": len(hdr_body),
                                          "md5": hashlib.md5(hdr_body).hexdigest()}}}}
 
     def gfetch(url):

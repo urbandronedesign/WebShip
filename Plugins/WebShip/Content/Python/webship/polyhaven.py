@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import os
 import time
 import urllib.error
@@ -175,6 +176,14 @@ def download_plan(asset_id: str, files: dict, res: str, dest_dir: str) -> dict:
     lower = sorted((r for r in avail if k(r) <= want), key=k)
     got = lower[-1] if lower else min(avail, key=k)
     f = avail[got]
+    # defence in depth: the id becomes a file name and the URL is fetched, so both must look like Poly Haven's own
+    # (ids are lower-case words with underscores; files come from its https hosts), whatever the listing says
+    if not re.fullmatch(r"[A-Za-z0-9_\-]{1,120}", str(asset_id)):
+        raise PolyHavenError(f"{asset_id!r} is not a Poly Haven id. Nothing was changed.")
+    host = (urllib.parse.urlsplit(f["url"]).hostname or "").lower()
+    if not f["url"].startswith("https://") or not (host == "polyhaven.org" or host.endswith(".polyhaven.org")
+                                                   or host == "polyhaven.com" or host.endswith(".polyhaven.com")):
+        raise PolyHavenError(f"The file for {asset_id} is not on Poly Haven's servers ({host}). Nothing was changed.")
     note = "" if got == res else f"{asset_id} has no {res} .hdr: {got} instead"
     name = f"{asset_id}_{got}.hdr"
     return {"url": f["url"], "size": int(f.get("size") or 0), "md5": str(f.get("md5") or "").lower(), "res": got,

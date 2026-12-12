@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { PLANT_AMB, PLANT_AMB_OPTS, plantAmbOptions, leafSpecFor, LEAF_SPEC_OLD, visibility, openRatio, smoothVisibility,
-  instanceAmbient, floorChroma, ambientColour, heightWeight, crownAdjust, mixingWeight, mixingAlpha, mixedReflection, plantQueries, floorHits, computePlantVisibility } from '../viewer/plant_ambient.js';
+  instanceAmbient, floorChroma, shadeRef, shadeChroma, ambientColour, heightWeight, crownAdjust, mixingWeight, mixingAlpha, mixedReflection, plantQueries, floorHits, computePlantVisibility } from '../viewer/plant_ambient.js';
 import { createIrradianceField, attachIrradiance, PLANT_AMB_ATTR } from '../viewer/probes.js';
 import { makeMaterial, LM_OPTS } from '../viewer/lightmap.js';
 
@@ -70,15 +70,17 @@ test('leafSpecFor and ?plantamb: 1 with the mixing, the old 0.25 without it, ?le
 });
 
 test('?plantamb modes: floor (default) / item2 / bake / 0, then comma-separated tweaks', () => {
-  const floor = { on: true, bakeDiffuse: true, chroma: 1, plainFloor: true, retryCentre: true, height: null };
+  const cs = { chromaCap: 0.25, sunAt: 0 };
+  const floor = { on: true, bakeDiffuse: true, chroma: 1, plainFloor: true, retryCentre: true, height: null, ...cs };
   for (const p of [null, undefined, '', '1', 'floor', 'nonsense']) assert.deepEqual(plantAmbOptions(p), floor, `default for ${p}`);
   assert.deepEqual(PLANT_AMB_OPTS, floor, 'the module default is the floor mode');
-  assert.deepEqual(plantAmbOptions('item2'), { on: true, bakeDiffuse: false, chroma: 0, plainFloor: false, retryCentre: false, height: null },
+  assert.deepEqual(plantAmbOptions('item2'), { on: true, bakeDiffuse: false, chroma: 0, plainFloor: false, retryCentre: false, height: null, ...cs },
     'item 2 as shipped: the probes\' colour and level');
-  assert.deepEqual(plantAmbOptions('bake'), { on: true, bakeDiffuse: true, chroma: 0, plainFloor: false, retryCentre: false, height: null });
-  assert.deepEqual(plantAmbOptions('0'), { on: false, bakeDiffuse: false, chroma: 0, plainFloor: false, retryCentre: false, height: null });
+  assert.deepEqual(plantAmbOptions('bake'), { on: true, bakeDiffuse: true, chroma: 0, plainFloor: false, retryCentre: false, height: null, ...cs });
+  assert.deepEqual(plantAmbOptions('0'), { on: false, bakeDiffuse: false, chroma: 0, plainFloor: false, retryCentre: false, height: null, ...cs });
   assert.deepEqual(plantAmbOptions('item2,c0.5,lbake,pf,retry,h2-6-0.5'),
-    { on: true, bakeDiffuse: true, chroma: 0.5, plainFloor: true, retryCentre: true, height: [2, 6, 0.5] });
+    { on: true, bakeDiffuse: true, chroma: 0.5, plainFloor: true, retryCentre: true, height: [2, 6, 0.5], ...cs });
+  assert.deepEqual([plantAmbOptions('cap0').chromaCap, plantAmbOptions('cap0.1,sun1.5').sunAt], [0, 1.5]);
   assert.deepEqual(plantAmbOptions('c0,lprobe,nopf,noretry'), { ...floor, chroma: 0, bakeDiffuse: false, plainFloor: false, retryCentre: false },
     'tweaks without a mode apply to the default');
   assert.equal(plantAmbOptions('c3').chroma, 1, 'the floor colour\'s mix is capped at 1');
@@ -294,6 +296,7 @@ test('computePlantVisibility: the floor\'s colour per plant (smoothed, luminance
   const E = x => (x > 3 ? [1, 0.78, 0.5] : [2, 2, 2]);
   const read = (r, hits) => Float32Array.from(hits.flatMap(h => (h ? E(h.point.x) : [NaN, NaN, NaN])));
   const saved = { ...PLANT_AMB_OPTS };
+  PLANT_AMB_OPTS.chromaCap = 0;                                   // the raw floor colour here (the hold: the next test)
   try {
     const r = computePlantVisibility({ renderer: null, entries: [f.entry], meshes: [im, palm], field, probes: [probe], read });
     const c = r.c0.chroma.get(im), h = r.c0.height.get(im);
@@ -338,4 +341,41 @@ test('attachIrradiance, floor mode: each plant\'s SH scaled per channel to the f
   assert.ok(near(amb.x * s0.x, tp[0], 1e-5) && near(amb.y * s0.y, tp[1], 1e-5) && near(amb.z * s0.z, tp[2], 1e-5), `plain ${amb.toArray()}`);
   assert.ok(near(amb.w, Math.min(1, (0.2126 * 2 + 0.7152 * 2.2 + 0.0722 * 2.8) * 0.5 / (0.2126 + 0.7152 * 1.1 + 0.0722 * 1.4)), 1e-5),
     'the mixing from the floor point\'s band 0');
+});
+
+test('shadeRef + shadeChroma: the floor colour held within 25 % of the shaded floor\'s (the bake\'s direct sun not counted twice)', () => {
+  const shade = floorChroma(1, 0.85, 0.76), sun = floorChroma(1, 0.52, 0.19);
+  const ref = shadeRef([shade, floorChroma(1, 0.8, 0.7), floorChroma(1, 0.9, 0.8), null]);
+  assert.ok(near(ref[1] / ref[0], 0.85, 1e-12) && near(ref[2] / ref[0], 0.76, 1e-12), 'median g/r, b/r');
+  assert.ok(near(0.2126 * ref[0] + 0.7152 * ref[1] + 0.0722 * ref[2], 1, 1e-12));
+  assert.equal(shadeRef([null]), null);
+  const h = shadeChroma(sun, ref, 0.25);
+  assert.ok(near(h[1] / h[0], 0.85 * 0.75, 1e-12) && near(h[2] / h[0], 0.76 * 0.75, 1e-12), `a sun-lit reading held at -25 % ${h}`);
+  assert.ok(near(0.2126 * h[0] + 0.7152 * h[1] + 0.0722 * h[2], 1, 1e-12));
+  const n = floorChroma(1, 0.9, 0.7);
+  assert.deepEqual(shadeChroma(n, ref, 0.25).map(x => +x.toFixed(12)), n.map(x => +x.toFixed(12)), 'within the hold: unchanged');
+  assert.equal(shadeChroma(sun, ref, 0), sun, 'cap 0: as it is'); assert.equal(shadeChroma(sun, null, 0.25), sun);
+});
+
+test('computePlantVisibility: a plant over a sun patch takes the shade\'s colour within the hold; sun<k> takes it outright', () => {
+  const f = floor();
+  const probe = { index: 0, position: new THREE.Vector3(0, 1.2, 0), sh: shOf(1, 1, 1), box: new THREE.Box3(new THREE.Vector3(-10, -1, -10), new THREE.Vector3(10, 3, 10)) };
+  const field = createIrradianceField([probe]);
+  const g = new THREE.BoxGeometry(0.2, 0.4, 0.2).translate(0, 0.2, 0);
+  const im = new THREE.InstancedMesh(g, new THREE.MeshStandardMaterial(), 4);
+  [[0, 0], [-4, 0], [-4, 4], [5, 0]].forEach(([x, z], i) => im.setMatrixAt(i, new THREE.Matrix4().makeTranslation(x, 0, z)));
+  // the probe's floor: open (1 x); west of x = -3 a shaded floor (0.4 x, b/r 0.76); east of x = 3 a sun patch (3 x, b/r 0.19)
+  const E = x => (x > 3 ? [3, 1.56, 0.57].map(v => v * 1.6) : x < -3 ? [0.4, 0.34, 0.304] : [1, 1, 1]);
+  const read = (r, hits) => Float32Array.from(hits.flatMap(h => (h ? E(h.point.x) : [NaN, NaN, NaN])));
+  const saved = { ...PLANT_AMB_OPTS };
+  try {
+    let r = computePlantVisibility({ renderer: null, entries: [f.entry], meshes: [im], field, probes: [probe], read });
+    let c = r.c0.chroma.get(im);
+    assert.ok(near(r.stats.shadeRef[2] / r.stats.shadeRef[0], 0.76, 1e-2), `shade ref ${r.stats.shadeRef}`);
+    assert.ok(near(c[11] / c[9], 0.76 * 0.75, 1e-5) && near(c[10] / c[9], 0.85 * 0.75, 1e-3), `sun patch held ${Array.from(c.slice(9))}`);
+    Object.assign(PLANT_AMB_OPTS, plantAmbOptions('floor,sun1.5'));
+    r = computePlantVisibility({ renderer: null, entries: [f.entry], meshes: [im], field, probes: [probe], read });
+    c = r.c0.chroma.get(im);
+    assert.ok(near(c[11] / c[9], 0.76, 1e-2) && r.stats.sunlit === 1, 'sun1.5: the shade\'s colour outright');
+  } finally { Object.assign(PLANT_AMB_OPTS, saved); }
 });

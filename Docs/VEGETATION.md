@@ -805,6 +805,11 @@ the region means of main before this change, identical to the last digit in all 
 - **A plain mesh takes its band 0 from the floor point too** (`plainFloor`), as an instance's always did. A tree's
   crown, evaluated at its bounds' centre 3-7 m up, read an SH of 0.2-0.3 where the floor's was 1.2-1.5 (the collider
   hides most probes from inside a canopy): the start view's trees UE / viewer 1.39 -> 1.11.
+- **The floor's colour is the shade's, not the sun's.** Where the floor is sun-lit its texel holds the bake's direct
+  3200 K sun (b/r ~0.2), and the plant already gets that sun live: counted twice, it turned a plant over a sun patch
+  rusty (the far-grass view's `Growth_1_10`, h35 s0.62, UE h42 s0.51). Each reading is now held within 25 % (`chromaCap`)
+  of the shaded floor's colour in g/r and b/r (`shadeRef`: the median over the readings below the open room's level;
+  Serre g/r 0.85, b/r 0.76; `shadeChroma`).
 - **The sun's colour temperature as UE gives it** (`lights.js kelvinToRGB` = UE's `MakeFromColorTemperature`,
   luminance 1; below).
 
@@ -816,34 +821,34 @@ Region means (sRGB from linear means, h s v) on main after the sRGB fix (the re-
 
 | view, region | main (lamps default) | main `lights=baked` | **after** (lamps default) | **after** `lights=baked` | **UE** |
 |---|---|---|---|---|---|
-| start, grass | 136,137,84 · h61 s0.39 v0.54 | 131,132,80 · h61 s0.39 v0.52 | 121,115,68 · h53 s0.44 v0.48 | 117,110,65 · h52 s0.45 v0.46 | **101,95,75 · h46 s0.26 v0.40** |
-| grass, grass | 112,112,64 · h61 s0.43 v0.44 | 104,105,58 · h60 s0.45 v0.41 | 103,93,50 · h49 s0.51 v0.40 | 97,87,45 · h48 s0.54 v0.38 | **76,67,30 · h48 s0.61 v0.30** |
-| fargrass, grass | 128,129,77 · h61 s0.40 v0.51 | 124,125,75 · h61 s0.40 v0.49 | 108,103,60 · h53 s0.45 v0.42 | 105,99,57 · h53 s0.45 v0.41 | **97,92,75 · h45 s0.23 v0.38** |
+| start, grass | 136,137,84 · h61 s0.39 v0.54 | 131,132,80 · h61 s0.39 v0.52 | 121,115,68 · h53 s0.43 v0.47 | 117,110,66 · h52 s0.44 v0.46 | **101,95,75 · h46 s0.26 v0.40** |
+| grass, grass | 112,112,64 · h61 s0.43 v0.44 | 104,105,58 · h60 s0.45 v0.41 | 102,93,52 · h50 s0.49 v0.40 | 96,87,47 · h49 s0.51 v0.38 | **76,67,30 · h48 s0.61 v0.30** |
+| fargrass, grass | 128,129,77 · h61 s0.40 v0.51 | 124,125,75 · h61 s0.40 v0.49 | 108,103,60 · h54 s0.44 v0.42 | 104,99,58 · h53 s0.44 v0.41 | **97,92,75 · h45 s0.23 v0.38** |
 | start, palms | 121,129,70 · h68 s0.46 v0.50 | 116,124,68 · h69 s0.45 v0.49 | 67,63,34 · h53 s0.49 v0.26 | 64,59,32 · h51 s0.50 v0.25 | **102,98,73 · h51 s0.28 v0.40** |
-| palm, palms | 91,95,53 · h65 s0.44 v0.37 | 87,91,49 · h66 s0.46 v0.36 | 77,74,50 · h54 s0.35 v0.30 | 73,70,47 · h55 s0.36 v0.29 | **56,51,14 · h52 s0.75 v0.22** |
-| grass, palms | 90,98,54 · h72 s0.45 v0.39 | 84,94,51 · h73 s0.46 v0.37 | 48,47,28 · h57 s0.42 v0.19 | 42,41,23 · h57 s0.45 v0.17 | **42,42,17 · h59 s0.60 v0.16** |
-| fargrass, palms | 90,93,53 · h64 s0.43 v0.36 | 80,84,43 · h65 s0.48 v0.33 | 77,73,45 · h51 s0.42 v0.30 | 68,64,34 · h52 s0.49 v0.27 | **65,60,30 · h52 s0.54 v0.25** |
+| palm, palms | 91,95,53 · h65 s0.44 v0.37 | 87,91,49 · h66 s0.46 v0.36 | 77,74,50 · h54 s0.35 v0.30 | 73,70,47 · h55 s0.35 v0.28 | **56,51,14 · h52 s0.75 v0.22** |
+| grass, palms | 90,98,54 · h72 s0.45 v0.39 | 84,94,51 · h73 s0.46 v0.37 | 48,47,28 · h57 s0.42 v0.19 | 42,41,23 · h58 s0.45 v0.17 | **42,42,17 · h59 s0.60 v0.16** |
+| fargrass, palms | 90,93,53 · h64 s0.43 v0.36 | 80,84,43 · h65 s0.48 v0.33 | 77,73,45 · h51 s0.41 v0.30 | 68,64,35 · h53 s0.49 v0.27 | **65,60,30 · h52 s0.54 v0.25** |
 | start, other foliage | 117,104,63 · h45 s0.46 v0.46 | 111,96,57 · h44 s0.49 v0.43 | 115,102,60 · h46 s0.48 v0.45 | 110,97,56 · h46 s0.49 v0.43 | **120,105,76 · h39 s0.37 v0.47** |
 | palm, other foliage | 137,131,94 · h51 s0.32 v0.54 | 129,121,83 · h50 s0.36 v0.51 | 149,138,93 · h49 s0.38 v0.58 | 142,131,83 · h49 s0.42 v0.56 | **74,70,56 · h48 s0.24 v0.29** |
-| grass, other foliage | 120,113,69 · h51 s0.42 v0.47 | 102,94,56 · h49 s0.45 v0.40 | 105,92,61 · h41 s0.42 v0.41 | 95,80,52 · h39 s0.45 v0.37 | **63,56,23 · h50 s0.64 v0.25** |
-| fargrass, other foliage | 124,114,76 · h47 s0.39 v0.49 | 111,98,61 · h44 s0.45 v0.44 | 127,113,73 · h45 s0.42 v0.50 | 118,102,62 · h43 s0.48 v0.46 | **105,92,64 · h41 s0.39 v0.41** |
+| grass, other foliage | 120,113,69 · h51 s0.42 v0.47 | 102,94,56 · h49 s0.45 v0.40 | 105,92,61 · h41 s0.42 v0.41 | 94,80,52 · h40 s0.44 v0.37 | **63,56,23 · h50 s0.64 v0.25** |
+| fargrass, other foliage | 124,114,76 · h47 s0.39 v0.49 | 111,98,61 · h44 s0.45 v0.44 | 127,113,73 · h45 s0.42 v0.50 | 117,102,62 · h44 s0.47 v0.46 | **105,92,64 · h41 s0.39 v0.41** |
 
 Light UE / viewer (median r g b of scene colour / base colour; `lights=baked`; 1 = the same light), as shown and with the
 viewer's probe reflection off (UE's capture has none, item 9 doubt (a)):
 
 | view, region | main, as shown | main, no reflection | after, as shown | after, no reflection |
 |---|---|---|---|---|
-| start, grass | 0.37 0.34 0.26 | 0.37 0.34 0.27 | 0.64 0.67 0.57 | 0.67 0.68 0.67 |
-| grass, grass | 0.62 0.47 0.3 | 0.64 0.47 0.32 | 1.03 0.95 0.73 | 1.08 0.98 0.84 |
-| fargrass, grass | 0.36 0.34 0.26 | 0.36 0.34 0.28 | 0.68 0.69 0.59 | 0.7 0.7 0.66 |
-| start, palms | 0.51 0.42 0.23 | 0.66 0.49 0.33 | 2.56 2.72 1.92 | 3.19 3.16 3.59 |
-| palm, palms | 0.21 0.17 0.07 | 0.27 0.2 0.12 | 0.38 0.34 0.13 | 0.53 0.43 0.35 |
-| grass, palms | 0.26 0.18 0.08 | 0.34 0.22 0.13 | 1.11 0.95 0.61 | 1.37 1.14 1.15 |
-| fargrass, palms | 0.49 0.39 0.12 | 0.68 0.53 0.3 | 0.75 0.72 0.35 | 1.3 1.26 0.75 |
-| start, other foliage | 0.93 0.94 0.61 | 1.04 1.07 0.95 | 1.11 1.22 0.99 | 1.25 1.41 1.41 |
+| start, grass | 0.37 0.34 0.26 | 0.37 0.34 0.27 | 0.65 0.67 0.55 | 0.68 0.68 0.65 |
+| grass, grass | 0.62 0.47 0.3 | 0.64 0.47 0.32 | 1.07 0.94 0.69 | 1.11 0.98 0.77 |
+| fargrass, grass | 0.36 0.34 0.26 | 0.36 0.34 0.28 | 0.69 0.69 0.57 | 0.7 0.7 0.64 |
+| start, palms | 0.51 0.42 0.23 | 0.66 0.49 0.33 | 2.56 2.72 1.91 | 3.19 3.16 3.53 |
+| palm, palms | 0.21 0.17 0.07 | 0.27 0.2 0.12 | 0.38 0.34 0.13 | 0.53 0.43 0.34 |
+| grass, palms | 0.26 0.18 0.08 | 0.34 0.22 0.13 | 1.11 0.95 0.61 | 1.37 1.14 1.13 |
+| fargrass, palms | 0.49 0.39 0.12 | 0.68 0.53 0.3 | 0.75 0.72 0.33 | 1.32 1.26 0.66 |
+| start, other foliage | 0.93 0.94 0.61 | 1.04 1.07 0.95 | 1.12 1.22 0.99 | 1.26 1.4 1.4 |
 | palm, other foliage | 0.15 0.13 0.06 | 0.19 0.17 0.12 | 0.12 0.11 0.08 | 0.14 0.14 0.15 |
-| grass, other foliage | 0.42 0.37 0.1 | 0.64 0.51 0.21 | 0.48 0.55 0.13 | 0.84 1.02 0.32 |
-| fargrass, other foliage | 0.83 0.78 0.44 | 1.04 0.97 0.71 | 0.99 1.2 0.86 | 1.16 1.52 1.48 |
+| grass, other foliage | 0.42 0.37 0.1 | 0.64 0.51 0.21 | 0.49 0.55 0.12 | 0.87 0.99 0.3 |
+| fargrass, other foliage | 0.83 0.78 0.44 | 1.04 0.97 0.71 | 1.09 1.16 0.82 | 1.32 1.46 1.32 |
 | start, floor | 0.66 0.62 0.51 | 0.96 0.96 0.96 | 0.66 0.62 0.52 | 0.97 0.97 0.97 |
 | grass, floor | 0.69 0.65 0.58 | 0.96 0.95 0.95 | 0.68 0.64 0.58 | 0.96 0.96 0.96 |
 | fargrass, floor | 0.65 0.61 0.52 | 0.97 0.97 0.97 | 0.66 0.61 0.52 | 0.98 0.98 0.98 |
@@ -862,7 +867,8 @@ Step by step (`lights=baked`, hue / value, region means):
 | floor colour, bake level | h51 v0.44 | h47 v0.36 | h52 v0.40 | h60 v0.38 / h58 v0.29 / h70 v0.28 / h56 v0.27 | h40 v0.38 / h45 v0.49 / h40 v0.36 / h39 v0.41 |
 | + sunk plants retried | h51 v0.44 | h47 v0.36 | h52 v0.40 | h50 v0.23 / h54 v0.27 / h57 v0.16 / h50 v0.24 | h40 v0.38 / h45 v0.49 / h39 v0.36 / h39 v0.41 |
 | + UE sun colour | h52 v0.46 | h48 v0.38 | h53 v0.41 | h51 v0.25 / h55 v0.28 / h57 v0.16 / h53 v0.27 | h44 v0.43 / h49 v0.56 / h41 v0.38 / h43 v0.46 |
-| + plain meshes' floor band 0 (**shipped**) | h52 v0.46 | h48 v0.38 | h53 v0.41 | h51 v0.25 / h55 v0.29 / h57 v0.17 / h52 v0.27 | h46 v0.43 / h49 v0.56 / h39 v0.37 / h43 v0.46 |
+| + plain meshes' floor band 0 | h52 v0.46 | h48 v0.38 | h53 v0.41 | h51 v0.25 / h55 v0.29 / h57 v0.17 / h52 v0.27 | h46 v0.43 / h49 v0.56 / h39 v0.37 / h43 v0.46 |
+| + the floor colour held near the shade's (**shipped**) | h52 v0.46 | h49 v0.38 | h53 v0.41 | h51 v0.25 / h55 v0.28 / h58 v0.17 / h53 v0.27 | h46 v0.43 / h49 v0.56 / h40 v0.37 / h44 v0.46 |
 | **UE** | h46 v0.40 | h48 v0.30 | h45 v0.38 | h51 v0.40 / h52 v0.22 / h59 v0.16 / h52 v0.25 | h39 v0.47 / h48 v0.29 / h50 v0.25 / h41 v0.41 |
 
 **Result.** The grass reaches UE's hue in the grass view (48) and comes 8-9 degrees warmer in the other two (52-53
@@ -922,16 +928,24 @@ Shots: `<Project>\WebShip\three\shots\20261212-vegplan\afterAmb\{start,palm,gras
 
 What it looks like (the sheets, by eye): the grass under the deck loses its cyan-green cast and sits warmer and darker,
 closer to UE's golden beds though still lighter; the palms' fronds lose the sky-blue sheen and read olive / yellow-green
-in shade as UE's do; the start view's trees keep their sun side and get a darker inside. One visible regression: in the
-far-grass view one palm over a sun patch of the floor turns rusty brown (its floor chroma is the bake's 3200 K sun, b/r
-~0.25; UE shows it green-yellow): doubt (a). The glass, the sky and the floor do not change.
+in shade as UE's do; the start view's trees keep their sun side and get a darker inside. A plant over a sun patch of the floor
+(the far-grass view's `Growth_1_10`) first turned rusty brown; held near the shade's colour it reads olive-yellow as in UE
+(below). The glass, the sky and the floor do not change.
+
+**The sun patch's colour, measured** (`Growth_1_10`, far-grass view, its pixels from the plant id mask, `lights=baked`):
+main 98,92,52 · h52 s0.47 v0.38; floor colour unheld 112,83,43 · **h35 s0.62** v0.44; held at 25 % 103,87,46 · **h43 s0.55**
+v0.40 (15 %: h45 s0.55); **UE 68,57,33 · h42 s0.51 v0.27**. With the default lamps it reads h52 s0.44 either way (the
+lamp-lit floor is within the hold). Option (b), a sun-lit fallback (`sun<k>`: a reading above k x the open room's level
+takes the shade's colour outright), was measured too: at 1.5x it caught 995 of 2756 plants (a luminance test cannot
+tell a sun patch from a bright open floor) and moved no region or this plant measurably beyond the hold (h44), so it is
+off. The region tables above are with the hold; against the unheld floor colour every region moved by at most 1 degree
+of hue, 0.03 of saturation and 0.01 of value, and the volume figures are identical (0.567 / 0.181 / -0.014).
 
 Cost: the pass's rays +25 ms (the retried plants; Serre: 89 -> 115 ms, the whole pass 233 -> 273 ms), the chroma
 smoothing < 5 ms; per plant the same vec4 as before (no new attribute, uniform or shader).
 
-Doubts: (a) the floor's chroma includes the bake's sun where the floor is sun-lit, so a plant over a sun patch takes a
-sun-warm ambient (b/r down to ~0.3) on top of its own real-time sun; it is smoothed over 0.5 m and clamped by the per-
-channel ratio clamp (0.25-4), not removed. (b) With the default lamps the floor reading includes the lamp layers (the
+Doubts: (a) the floor's chroma still carries a little of the bake's sun where the floor is sun-lit: the hold keeps it
+within 25 % of the shade's colour, it does not remove it; and the shade's colour is one value for the whole scene. (b) With the default lamps the floor reading includes the lamp layers (the
 floor's chroma g/r 0.86, b/r 0.77 against 0.78 / 0.64 lamps off), so the plants follow the lamps' colour at load but
 not a later switch. (c) UE's capture has no reflection term (item 9 doubt (a)); the viewer's probe reflection is now
 the bluest term on the palms. (d) The start view's palm is a shadow mismatch (UE lights it, the shadow map does not).
@@ -954,7 +968,7 @@ Effort: S < 1 day, M 1-3 days, L a week or more. Quest cost: per-pixel cost on t
 | 6 | **DONE 2026-12-12 (above): far grass 36 -> 103 % of its coverage, -0.33 MB.** **Alpha quality**: alpha-to-coverage with MSAA in WebXR (the Quest supports it); coverage-preserving alpha mipmaps (scale each mip's alpha so the alpha-test coverage matches the top mip, in `compress.mjs`) so far leaves don't thin out; UASTC for foliage colour + alpha (done: `alpha_uastc`); coverage-preserving mips now matter most (far grass thins out since item 1) | high once item 1 brings the alpha back | M | A2C cheap with MSAA on; UASTC costs download (about 4x ETC1S) | viewer + compress |
 | 7 | **DONE 2026-12-12 (above): export 24 species, 18.7 MB; viewer: clusters (triangles -10 to -31 %), impostors for trees / palms / ferns / shrubs by default, grass impostors off (blotchy; `?impgrass=1`).** **Impostors for the web**: the far plants are full meshes today (impostors are UE-only). Octahedral (hemi-octahedral) impostors with normal + depth atlases and a dithered cross-fade, rendered under the baked light; plus spatially clustered `InstancedMesh` so frustum culling works (one InstancedMesh's bounding sphere spans the whole greenhouse and never culls) | high for frame time; medium for the look | L | saves vertex work and overdraw at range | export + viewer |
 | 8 | **Quest budget**: overdraw / alpha test is the limiter on tile GPUs: budget foliage layers, grass density by distance, fixed foveation | needed before a Quest sign-off | M | the point of it | viewer (+ intake `grass_keep`) |
-| 9 | **MEASURED 2026-12-12 (above): a change is justified; the cause is the plants' ambient (too bright, sky-blue), not the grass colour or the sun. Proposals DONE 2026-12-12 ("Plant ambient from the bake"): grass h61 -> 48-53 (UE 45-48), palms h65-73 -> 51-57 (UE 51-59), sun colour at UE's luminance; open: the probe reflection's blue on palms, a sun-patch floor tinting a plant.** **Grass tone**: compare against a UE view of the same grass before changing anything (cause 5). (Done: the plant ambient's colour from the floor lightmap at the bake's level.) | medium-high (grass, palms) | S | none | viewer |
+| 9 | **MEASURED 2026-12-12 (above): a change is justified; the cause is the plants' ambient (too bright, sky-blue), not the grass colour or the sun. Proposals DONE 2026-12-12 ("Plant ambient from the bake"): grass h61 -> 48-53 (UE 45-48), palms h65-73 -> 51-57 (UE 51-59), sun colour at UE's luminance; open: the probe reflection's blue on palms.** **Grass tone**: compare against a UE view of the same grass before changing anything (cause 5). (Done: the plant ambient's colour from the floor lightmap at the bake's level.) | medium-high (grass, palms) | S | none | viewer |
 
 Season tint from the `.tm` is not needed for Serre_GRP01 (no season set); it matters only for a project whose
 Twinmotion scene sets one.

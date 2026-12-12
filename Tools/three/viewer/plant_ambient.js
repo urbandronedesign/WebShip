@@ -35,23 +35,24 @@ import { LOG_BLACK_POINT, DIRECTIONALITY_OFF, hasDirectional, coef1, LM_OPTS } f
 // rayUp / rayFar: the ray starts this far above the plant's lowest point and looks this far down; ratio: the per-instance
 // band-0 ratio's clamp; mixCap: the mixing weight never brightens the reflection; mixBegin / mixEnd: UE's
 // r.ReflectionEnvironmentBeginMixingRoughness / EndMixingRoughness (0.1 / 0.3).
-export const PLANT_AMB = { visMin: 0.3, smooth: 0.5, rayUp: 0.3, rayFar: 12, ratio: [0.25, 4], mixCap: 1, mixBegin: 0.1, mixEnd: 0.3 };
+export const PLANT_AMB = { chromaCap: 0.25, sunAt: 0, visMin: 0.3, smooth: 0.5, rayUp: 0.3, rayFar: 12, ratio: [0.25, 4], mixCap: 1, mixBegin: 0.1, mixEnd: 0.3 };
 // The plant ambient's options (?plantamb, plantAmbOptions). Default since the item 9 follow-up (VEGETATION.md "Plant ambient
 // from the bake"): each plant's ambient takes its COLOUR from the baked floor under it (chroma 1: the floor's rgb over its
 // luminance; the probes' SH keeps the level and the shape), its level at the bake's (bakeDiffuse: the open room's floor /
 // probe ratio), a plain mesh's band 0 from the floor point like an instance's (plainFloor) and a plant that finds no floor
 // under its base (sunk into a planter) asks again from its bounds' centre (retryCentre). height: [h0, h1, max] blends a
 // tall plant's crown toward the open room (heightWeight; measured, not the default)
-export const PLANT_AMB_OPTS = { on: true, bakeDiffuse: true, chroma: 1, plainFloor: true, retryCentre: true, height: null };
+export const PLANT_AMB_OPTS = { on: true, bakeDiffuse: true, chroma: 1, plainFloor: true, retryCentre: true, height: null, chromaCap: PLANT_AMB.chromaCap, sunAt: PLANT_AMB.sunAt };
 const PLANT_AMB_MODES = {
-  floor: { on: true, bakeDiffuse: true, chroma: 1, plainFloor: true, retryCentre: true, height: null },
-  item2: { on: true, bakeDiffuse: false, chroma: 0, plainFloor: false, retryCentre: false, height: null },   // as item 2 shipped
-  bake: { on: true, bakeDiffuse: true, chroma: 0, plainFloor: false, retryCentre: false, height: null },    // item 2's ?plantamb=bake
-  0: { on: false, bakeDiffuse: false, chroma: 0, plainFloor: false, retryCentre: false, height: null },     // the look before item 2
+  floor: { on: true, bakeDiffuse: true, chroma: 1, plainFloor: true, retryCentre: true, height: null, chromaCap: PLANT_AMB.chromaCap, sunAt: PLANT_AMB.sunAt },
+  item2: { on: true, bakeDiffuse: false, chroma: 0, plainFloor: false, retryCentre: false, height: null, chromaCap: PLANT_AMB.chromaCap, sunAt: PLANT_AMB.sunAt },   // as item 2 shipped
+  bake: { on: true, bakeDiffuse: true, chroma: 0, plainFloor: false, retryCentre: false, height: null, chromaCap: PLANT_AMB.chromaCap, sunAt: PLANT_AMB.sunAt },    // item 2's ?plantamb=bake
+  0: { on: false, bakeDiffuse: false, chroma: 0, plainFloor: false, retryCentre: false, height: null, chromaCap: PLANT_AMB.chromaCap, sunAt: PLANT_AMB.sunAt },     // the look before item 2
 };
 // ?plantamb=<mode>[,<tweak>...]: mode floor (the default; also '1' or none) | item2 | bake | 0; tweaks after it, comma
 // separated: c<k> the floor colour's mix (0 = the probes' colour), lbake / lprobe the level, pf / nopf the plain meshes' band 0,
-// retry / noretry, h<h0>-<h1>-<max> the crown's height blend (metres, weight). Unknown tokens are ignored
+// retry / noretry, cap<k> the floor colour's hold around the shade's (0 = none), sun<k> the sun-lit fallback (off),
+// h<h0>-<h1>-<max> the crown's height blend (metres, weight). Unknown tokens are ignored
 export function plantAmbOptions(param) {
   const t = String(param ?? '').split(',').map(x => x.trim()).filter(Boolean);
   const o = { ...(PLANT_AMB_MODES[t[0]] || PLANT_AMB_MODES.floor) };
@@ -60,6 +61,8 @@ export function plantAmbOptions(param) {
     else if (x === 'pf') o.plainFloor = true; else if (x === 'nopf') o.plainFloor = false;
     else if (x === 'retry') o.retryCentre = true; else if (x === 'noretry') o.retryCentre = false;
     else if (/^c\d*\.?\d+$/.test(x)) o.chroma = Math.min(1, Number(x.slice(1)));
+    else if (/^cap\d*\.?\d+$/.test(x)) o.chromaCap = Number(x.slice(3));
+    else if (/^sun\d*\.?\d+$/.test(x)) o.sunAt = Number(x.slice(3));
     else if (/^h[\d.]+-[\d.]+-[\d.]+$/.test(x)) o.height = x.slice(1).split('-').map(Number);
   }
   return o;
@@ -116,6 +119,22 @@ export function instanceAmbient(c0, c0Mesh, vis, [lo, hi] = PLANT_AMB.ratio) {
 export function floorChroma(r, g, b) {
   const l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
   return Number.isFinite(l) && l > 1e-6 && r >= 0 && g >= 0 && b >= 0 ? [r / l, g / l, b / l] : null;
+}
+// the shaded floor's colour: per channel the median g/r and b/r of the given chromas, back at luminance 1 (null: none)
+export function shadeRef(list) {
+  const c = list.filter(Boolean);
+  if (!c.length) return null;
+  const med = a => { const s = a.slice().sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+  const g = med(c.map(x => x[1] / x[0])), b = med(c.map(x => x[2] / x[0])), l = 0.2126 + 0.7152 * g + 0.0722 * b;
+  return [1 / l, g / l, b / l];
+}
+// a floor chroma held near the shade's: its g/r and b/r each within x(1 +- cap) of ref's, back at luminance 1. cap <= 0 or
+// no ref: as it is
+export function shadeChroma(c, ref, cap = PLANT_AMB.chromaCap) {
+  if (!c || !ref || !(cap > 0)) return c;
+  const lim = (v, r) => Math.min(r * (1 + cap), Math.max(r * (1 - cap), v));
+  const g = lim(c[1] / c[0], ref[1] / ref[0]), b = lim(c[2] / c[0], ref[2] / ref[0]), l = 0.2126 + 0.7152 * g + 0.0722 * b;
+  return [1 / l, g / l, b / l];
 }
 // a plant's band 0 with its colour taken from the floor: the same luminance as c0 (the level is decided elsewhere), the
 // chroma mixed from the probes' (mix 0) to the floor's (mix 1). No floor chroma: c0 unchanged
@@ -376,7 +395,17 @@ export function computePlantVisibility({ renderer, entries, meshes, field, probe
   const pts = q.map(x => x.origin.toArray());
   const vis = smoothVisibility(pts, raw);
   // the floor's chroma per plant, smoothed as the visibility (per channel, the plants without a floor reading left out)
-  const chr = q.map((x, k) => { const i = cal.length + k; return floorChroma(E[3 * i], E[3 * i + 1], E[3 * i + 2]); });
+  // The floor texel holds the bake's DIRECT sun where the floor is sun-lit, and the plant gets that sun live already: its
+  // colour there (3200 K: b/r ~0.2) counted twice turned a plant over a sun patch rusty. The colour is meant as the shade's
+  // (the bounce): each reading is held within chromaCap (25 %) of the shaded floor's colour in g/r and b/r (shadeRef: the
+  // median over the readings below the open room's level; Serre g/r 0.85, b/r 0.76). Measured (VEGETATION.md): that alone
+  // brought the rusty plant back to UE's hue. sunAt > 0 (?plantamb=...,sun<k>, off): readings above k x the open level
+  // take the shade's colour outright; on Serre 995 of 2756 plants read above 1.5x and it changed nothing measurable more
+  const chr0 = q.map((x, k) => { const i = cal.length + k; return floorChroma(E[3 * i], E[3 * i + 1], E[3 * i + 2]); });
+  const rel = q.map((x, k) => (open > 0 ? ratio[cal.length + k] / open : NaN));
+  const ref = shadeRef(chr0.filter((c, k) => c && rel[k] < 1));
+  const chr = chr0.map((c, k) => (!c || !ref ? c : PLANT_AMB_OPTS.sunAt > 0 && rel[k] > PLANT_AMB_OPTS.sunAt ? ref.slice()
+    : shadeChroma(c, ref, PLANT_AMB_OPTS.chromaCap)));
   const has = chr.map(Boolean), withC = q.map((x, k) => k).filter(k => has[k]);
   const sm = [0, 1, 2].map(ch => smoothVisibility(withC.map(k => pts[k]), withC.map(k => chr[k][ch])));
   const chroma = new Float32Array(3 * q.length).fill(NaN);
@@ -396,7 +425,7 @@ export function computePlantVisibility({ renderer, entries, meshes, field, probe
     calHit: hits.slice(0, cal.length).filter(Boolean).length, open: open && +open.toFixed(3),
     cal: ratio.slice(0, cal.length).map(r => (Number.isFinite(r) ? +r.toFixed(2) : null)), p10: pc(0.1), p50: pc(0.5), p90: pc(0.9),
     atMin: sorted.filter(v => v <= PLANT_AMB.visMin + 1e-6).length,
-    chroma: withC.length, gr: +median(withC.map(k => chroma[3 * k + 1] / chroma[3 * k])).toFixed(3), br: +median(withC.map(k => chroma[3 * k + 2] / chroma[3 * k])).toFixed(3),
+    chroma: withC.length, shadeRef: ref && ref.map(x => +x.toFixed(3)), sunlit: PLANT_AMB_OPTS.sunAt > 0 ? rel.filter(r => r > PLANT_AMB_OPTS.sunAt).length : 0, gr: +median(withC.map(k => chroma[3 * k + 1] / chroma[3 * k])).toFixed(3), br: +median(withC.map(k => chroma[3 * k + 2] / chroma[3 * k])).toFixed(3),
     msRays: +(t1 - t0).toFixed(1), msRead: +(t2 - t1).toFixed(1), msRef: +(t3 - t2).toFixed(1), ms: +(performance.now() - t0).toFixed(1) };
   // the floor's chroma and the plant's height ride on the c0 map (main.js hands that map to attachIrradiance as it is)
   outC0.chroma = outChroma; outC0.height = outH;

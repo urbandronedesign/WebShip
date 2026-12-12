@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<DatasmithUnrealScene>
+<Version>0.24</Version>
+<SDKVersion>5.6.1</SDKVersion>
+<Host>Twinmotion</Host>
+<Application Vendor="Epic Games Inc." ProductName="Twinmotion" ProductVersion="2025.2.0"/>
+<StaticMesh name="wall" label="Wall"><file path="mini_Assets/wall.udsmesh"/><Size a="1" x="300" y="20" z="280"/><LightmapUV value="-1"/></StaticMesh>
+<StaticMesh name="desk" label="Desk"><file path="mini_Assets/desk.udsmesh"/><Size a="1" x="120" y="60" z="75"/><LightmapUV value="-1"/></StaticMesh>
+<Texture name="t_wood" label="T_Wood" file="mini_Assets/t_wood.png"/>
+<MaterialInstance name="m_paint" label="Paint" PathName="/Game/Twinmotion/Materials/M_TMStdOpaque.M_TMStdOpaque"/>
+<MaterialInstance name="m_wood" label="Wood" PathName="/Game/Twinmotion/Materials/M_TMStdOpaque.M_TMStdOpaque"/>
+<Actor name="grp" label="Room">
+<Transform tx="0" ty="0" tz="0"/>
+<children>
+<ActorMesh name="w1" label="Wall"><mesh name="wall"/><Transform tx="0" ty="0" tz="0" sx="1" sy="1" sz="1"/></ActorMesh>
+<ActorMesh name="w2" label="Wall"><mesh name="wall"/><Transform tx="300" ty="0" tz="0" sx="1" sy="1" sz="1"/></ActorMesh>
+<ActorMesh name="d1" label="Desk"><mesh name="desk"/><Transform tx="150" ty="200" tz="0" sx="1" sy="1" sz="1"/></ActorMesh>
+</children>
+</Actor>
+<Light name="L1" label="Spot1" type="SpotLight" enabled="1"><Transform tx="100" ty="100" tz="280"/><Intensity value="400"/></Light>
+<Light name="L2" label="Area1" type="AreaLight" enabled="1"><Transform tx="200" ty="100" tz="280"/><Intensity value="500"/></Light>
+<Camera name="c1" label="Start"><Transform tx="150" ty="400" tz="160"/></Camera>
+</DatasmithUnrealScene>

@@ -664,7 +664,9 @@ def _bake_init() -> None:
     from webship import intake as _in
     lt = _in.load_intake().get("lighting") or {}
     c = _w("BakeRunBackend")
-    if c is not None and c.find_option_index(_BACKEND_LABEL["auto"]) < 0:
+    # find_option_index is -1 when absent; anything that is not an int (a stub, an API change) reads as absent too
+    idx = c.find_option_index(_BACKEND_LABEL["auto"]) if c is not None else 0
+    if c is not None and not (isinstance(idx, int) and idx >= 0):
         c.add_option(_BACKEND_LABEL["auto"])
     want = _BACKEND_LABEL.get(str(lt.get("backend") or "auto").lower(), _BACKEND_LABEL["auto"])
     for name, value in (("BakeRunBackend", want), ("BakeRunQuality", lt.get("bake_quality") or "Production")):

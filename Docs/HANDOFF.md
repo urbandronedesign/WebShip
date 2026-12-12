@@ -57,6 +57,25 @@ and the vegetation plan are what is left.
 SUITE_1 copy the owner looks at), `results\`, `logs\`, `density_shots\`. Serre_GRP01's material backup from the cut-out
 fix is in the session scratchpad only.
 
+## 2026-12-12: GPU Lightmass settings in the panel (branch `feat/gpu-settings`, not merged, no editor run)
+
+The owner: "I need the most important parameters of GPU Lightmass exposed in the plugin". The Bake lighting card has a
+**GPU Lightmass settings** section: GI samples, shadow samples, irradiance cache on/off, cache quality, cache cell size,
+corner rejection, leak prevention (backface detection, new `BASE` key, off), ray guiding, denoiser (OIDN / firefly /
+none), volumetric quality, volumetric cell (blank = the world's), compress (Auto / On / Off). It is a front for intake
+`"lighting" "gpu"` (gpu_bake.resolve's owner layer), nothing new downstream. Pins: sample counts per quality
+(`"quality": {"<Q>": {...}}`), the rest flat; the quality's own value never pins; engine clamp ranges, one message and
+nothing written on a bad entry; Reset removes these pins only. The size preflight's `REDUCED` keys are now ceilings
+(`gpu_bake.apply_reduced`): a hand-pinned tile pool above them is lowered and that is printed (tm-step, the bake session,
+the panel). Code: `webship/panel_gpu.py`, `panel.py` (`_gpu_*`, `gpu_save`, `gpu_reset`), `panel_spec.py` (`GPU_FIELDS`,
+`Gpu*` in NAMES). Tests: `Tests/test_panel_gpu.py`, `test_panel_enable.py` (a stateful fake panel: load, quality switch,
+Save, bad entry, CPU grey, Reset), `test_ui_lint.py` (fixture rewritten, still LayoutV6). Docs: USER_GUIDE "GPU
+Lightmass settings", PLAN_BAKE_AUDIT "GPU Lightmass settings in the panel", UI.md.
+**Needs the editor:** WebShip ▸ Rebuild panel (reset design) once, then check: the rows fill on bind and on a Quality
+change, the section greys on CPU, a typed value survives the per-tick refresh, Save / Bake write the intake, the bake's settings line carries the pinned
+values (`WEBSHIP_GPU_BAKE SETTINGS` from tm-step, `WebShip Bake lighting: GPU settings` from the panel), `use_irradiance_cache_backface_detection` is accepted by
+`set_editor_property` (the 5.9 Python name of `bUseIrradianceCacheBackfaceDetection`, not yet seen in a session).
+
 ## 2026-12-12: HDRI backdrop for any sky + Poly Haven in the panel (branch `feat/hdri-backdrop`, not merged, no editor run)
 
 The owner: "I want a HDRI backdrop and I want to be able to select HDRI Haven (Poly Haven) files inside my plugin".

@@ -26,6 +26,8 @@ from __future__ import annotations
 
 import json
 
+from webship import panel_gpu as _pg      # pure (gpu_bake has no unreal at import): the GPU settings' rows
+
 ASSET_DIR = "/WebShip"
 ASSET_NAME = "EUW_WebShip"
 ASSET_PATH = f"{ASSET_DIR}/{ASSET_NAME}"
@@ -55,6 +57,12 @@ LIGHT_DEFAULTS = {"Sky": ("Engine sky",), "Backdrop": ("Auto", "Ground-projected
 # CPU (webship/gpu_bake.py decide_auto + the size preflight); the other two force one
 BAKE_BACKENDS = ("Auto (GPU first)", "CPU Lightmass", "GPU Lightmass")
 BAKE_QUALITIES = ("Preview", "Medium", "High", "Production")
+# The Bake card's GPU Lightmass settings (owner, 2026-12-12: "the most important parameters of GPU Lightmass exposed"):
+# one row per panel_gpu.FIELDS entry, Gpu<name> (a combo for a choice, a text box for a number) + Gpu<name>Note (the
+# muted line under it: what the setting trades, and "Pinned ..." when the owner set it). Combos and not check boxes for
+# On / Off: the same widget the card already uses, no new class for the builder or the lint, and Compress needs three
+# states anyway. A panel built before them lacks the rows: WebShip > Rebuild panel (reset design).
+GPU_FIELDS = tuple((f.name, f.label, f.kind, f.options, f.hint, f.placeholder) for f in _pg.FIELDS)
 
 # EStyleColor names (Engine/Source/Runtime/SlateCore/Public/Styling/StyleColors.h, 5.9): the only colours allowed.
 COLOR_TOKENS = (
@@ -430,6 +438,26 @@ def panel() -> Spec:
         s.sizebox(f"BakeRun{key}Box", f"BakeRun{key}Row", 18 * GRID, valign="center")
         s.text(f"BakeRun{key}Label_Muted", f"BakeRun{key}Box", label, color=MUTED)
         s.combo(f"BakeRun{key}", f"BakeRun{key}Row", options, selected, fill=True)
+    # GPU Lightmass settings: a section of this card, not a card of its own (they belong to the bake below them).
+    # panel.py fills them with the effective values of the chosen quality and disables GpuBox, with the reason in
+    # GpuText, when the Lightmass combo says CPU. Notes sit under their row, indented to the value column (144 px).
+    s.vbox("GpuBox", "BakeRunBox", padding=(0, GRID, 0, 0))
+    s.text("GpuSection_Bold", "GpuBox", "GPU Lightmass settings", role=TITLE_ROLE, padding=(0, 0, 0, ROW_GAP))
+    s.text("GpuText", "GpuBox", "-", role="SmallText", color=MUTED, wrap=True, padding=(0, 0, 0, GRID))
+    for name, label, kind, options, hint, placeholder in GPU_FIELDS:
+        s.hbox(f"Gpu{name}Row", "GpuBox")
+        s.sizebox(f"Gpu{name}Box", f"Gpu{name}Row", 18 * GRID, valign="center")
+        s.text(f"Gpu{name}Label_Muted", f"Gpu{name}Box", label, color=MUTED)
+        if kind == "choice":
+            s.combo(f"Gpu{name}", f"Gpu{name}Row", options, options[0], fill=True)
+        else:
+            s.sizebox(f"Gpu{name}Field", f"Gpu{name}Row", 12 * GRID, valign="center")
+            s.text_box(f"Gpu{name}", f"Gpu{name}Field", placeholder or "number")
+        s.text(f"Gpu{name}Note", "GpuBox", hint, role="SmallText", color=MUTED, wrap=True,
+               padding=(18 * GRID, 0, 0, ROW_GAP))
+    button_row(s, "GpuButtons", "GpuBox")
+    s.button("BtnGpuSave", "GpuButtons", "Save settings")
+    s.button("BtnGpuReset", "GpuButtons", "Reset to quality")
     button_row(s, "BakeRunButtons", "BakeRunBox", padding=(0, GRID, 0, 0))
     s.button("BtnBakeRun", "BakeRunButtons", "Bake lighting", primary=True, icon=ICONS["bake"])
 
@@ -472,7 +500,9 @@ NAMES = (
        "BakeAuditText", "BakeLastText", "BakeTestText", "BakeQualityText", "BtnBakeAudit", "BtnBakeApply",
        "BtnBakeReports", "BakeGateValue", "LightSky", "LightBackdrop", "LightSun", "LightExposure", "LightRotation",
        "LightCurrentValue", "BtnLightApply", "BakeRunBackend", "BakeRunQuality", "BakeRunText", "BtnBakeRun",
+       "GpuBox", "GpuText", "BtnGpuSave", "BtnGpuReset",
        LAYOUT_MARK]
+    + [f"Gpu{n}{part}" for n, *_rest in GPU_FIELDS for part in ("", "Note")]
     + [f"Bake{k}Value" for k, _l in BAKE_ROWS]
     + [f"{p}{i}" for i in range(len(SETUP_ROWS)) for p in ("Dot", "Name", "Detail")]
 )

@@ -49,7 +49,8 @@ stays under every tab: it says when a build is running and when it's done.
   Lightmass otherwise; the line above the button says which and why. GPU Lightmass needs an editor opened with it: when
   this one was not, the button offers to save, close and reopen the editor with GPU Lightmass (WebShip prepares its fixed
   copy of the plugin first, about 2 minutes once; with Auto, **No** bakes on CPU here instead); press Bake lighting again
-  when it is back. Save the map after a GPU bake. The choice is kept in `intake.json` `lighting.backend` (absent for
+  when it is back. Save the map after a GPU bake. Its **GPU Lightmass settings** section shows and pins the GPU
+  samples, irradiance cache, denoiser, volumetric lightmap and compression (see "GPU Lightmass settings" below). The choice is kept in `intake.json` `lighting.backend` (absent for
   Auto) and `bake_quality`, which `tm-step.ps1 -Step bake` uses too. **Lighting** (first): choose the **Sky** (**Automatic backdrop**, the
   default when the scene brings no sky: a ground-projected HDRI matched to the sun and centred on the building, its label
   naming the preset the last run picked; Engine sky, a lighting
@@ -414,14 +415,48 @@ three.js export, the lightmap score and the measured gate work unchanged. What c
   affected. To bake from the editor yourself: enable the GPU Lightmass plugin (Edit > Plugins), restart, Build > GPU
   Lightmass.
 - **Quality** maps to GPU samples (WebShip's table; Production = 1024 GI samples, Preview = 64), with irradiance
-  caching on for interiors and off for exteriors (the scene profile's `"bake"` `"gpu"` key). Your own values go in
-  `"lighting": {"gpu": {"gi_samples": 2048}}`, or per quality: `{"gpu": {"quality": {"Production": {"gi_samples": 2048}}}}`.
+  caching on for interiors and off for exteriors (the scene profile's `"bake"` `"gpu"` key). Your own values: the
+  card's **GPU Lightmass settings** (below), which write `"lighting": {"gpu": {"gi_samples": 2048}}`, or per quality
+  `{"gpu": {"quality": {"Production": {"gi_samples": 2048}}}}`.
 - **What Bake report cannot say for a GPU bake:** error / warning counts and lightmap UV overlap warnings (GPU
   Lightmass logs none): the oracle line reads `n/a`. The bake audit's own UV rules still run before the bake.
 - **Speed:** measured on one scene so far (SUITE_1, details in PLAN_BAKE_AUDIT "GPU Lightmass backend"): a Preview
   GPU bake takes under a minute, a Production one about 5 minutes against 45 s of CPU Lightmass; on scenes where Swarm
   is the slow part (Serre_GRP01: over 2 h on CPU) the GPU is the point. GPU first is the default anyway (the owner's
   rule); force `"cpu"` on a small scene when the 45 s matter more.
+
+**GPU Lightmass settings (the Bake lighting card).** Under the Lightmass and Quality boxes, the settings of GPU Lightmass
+that matter most, each with a line saying what it trades. They show the values the next GPU bake will use at the
+quality chosen above (WebShip's quality table, your scene profile, then your own values), so switching the quality
+changes the sample counts you see. Greyed when CPU Lightmass is chosen (CPU bakes use the lighting quality presets).
+
+| Setting | What it trades | Range | Interior (typical) | Exterior (typical) |
+| --- | --- | --- | --- | --- |
+| GI samples | Noise in the bounce light against bake time (time grows with it) | 32–65536 | quality's (512 High, 1024 Production); 2048+ for dark rooms that stay blotchy | quality's; bounce light matters less outdoors |
+| Shadow samples | Smoothness of stationary lights' soft shadow edges | 32–65536 | quality's | quality's; raise for a big sun-shadowed facade |
+| Irradiance cache | On: brighter, faster bounce light with a slight bias; Off: unbiased, darker, slower | On / Off | On | Off (Epic's advice; the exterior profile does it) |
+| Cache quality | Samples per cache cell: blotches in dim corners against time | 4–65536 | 256+ | (cache off) |
+| Cache cell size | Smaller: finer bounce detail and fewer leaks, slower | 4–1024 | 32 (16 for small rooms) | (cache off) |
+| Corner rejection | Higher: fewer leaks and blotches in corners, more noise | 0–8 | 1 to 2 | (cache off) |
+| Leak prevention | Aggressive: stops light leaking under walls and ceilings, more fireflies | On / Off | On when light leaks (with cache quality 256+) | Off |
+| Ray guiding | First-bounce guiding: rooms lit through windows converge faster; costs trial samples | On / Off | On for window-lit rooms | Off |
+| Denoiser | Intel OIDN: clean, can smear fine detail; Firefly removal only: keeps detail and grain; None: raw | 3 choices | Intel OIDN | Intel OIDN |
+| Volumetric quality | Samples of the volumetric lightmap (lighting on moving objects, foliage) | 1–256 | quality's | quality's |
+| Volumetric cell (cm) | Blank: the world's setting. Smaller: finer, but halving it can take 8x memory and time | 1–20000 | blank (the lighting preset's) | blank, or 200+ on a big site |
+| Compress lightmaps | Auto: the bake mode's choice (the final bake turns it off for the web). Off: no block artefacts, 4x on disk | Auto / On / Off | Auto | Auto |
+
+- **Changing a value pins it** (it is yours, the quality no longer sets it) and the line under it says "Pinned". The
+  four sample counts (GI, shadow, cache quality, volumetric quality) are pinned **for the chosen quality only**, so
+  Preview stays fast after you raise Production's GI samples. Everything else is pinned **for every quality** (it is a
+  choice about the scene, not about how long to sample). Typing the quality's own value back unpins it.
+- **Saved** when you press **Bake lighting** or **Save settings**, into `intake.json` `"lighting": {"gpu": {...}}`
+  (sample counts under `"quality": {"Production": {...}}`), which the GPU bake in the editor and `tm-step.ps1 -Step bake`
+  both read. A value outside its range is refused with one message naming every bad box, and nothing is saved.
+- **Reset to quality** removes all your pins of these settings, for every quality, at once; nothing else in
+  `intake.json` changes.
+- **The size check** never touches these settings. When a map only just fits the card it lowers the tile pool and the
+  tiles per tick (not in the panel). If you pinned one of those by hand above the reduction, the size check wins and
+  says so (`your pin lightmap_tile_pool_size 64 lowered to 32 ...`): the alternative is a bake that runs out of memory.
 
 **What the audit does with what it finds** (the Audit step, and the `all` run):
 - **Fixes:** every safe change is applied, the map is saved and checked again. The result line counts them.

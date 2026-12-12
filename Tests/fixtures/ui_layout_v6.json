@@ -3065,6 +3065,1234 @@
      "font_size": 10
     },
     {
+     "class": "VerticalBox",
+     "name": "GpuBox",
+     "parent": "BakeRunBox",
+     "role": null,
+     "color": null,
+     "padding": [
+      0,
+      8,
+      0,
+      0
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "TextBlock",
+     "name": "GpuSection_Bold",
+     "parent": "GpuBox",
+     "role": "NormalBold",
+     "color": "Foreground",
+     "padding": [
+      0,
+      0,
+      0,
+      4
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "GPU Lightmass settings",
+      "wrap": false
+     },
+     "typeface": "Bold",
+     "font_size": 10
+    },
+    {
+     "class": "TextBlock",
+     "name": "GpuText",
+     "parent": "GpuBox",
+     "role": "SmallText",
+     "color": "Foreground@60",
+     "padding": [
+      0,
+      0,
+      0,
+      8
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "-",
+      "wrap": true
+     },
+     "typeface": "Regular",
+     "font_size": 8
+    },
+    {
+     "class": "HorizontalBox",
+     "name": "GpuGiSamplesRow",
+     "parent": "GpuBox",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "SizeBox",
+     "name": "GpuGiSamplesBox",
+     "parent": "GpuGiSamplesRow",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "min_width": 144
+     }
+    },
+    {
+     "class": "TextBlock",
+     "name": "GpuGiSamplesLabel_Muted",
+     "parent": "GpuGiSamplesBox",
+     "role": "NormalText",
+     "color": "Foreground@60",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "GI samples",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "SizeBox",
+     "name": "GpuGiSamplesField",
+     "parent": "GpuGiSamplesRow",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "min_width": 96
+     }
+    },
+    {
+     "class": "EditableTextBox",
+     "name": "GpuGiSamples",
+     "parent": "GpuGiSamplesField",
+     "role": "NormalText",
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "hint": "number"
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "TextBlock",
+     "name": "GpuGiSamplesNote",
+     "parent": "GpuBox",
+     "role": "SmallText",
+     "color": "Foreground@60",
+     "padding": [
+      144,
+      0,
+      0,
+      4
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Paths per texel: more = less noise in the bounce light; bake time grows with it.",
+      "wrap": true
+     },
+     "typeface": "Regular",
+     "font_size": 8
+    },
+    {
+     "class": "HorizontalBox",
+     "name": "GpuShadowSamplesRow",
+     "parent": "GpuBox",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "SizeBox",
+     "name": "GpuShadowSamplesBox",
+     "parent": "GpuShadowSamplesRow",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "min_width": 144
+     }
+    },
+    {
+     "class": "TextBlock",
+     "name": "GpuShadowSamplesLabel_Muted",
+     "parent": "GpuShadowSamplesBox",
+     "role": "NormalText",
+     "color": "Foreground@60",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Shadow samples",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "SizeBox",
+     "name": "GpuShadowSamplesField",
+     "parent": "GpuShadowSamplesRow",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "min_width": 96
+     }
+    },
+    {
+     "class": "EditableTextBox",
+     "name": "GpuShadowSamples",
+     "parent": "GpuShadowSamplesField",
+     "role": "NormalText",
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "hint": "number"
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "TextBlock",
+     "name": "GpuShadowSamplesNote",
+     "parent": "GpuBox",
+     "role": "SmallText",
+     "color": "Foreground@60",
+     "padding": [
+      144,
+      0,
+      0,
+      4
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Stationary lights' shadow maps: more = smoother soft shadow edges.",
+      "wrap": true
+     },
+     "typeface": "Regular",
+     "font_size": 8
+    },
+    {
+     "class": "HorizontalBox",
+     "name": "GpuIrrCacheRow",
+     "parent": "GpuBox",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "SizeBox",
+     "name": "GpuIrrCacheBox",
+     "parent": "GpuIrrCacheRow",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "min_width": 144
+     }
+    },
+    {
+     "class": "TextBlock",
+     "name": "GpuIrrCacheLabel_Muted",
+     "parent": "GpuIrrCacheBox",
+     "role": "NormalText",
+     "color": "Foreground@60",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Irradiance cache",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "ComboBoxString",
+     "name": "GpuIrrCache",
+     "parent": "GpuIrrCacheRow",
+     "role": "NormalText",
+     "color": null,
+     "padding": null,
+     "fill": true,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "options": [
+       "On",
+       "Off"
+      ],
+      "selected": "On"
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "TextBlock",
+     "name": "GpuIrrCacheNote",
+     "parent": "GpuBox",
+     "role": "SmallText",
+     "color": "Foreground@60",
+     "padding": [
+      144,
+      0,
+      0,
+      4
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "On for interiors (brighter, faster bounce light, slight bias); off for exteriors.",
+      "wrap": true
+     },
+     "typeface": "Regular",
+     "font_size": 8
+    },
+    {
+     "class": "HorizontalBox",
+     "name": "GpuIrrQualityRow",
+     "parent": "GpuBox",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "SizeBox",
+     "name": "GpuIrrQualityBox",
+     "parent": "GpuIrrQualityRow",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "min_width": 144
+     }
+    },
+    {
+     "class": "TextBlock",
+     "name": "GpuIrrQualityLabel_Muted",
+     "parent": "GpuIrrQualityBox",
+     "role": "NormalText",
+     "color": "Foreground@60",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Cache quality",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "SizeBox",
+     "name": "GpuIrrQualityField",
+     "parent": "GpuIrrQualityRow",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "min_width": 96
+     }
+    },
+    {
+     "class": "EditableTextBox",
+     "name": "GpuIrrQuality",
+     "parent": "GpuIrrQualityField",
+     "role": "NormalText",
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "hint": "number"
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "TextBlock",
+     "name": "GpuIrrQualityNote",
+     "parent": "GpuBox",
+     "role": "SmallText",
+     "color": "Foreground@60",
+     "padding": [
+      144,
+      0,
+      0,
+      4
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Samples per cache cell: more = fewer blotches in dim corners.",
+      "wrap": true
+     },
+     "typeface": "Regular",
+     "font_size": 8
+    },
+    {
+     "class": "HorizontalBox",
+     "name": "GpuIrrSpacingRow",
+     "parent": "GpuBox",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "SizeBox",
+     "name": "GpuIrrSpacingBox",
+     "parent": "GpuIrrSpacingRow",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "min_width": 144
+     }
+    },
+    {
+     "class": "TextBlock",
+     "name": "GpuIrrSpacingLabel_Muted",
+     "parent": "GpuIrrSpacingBox",
+     "role": "NormalText",
+     "color": "Foreground@60",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Cache cell size",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "SizeBox",
+     "name": "GpuIrrSpacingField",
+     "parent": "GpuIrrSpacingRow",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "min_width": 96
+     }
+    },
+    {
+     "class": "EditableTextBox",
+     "name": "GpuIrrSpacing",
+     "parent": "GpuIrrSpacingField",
+     "role": "NormalText",
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "hint": "number"
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "TextBlock",
+     "name": "GpuIrrSpacingNote",
+     "parent": "GpuBox",
+     "role": "SmallText",
+     "color": "Foreground@60",
+     "padding": [
+      144,
+      0,
+      0,
+      4
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Smaller = finer bounce detail and fewer leaks, slower (Epic: 32).",
+      "wrap": true
+     },
+     "typeface": "Regular",
+     "font_size": 8
+    },
+    {
+     "class": "HorizontalBox",
+     "name": "GpuIrrCornerRow",
+     "parent": "GpuBox",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "SizeBox",
+     "name": "GpuIrrCornerBox",
+     "parent": "GpuIrrCornerRow",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "min_width": 144
+     }
+    },
+    {
+     "class": "TextBlock",
+     "name": "GpuIrrCornerLabel_Muted",
+     "parent": "GpuIrrCornerBox",
+     "role": "NormalText",
+     "color": "Foreground@60",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Corner rejection",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "SizeBox",
+     "name": "GpuIrrCornerField",
+     "parent": "GpuIrrCornerRow",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "min_width": 96
+     }
+    },
+    {
+     "class": "EditableTextBox",
+     "name": "GpuIrrCorner",
+     "parent": "GpuIrrCornerField",
+     "role": "NormalText",
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "hint": "number"
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "TextBlock",
+     "name": "GpuIrrCornerNote",
+     "parent": "GpuBox",
+     "role": "SmallText",
+     "color": "Foreground@60",
+     "padding": [
+      144,
+      0,
+      0,
+      4
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Higher = fewer leaks and blotches in corners, more noise (0 to 8).",
+      "wrap": true
+     },
+     "typeface": "Regular",
+     "font_size": 8
+    },
+    {
+     "class": "HorizontalBox",
+     "name": "GpuLeakPreventRow",
+     "parent": "GpuBox",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "SizeBox",
+     "name": "GpuLeakPreventBox",
+     "parent": "GpuLeakPreventRow",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "min_width": 144
+     }
+    },
+    {
+     "class": "TextBlock",
+     "name": "GpuLeakPreventLabel_Muted",
+     "parent": "GpuLeakPreventBox",
+     "role": "NormalText",
+     "color": "Foreground@60",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Leak prevention",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "ComboBoxString",
+     "name": "GpuLeakPrevent",
+     "parent": "GpuLeakPreventRow",
+     "role": "NormalText",
+     "color": null,
+     "padding": null,
+     "fill": true,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "options": [
+       "On",
+       "Off"
+      ],
+      "selected": "On"
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "TextBlock",
+     "name": "GpuLeakPreventNote",
+     "parent": "GpuBox",
+     "role": "SmallText",
+     "color": "Foreground@60",
+     "padding": [
+      144,
+      0,
+      0,
+      4
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Aggressive: stops light leaking under walls; more fireflies, wants cache quality 256+.",
+      "wrap": true
+     },
+     "typeface": "Regular",
+     "font_size": 8
+    },
+    {
+     "class": "HorizontalBox",
+     "name": "GpuRayGuidingRow",
+     "parent": "GpuBox",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "SizeBox",
+     "name": "GpuRayGuidingBox",
+     "parent": "GpuRayGuidingRow",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "min_width": 144
+     }
+    },
+    {
+     "class": "TextBlock",
+     "name": "GpuRayGuidingLabel_Muted",
+     "parent": "GpuRayGuidingBox",
+     "role": "NormalText",
+     "color": "Foreground@60",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Ray guiding",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "ComboBoxString",
+     "name": "GpuRayGuiding",
+     "parent": "GpuRayGuidingRow",
+     "role": "NormalText",
+     "color": null,
+     "padding": null,
+     "fill": true,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "options": [
+       "On",
+       "Off"
+      ],
+      "selected": "On"
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "TextBlock",
+     "name": "GpuRayGuidingNote",
+     "parent": "GpuBox",
+     "role": "SmallText",
+     "color": "Foreground@60",
+     "padding": [
+      144,
+      0,
+      0,
+      4
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "First-bounce guiding: interiors lit through windows converge faster; costs trial samples.",
+      "wrap": true
+     },
+     "typeface": "Regular",
+     "font_size": 8
+    },
+    {
+     "class": "HorizontalBox",
+     "name": "GpuDenoiserRow",
+     "parent": "GpuBox",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "SizeBox",
+     "name": "GpuDenoiserBox",
+     "parent": "GpuDenoiserRow",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "min_width": 144
+     }
+    },
+    {
+     "class": "TextBlock",
+     "name": "GpuDenoiserLabel_Muted",
+     "parent": "GpuDenoiserBox",
+     "role": "NormalText",
+     "color": "Foreground@60",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Denoiser",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "ComboBoxString",
+     "name": "GpuDenoiser",
+     "parent": "GpuDenoiserRow",
+     "role": "NormalText",
+     "color": null,
+     "padding": null,
+     "fill": true,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "options": [
+       "Intel OIDN",
+       "Firefly removal only",
+       "None"
+      ],
+      "selected": "Intel OIDN"
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "TextBlock",
+     "name": "GpuDenoiserNote",
+     "parent": "GpuBox",
+     "role": "SmallText",
+     "color": "Foreground@60",
+     "padding": [
+      144,
+      0,
+      0,
+      4
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "OIDN: clean, can smear fine detail; firefly removal keeps detail and grain; None: raw.",
+      "wrap": true
+     },
+     "typeface": "Regular",
+     "font_size": 8
+    },
+    {
+     "class": "HorizontalBox",
+     "name": "GpuVlmQualityRow",
+     "parent": "GpuBox",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "SizeBox",
+     "name": "GpuVlmQualityBox",
+     "parent": "GpuVlmQualityRow",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "min_width": 144
+     }
+    },
+    {
+     "class": "TextBlock",
+     "name": "GpuVlmQualityLabel_Muted",
+     "parent": "GpuVlmQualityBox",
+     "role": "NormalText",
+     "color": "Foreground@60",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Volumetric quality",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "SizeBox",
+     "name": "GpuVlmQualityField",
+     "parent": "GpuVlmQualityRow",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "min_width": 96
+     }
+    },
+    {
+     "class": "EditableTextBox",
+     "name": "GpuVlmQuality",
+     "parent": "GpuVlmQualityField",
+     "role": "NormalText",
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "hint": "number"
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "TextBlock",
+     "name": "GpuVlmQualityNote",
+     "parent": "GpuBox",
+     "role": "SmallText",
+     "color": "Foreground@60",
+     "padding": [
+      144,
+      0,
+      0,
+      4
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Samples for the volumetric lightmap (lighting on moving objects and foliage).",
+      "wrap": true
+     },
+     "typeface": "Regular",
+     "font_size": 8
+    },
+    {
+     "class": "HorizontalBox",
+     "name": "GpuVlmCellRow",
+     "parent": "GpuBox",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "SizeBox",
+     "name": "GpuVlmCellBox",
+     "parent": "GpuVlmCellRow",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "min_width": 144
+     }
+    },
+    {
+     "class": "TextBlock",
+     "name": "GpuVlmCellLabel_Muted",
+     "parent": "GpuVlmCellBox",
+     "role": "NormalText",
+     "color": "Foreground@60",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Volumetric cell (cm)",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "SizeBox",
+     "name": "GpuVlmCellField",
+     "parent": "GpuVlmCellRow",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "min_width": 96
+     }
+    },
+    {
+     "class": "EditableTextBox",
+     "name": "GpuVlmCell",
+     "parent": "GpuVlmCellField",
+     "role": "NormalText",
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "hint": "world's"
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "TextBlock",
+     "name": "GpuVlmCellNote",
+     "parent": "GpuBox",
+     "role": "SmallText",
+     "color": "Foreground@60",
+     "padding": [
+      144,
+      0,
+      0,
+      4
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Blank = the world's setting. Halving it can take 8x the memory and time.",
+      "wrap": true
+     },
+     "typeface": "Regular",
+     "font_size": 8
+    },
+    {
+     "class": "HorizontalBox",
+     "name": "GpuCompressRow",
+     "parent": "GpuBox",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "SizeBox",
+     "name": "GpuCompressBox",
+     "parent": "GpuCompressRow",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "min_width": 144
+     }
+    },
+    {
+     "class": "TextBlock",
+     "name": "GpuCompressLabel_Muted",
+     "parent": "GpuCompressBox",
+     "role": "NormalText",
+     "color": "Foreground@60",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Compress lightmaps",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "ComboBoxString",
+     "name": "GpuCompress",
+     "parent": "GpuCompressRow",
+     "role": "NormalText",
+     "color": null,
+     "padding": null,
+     "fill": true,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "options": [
+       "Auto",
+       "On",
+       "Off"
+      ],
+      "selected": "Auto"
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "TextBlock",
+     "name": "GpuCompressNote",
+     "parent": "GpuBox",
+     "role": "SmallText",
+     "color": "Foreground@60",
+     "padding": [
+      144,
+      0,
+      0,
+      4
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Auto = the bake mode's choice. Off: no block artefacts, 4x the size on disk.",
+      "wrap": true
+     },
+     "typeface": "Regular",
+     "font_size": 8
+    },
+    {
+     "class": "WrapBox",
+     "name": "GpuButtons",
+     "parent": "GpuBox",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "inner_padding": [
+       8,
+       8
+      ]
+     }
+    },
+    {
+     "class": "Button",
+     "name": "BtnGpuSave",
+     "parent": "GpuButtons",
+     "role": "Button",
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "TextBlock",
+     "name": "BtnGpuSaveLabel",
+     "parent": "BtnGpuSave",
+     "role": "ButtonText",
+     "color": "Foreground",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Save settings",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "Button",
+     "name": "BtnGpuReset",
+     "parent": "GpuButtons",
+     "role": "Button",
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "TextBlock",
+     "name": "BtnGpuResetLabel",
+     "parent": "BtnGpuReset",
+     "role": "ButtonText",
+     "color": "Foreground",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Reset to quality",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
      "class": "WrapBox",
      "name": "BakeRunButtons",
      "parent": "BakeRunBox",

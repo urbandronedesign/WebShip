@@ -124,7 +124,7 @@ Open `report.html` while the batch runs: it is rewritten after every stage.
 ## Notes
 
 - The export stage needs Twinmotion on an unlocked desktop (see the plan, W3). Every stage after it runs headless.
-- The import stage still creates a C++ project with `tm_intake.py`, which needs Visual Studio on the machine, until
-  the WebXR template (W1) replaces it.
+- The import stage creates each project from the installed WebXR (WebShip) template: Blueprint-only, nothing to
+  compile, no Visual Studio needed. Without the template installed it falls back to a C++ project (Visual Studio).
 - The bake time limit taken from the scene size (1 h, plus 1 h per 2 million triangles placed, 12 h at most) is an
   estimate. Set `timeout_min.bake` when you know better.

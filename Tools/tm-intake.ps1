@@ -10,7 +10,8 @@ param(
     [string] $Tm,
     [string] $Name,
     [string] $Projects,                       # default: machine.json projects_root
-    [string] $EngineDir                       # default: machine.json engine_dir
+    [string] $EngineDir,                      # default: machine.json engine_dir
+    [switch] $Auto                            # Twinmotion exports by itself (the driver), assisted if a step fails
 )
 $ErrorActionPreference = "Stop"
 # UX audit F03: a failure prints one plain English line (and where), not a PowerShell stack trace
@@ -37,5 +38,6 @@ if (-not $Tm) {
 $py = Join-Path $EngineDir "Binaries\ThirdParty\Python3\Win64\python.exe"
 $pyArgs = @("-I", "-B", (Join-Path $PSScriptRoot "tm_intake.py"), $Tm, "--projects", $Projects)
 if ($Name) { $pyArgs += @("--name", $Name) }
+if ($Auto) { $pyArgs += "--auto" }
 & $py @pyArgs
 exit $LASTEXITCODE

@@ -984,7 +984,7 @@ These run with the engine's Python (`<Engine>\Binaries\ThirdParty\Python3\Win64\
 - `driver.py calibrate --version <profile>`: with Twinmotion open, a person records the reference crops of a new Twinmotion
   version.
 - `tm_intake.py <file.tm> --auto` (in `Tools`): the new-project intake with the driver doing the export, and the
-  assisted mode when a step fails. `tm-intake.ps1` does not pass `--auto` on: use the Python form.
+  assisted mode when a step fails. Same with `tm-intake.ps1 -Tm <file.tm> -Auto`.
 - `tm_intake.py --cpp`: a C++ project (for the Unreal Quest and web builds) instead of a project from the WebXR
   template. `--no-open`: do not open the import report at the end. `--engine <Engine folder>`: another engine.
 

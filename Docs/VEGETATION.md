@@ -365,8 +365,7 @@ moved by grab.js keeps its canopy (the attribute is in its own frame: correct). 
 
 ### Plan item 7, export half (2026-12-12; `impostor_bake.mjs`, `viewer/impostor_math.js`, `viewer/instance_clusters.js`)
 
-The viewer does not draw these yet: this step writes the atlases and their contract, and gives the viewer the cluster
-split it will need. Nothing in `scene_c` that existed before is changed: the step only adds `scene_c/impostors/` and
+This step writes the atlases and their contract, and gives the viewer the cluster split (the viewer half below draws them). Nothing in `scene_c` that existed before is changed: the step only adds `scene_c/impostors/` and
 `scene_c/impostors.json` (and compress re-creates `scene_c`, so the step runs after it).
 
 **Survey of Serre's `scene_c`** (`node impostor_bake.mjs <Project> --survey`): 4.51 M triangles placed in all, 1.58 M of
@@ -474,6 +473,132 @@ Doubts and what is not done:
   (the palm prototype: its top views sit off the atlas centre). Correct for every placement through `plantToWorld`, but the
   horizon ring then is not that plant's own side view.
 - **Not covered:** the HD tier (`scene_c_hd`), the WebGPU path, merged plant meshes, and anything on a Quest.
+
+### Plan item 7, viewer half (2026-12-12; `viewer/impostors.js`, wired in `main.js`)
+
+`?imp=0&clusters=0` is the viewer before item 7 (nothing is touched). WebGL path only: the WebGPU path (`?post=`) has
+neither (a stated gap). Viewer only, no re-export.
+
+**Clusters** (`?clusters=0` off). Every foliage InstancedMesh with more than 16 instances whose pivots span more than 12 m is
+drawn as k-d clusters of at most 64 instances / 12 m (`instance_clusters.js`), one InstancedMesh each with its own bounding
+sphere. Serre: the 5 grass / weed / clover meshes -> 107 clusters, 7 ms at load. The source InstancedMesh stays in the scene,
+hidden, so everything keyed on it keeps working: the lightmap entries, probes.js's per-mesh SH and its onBeforeRender material
+swap (a cluster forwards it), plant_ambient.js's `wsPlantAmb`. A cluster draws with the source's material (a getter), shares
+its vertex data, and copies the source's per-instance attributes (every instanced attribute, `instanceColor`) BY INDEX from
+the source whenever it writes its list, so a re-evaluated attribute (a lighting scenario bumps `wsPlantAmb.version`) is
+copied again. Item 5's jitter comes from the pivot (the instance matrix, carried), item 4's canopy and item 5's base AO are
+vertex attributes (shared). **Checked on screen: `?imp=0` against `?imp=0&clusters=0` gives the same region means to the
+hundredth of a level (all regions, all three views) and the same grass coverage** (runs `clus` / `base7` below).
+
+**Impostors** (`?imp=0` off, `?imp=<k>` x every switch distance, `?impgrass=0|1`, `?impblend=1`). Per species of
+`impostors.json`, past `switch_m` a placement is one camera-facing quad sampling the hemi-octahedral atlas:
+- **Frames:** Brucks's 3-frame blend (`frameWeights`, chosen per instance in the vertex shader; each frame's cell coordinates
+  projected from the quad's plane), colour / normal / depth blended by weight x coverage. Chosen over the nearest frame with a
+  dither (`?impblend=1`, one fetch per atlas instead of three) because the nearest frame pops as the head moves; measured the
+  3-frame blend costs no more on the desktop (below) and its coverage is closer to the meshes' (the nearest frame keeps more
+  alpha: far-grass +20 % coverage, +39 % in the rect). No parallax: the depth atlas is used to rebuild each pixel's point.
+- **Lit like the plant.** The impostor material is a copy of the plant's own lit leaf material (`makeImpostorMaterial`: its
+  program pieces and its uniforms by reference): the per-mesh probe SH, the probe and its box, the sun and its shadow map, the
+  item 3 light through the leaf (the plant's transmittance, not the old card class), item 2's per-plant ambient + capture mixing
+  (`wsPlantAmb` per instance, copied from the source), item 5's colour jitter (the same pivot hash: the impostor's instance
+  matrix is the source's x inverse(geometry_to_plant), whose translation is the pivot). Changed: the colour = the albedo atlas,
+  the normal = the normal atlas (plant space -> view per pixel, the cofactor of the instance matrix: any instance scale), and the
+  depth atlas rebuilds the pixel's plant-space point, which feeds item 5's base darkening (its height in the plant), item 4's
+  canopy normal (the same ellipsoid around the same leaf bounds, so trees keep their volume across the switch) and the **sun's
+  shadow lookup** (read at the rebuilt point with the normal offset toward the sun: the quad's own plane through the plant's
+  middle lies inside the plant's own shadow). Alpha test at the contract's 0.5 + the same A2C ramp as the meshes (MSAA).
+  Impostors cast no shadow: the frozen shadow map holds the full meshes.
+- **Switch:** a dithered cross-fade over 20 % of the switch distance (at least 0.5 m) centred on it, from the head-to-pivot
+  distance: the mesh keeps a pixel where interleaved gradient noise of `gl_FragCoord` >= f, the impostor where it is < f, so the
+  two always cover complementary pixels (no hole, no double), and f is a function of the distance only (no hysteresis, no
+  state). Tested (`tests/impostors.test.mjs`): exactly one side per pixel at every f, the impostor's share = f.
+- **Meshes past the band are not drawn:** per instance their vertices leave the clip volume in the vertex shader (always:
+  correctness), and once the frozen shadow map is drawn the cluster lists are rebuilt without them (cost) when the head has
+  moved 0.5 m; the lists are conservative by 1 m so the shader's exact test does the rest. Rebuild 0.1-1.7 ms (CPU, desktop,
+  only on a move). Plain placements (trees, palms, ferns: one node each) are hidden / shown whole. One impostor InstancedMesh per
+  (species, instanced source) with the union of its clusters' lists (one draw), one per plain placement (its own material:
+  its own SH). Until the shadow map is frozen, and while a lighting scenario redraws it and the probes (`hold`), every mesh
+  instance is drawn (the shaders alone switch, or no impostor at all while holding).
+- **VR:** the quad faces the HEAD (the XR camera's centre between the eyes, taken in `scene.onBeforeRender` after three's XR
+  camera update), not each eye, so both eyes see one quad and one frame blend (no stereo mismatch); the fade and the lists use
+  the same point. Multiview: one uniform for both views. Not looked at on a Quest.
+- **Stale files:** a species whose `json.meshes[mesh_indices[k]].name` is not `meshes[k]`, or whose nodes do not place those
+  meshes, is skipped (`checkSpecies`); so is everything with `?irr=0` (the impostor needs the plant's per-mesh SH material).
+- Loading: clusters at once; `impostors.json` + the atlases after the fade-in, in the background (Serre: the 20 non-grass species,
+  the plants draw as meshes until they are in).
+
+**Defaults: impostors for the trees, palms, ferns and shrubs (20 species, `switch_m` 5.9-78 m); NOT for the grass and clover (4
+species: grass by name, clover added as ground cover): `?impgrass=1` turns them on.** Judged on screen (crops of the far-grass and start views, the grass in the band 3-8.5
+m): the grass impostors read as discrete dark-green clumps and blots on the gravel where the meshes are a fine, wispy field of
+thin blades (the clovers 5-10 m away worst: dark smudges). By the numbers the field's coverage is kept (fractional ID-mask
+coverage, alpha test, far-grass view: 9843 px against 10126, -3 %; in the far rect 6491 against 5868, +11 %) and the grass
+mean colour moves by 2-5 levels (135,134,81 h59 s0.40 v0.53 against 130,130,79 h61 s0.39 v0.51), but the texture is wrong: a 1 m
+frame at 128 px cannot hold a blade, so the coverage-preserving mips turn each clump into a solid blob, and its rebuilt point
+sits in the clump's own shadow more often than the blades' tips do. On the desktop they also cost more than they save (far-grass
+GPU 0.75 -> 1.00 ms median). Not shipped as the default: a worse look.
+
+Measured: Serre_GRP01, headless Chrome on the RTX desktop (ANGLE D3D11, 1280 x 720, MSAA), `wind=0&fx=0&adapt=0`, exposure
+7.1295, 300 frames each after the load: CPU = `render()` returning (incl. `veg.update`), full = render + a 1 px read-back (waits
+for the GPU), GPU = `EXT_disjoint_timer_query_webgl2`. **Desktop numbers: the Quest is not measured.**
+
+| view | run | draws | triangles | CPU ms med / p90 | full ms med | GPU ms med / p90 |
+|---|---|---|---|---|---|---|
+| start | base7 (`imp=0&clusters=0`) | 402 | 2.87 M | 2.5 / 2.9 | 3.3 | 0.62 / 0.93 |
+| start | clusters only (`imp=0`) | 449 | 2.53 M | 2.3 / 3.0 | 3.0 | 0.68 / 1.65 |
+| start | base7, repeated | 402 | 2.87 M | 2.1 / 2.3 | 2.7 | 0.55 / 2.07 |
+| start | **default** (impostors without grass / clover) | 452 | 2.52 M | 2.4 / 2.7 | 3.0 | 0.65 / 1.02 |
+| start | + grass / clover impostors (`impgrass=1`) | 422 | 2.22 M | 2.7 / 3.3 | 3.4 | 0.65 / 0.91 |
+| palm | base7 | 193 | 1.74 M | 1.0 / 1.1 | 1.9 | 0.19 / 1.00 |
+| palm | clusters only | 219 | 1.20 M | 1.2 / 1.5 | 2.1 | 0.16 / 0.47 |
+| palm | **default** | 224 | 1.19 M | 1.3 / 1.9 | 2.1 | 0.16 / 0.78 |
+| palm | + grass impostors | 214 | 1.05 M | 1.2 / 1.4 | 2.0 | 0.15 / 0.75 |
+| far grass | base7 | 427 | 2.92 M | 2.3 / 2.6 | 3.0 | 0.71 / 1.08 |
+| far grass | clusters only | 477 | 2.62 M | 2.4 / 2.8 | 3.1 | 0.75 / 1.16 |
+| far grass | **default** | 485 | 2.59 M | 2.6 / 3.0 | 3.3 | 0.87 / 1.88 |
+| far grass | + grass impostors | 453 | 2.27 M | 3.2 / 6.5 | 3.9 | 1.00 / 1.73 |
+| far grass | + grass, nearest frame (`impblend=1`) | 453 | 2.27 M | 3.0 / 3.7 | 3.7 | 0.88 / 1.23 |
+
+So: the clusters cut the triangles drawn by 12 % (start), 31 % (palm view: the grass behind the visitor culled) and 10 % (far
+grass) for 26-50 more draw calls, frame time within the noise on this GPU (a repeat of one run moves by 0.4 ms; one start run of the
+defaults read 3.9 ms CPU, its repeat 2.4). The tree / palm / fern impostors take 0.5-1 % more triangles off; the frame time on the desktop does not improve (the RTX is nowhere near vertex-bound; each plain placement's
+impostor is its own draw and material). Whether they pay on the Quest's tiled GPU (vertex work saved vs alpha-tested quad
+overdraw) is not measured: item 8.
+
+Region means (ID mask with the real materials, alpha test; linear mean back to sRGB), `base7` -> default:
+
+| region | base7 | default |
+|---|---|---|
+| start, palms | 123,130,71 · h67 s0.46 v0.51 | 123,130,71 · h67 s0.46 v0.51 |
+| start, other foliage | 117,103,59 · h46 s0.49 v0.46 | 117,103,59 · h46 s0.49 v0.46 |
+| start, grass | 138,138,85 · h60 s0.38 v0.54 | 138,138,85 · h60 s0.38 v0.54 |
+| palm view, palms | 92,96,54 · h65 s0.43 v0.38 | 92,96,54 · h65 s0.43 v0.38 |
+| palm view, other foliage | 135,128,91 · h51 s0.32 v0.53 | 135,128,91 · h51 s0.32 v0.53 |
+| far grass, palms | 87,92,47 · h66 s0.49 v0.36 | 89,95,50 · h67 s0.47 v0.37 |
+| far grass, other foliage | 118,108,66 · h49 s0.44 v0.46 | 118,108,66 · h49 s0.44 v0.46 |
+| far grass, grass | 130,130,79 · h61 s0.39 v0.51 | 130,130,79 · h61 s0.39 v0.51 |
+
+The grass is untouched by the defaults (the same coverage to the pixel: 10127 against 10126 far-grass, 16473 both at the start).
+The far palms (past 14.6 m in the far-grass view) come out 2-3 levels brighter as impostors, the rest within one level.
+**The switch on screen** (far-grass view, right edge: a palm in its band, ferns past theirs): colours carry across; the band's
+screen door is visible as a fine stipple when looked for at 2x (no temporal AA to resolve it); a fern as an impostor at 10-12 m
+is softer and a little flatter (less of its dark underside) than the mesh, which reads as distance blur, not as a pop. Shots:
+`<Project>\WebShip\three\shots\20261212-vegplan\{base7,after7,after7grass}\{start,palm,fargrass}\00_start.png` (`after7` = the
+defaults, `after7grass` = `impgrass=1`).
+
+Doubts and what is not done:
+- **The trees rarely switch in Serre** (20-78 m against a greenhouse of about 50 m): at the start view no tree is in or past its
+  band; the ferns (9 m), the rhapis (5.9 m), boxwood (8.4 m) and the palms (14.6 m) are the impostors that actually draw. The
+  tree path (canopy normal from the depth atlas, the per-pixel shadow) is tested for wiring, looked at only with `?imp=0.3`.
+- **Grass impostors** need another atlas (more frames' texels per blade, or cards instead of a hemi-octahedral capture) before
+  they can replace the field; off by default for that.
+- **Seen from close** (`?imp=0.3`) an impostor is the 128 px frame: soft, and a grass clump loses its thin tall blades.
+- Wind: the quad sways as one card from the template's wind code, the frames do not; at 9-78 m the sway is below a pixel.
+- The box-projected probe position (`vWsPos`) of an instanced plant mesh is `modelMatrix x position` without the instance
+  matrix (lightmap.js, before this item: every grass clump reflects as if at the mesh's origin); the impostor copies that to
+  match the mesh rather than fix it here.
+- A material shared by two species (only with `?irr=0`, where impostors are off) would take the first species' band.
+- HD tier (`scene_c_hd`): the contract is read from `scene_c`; the stale-name rule decides whether its species apply.
+- Not looked at on a Quest; the WebGPU path (`?post=`) has neither clusters nor impostors.
 
 ### Plan item 9 (2026-12-12; `Tools/editor/tm_refshots.py`, `webship/refshots.py`): UE reference views
 
@@ -597,7 +722,7 @@ Effort: S < 1 day, M 1-3 days, L a week or more. Quest cost: per-pixel cost on t
 | 4 | **DONE 2026-12-12 (above): start-view trees' sun / shade contrast 0.26 -> 0.38, palms barely change.** **Canopy normals**: per-plant spherical / bent normals from the instance pivot blended with the card normal, so a tree reads as a volume and its shadowed side darkens | high on trees and bushes | M | none per pixel (vertex) | viewer |
 | 5 | **DONE 2026-12-12 (above).** **Per-instance colour variation + inner-canopy darkening**: a small hue / value jitter from the instance id, and a gradient from the pivot (height or distance) as cheap AO | medium-high: breaks the cloned look of 16,932 instances | S | negligible | viewer |
 | 6 | **DONE 2026-12-12 (above): far grass 36 -> 103 % of its coverage, -0.33 MB.** **Alpha quality**: alpha-to-coverage with MSAA in WebXR (the Quest supports it); coverage-preserving alpha mipmaps (scale each mip's alpha so the alpha-test coverage matches the top mip, in `compress.mjs`) so far leaves don't thin out; UASTC for foliage colour + alpha (done: `alpha_uastc`); coverage-preserving mips now matter most (far grass thins out since item 1) | high once item 1 brings the alpha back | M | A2C cheap with MSAA on; UASTC costs download (about 4x ETC1S) | viewer + compress |
-| 7 | **EXPORT HALF DONE 2026-12-12 (above): 24 species, 18.7 MB; the viewer half is next.** **Impostors for the web**: the far plants are full meshes today (impostors are UE-only). Octahedral (hemi-octahedral) impostors with normal + depth atlases and a dithered cross-fade, rendered under the baked light; plus spatially clustered `InstancedMesh` so frustum culling works (one InstancedMesh's bounding sphere spans the whole greenhouse and never culls) | high for frame time; medium for the look | L | saves vertex work and overdraw at range | export + viewer |
+| 7 | **DONE 2026-12-12 (above): export 24 species, 18.7 MB; viewer: clusters (triangles -10 to -31 %), impostors for trees / palms / ferns / shrubs by default, grass impostors off (blotchy; `?impgrass=1`).** **Impostors for the web**: the far plants are full meshes today (impostors are UE-only). Octahedral (hemi-octahedral) impostors with normal + depth atlases and a dithered cross-fade, rendered under the baked light; plus spatially clustered `InstancedMesh` so frustum culling works (one InstancedMesh's bounding sphere spans the whole greenhouse and never culls) | high for frame time; medium for the look | L | saves vertex work and overdraw at range | export + viewer |
 | 8 | **Quest budget**: overdraw / alpha test is the limiter on tile GPUs: budget foliage layers, grass density by distance, fixed foveation | needed before a Quest sign-off | M | the point of it | viewer (+ intake `grass_keep`) |
 | 9 | **MEASURED 2026-12-12 (above): a change is justified; the cause is the plants' ambient (too bright, sky-blue), not the grass colour or the sun.** **Grass tone**: compare against a UE view of the same grass before changing anything (cause 5). Next: `plantamb=bake` as the default for grass, the plant ambient's chroma from the floor lightmap (proposed above) | medium-high (grass, palms) | S | none | viewer |
 

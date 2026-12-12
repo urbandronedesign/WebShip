@@ -26,7 +26,7 @@ Unreal project (baked map)
   └─ ws_tour.py ──────► tour.json                        cameras + PlayerStart as tour stops (optional)
 compress.mjs: scene.glb ─► scene_c/scene.gltf            KTX2 textures + meshopt geometry, in files < 100 MB
 impostor_bake.mjs ─► scene_c/impostors.json               foliage impostor atlases (hemi-octahedral, KTX2), opt-in;
-                   + scene_c/impostors/*.ktx2              the viewer does not draw them yet (VEGETATION.md plan item 7)
+                   + scene_c/impostors/*.ktx2              the viewer draws the far plants with them (impostors.js, VEGETATION.md item 7)
 tm-step.ps1 -Step bakelayers ─► scene_c/layers.json      light switches: one bake per lamp group on a map copy, their
                               + scene_c/layers/<id>/*    lightmaps (extract_layer.mjs); optional, after the export;
                                                          + one base per lighting scenario (scenario_<preset>, its
@@ -368,6 +368,10 @@ Combine with `&`, e.g. `?xrscale=0.8&mirrors=0`.
 | `a2c=0` | on with MSAA | Foliage cut-outs alpha-tested only. Default: alpha-to-coverage when the renderer draws with MSAA (the desktop canvas, the WebXR layer), with the ramp centred on the cutoff; the shadow map keeps the alpha test |
 | `plantamb=0\|bake` | on | Foliage without a lightmap (WebGL path): `0` = the plants' ambient as before plan item 2 (one probe SH per mesh, no visibility, the probe reflection at the old 0.25). Default: the probes' band 0 per instance (per plant), times a visibility read once at load from the baked floor lightmap under each plant (0.3..1), and UE's capture mixing on the probe reflection. `bake` also scales the plants' diffuse ambient to the bake's level (darker, warmer; for comparison); see [VEGETATION.md](VEGETATION.md) |
 | `canopy=0\|<k>\|<leaf>,<grass>` | on (trees / bushes / palms 0.6, grass 0) | Foliage leaf cards without a lightmap (WebGL path): each card's normal bent toward the direction from its plant's canopy centre (an ellipsoid around the plant's leaves, per instance), so a tree shades as a volume: sun side brighter, shade side darker in the probes' ambient and the sun. Only where the canopy faces the viewer; the light through the leaf and the reflection keep the card's normal. `0` = off (the look before plan item 4), `<k>` = the weight of every class (0..1), `<leaf>,<grass>` each; bark and impostor cards never; see [VEGETATION.md](VEGETATION.md) |
+| `imp=0\|<k>` | on (1) | Foliage impostors (WebGL path; `scene_c/impostors.json`, absent = none): past a species' switch distance (`switch_m` of the contract x k) a plant is drawn as one camera-facing quad sampling its hemi-octahedral atlas (3-frame blend), lit like the plant (its own probe SH, sun + shadow, the light through the leaf, the per-plant ambient and colour jitter), with a dithered cross-fade over 20 % of the switch distance (at least 0.5 m). Grass is left out by default (`impgrass`). `0` = every plant as its mesh; `<k>` scales every switch distance (2 = twice as far). Needs `irr` on; see [VEGETATION.md](VEGETATION.md) item 7 |
+| `impgrass=0\|1` | off | The grass and ground-cover species' impostors (off by default: they read as dark blots instead of a blade field, VEGETATION.md); the trees, palms, ferns and shrubs keep theirs |
+| `impblend=1` | 3 | The impostor samples the nearest atlas frame only (one fetch per atlas instead of three; frame pops as the head moves) |
+| `clusters=0` | on | Every foliage InstancedMesh drawn as exported (one bounding sphere: never culled). Default: those with more than 16 instances over more than 12 m are split into spatial clusters of at most 64 instances / 12 m, each culled on its own (`imp=0&clusters=0` = the viewer before item 7) |
 | `leafspec=<k>` | 1 (0.25 with `plantamb=0`) | Override: the probe reflection on foliage without a lightmap x k, on top of the capture mixing (`plantamb=0`: the old 0.25 stopgap is the default) |
 | `shadow=<px>` | 4096 | Shadow map size (baked sun for unlit meshes, unbaked lights) |
 | `sky=0` | on | No HDRI background (`sky.hdr` from lights.json `"sky"`) |
@@ -414,6 +418,17 @@ from black into the start view and the Controls box folds. If a headset session 
 floats 1.5 m ahead. On the desktop, **Open on the Quest** (bottom right) shows this page's link as a QR code to scan
 with the headset or the phone app. The KTX2 transcoder uses one worker per core (4 at most on the Quest, 8 elsewhere).
 
+**Foliage impostors and clusters at load** (`viewer\impostors.js`, [VEGETATION.md](VEGETATION.md) item 7). After the probes'
+irradiance (the plants' own materials are the impostors' templates) and before the fade-in, the foliage InstancedMeshes that
+qualify are split into clusters (Serre: 5 grass meshes -> 107 clusters, 7 ms; the source meshes stay in the scene, hidden,
+so everything keyed on them keeps working). The impostors come after the fade-in, without holding the load:
+`scene_c/impostors.json` is fetched, every species whose meshes' names no longer match `scene.gltf` is skipped (a stale
+file: the export changed since the bake), the grass / ground-cover species are left out unless `?impgrass=1`, and the
+atlases of the rest load in the background (Serre: 20 of the 24 species, 40 KTX2 files, about 1-3 s locally); until they
+are in, every plant draws as its mesh. The atlases are not in the loading bar's
+total. The instance lists start being cut once the frozen sun shadow map has been drawn (as `lod.js`); a lighting scenario
+switch holds every plant as its mesh until its shadow map and probes are redrawn. `?debug=1` shows the counts in the HUD.
+
 ## 5. Renderer paths
 
 | Path | When | What it does |
@@ -457,7 +472,8 @@ and the Lightmass bake already has the bounce and AO.
 | `tour.js` | Guided tour from `tour.json`: keys 1-9 / N / P, the Tour page of the menu, `?tour=` `?dwell=`; a jump fades through black and places the visitor on the floor |
 | `pose.js` | Camera pose in the URL: the pure `?pos= ?yaw= ?pitch=` encode / decode and the photo share link (used by `main.js` and `photo.js`) |
 | `impostor_math.js` | Hemi-octahedral impostor maths shared by the bake and the viewer: direction <-> atlas cell, frame axes, blend weights, depth, the suggested switch distance; no imports |
-| `instance_clusters.js` | Splits one InstancedMesh's instances into spatial clusters (k-d or grid), carrying every per-instance attribute, with world bounds: per-cluster culling and impostor switching (not wired into `main.js` yet); no imports |
+| `instance_clusters.js` | Splits one InstancedMesh's instances into spatial clusters (k-d or grid), carrying every per-instance attribute, with world bounds; no imports |
+| `impostors.js` | Foliage clusters (`?clusters=`) and impostors (`?imp=`): `installVegetation` (after the probes' irradiance), the cross-fade's mesh side (`patchMeshFade`) and the impostor material built on the plant's own lit material (`makeImpostorMaterial`), the per-frame instance lists (`update`, `hold`); pure `fadeBand` / `fadeFraction` / `ign` / `splitLists` / `checkSpecies` (`tests\impostors.test.mjs`) |
 | `light_layers.js` + `light_layers_plan.js` | Light switches: loads `scene_c/layers.json`, binds the base + up to K layer lightmaps per material, the switches (shared uniforms), lamp shades and live lamps; lighting scenarios (`setScenario`: swaps the base under the same layers, `initialScenario` for `?scene=`); `light_layers_plan.js` is the pure part (`?lights=` / `?scene=` parsing, K-slot plan, per-node choice, sampler room, instance rows, a scenario's lights and base slot) |
 
 ### Tools (`Tools\three\`)
@@ -676,6 +692,15 @@ shading normal), evaluated once at its bounds centre (an instanced mesh: the mea
 moves more than 20 cm is evaluated again (grab). The baked sun's direct light and shadow map are unchanged. Both
 renderer paths. Cost: about 50 ms of CPU per 256 px probe at load (the cube's read-back). `?irr=0` keeps the fill.
 
+**Foliage clusters and impostors (`impostors.js`, VEGETATION.md item 7).** Clusters: a qualifying foliage InstancedMesh is
+replaced on screen by k-d clusters drawing the source's material (a getter) and copies of its per-instance attributes by
+index; the source stays hidden in the scene for everything keyed on it. Impostors: one quad per far placement, facing the
+head (in WebXR the XR camera's centre: both eyes see the same quad), sampling three hemi-octahedral frames, lit through a
+copy of the plant's own lit material (SH, sun + shadow read at the pixel's point rebuilt from the depth atlas, light
+through the leaf, per-plant ambient, colour jitter, canopy normal). The switch is a screen-door cross-fade with one noise
+on both sides (complementary pixels, no state); meshes past the band are collapsed in the vertex shader and, once the
+frozen shadow map exists, dropped from the cluster lists (rebuilt every 0.5 m of head movement). Impostors cast no shadow.
+
 **Variants.**
 - Each group lists its **slots**: every glTF primitive whose source material matches a target.
 - Selecting an option gives those slots the option's material, rebuilt with **the slot's own lightmap and probe**, so
@@ -804,8 +829,11 @@ textures and geometries.
   `test_bake_log.py`, `test_testbake.py`): no Unreal needed.
 - **Impostors and clusters:** `tests\impostor_bake.test.mjs` (the hemi-octahedral mapping round trip and frame <-> cell, the
   frame axes against three's `lookAt`, the atlas layout, species grouping on an in-memory document, dilation, the
-  `impostors.json` contract) and `tests\instance_clusters.test.mjs` (a partition, bounds holding every member, attributes
-  carried, a real InstancedMesh): no browser.
+  `impostors.json` contract), `tests\instance_clusters.test.mjs` (a partition, bounds holding every member, attributes
+  carried, a real InstancedMesh) and `tests\impostors.test.mjs` (the viewer half: the switches, the cross-fade maths and its
+  complementary screen door, the conservative lists, the stale-file rule, the impostor shader on the plant's own material,
+  the mesh side's fade, and on a three scene the clusters carrying every per-instance attribute by index, the impostor rows,
+  the lists by distance, `hold`): no browser.
 - **Glass presets, photo, pose:** `tests\glass_photo.test.mjs` (pose encode / decode / share link, preset application on a
   material-like object, the presets file against the built-in list, the photo file name + sizes + tone map): no browser.
 - **Quality tiers and budgets:** `tests\tiers.test.mjs` (the tier choice by user agent / GPU / `?tier=`, the budget check and the
@@ -845,7 +873,7 @@ textures and geometries.
 | Vol3 exports | `scene.glb` / `lights.json` predate the full bake (sun now Static): re-export with the editor closed |
 | Variant materials unused in the map | Show "(n/a)": needs the material-library export |
 | Rect lights | Not added by `lights.js` (Vol3's are all Static, so baked) |
-| Plants | Colour and quality: measured, partly fixed, ranked plan in [VEGETATION.md](VEGETATION.md) (canopy occlusion open; impostor atlases exported by the opt-in `impostors` step, not drawn by the viewer yet) |
+| Plants | Colour and quality: measured, partly fixed, ranked plan in [VEGETATION.md](VEGETATION.md) (canopy occlusion open; impostors drawn on the WebGL path only, not on `?post=`, not looked at on a Quest) |
 | Grab physics | Ballistic fall + rays, no rotation or bounce, no object-to-object collision |
 | Quest quality pass (90 Hz, foveation, scale defaults) | Needs headset measurements |
 | One-click export | Built: menu + panel (first) → `export-all.ps1`. Not in `webship.ps1 -Target` (separate script) |

@@ -1,0 +1,255 @@
+{
+ "kloofendal_48d_partly_cloudy_puresky": {
+  "type": 0,
+  "name": "Kloofendal 48d Partly Cloudy (Pure Sky)",
+  "categories": [
+   "outdoor",
+   "skies",
+   "nature",
+   "midday",
+   "partly cloudy",
+   "high contrast",
+   "natural light",
+   "pure skies"
+  ],
+  "tags": [
+   "pure skies"
+  ],
+  "authors": {
+   "Greg Zaal": "Original",
+   "Jarod Guest": "Sky edits"
+  },
+  "download_count": 906864,
+  "max_resolution": [
+   16384,
+   8192
+  ],
+  "thumbnail_url": "https://cdn.polyhaven.com/asset_img/thumbs/kloofendal_48d_partly_cloudy_puresky.png?width=256&height=256&format=webp&v=691edf4f"
+ },
+ "kloofendal_48d_partly_cloudy": {
+  "type": 0,
+  "name": "Kloofendal 48d Partly Cloudy",
+  "categories": [
+   "outdoor",
+   "skies",
+   "nature",
+   "midday",
+   "partly cloudy",
+   "high contrast",
+   "natural light",
+   "collection: verdant_trail"
+  ],
+  "tags": [
+   "sun",
+   "grass",
+   "rock",
+   "view"
+  ],
+  "authors": {
+   "Greg Zaal": "All"
+  },
+  "download_count": 207855,
+  "max_resolution": [
+   16384,
+   8192
+  ],
+  "thumbnail_url": "https://cdn.polyhaven.com/asset_img/thumbs/kloofendal_48d_partly_cloudy.png?width=256&height=256&format=webp&v=ecb05ad7"
+ },
+ "brown_photostudio_02": {
+  "type": 0,
+  "name": "Brown Photostudio 02",
+  "categories": [
+   "urban",
+   "studio",
+   "indoor",
+   "artificial light",
+   "natural light",
+   "medium contrast"
+  ],
+  "tags": [
+   "bed",
+   "studio",
+   "fluorescent",
+   "window",
+   "couch",
+   "chair",
+   "photo",
+   "table",
+   "kitchen",
+   "fridge",
+   "backplates"
+  ],
+  "authors": {
+   "Sergej Majboroda": "All"
+  },
+  "download_count": 789619,
+  "max_resolution": [
+   16384,
+   8192
+  ],
+  "thumbnail_url": "https://cdn.polyhaven.com/asset_img/thumbs/brown_photostudio_02.png?width=256&height=256&format=webp&v=4542fee3"
+ },
+ "venice_sunset": {
+  "type": 0,
+  "name": "Venice Sunset",
+  "categories": [
+   "outdoor",
+   "skies",
+   "nature",
+   "urban",
+   "sunrise-sunset",
+   "clear",
+   "medium contrast",
+   "natural light"
+  ],
+  "tags": [
+   "sun",
+   "europe",
+   "architecture",
+   "building",
+   "street",
+   "town",
+   "ocean",
+   "river",
+   "cobblestone"
+  ],
+  "authors": {
+   "Greg Zaal": "All"
+  },
+  "download_count": 370102,
+  "max_resolution": [
+   16384,
+   8192
+  ],
+  "thumbnail_url": "https://cdn.polyhaven.com/asset_img/thumbs/venice_sunset.png?width=256&height=256&format=webp&v=665fbec1"
+ },
+ "qwantani_dusk_2_puresky": {
+  "type": 0,
+  "name": "Qwantani Dusk 2 (Pure Sky)",
+  "categories": [
+   "outdoor",
+   "natural light",
+   "nature",
+   "skies",
+   "clear",
+   "low contrast",
+   "sunrise-sunset",
+   "partly cloudy",
+   "pure skies"
+  ],
+  "tags": [
+   "pure skies"
+  ],
+  "authors": {
+   "Greg Zaal": "Photography",
+   "Jarod Guest": "Processing"
+  },
+  "download_count": 164338,
+  "max_resolution": [
+   24576,
+   12288
+  ],
+  "thumbnail_url": "https://cdn.polyhaven.com/asset_img/thumbs/qwantani_dusk_2_puresky.png?width=256&height=256&format=webp&v=7fca2fa1"
+ },
+ "aarfontein_dawn": {
+  "type": 0,
+  "name": "Aarfontein Dawn",
+  "categories": [
+   "outdoor",
+   "nature",
+   "natural light",
+   "medium contrast",
+   "clear",
+   "sunrise-sunset",
+   "skies"
+  ],
+  "tags": [
+   "hilltop",
+   "moon",
+   "dawn",
+   "twilight",
+   "blue hour",
+   "scrubland",
+   "boulders",
+   "arid",
+   "rocky plateau",
+   "grassland"
+  ],
+  "authors": {
+   "Jarod Guest": "processing",
+   "Greg Zaal": "photography"
+  },
+  "download_count": 1828,
+  "max_resolution": [
+   24576,
+   12288
+  ],
+  "thumbnail_url": "https://cdn.polyhaven.com/asset_img/thumbs/aarfontein_dawn.png?width=256&height=256&format=webp&v=01ff5c8d"
+ },
+ "rogland_clear_night": {
+  "type": 0,
+  "name": "Rogland Clear Night",
+  "categories": [
+   "outdoor",
+   "natural light",
+   "nature",
+   "skies",
+   "clear",
+   "low contrast",
+   "night",
+   "collection: namaqualand"
+  ],
+  "tags": [
+   "stars",
+   "milky way",
+   "galaxy",
+   "astronomy",
+   "dark",
+   "rocky",
+   "arid",
+   "desert"
+  ],
+  "authors": {
+   "Greg Zaal": "All"
+  },
+  "download_count": 347267,
+  "max_resolution": [
+   24576,
+   12288
+  ],
+  "thumbnail_url": "https://cdn.polyhaven.com/asset_img/thumbs/rogland_clear_night.png?width=256&height=256&format=webp&v=32136969"
+ },
+ "abandoned_parking": {
+  "type": 0,
+  "name": "Abandoned Parking",
+  "categories": [
+   "outdoor",
+   "skies",
+   "urban",
+   "midday",
+   "partly cloudy",
+   "high contrast",
+   "natural light"
+  ],
+  "tags": [
+   "parking",
+   "asphalt",
+   "road",
+   "tree",
+   "bush",
+   "derelict",
+   "abandoned",
+   "industrial",
+   "backplates"
+  ],
+  "authors": {
+   "Sergej Majboroda": "All"
+  },
+  "download_count": 100774,
+  "max_resolution": [
+   16384,
+   8192
+  ],
+  "thumbnail_url": "https://cdn.polyhaven.com/asset_img/thumbs/abandoned_parking.png?width=256&height=256&format=webp&v=50d010fe"
+ }
+}

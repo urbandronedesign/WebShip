@@ -61,10 +61,10 @@ def back(lighting, inv):
 # ---- options
 opts = pl.sky_options(PRESETS, True)
 check("sky options: automatic backdrop first, engine, presets in order, Twinmotion, picker",
-      opts == [pl.AUTO, pl.ENGINE, *LABEL.values(), pl.TM, pl.CUSTOM_NEW], str(opts))
-check("sky options: Twinmotion not applicable when absent", pl.sky_options(PRESETS, False)[-2] == pl.TM_NONE)
-check("sky options: a known custom file before the picker",
-      pl.sky_options(PRESETS, True, CUSTOM)[-2:] == ["Custom: studio.hdr", pl.CUSTOM_NEW])
+      opts == [pl.AUTO, pl.ENGINE, *LABEL.values(), pl.TM, pl.POLYHAVEN_NEW, pl.CUSTOM_NEW], str(opts))
+check("sky options: Twinmotion not applicable when absent", pl.sky_options(PRESETS, False)[-3] == pl.TM_NONE)
+check("sky options: a known custom file before the gallery and the picker",
+      pl.sky_options(PRESETS, True, CUSTOM)[-3:] == ["Custom: studio.hdr", pl.POLYHAVEN_NEW, pl.CUSTOM_NEW])
 check("sun options: Hand-set only when the intake holds one", pl.SUN_KEEP not in pl.sun_options(False)
       and pl.sun_options(True)[-1] == pl.SUN_KEEP)
 check("sun options: the date's sun only with a date and site", pl.SUN_TM not in pl.sun_options(False, site=False)
@@ -277,6 +277,52 @@ try:
     check("a file that is not an HDR says why", False)
 except RuntimeError as e:
     check("a file that is not an HDR says why", "cannot find the sun" in str(e), str(e))
+
+# ---- Poly Haven: the gallery's file and record (webship/polyhaven.py), and the Backdrop combo
+PH_REL = "WebShip/hdri/venice_sunset_2k.hdr"
+PH_REC = {"id": "venice_sunset", "name": "Venice Sunset", "res": "2k", "sky_only": False,
+          "url": "https://polyhaven.com/a/venice_sunset", "hdri": PH_REL}
+check("Poly Haven... without a pick: refused, says the gallery", run({}, None, pl.POLYHAVEN_NEW, pl.SUN_DEFAULT)[0] is None
+      and "Poly Haven gallery" in run({}, None, pl.POLYHAVEN_NEW, pl.SUN_DEFAULT)[1])
+new, why = pl.plan({"preset": "day", **{k: PRESETS["day"][k] for k in pl.PRESET_OWNED}}, INV_SITE, PRESETS,
+                   pl.POLYHAVEN_NEW, pl.SUN_HDRI, "", "", "", PH_REL, polyhaven=PH_REC)
+check("Poly Haven pick: hdri + its record, the preset gone", new == {"hdri": PH_REL, "hdri_polyhaven": PH_REC, "sun": "hdri"},
+      (new, why))
+check("Poly Haven pick: the HDRI's own sun", source(new, INV_SITE) == "hdri")
+i = pl.initial(new, INV_SITE, PRESETS)
+check("Poly Haven pick: shown by name and resolution", i["sky"] == "Poly Haven: Venice Sunset (2k)"
+      and i["sky_options"][-3:] == ["Poly Haven: Venice Sunset (2k)", pl.POLYHAVEN_NEW, pl.CUSTOM_NEW], i["sky_options"])
+again, _w = run(new, INV_SITE, "Poly Haven: Venice Sunset (2k)", pl.SUN_HDRI)
+check("Poly Haven label again: the same file and record, no new pick", again == new, again)
+check("Poly Haven: the current row names it", "Sky Poly Haven Venice Sunset" in pl.describe(new, INV_SITE, PRESETS))
+other, _w = run(new, INV_SITE, pl.CUSTOM_NEW, pl.SUN_HDRI, custom=CUSTOM)
+check("a hand-picked file after it: the Poly Haven record goes", other == {"hdri": CUSTOM, "sun": "hdri"}, other)
+pre, _w = run(new, INV_SITE, LABEL["clear"], pl.SUN_HDRI)
+check("a preset after it: the Poly Haven record goes", "hdri_polyhaven" not in pre and pre["preset"] == "clear", pre)
+check("backdrop options: Auto says what it gives, then the two forced ones",
+      pl.initial(new, INV_SITE, PRESETS)["backdrop_options"] == ["Auto (ground-projected)", pl.BACKDROP_ON, pl.BACKDROP_OFF]
+      and pl.initial({"preset": "day"}, None, PRESETS)["backdrop"] == "Auto (plain dome)"
+      and pl.initial({}, None, PRESETS)["backdrop"] == "Auto (ground-projected)"
+      and pl.initial({"sky": "engine"}, None, PRESETS)["backdrop"] == "Auto (no HDRI)")
+sky_ph = {**new, "hdri_polyhaven": {**PH_REC, "sky_only": True}}
+check("backdrop Auto follows the Poly Haven record", pl.initial(sky_ph, None, PRESETS)["backdrop"] == "Auto (plain dome)")
+on, _w = pl.plan(new, INV_SITE, PRESETS, "Poly Haven: Venice Sunset (2k)", pl.SUN_HDRI, "", "", "", backdrop=pl.BACKDROP_OFF)
+check("Plain dome writes backdrop_mode off, and reads back", on["backdrop_mode"] == "off"
+      and pl.initial(on, INV_SITE, PRESETS)["backdrop"] == pl.BACKDROP_OFF, on)
+on2, _w = pl.plan(on, INV_SITE, PRESETS, LABEL["day"], pl.SUN_HDRI, "", "", "", backdrop=pl.BACKDROP_ON)
+check("Ground-projected writes on, kept across a sky change", on2["backdrop_mode"] == "on"
+      and pl.initial(on2, INV_SITE, PRESETS)["backdrop"] == pl.BACKDROP_ON, on2)
+au, _w = pl.plan(on2, INV_SITE, PRESETS, LABEL["day"], pl.SUN_HDRI, "", "", "", backdrop="Auto (plain dome)")
+check("Auto removes the key", "backdrop_mode" not in au, au)
+keep, _w = pl.plan(on2, INV_SITE, PRESETS, LABEL["day"], pl.SUN_HDRI, "", "", "", backdrop=None)
+check("no Backdrop combo (panel not rebuilt): the key stays", keep["backdrop_mode"] == "on", keep)
+check("an unknown backdrop is refused", pl.plan({}, None, PRESETS, pl.AUTO, pl.SUN_DEFAULT, "", "", "",
+                                                  backdrop="Sideways")[0] is None)
+rec = {"center": [0, 0], "radius": 1200.0, "ground_z": 0.0, "projection_height": 1.7}
+cur = pl.describe({**new, "backdrop": rec, "backdrop_applied": True, "sun_source": "hdri"}, INV_SITE, PRESETS)
+check("current row: a ground-projected Poly Haven sky says so", "ground-projected from 1.70 m" in cur, cur)
+cur = pl.describe({**new, "backdrop": rec, "backdrop_applied": False}, INV_SITE, PRESETS)
+check("current row: a plain dome does not", "ground-projected" not in cur, cur)
 
 # ---- the plan never edits what it was given
 before = copy.deepcopy(hand_sun)

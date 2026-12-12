@@ -15,7 +15,9 @@ apply(world, hdr_path, exposure_bias):
 - Lightmass Portals (WS_Portal_*) on the openings of the building's outer walls (wall_openings: empty or glazed
   holes in each side of its box);
 - manual exposure bias on the WebShip post-process.
-- the AUTOMATIC backdrop (apply(backdrop=...), webship/backdrop.py: no HDRI in the scene, none chosen): the same dome
+- the GROUND-PROJECTED backdrop (apply(backdrop=...), webship/backdrop.py: the automatic sky, or any HDRI that
+  backdrop.decide projects: intake "backdrop_mode", an image with a ground; "photo_ground" leaves its ground as
+  photographed, PHOTO_GROUND), as first built for the automatic sky (no HDRI in the scene, none chosen): the same dome
   actor WS_HDRISky and the same single sky light, but centred on the main building at the ground, sized to hold the site,
   with M_WS_HDRIBackdrop: the image ground-projected from a projection centre at the visitors' eye height (the ground
   plane the camera ray meets first, else the dome), its below-horizon half desaturated and warmed into a ground.
@@ -271,6 +273,9 @@ GROUND_TINT = (0.85, 0.76, 0.6)    # warm, darker: dry earth / paving under the 
 GROUND_BLUR_MIP = 6                # the ground reads the cube this many mips down: the mirrored clouds and the sun's
                                    # glint, projected from a 10 m eye, became streaks radiating from the centre (Serre,
                                    # 2026-12-12); a 1024 cube's mip 6 is 16 texels a face: a smooth ground colour
+# an HDRI with a real ground (a Poly Haven photograph, a custom file: backdrop.decide's photo_ground): the same graph with
+# the ground left as photographed. Same parameters, so lights_export reads GroundDesaturation 0 as "a photo ground"
+PHOTO_GROUND = {"desaturation": 0.0, "tint": (1.0, 1.0, 1.0), "blur_mip": 0}
 GROUND_SHARPNESS = 60.0            # below-horizon factor = saturate(-z_normalized x this): full a degree under P's horizon
 
 
@@ -671,8 +676,8 @@ def apply(world=None, hdr_path: str | Path | None = None, exposure_bias: float =
           portals: bool | None = None, dome_material: str = "M_WS_HDRISky", reuse_cube: bool = False,
           rotation_deg: float | None = None, aim: tuple | None = None, twinmotion_angle: float | None = None,
           backdrop: dict | None = None) -> list:
-    """backdrop: the automatic ground-projected backdrop (webship/backdrop.py: {"center" [x, y] m, "radius" m, "ground_z" m,
-    "projection_height" m}, as lighting._backdrop resolved it): the dome is then centred on the building at the ground,
+    """backdrop: the ground-projected backdrop (webship/backdrop.py: {"center" [x, y] m, "radius" m, "ground_z" m,
+    "projection_height" m, "photo_ground"}, as lighting._backdrop resolved it): the dome is then centred on the building at the ground,
     with that radius, and M_WS_HDRIBackdrop projects the image onto the ground plane from the projection centre. None:
     the view-direction dome (M_WS_HDRISky) over the house box, as before. The actor is WS_HDRISky either way (remove(),
     lights_export, light_layers find it by that label) and the sky light is the same single WS_SkyLight.
@@ -692,6 +697,8 @@ def apply(world=None, hdr_path: str | Path | None = None, exposure_bias: float =
     if backdrop:
         from webship import backdrop as _bd
         ground = {"center_cm": _bd.projection_center_cm(backdrop), "ground_z_cm": float(backdrop["ground_z"]) * 100.0}
+        if backdrop.get("photo_ground"):
+            ground.update(PHOTO_GROUND)      # an image with its own ground: projected as it is (backdrop.decide)
         if dome_material == "M_WS_HDRISky":
             dome_material = "M_WS_HDRIBackdrop"
     mat = build_dome_material(cube, report, dome_material, turn, ground=ground)

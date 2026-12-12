@@ -548,30 +548,37 @@ def hdri_applies(cfg, dynamic: bool) -> bool:
 
 
 def _backdrop(world, cfg, report) -> dict | None:
-    """The automatic sky's ground projection (cfg "hdri_source" "auto", settings()): where the main building is, the
-    ground around it, the eye height people stand at, the dome's radius (backdrop.plan on hdri.scene_facts and the play
-    zone), with the owner's values from intake "lighting" "backdrop" over them (backdrop.resolve). Every reason goes to
-    the report; the record to write back is kept in cfg["backdrop_record"]. None for any other sky."""
-    if cfg.get("hdri_source") != "auto":
-        return None
+    """The sky's ground projection, when backdrop.decide wants one: the automatic sky (cfg "hdri_source" "auto",
+    settings()) as before, and since 2026-12-12 any HDRI by intake "backdrop_mode" (auto: an image with a ground; on;
+    off). Where the main building is, the ground around it, the eye height people stand at, the dome's radius
+    (backdrop.plan on hdri.scene_facts and the play zone), with the owner's values from intake "lighting" "backdrop"
+    over them (backdrop.resolve). Every reason goes to the report; the record to write back is kept in
+    cfg["backdrop_record"], the decision in cfg["backdrop_on"]. None: a plain dome."""
     from webship import backdrop, hdri
+    mine = _intake.load_intake().get("lighting") or {}
+    d = backdrop.decide(mine, cfg.get("hdri"), automatic=cfg.get("hdri_source") == "auto")
+    report.append("backdrop: " + d["why"])
+    cfg["backdrop_on"] = d["on"]
+    if not d["on"]:
+        return None
     facts = hdri.scene_facts(world)
     play = (_intake.load_intake().get("zones") or {}).get("play")
     auto = backdrop.plan(facts["boxes"], facts["start"], facts["cameras"], play)
-    used, mine = backdrop.resolve(auto, (_intake.load_intake().get("lighting") or {}).get("backdrop"))
-    rec = backdrop.record(auto, used, mine, [cfg.get("auto_why", "")])
+    used, mine_bd = backdrop.resolve(auto, mine.get("backdrop"))
+    rec = backdrop.record(auto, used, mine_bd, [cfg.get("auto_why", "") or d["why"]])
     for line in rec["why"]:
         report.append("backdrop: " + line)
     report.append(f"backdrop: used centre {used['center']} m, radius {used['radius']:g} m, ground {used['ground_z']:g} m, "
                   f"projected from {used['projection_height']:g} m above it")
     cfg["backdrop_record"] = rec
-    return used
+    return {**used, "photo_ground": d["photo_ground"]}
 
 
 def _apply_hdri(world, cfg, report, portals: bool):
     """hdri.apply with the settings' sky, turn and exposure, then the sun / sky intensities. Returns the applied turn.
     Lightmass Portals are the only bake-only part of hdri.apply: the dynamic path passes portals=False. The automatic
-    sky (hdri_source "auto") is ground-projected: hdri.apply gets its backdrop (_backdrop)."""
+    sky (hdri_source "auto"), and any sky backdrop.decide projects, is ground-projected: hdri.apply gets its backdrop
+    (_backdrop)."""
     from webship import hdri
     hdr = hdri.resolve_hdr(cfg["hdri"]) if isinstance(cfg["hdri"], str) else None
     report.extend(hdri.apply(world, hdr_path=hdr, exposure_bias=float(cfg.get("hdri_exposure", 2.0)) + cfg.get("look_ev", 0.0),
@@ -798,12 +805,13 @@ def setup(world=None) -> dict:
         lt["hdri_source"] = "auto"
         lt["hdri_auto"] = {"preset": cfg["auto_preset"], "hdri": cfg["hdri"],
                            "hdri_exposure": float(cfg.get("hdri_exposure", 2.0)), "why": cfg.get("auto_why", "")}
-        if cfg.get("backdrop_record"):
-            lt["backdrop"] = cfg["backdrop_record"]  # its values, hand-edited, override the next run (backdrop.resolve)
     else:                                            # another sky now: the automatic one's outputs go
         if lt.get("hdri_source") == "auto":
             lt.pop("hdri_source")
         lt.pop("hdri_auto", None)
+    if cfg.get("backdrop_record"):                   # any ground-projected sky: its values, hand-edited, override the
+        lt["backdrop"] = cfg["backdrop_record"]      # next run (backdrop.resolve)
+    lt["backdrop_applied"] = bool(cfg.get("backdrop_on")) and hdri_applies(cfg, dynamic=False)  # output: Current row
     _intake.save_intake(data)
     path = _intake.write_report("lighting", "# Lighting setup\n\n" + "\n".join(f"- {r}" for r in report) + "\n")
     return {"kind": kind, "report": path, "lines": report}

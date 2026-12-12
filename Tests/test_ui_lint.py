@@ -107,16 +107,19 @@ report("grid: outer 16", spec.node("SetupPage")["padding"] == (16, 0, 16, 16) an
 # ---- the Lighting card (first card of the Audits & Baking tab, above the Bake audit card)
 report("Lighting card is first on the Bake tab, then Bake lighting, then Bake audit", spec.children("BakePage")[:3] == ["Light_Card", "BakeRun_Card", "Audit_Card"]
        and spec.node("Light_Card")["parent"] == "BakePage" and spec.node("LightTitle_Bold")["props"]["text"] == "Lighting")
-light = ["LightSky", "LightSun", "LightExposure", "LightRotation", "LightCurrentValue", "BtnLightApply"]
+light = ["LightSky", "LightBackdrop", "LightSun", "LightExposure", "LightRotation", "LightCurrentValue", "BtnLightApply"]
 report("Lighting card widgets exist, in the contract, in the card", all(n in names and n in panel_spec.NAMES
                                                                       and under(n, "Light_Card") for n in light), str(light))
 report("Lighting card: combos and text boxes",
-       [spec.node(n)["class"] for n in light[:4]] == ["ComboBoxString", "ComboBoxString", "EditableTextBox",
-                                                        "EditableTextBox"]
+       [spec.node(n)["class"] for n in light[:5]] == ["ComboBoxString", "ComboBoxString", "ComboBoxString",
+                                                        "EditableTextBox", "EditableTextBox"]
        and spec.node("BtnLightApply")["role"] == "PrimaryButton" and spec.node("LightCurrentValue")["class"] == "TextBlock")
-report("Lighting card: row order sky, sun, exposure, rotation, current, buttons",
-       spec.children("LightBox") == ["LightTitle_Bold", "LightHintText", "LightSkyRow", "LightSunRow", "LightExposureRow",
-                                     "LightRotationRow", "LightCurrentRow", "LightButtons"], str(spec.children("LightBox")))
+report("Lighting card: row order sky, backdrop, sun, exposure, rotation, current, buttons",
+       spec.children("LightBox") == ["LightTitle_Bold", "LightHintText", "LightSkyRow", "LightBackdropRow", "LightSunRow",
+                                     "LightExposureRow", "LightRotationRow", "LightCurrentRow", "LightButtons"],
+       str(spec.children("LightBox")))
+report("Lighting card: the Backdrop combo's options are panel_lighting's",
+       spec.node("LightBackdrop")["props"]["options"] == ["Auto", "Ground-projected", "Plain dome"])
 report("Lighting card: text boxes use a body text role (lint size)", all(
     spec.node(n)["role"] == "NormalText" and spec.node(n)["font_size"] == 10 for n in ("LightExposure", "LightRotation")))
 report("state colours are tokens", all(panel_spec.split_color(c)[0] in panel_spec.COLOR_TOKENS

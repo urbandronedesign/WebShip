@@ -194,5 +194,42 @@ check("settings: the .tm's evening sun picks golden hour", c["auto_preset"] == "
 c = settings({"sun": "hdri"}, SITE_DUSK)
 check("settings: Aligned to the HDRI sun with the automatic sky", c["sun_source"] == "hdri" and not c["aim_sun"], c["sun_source"])
 
+# ---- any HDRI: backdrop_mode and the image (decide), and what the viewer gets (viewer_backdrop)
+PH = {"id": "venice_sunset", "name": "Venice Sunset", "res": "2k", "sky_only": False, "hdri": "WebShip/hdri/venice_sunset_2k.hdr"}
+PHS = {**PH, "id": "qwantani_dusk_2_puresky", "name": "Qwantani Dusk 2 (Pure Sky)", "sky_only": True,
+       "hdri": "WebShip/hdri/qwantani_dusk_2_puresky_2k.hdr"}
+check("mode: absent, unknown or a typo is auto", bd.mode({}) == "auto" and bd.mode({"backdrop_mode": "ON"}) == "on"
+      and bd.mode({"backdrop_mode": "of"}) == "auto" and bd.mode(None) == "auto")
+d = bd.decide({"hdri": PH["hdri"], "hdri_polyhaven": PH}, PH["hdri"])
+check("auto: a Poly Haven photograph with a ground is projected as photographed", d["on"] and d["photo_ground"], d)
+d = bd.decide({"hdri": PHS["hdri"], "hdri_polyhaven": PHS}, PHS["hdri"])
+check("auto: a Poly Haven pure sky stays a plain dome", not d["on"] and "pure sky" in d["why"], d)
+d = bd.decide({"hdri": "WebShip/hdri/odd_name_2k.hdr", "hdri_polyhaven": {**PHS, "hdri": "WebShip/hdri/odd_name_2k.hdr"}},
+              "E:/P/WebShip/hdri/odd_name_2k.hdr")
+check("auto: the Poly Haven record wins over the file name, absolute or relative path", not d["on"], d)
+d = bd.decide({"hdri": "C:/skies/studio.hdr"}, "C:/skies/studio.hdr")
+check("auto: a custom file is taken as a photograph", d["on"] and d["photo_ground"], d)
+d = bd.decide({"hdri": "C:/skies/my_puresky_4k.hdr"}, "C:\\skies\\my_puresky_4k.hdr")
+check("auto: puresky in the file name is sky-only", not d["on"], d)
+d = bd.decide({"preset": "day"}, "kloofendal_48d_partly_cloudy_puresky_2k.hdr")
+check("auto: the bundled presets (pure skies) keep their plain dome", not d["on"], d)
+d = bd.decide({}, "kloofendal_48d_partly_cloudy_puresky_2k.hdr", automatic=True)
+check("auto: the automatic backdrop is projected, with the synthetic ground", d["on"] and not d["photo_ground"], d)
+d = bd.decide({"backdrop_mode": "off"}, "kloofendal_48d_partly_cloudy_puresky_2k.hdr", automatic=True)
+check("off: even the automatic backdrop is a plain dome", not d["on"], d)
+d = bd.decide({"preset": "day", "backdrop_mode": "on"}, "kloofendal_48d_partly_cloudy_puresky_2k.hdr")
+check("on: a pure sky projected anyway, with the synthetic ground", d["on"] and not d["photo_ground"], d)
+d = bd.decide({"hdri": "WebShip/hdri/beach_2k.hdr", "hdri_source": "twinmotion"}, "WebShip/hdri/beach_2k.hdr")
+check("auto: the Twinmotion sky stays as Twinmotion shows it", not d["on"] and "Twinmotion" in d["why"], d)
+d = bd.decide({"hdri": "WebShip/hdri/beach_2k.hdr", "hdri_source": "twinmotion", "backdrop_mode": "on"},
+              "WebShip/hdri/beach_2k.hdr")
+check("on: the Twinmotion sky projected", d["on"] and d["photo_ground"], d)
+d = bd.decide({"sky": "engine", "backdrop_mode": "on"}, None)
+check("engine sky: never projected, whatever the mode", not d["on"], d)
+vb = bd.viewer_backdrop((1234.0, -500.0, 470.0), 300.0, 1250.0, True)
+check("viewer: glTF frame (x, y, z) = (X, Z, Y) / 100, height and radius in m",
+      vb == {"projection_center": [12.34, 4.7, -5.0], "ground_y": 3.0, "height": 1.7, "radius": 1250.0,
+             "photo_ground": True}, vb)
+
 print(f"\n{len(failures)} failure(s)" if failures else "\nall passed")
 sys.exit(1 if failures else 0)

@@ -43,8 +43,13 @@ BAKE_ROWS = (("Lightmass", "Lightmass time"), ("Maps", "Lightmaps"), ("Built", "
 # The Audits & Baking tab's Lighting card: (name infix, label) of its rows. The combos' options are set by panel.py
 # when the tab binds (the presets come from lighting_presets, the Twinmotion sky from the intake): these are the
 # options an asset has before that, so the combo is never empty in the designer.
-LIGHT_ROWS = (("Sky", "Sky"), ("Sun", "Sun"), ("Exposure", "Exposure (EV)"), ("Rotation", "Sky rotation (deg)"))
-LIGHT_DEFAULTS = {"Sky": ("Engine sky",), "Sun": ("Twinmotion date and site", "Aligned to the HDRI sun", "Default")}
+# Backdrop (2026-12-12): the sky's ground projection, a combo and not a check box because it has three states (Auto
+# follows the image: panel_lighting / backdrop.decide). A panel built before it lacks LightBackdrop: Rebuild panel.
+LIGHT_ROWS = (("Sky", "Sky"), ("Backdrop", "Backdrop"), ("Sun", "Sun"), ("Exposure", "Exposure (EV)"),
+              ("Rotation", "Sky rotation (deg)"))
+LIGHT_COMBOS = ("Sky", "Backdrop", "Sun")
+LIGHT_DEFAULTS = {"Sky": ("Engine sky",), "Backdrop": ("Auto", "Ground-projected", "Plain dome"),
+                  "Sun": ("Twinmotion date and site", "Aligned to the HDRI sun", "Default")}
 # The Bake card (owner, 2026-12-11: "I don't have a bake GPU button nor CPU"): which Lightmass and which quality.
 # "Auto (GPU first)" = intake "lighting" "backend" absent / "auto": GPU Lightmass when this machine and this map can, else
 # CPU (webship/gpu_bake.py decide_auto + the size preflight); the other two force one
@@ -398,13 +403,14 @@ def panel() -> Spec:
     # Lighting first: the choice of sky and sun comes before the audit and the bake that follow it. The card is a
     # front for the intake "lighting" keys (panel_lighting.py); its Current row shows what the last setup used.
     card(s, "Light_Card", "LightBox", "LightTitle_Bold", "Lighting", pg, padding=below)
-    s.text("LightHintText", "LightBox", "Sky, sun and exposure for the next lighting setup. Blank rotation = automatic.",
+    s.text("LightHintText", "LightBox", "Sky (a preset, Poly Haven, a file), backdrop, sun and exposure for the next "
+           "lighting setup. Blank rotation = automatic.",
            role="SmallText", color=MUTED, wrap=True, padding=(0, 0, 0, GRID))
     for key, label in LIGHT_ROWS:
         s.hbox(f"Light{key}Row", "LightBox", padding=(0, 0, 0, ROW_GAP))
         s.sizebox(f"Light{key}Box", f"Light{key}Row", 18 * GRID, valign="center")
         s.text(f"Light{key}Label_Muted", f"Light{key}Box", label, color=MUTED)
-        if key in ("Sky", "Sun"):
+        if key in LIGHT_COMBOS:
             s.combo(f"Light{key}", f"Light{key}Row", LIGHT_DEFAULTS[key], LIGHT_DEFAULTS[key][0], fill=True)
         else:
             s.sizebox(f"Light{key}Field", f"Light{key}Row", 12 * GRID, valign="center")
@@ -464,7 +470,7 @@ NAMES = (
        "ThreeText", "ThreeDetailText", "BtnThreeExport", "BtnThreePreview", "BtnThreeQuest", "BtnThreeSite",
        "BtnGrabAdd", "BtnGrabRemove", "BtnVariantAdd",
        "BakeAuditText", "BakeLastText", "BakeTestText", "BakeQualityText", "BtnBakeAudit", "BtnBakeApply",
-       "BtnBakeReports", "BakeGateValue", "LightSky", "LightSun", "LightExposure", "LightRotation",
+       "BtnBakeReports", "BakeGateValue", "LightSky", "LightBackdrop", "LightSun", "LightExposure", "LightRotation",
        "LightCurrentValue", "BtnLightApply", "BakeRunBackend", "BakeRunQuality", "BakeRunText", "BtnBakeRun",
        LAYOUT_MARK]
     + [f"Bake{k}Value" for k, _l in BAKE_ROWS]

@@ -57,6 +57,23 @@ and the vegetation plan are what is left.
 SUITE_1 copy the owner looks at), `results\`, `logs\`, `density_shots\`. Serre_GRP01's material backup from the cut-out
 fix is in the session scratchpad only.
 
+## 2026-12-12: native APK one to one with the WebXR page (branch `feat/native-parity`, not merged, no headset run)
+
+The owner: "The APK build must be one to one with the WebXR build." (Docs/THREE_NATIVE.md section 7.)
+- **One file list**: `Tools/three/publish_files.json` (+ `publish_files.mjs` for Node). make_site, `native/build.mjs`,
+  `serve.py` (fallbacks, optional 404s) and `shots.mjs` read it; `tests/publish_files.test.mjs` scans the viewer for
+  path literals and fails on one the list lacks. The old native build missed tour / effects / credits / glass presets /
+  site.json and the project's variants.json; the site missed glass_presets.json.
+- **Native mode** (`viewer/native.js`): webxr-to-native's UA already looks like the Quest Browser's, so the device tests
+  agree; added: Quest 2 framebuffer scale from the GPU (the host always says Quest 3), Touch Plus models on a Quest 3,
+  controller / hand models bundled (`dist/profiles/`, the CDN was unreachable in the app: controllers were invisible),
+  the VRButton's session features shared, `host.json` `web.canvasText` (menu text was blank) and `--query`.
+- **Parity check** `native/parity.mjs`: web (Quest UA) vs `dist/` (host UA) in one Chrome. Serre: SSIM 1.0 on both
+  views, same draw calls / exposure / 17 decisions; `--web-ua desktop` fails it (control).
+- Tests: 302 (`native.test.mjs`, `publish_files.test.mjs`) + `Tests/test_three_publish.py`.
+- **Headset only**: shader compile on Adreno without the browser's validator, 72 Hz default, foveation steps, multiview
+  in the projection layer, canvas fonts, input-profile models, Quest Pro (gets the Quest 2's scale), the APK build.
+
 ## 2026-12-12: HDRI backdrop for any sky + Poly Haven in the panel (branch `feat/hdri-backdrop`, not merged, no editor run)
 
 The owner: "I want a HDRI backdrop and I want to be able to select HDRI Haven (Poly Haven) files inside my plugin".

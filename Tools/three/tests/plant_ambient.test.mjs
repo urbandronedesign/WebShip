@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { PLANT_AMB, PLANT_AMB_OPTS, plantAmbOptions, leafSpecFor, LEAF_SPEC_OLD, visibility, openRatio, smoothVisibility,
-  instanceAmbient, mixingWeight, mixingAlpha, mixedReflection, plantQueries, floorHits, computePlantVisibility } from '../viewer/plant_ambient.js';
+  instanceAmbient, floorChroma, shadeRef, shadeChroma, ambientColour, heightWeight, crownAdjust, mixingWeight, mixingAlpha, mixedReflection, plantQueries, floorHits, computePlantVisibility } from '../viewer/plant_ambient.js';
 import { createIrradianceField, attachIrradiance, PLANT_AMB_ATTR } from '../viewer/probes.js';
 import { makeMaterial, LM_OPTS } from '../viewer/lightmap.js';
 
@@ -66,8 +66,54 @@ test('leafSpecFor and ?plantamb: 1 with the mixing, the old 0.25 without it, ?le
   assert.equal(leafSpecFor({ override: 0.6, plantAmb: true }), 0.6);
   assert.equal(leafSpecFor({ override: 0, plantAmb: false }), 0);
   assert.equal(LM_OPTS.leafSpec, null, 'no override by default');
-  assert.deepEqual(plantAmbOptions(null), { on: true, bakeDiffuse: false }); assert.deepEqual(plantAmbOptions('0'), { on: false, bakeDiffuse: false });
-  assert.deepEqual(plantAmbOptions('1'), { on: true, bakeDiffuse: false }); assert.deepEqual(plantAmbOptions('bake'), { on: true, bakeDiffuse: true });
+  assert.equal(plantAmbOptions('0').on, false); assert.equal(plantAmbOptions(null).on, true);
+});
+
+test('?plantamb modes: floor (default) / item2 / bake / 0, then comma-separated tweaks', () => {
+  const cs = { chromaCap: 0.25, sunAt: 0 };
+  const floor = { on: true, bakeDiffuse: true, chroma: 1, plainFloor: true, retryCentre: true, height: null, ...cs };
+  for (const p of [null, undefined, '', '1', 'floor', 'nonsense']) assert.deepEqual(plantAmbOptions(p), floor, `default for ${p}`);
+  assert.deepEqual(PLANT_AMB_OPTS, floor, 'the module default is the floor mode');
+  assert.deepEqual(plantAmbOptions('item2'), { on: true, bakeDiffuse: false, chroma: 0, plainFloor: false, retryCentre: false, height: null, ...cs },
+    'item 2 as shipped: the probes\' colour and level');
+  assert.deepEqual(plantAmbOptions('bake'), { on: true, bakeDiffuse: true, chroma: 0, plainFloor: false, retryCentre: false, height: null, ...cs });
+  assert.deepEqual(plantAmbOptions('0'), { on: false, bakeDiffuse: false, chroma: 0, plainFloor: false, retryCentre: false, height: null, ...cs });
+  assert.deepEqual(plantAmbOptions('item2,c0.5,lbake,pf,retry,h2-6-0.5'),
+    { on: true, bakeDiffuse: true, chroma: 0.5, plainFloor: true, retryCentre: true, height: [2, 6, 0.5], ...cs });
+  assert.deepEqual([plantAmbOptions('cap0').chromaCap, plantAmbOptions('cap0.1,sun1.5').sunAt], [0, 1.5]);
+  assert.deepEqual(plantAmbOptions('c0,lprobe,nopf,noretry'), { ...floor, chroma: 0, bakeDiffuse: false, plainFloor: false, retryCentre: false },
+    'tweaks without a mode apply to the default');
+  assert.equal(plantAmbOptions('c3').chroma, 1, 'the floor colour\'s mix is capped at 1');
+});
+
+test('floorChroma: the floor irradiance over its luminance; nothing usable -> null', () => {
+  const c = floorChroma(0.4, 0.3, 0.2), L = 0.2126 * 0.4 + 0.7152 * 0.3 + 0.0722 * 0.2;
+  assert.ok(near(c[0], 0.4 / L) && near(c[1], 0.3 / L) && near(c[2], 0.2 / L));
+  assert.ok(near(0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2], 1, 1e-12), 'luminance 1');
+  for (const x of [[0, 0, 0], [NaN, 1, 1], [-1, 1, 1], [Infinity, 1, 1]]) assert.equal(floorChroma(...x), null, `${x}`);
+});
+
+test('ambientColour: the band 0\'s luminance kept, its chroma mixed from the probes\' (0) to the floor\'s (1)', () => {
+  const c0 = new THREE.Vector3(1, 1.1, 1.4), L = 0.2126 + 0.7152 * 1.1 + 0.0722 * 1.4, warm = floorChroma(1, 0.78, 0.64);
+  const lumOf = v => 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+  assert.deepEqual(ambientColour(c0, warm, 0), [1, 1.1, 1.4], 'mix 0: the probes\' band 0');
+  assert.deepEqual(ambientColour(c0, null, 1), [1, 1.1, 1.4], 'no floor colour: unchanged');
+  const t = ambientColour(c0, warm, 1);
+  assert.ok(near(lumOf(t), L, 1e-12), 'same luminance');
+  assert.ok(near(t[1] / t[0], 0.78, 1e-12) && near(t[2] / t[0], 0.64, 1e-12), `the floor's chroma ${t}`);
+  const h = ambientColour(c0, warm, 0.5);
+  assert.ok(near(lumOf(h), L, 1e-12) && h[2] / h[0] < 1.4 && h[2] / h[0] > 0.64, 'half way');
+  assert.deepEqual(ambientColour(new THREE.Vector3(0, 0, 0), warm, 1), [0, 0, 0], 'black stays black');
+});
+
+test('heightWeight + crownAdjust: a tall plant\'s crown blended toward the open room (off by default)', () => {
+  assert.equal(heightWeight(10), 0, 'no setting: none');
+  assert.equal(heightWeight(1, [2, 6, 0.5]), 0); assert.equal(heightWeight(2, [2, 6, 0.5]), 0);
+  assert.ok(near(heightWeight(4, [2, 6, 0.5]), 0.25)); assert.equal(heightWeight(6, [2, 6, 0.5]), 0.5); assert.equal(heightWeight(20, [2, 6, 0.5]), 0.5);
+  assert.equal(heightWeight(NaN, [2, 6, 0.5]), 0);
+  assert.deepEqual(crownAdjust(0.4, 1, 0), { vis: 0.4, mix: 1 });
+  assert.deepEqual(crownAdjust(0.4, 1, 0.5), { vis: 0.7, mix: 0.5 });
+  assert.deepEqual(crownAdjust(0.4, 1, 1), { vis: 1, mix: 0 });
 });
 
 // a flat lightmapped floor (y = 0, 20 x 20 m) whose lightmap UV (channel 1) is the world xz / 20 + 0.5
@@ -177,6 +223,9 @@ test('attachIrradiance: the visibility pass\'s band 0 reused once, the open room
       plantC0: new Map([[im, Float32Array.of(1, 1, 1, NaN, NaN, NaN)]]), plantOpen: 0.5 });
     return { im, a: im.geometry.getAttribute(PLANT_AMB_ATTR), h };
   };
+  const saved = { ...PLANT_AMB_OPTS };
+  Object.assign(PLANT_AMB_OPTS, plantAmbOptions('item2'));
+  try {
   const { a, h } = run();
   assert.ok(near(a.getX(0), 0.5, 1e-6), 'instance 0: the given band 0 (1) over the mesh\'s (2)');
   assert.ok(near(a.getX(1), 1, 1e-6), 'instance 1: no given band 0, the field\'s');
@@ -184,8 +233,8 @@ test('attachIrradiance: the visibility pass\'s band 0 reused once, the open room
   h.reevaluate();
   assert.ok(near(a.getX(0), 1, 1e-6), 're-evaluated (new probes): the field, not the stale band 0');
   PLANT_AMB_OPTS.bakeDiffuse = true;
-  try { const b = run().a; assert.ok(near(b.getX(1), 0.5, 1e-6), 'bake: the diffuse at the open ratio too'); }
-  finally { PLANT_AMB_OPTS.bakeDiffuse = false; }
+  const b = run().a; assert.ok(near(b.getX(1), 0.5, 1e-6), 'bake: the diffuse at the open ratio too');
+  } finally { Object.assign(PLANT_AMB_OPTS, saved); }
 });
 
 const leaf = (name = 'MI_Leaf01') => { const m = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, alphaTest: 0.33 }); m.name = name; m.userData.wsWind = { amplitude_m: 0.03 }; return m; };
@@ -231,4 +280,102 @@ test('lightmap.js: a plant\'s SH x its rgb and the probe x its mixing; non-folia
   LM_OPTS.leafSpec = 0.6;
   try { assert.equal(makeMaterial(leaf('MI_PA6'), null, null, -1, probe, { id: 'pa6', sh: sh9() }).envMapIntensity, 0.6); }
   finally { LM_OPTS.leafSpec = null; }
+});
+
+// ---- the item 9 follow-up (VEGETATION.md "Plant ambient from the bake"): the floor's colour, a sunk plant, plain meshes
+test('computePlantVisibility: the floor\'s colour per plant (smoothed, luminance 1), its height; a sunk plant asks from its centre', () => {
+  const f = floor();
+  const probe = { index: 0, position: new THREE.Vector3(0, 1.2, 0), sh: shOf(1, 1, 1),
+                  box: new THREE.Box3(new THREE.Vector3(-10, -1, -10), new THREE.Vector3(10, 3, 10)) };
+  const field = createIrradianceField([probe]);
+  const g = new THREE.BoxGeometry(0.2, 0.4, 0.2).translate(0, 0.2, 0);
+  const im = new THREE.InstancedMesh(g, new THREE.MeshStandardMaterial(), 3);
+  // a warm floor east of x = 3, a neutral one elsewhere; a 4 m palm sunk 1.5 m into the floor (its base under it)
+  [[0, 0, 0], [5, 0, 0], [-5, 0, 0]].forEach(([x, y, z], i) => im.setMatrixAt(i, new THREE.Matrix4().makeTranslation(x, y, z)));
+  const palm = new THREE.Mesh(new THREE.BoxGeometry(1, 4, 1).translate(0, 1, 0), im.material); palm.position.set(-5, -0.5, 5); palm.updateMatrixWorld(true);
+  const E = x => (x > 3 ? [1, 0.78, 0.5] : [2, 2, 2]);
+  const read = (r, hits) => Float32Array.from(hits.flatMap(h => (h ? E(h.point.x) : [NaN, NaN, NaN])));
+  const saved = { ...PLANT_AMB_OPTS };
+  PLANT_AMB_OPTS.chromaCap = 0;                                   // the raw floor colour here (the hold: the next test)
+  try {
+    const r = computePlantVisibility({ renderer: null, entries: [f.entry], meshes: [im, palm], field, probes: [probe], read });
+    const c = r.c0.chroma.get(im), h = r.c0.height.get(im);
+    assert.ok(r.c0.chroma === r.chroma && r.c0.height === r.height, 'riding on the c0 map (main.js passes it on as it is)');
+    const L = 0.2126 + 0.7152 * 0.78 + 0.0722 * 0.5;
+    assert.ok(near(c[3], 1 / L, 1e-5) && near(c[4] / c[3], 0.78, 1e-5) && near(c[5] / c[3], 0.5, 1e-5), `warm floor ${Array.from(c.slice(3, 6))}`);
+    assert.ok(near(c[0], 1, 1e-5) && near(c[1], 1, 1e-5) && near(c[2], 1, 1e-5), 'neutral floor: luminance 1 white');
+    assert.ok(near(h[0], 0.4, 1e-6), 'the instance\'s height');
+    assert.equal(r.stats.hit, 4, 'the sunk palm found the floor from its centre');
+    assert.ok(Number.isFinite(c[6]) && Number.isFinite(r.c0.chroma.get(palm)[0]) && near(r.c0.height.get(palm)[0], 4, 1e-6));
+    Object.assign(PLANT_AMB_OPTS, plantAmbOptions('item2'));
+    const o = computePlantVisibility({ renderer: null, entries: [f.entry], meshes: [im, palm], field, probes: [probe], read });
+    assert.equal(o.stats.hit, 3, 'item2: no retry (as shipped)');
+    assert.ok(Number.isNaN(o.c0.chroma.get(palm)[0]) && o.vis.get(palm)[0] === 1, 'no floor: no colour, the open room');
+  } finally { Object.assign(PLANT_AMB_OPTS, saved); }
+});
+
+test('attachIrradiance, floor mode: each plant\'s SH scaled per channel to the floor\'s colour at its band 0\'s level x vis x open', () => {
+  const probes = [{ index: 0, position: new THREE.Vector3(5, 1.7, 5), sh: shOf(1, 1.1, 1.4), box: new THREE.Box3(new THREE.Vector3(0, -0.5, 0), new THREE.Vector3(10, 3, 10)) }];
+  const field = createIrradianceField(probes);
+  const make = (s, tex, lm, lmIndex, probe, irr) => { const m = new THREE.MeshStandardMaterial(); if (irr) m.userData.irr = irr; else m.userData.wsMake = { src: s, lmIndex, probe }; return m; };
+  const src = new THREE.MeshStandardMaterial(), g = new THREE.BoxGeometry(0.2, 0.2, 0.2);
+  const im = new THREE.InstancedMesh(g, make(src, null, null, -1, probes[0]), 2);
+  im.setMatrixAt(0, new THREE.Matrix4().makeTranslation(4, 1, 4)); im.setMatrixAt(1, new THREE.Matrix4().makeTranslation(6, 1, 6));
+  const plain = new THREE.Mesh(g, make(src, null, null, -1, probes[0])); plain.position.set(5, 1.7, 5); plain.updateMatrixWorld(true);
+  const warm = floorChroma(1, 0.78, 0.64), cw = Float32Array.of(...warm, NaN, NaN, NaN);
+  const c0 = new Map([[im, Float32Array.of(2, 2.2, 2.8, NaN, NaN, NaN)], [plain, Float32Array.of(2, 2.2, 2.8)]]);
+  c0.chroma = new Map([[im, cw], [plain, Float32Array.of(...warm)]]);
+  c0.height = new Map([[im, Float32Array.of(0.4, 0.4)], [plain, Float32Array.of(5)]]);
+  attachIrradiance([{ mesh: im, slot: 0, src }, { mesh: plain, slot: 0, src }], field, make,
+    { plantVis: new Map([[im, Float32Array.of(0.5, 1)], [plain, Float32Array.of(1)]]), plantC0: c0, plantOpen: 0.5 });
+  const a = im.geometry.getAttribute(PLANT_AMB_ATTR), m0 = im.material.userData.irr.sh[0];
+  // the shader multiplies the WHOLE SH by rgb: band 0 x rgb = the target, bands 1-2 scaled with it (their shape kept)
+  const t = ambientColour(new THREE.Vector3(2, 2.2, 2.8), warm, 1).map(x => x * 0.5 * 0.5);   // x vis 0.5 x open 0.5
+  assert.ok(near(a.getX(0) * m0.x, t[0], 1e-5) && near(a.getY(0) * m0.y, t[1], 1e-5) && near(a.getZ(0) * m0.z, t[2], 1e-5),
+    `instance 0 ${[a.getX(0) * m0.x, a.getY(0) * m0.y, a.getZ(0) * m0.z]} vs ${t}`);
+  assert.ok(near(a.getY(0) * m0.y / (a.getX(0) * m0.x), 0.78, 1e-5), 'the floor\'s g/r');
+  assert.ok(near(a.getX(1), 0.5, 1e-5) && near(a.getZ(1), 0.5, 1e-5), 'no floor colour: the probes\' own, x open');
+  // a plain mesh (pf): the floor point's band 0 (2, 2.2, 2.8) over its own SH (the probe's here: 1, 1.1, 1.4), floor colour
+  const amb = plain.material.userData.irr.amb, s0 = plain.material.userData.irr.sh[0];
+  const tp = ambientColour(new THREE.Vector3(2, 2.2, 2.8), warm, 1).map(x => x * 0.5);
+  assert.ok(near(amb.x * s0.x, tp[0], 1e-5) && near(amb.y * s0.y, tp[1], 1e-5) && near(amb.z * s0.z, tp[2], 1e-5), `plain ${amb.toArray()}`);
+  assert.ok(near(amb.w, Math.min(1, (0.2126 * 2 + 0.7152 * 2.2 + 0.0722 * 2.8) * 0.5 / (0.2126 + 0.7152 * 1.1 + 0.0722 * 1.4)), 1e-5),
+    'the mixing from the floor point\'s band 0');
+});
+
+test('shadeRef + shadeChroma: the floor colour held within 25 % of the shaded floor\'s (the bake\'s direct sun not counted twice)', () => {
+  const shade = floorChroma(1, 0.85, 0.76), sun = floorChroma(1, 0.52, 0.19);
+  const ref = shadeRef([shade, floorChroma(1, 0.8, 0.7), floorChroma(1, 0.9, 0.8), null]);
+  assert.ok(near(ref[1] / ref[0], 0.85, 1e-12) && near(ref[2] / ref[0], 0.76, 1e-12), 'median g/r, b/r');
+  assert.ok(near(0.2126 * ref[0] + 0.7152 * ref[1] + 0.0722 * ref[2], 1, 1e-12));
+  assert.equal(shadeRef([null]), null);
+  const h = shadeChroma(sun, ref, 0.25);
+  assert.ok(near(h[1] / h[0], 0.85 * 0.75, 1e-12) && near(h[2] / h[0], 0.76 * 0.75, 1e-12), `a sun-lit reading held at -25 % ${h}`);
+  assert.ok(near(0.2126 * h[0] + 0.7152 * h[1] + 0.0722 * h[2], 1, 1e-12));
+  const n = floorChroma(1, 0.9, 0.7);
+  assert.deepEqual(shadeChroma(n, ref, 0.25).map(x => +x.toFixed(12)), n.map(x => +x.toFixed(12)), 'within the hold: unchanged');
+  assert.equal(shadeChroma(sun, ref, 0), sun, 'cap 0: as it is'); assert.equal(shadeChroma(sun, null, 0.25), sun);
+});
+
+test('computePlantVisibility: a plant over a sun patch takes the shade\'s colour within the hold; sun<k> takes it outright', () => {
+  const f = floor();
+  const probe = { index: 0, position: new THREE.Vector3(0, 1.2, 0), sh: shOf(1, 1, 1), box: new THREE.Box3(new THREE.Vector3(-10, -1, -10), new THREE.Vector3(10, 3, 10)) };
+  const field = createIrradianceField([probe]);
+  const g = new THREE.BoxGeometry(0.2, 0.4, 0.2).translate(0, 0.2, 0);
+  const im = new THREE.InstancedMesh(g, new THREE.MeshStandardMaterial(), 4);
+  [[0, 0], [-4, 0], [-4, 4], [5, 0]].forEach(([x, z], i) => im.setMatrixAt(i, new THREE.Matrix4().makeTranslation(x, 0, z)));
+  // the probe's floor: open (1 x); west of x = -3 a shaded floor (0.4 x, b/r 0.76); east of x = 3 a sun patch (3 x, b/r 0.19)
+  const E = x => (x > 3 ? [3, 1.56, 0.57].map(v => v * 1.6) : x < -3 ? [0.4, 0.34, 0.304] : [1, 1, 1]);
+  const read = (r, hits) => Float32Array.from(hits.flatMap(h => (h ? E(h.point.x) : [NaN, NaN, NaN])));
+  const saved = { ...PLANT_AMB_OPTS };
+  try {
+    let r = computePlantVisibility({ renderer: null, entries: [f.entry], meshes: [im], field, probes: [probe], read });
+    let c = r.c0.chroma.get(im);
+    assert.ok(near(r.stats.shadeRef[2] / r.stats.shadeRef[0], 0.76, 1e-2), `shade ref ${r.stats.shadeRef}`);
+    assert.ok(near(c[11] / c[9], 0.76 * 0.75, 1e-5) && near(c[10] / c[9], 0.85 * 0.75, 1e-3), `sun patch held ${Array.from(c.slice(9))}`);
+    Object.assign(PLANT_AMB_OPTS, plantAmbOptions('floor,sun1.5'));
+    r = computePlantVisibility({ renderer: null, entries: [f.entry], meshes: [im], field, probes: [probe], read });
+    c = r.c0.chroma.get(im);
+    assert.ok(near(c[11] / c[9], 0.76, 1e-2) && r.stats.sunlit === 1, 'sun1.5: the shade\'s colour outright');
+  } finally { Object.assign(PLANT_AMB_OPTS, saved); }
 });

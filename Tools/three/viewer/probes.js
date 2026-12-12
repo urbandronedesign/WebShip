@@ -6,7 +6,7 @@
 // bounds centre, re-evaluated when it has moved more than 20 cm (grab.js). The Static sun's direct light and shadow
 // map stay as they are.
 import * as THREE from 'three';
-import { instanceAmbient, mixingWeight, PLANT_AMB_OPTS } from './plant_ambient.js';
+import { instanceAmbient, mixingWeight, ambientColour, heightWeight, crownAdjust, PLANT_AMB_OPTS } from './plant_ambient.js';
 
 // SH of every captured probe: one read-back of the 6 faces each. From the small irradiance cube (p.irrRT, 32 px,
 // reflections.js captureProbes: ~1 ms, then released) when there is one, else from the reflection cube p.cubeRT
@@ -86,23 +86,39 @@ export function createIrradianceField(probes, { collider = null } = {}) {
 // unbaking a picked object, variants.js, the P key) are swapped on their first frame, and a mesh that has moved more
 // than moveMin is re-evaluated. Only the meshes of `entries` are watched (every standard-material slot of the scene).
 // plantVis (plant_ambient.js computePlantVisibility, Docs/VEGETATION.md item 2): Map(mesh -> Float32Array, a visibility
-// per instance); plantC0: the band 0 per instance that pass already read (else evaluated here); plantOpen: the open room's
+// per instance); plantC0: the band 0 per instance that pass already read (else evaluated here), carrying .chroma (the
+// floor's colour per instance, NaN without one) and .height (the plant's, m) from the same pass; plantOpen: the open room's
 // floor / probe ratio. Those meshes also get a per-plant vec4 (rgb = ambient scale: the instance's own band 0 over the mesh's,
 // x visibility; a = UE's capture mixing weight): `irr.amb` (a uniform's Vector4) for a plain mesh, `irr.ambInst` + the
 // instanced attribute wsPlantAmb for an InstancedMesh (its geometry is re-wrapped first: attributes shared, not copied).
 let active = null;
 export function attachIrradiance(entries, field, make, { moveMin = 0.2, plantVis = null, plantC0 = null, plantOpen = 1 } = {}) {
   const state = new Map(), box = new THREE.Box3(), c = new THREE.Vector3(), m = new THREE.Matrix4();
-  const acc = new THREE.SphericalHarmonics3(), one = new THREE.SphericalHarmonics3();
+  const acc = new THREE.SphericalHarmonics3(), one = new THREE.SphericalHarmonics3(), tc = new THREE.Vector3(), fc = new THREE.Vector3();
   // the per-plant vec4s (after the mesh's SH): one field evaluation per instance
   const plantAmb = (mesh, st) => {
     const vis = st.vis, c0m = st.sh.coefficients[0], pc0 = st.probe && st.probe.sh ? st.probe.sh.coefficients[0] : null;
     // UE mixes with the BAKED irradiance (lightmap / volumetric lightmap) over the capture's average: the plant's baked level
     // is its visibility x the open room's floor / probe ratio (plantOpen, plant_ambient.js), so the weight carries both.
-    // The diffuse SH keeps the probes' level unless bakeDiffuse (?plantamb=bake)
+    // The diffuse SH takes the bake's level too with bakeDiffuse (the default; ?plantamb=item2: the probes' level)
     const kM = plantOpen, kD = PLANT_AMB_OPTS.bakeDiffuse ? plantOpen : 1;
+    // per plant: its colour from the floor under it (plant_ambient.js ambientColour: the band 0's luminance kept, its chroma
+    // the floor's, so the whole SH is scaled per channel and bands 1-2 keep their shape relative to band 0) and, when asked,
+    // the crown's height blend (crownAdjust). A grabbed plant keeps its floor colour as it keeps its visibility
+    const fl = (i, v) => {
+      const w = st.height ? heightWeight(st.height[i], PLANT_AMB_OPTS.height || undefined) : 0;
+      const a = crownAdjust(v, PLANT_AMB_OPTS.chroma || 0, w);
+      const c = st.chroma && Number.isFinite(st.chroma[3 * i]) ? [st.chroma[3 * i], st.chroma[3 * i + 1], st.chroma[3 * i + 2]] : null;
+      return { v: a.vis, c, mix: a.mix };
+    };
     if (!mesh.isInstancedMesh) {
-      st.irr.amb.set(vis[0] * kD, vis[0] * kD, vis[0] * kD, mixingWeight(c0m, pc0, vis[0] * kM));
+      // pf: the band 0 the pass read on the floor under it (as an instance's), else its own (at its bounds centre)
+      // (Serre: a tree's crown SH at its bounds centre read 0.2-0.3 where the floor's was 1.2-1.5, the collider hiding most
+      // probes from inside the canopy; measured: the start view's trees UE / viewer 1.39 -> 1.11)
+      const c0f = PLANT_AMB_OPTS.plainFloor && st.c0 && Number.isFinite(st.c0[0]) ? fc.fromArray(st.c0) : c0m;
+      st.c0 = null;
+      const f = fl(0, vis[0]), t = ambientColour(c0f, f.c, f.mix);
+      st.irr.amb.set(...instanceAmbient(tc.set(t[0], t[1], t[2]), c0m, f.v * kD), mixingWeight(c0f, pc0, f.v * kM));
       return;
     }
     const a = st.attr.array;
@@ -117,8 +133,9 @@ export function attachIrradiance(entries, field, make, { moveMin = 0.2, plantVis
         mesh.geometry.boundingBox.getCenter(c).applyMatrix4(m);
         field.irradianceAt(c, one);
       }
-      const v = vis[i] ?? 1;
-      a.set([...instanceAmbient(one.coefficients[0], c0m, v * kD), mixingWeight(one.coefficients[0], pc0, v * kM)], 4 * i);
+      const f = fl(i, vis[i] ?? 1), t = ambientColour(one.coefficients[0], f.c, f.mix);
+      tc.set(t[0], t[1], t[2]);
+      a.set([...instanceAmbient(tc, c0m, f.v * kD), mixingWeight(one.coefficients[0], pc0, f.v * kM)], 4 * i);
     }
     st.attr.needsUpdate = true;
   };
@@ -164,6 +181,8 @@ export function attachIrradiance(entries, field, make, { moveMin = 0.2, plantVis
         if (vis) {
           st.vis = vis;
           st.c0 = (plantC0 && plantC0.get(mesh)) || null;
+          st.chroma = (plantC0 && plantC0.chroma && plantC0.chroma.get(mesh)) || null;   // kept: the bake does not change
+          st.height = (plantC0 && plantC0.height && plantC0.height.get(mesh)) || null;
           if (mesh.isInstancedMesh) {
             mesh.geometry = shareGeometry(mesh.geometry);
             st.attr = new THREE.InstancedBufferAttribute(new Float32Array(4 * mesh.instanceMatrix.count).fill(1), 4);

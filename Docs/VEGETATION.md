@@ -126,7 +126,8 @@ Hue toward UE's 42 and saturation toward 0.67 is the direction. The "leaf light 
    of a canopy or the underside of a bush (no AO, no sky visibility). Some plants' SH is blue (boxwood b/r 1.5).
    Addressed by plan item 2 (a visibility per plant from the baked floor under it, below).
 5. **Grass is bright rather than off-hue** (hue 64-68, saturation equal to its texture's 0.27-0.31 at v 0.7): sunlit
-   blades at the measured exposure, compressed by ACES. No UE view matches the grass views, so this is not judged.
+   blades at the measured exposure, compressed by ACES. Judged by plan item 9 (UE reference views, below): UE's grass
+   is darker and warmer (v 0.30-0.40, hue 45-49); the cause is the plants' ambient.
 
 Ruled out by measurement: double sRGB or linear-flagged colour textures (every colour map's DFD says sRGB, the viewer
 map is `srgb`, means survive transcode within 1/255); an ETC1S colour shift (same means); vertex colours (no COLOR_0
@@ -474,6 +475,116 @@ Doubts and what is not done:
   horizon ring then is not that plant's own side view.
 - **Not covered:** the HD tier (`scene_c_hd`), the WebGPU path, merged plant meshes, and anything on a Quest.
 
+### Plan item 9 (2026-12-12; `Tools/editor/tm_refshots.py`, `webship/refshots.py`): UE reference views
+
+Measure only: no viewer change. The first comparison of the web vegetation against Unreal **at the viewer's own cameras**;
+before it, every UE number came from one editor screenshot (`ws_fx_2.png`) that matches no viewer view.
+
+**Method.** `.\Tools\tm-step.ps1 -Project <Project> -Step refshots` (headless, read-only: the map the export reads,
+intake `map`, is loaded and nothing is saved; one SceneCapture2D is spawned in the loaded world and destroyed). Per view:
+the viewer camera's eye and direction (read from the running viewer after `placeOnFloor`, so the eye height is the
+viewer's own; glTF -> UE as `(X, Y, Z) = 100 (x, z, y)`), roll 0, horizontal FOV 107.51 degrees (three's 75 degrees is
+vertical, at 16:9), 1280x720, the static lighting as built, TemporalAA and MotionBlur off (one still, no history),
+texture streaming off (every mip resident). Outputs in
+`<Project>\WebShip\three\shots\20261212-vegplan\ue\<view>\`: `hdr.f32` (scene colour, linear float), `00_start.png`,
+`ue_final.png`, `ue_map.png`, `basecolor.f32`, `depth.f32`, `view.json`; side-by-side sheets `ue\cmp_<view>.png` (viewer,
+viewer `?plantamb=bake`, UE), the numbers `ue\compare_main.json` / `compare_plantamb_bake.json`. The viewer side (main
+`6855c89`, fresh shots `viewer9\<view>\00_start.png`) was dumped by the same camera: the screen, linear float renders (as
+shown, without the real-time sun, without any reflection), the albedo (colour map x colour, unlit, cut-out kept) and the
+ID mask of "How it was measured" (palms / grass / other foliage).
+
+- **Exposure.** `00_start.png` = UE's linear scene colour through **the viewer's own tone map** (three's
+  `ACESFilmicToneMapping`, x 7.1295 / 0.6, sRGB; `Tests/test_refshots.py` holds the Python twin to `photo.js`'s bytes), so
+  a difference against a viewer shot is light, not tone. This is exact, not a mapping: the capture's HDR is in absolute
+  units (two manual exposures 4 stops apart read back the same values, x1.000), and the viewer's lightmaps decode to UE's
+  scale. Cross-check: the viewer's own linear render through the same Python map lands within 1-3 levels of its screenshot.
+  UE's own look is kept beside it: `ue_final.png` = UE's filmic tone curve at the same input scale (manual, bias
+  `log2(7.1295 / 0.6 x 1.282)` = +3.93, physical camera off) and `ue_map.png` = the map's own setting. **There is no eye
+  adaptation to match**: Serre's `WS_PostProcess` is unbound, manual exposure, bias +1.5, physical camera off (the table
+  above says "eye adaptation": the editor shows a fixed exposure, 2.4 stops under the viewer's pinned one in input scale).
+- **Alignment.** The ID masks are the viewer's (same camera = same pixels): UE's scene depth (planar, turned into distance)
+  against the viewer's distance on solid non-foliage pixels has its best agreement at offset 0 of +-3 px in every view,
+  median relative error 0.04-0.05 %. No UE ID pass was needed.
+- **Light vs texture.** Per pixel, light = scene colour / base colour (UE: the GBuffer base colour; viewer: the albedo
+  render). The base colours agree: median UE / viewer 0.89-1.04 on grass and palms (blue 1.26-1.32 on grass: the darkest
+  channel of a yellow-green texture), 1.000 on the floor. So every difference below is light.
+- **Sun estimate.** In each region, the mean light of its brightest 10 % minus its median light ("the sun as each renderer
+  shows it", reflections off in the viewer), and the pixels where the viewer's real-time sun is at least 60 % of the
+  pixel (the render without it).
+
+**UE vs viewer, region means** (sRGB from linear means, h s v; the viewer tone map at 7.1295 on both):
+
+| view, region | viewer (main) | viewer `?plantamb=bake` | **UE** | light UE / viewer, r g b (median, viewer without reflection) |
+|---|---|---|---|---|
+| start, grass | 138,138,85 · h60 s0.38 v0.54 | 115,112,68 · h56 s0.41 v0.45 | **102,95,75 · h46 s0.26 v0.40** | 0.36 0.32 0.26 |
+| grass, grass | 115,115,67 · h60 s0.42 v0.45 | 96,92,52 · h54 s0.46 v0.38 | **76,67,30 · h49 s0.61 v0.30** | 0.57 0.42 0.28 |
+| far-grass, grass | 129,130,79 · h61 s0.39 v0.51 | 104,103,61 · h58 s0.41 v0.41 | **97,92,75 · h45 s0.23 v0.38** | 0.35 0.33 0.27 |
+| start, palms | 123,130,71 · h67 s0.46 v0.51 | 102,103,57 · h61 s0.44 v0.40 | **103,98,74 · h51 s0.28 v0.40** | 0.59 0.45 0.31 |
+| palm, palms | 92,96,54 · h65 s0.43 v0.38 | 79,79,47 · h59 s0.41 v0.31 | **57,51,14 · h52 s0.75 v0.22** | 0.22 0.17 0.11 |
+| grass, palms | 91,99,55 · h71 s0.44 v0.39 | 73,77,46 · h68 s0.40 v0.30 | **42,41,16 · h59 s0.61 v0.16** | 0.30 0.19 0.12 |
+| far-grass, palms | 87,92,47 · h66 s0.49 v0.36 | 73,73,39 · h60 s0.47 v0.29 | **65,60,29 · h52 s0.55 v0.25** | 0.45 0.35 0.21 |
+| start, other foliage | 116,103,60 · h46 s0.49 v0.46 | 100,85,48 · h43 s0.52 v0.39 | **119,104,74 · h40 s0.38 v0.47** | 0.84 0.86 0.80 |
+| palm, other foliage | 134,128,91 · h51 s0.32 v0.53 | 128,119,85 · h47 s0.34 v0.50 | **75,71,57 · h48 s0.24 v0.29** | 0.17 0.15 0.10 |
+| grass, other foliage | 121,118,67 · h57 s0.44 v0.47 | 100,94,54 · h52 s0.45 v0.39 | **66,59,23 · h50 s0.64 v0.26** | 0.24 0.18 0.12 |
+| far-grass, other foliage | 120,110,68 · h49 s0.43 v0.47 | 108,94,56 · h44 s0.48 v0.42 | **102,89,58 · h42 s0.43 v0.40** | 0.69 0.62 0.50 |
+
+Control, the lightmapped floor (the bottom band of the start, grass and far-grass views; the same lightmaps on both
+sides): light UE / viewer 0.45-0.58 r, 0.49-0.63 g, 0.40-0.55 b as shown; 0.58-0.70 / 0.69-0.81 / 0.68-0.80 against the
+viewer without its probe reflection; and with UE's SSAO off as well 0.63-0.77 / 0.75-0.89 / 0.74-0.88. So even where both
+read the same bake, the viewer is ~1.2-1.6x brighter and a little redder: the probe reflection is a fifth to a quarter of
+the viewer's floor, the rest is not explained here (a doubt below). The plants' gap is far larger than that.
+
+Shaded light (the region's median, reflections off in the viewer) and the sun estimate, chroma as g/r, b/r:
+
+| | UE | viewer |
+|---|---|---|
+| grass, median light (the ambient) | 0.050-0.063 r; g/r 0.78-0.83, **b/r 0.57-0.68** (warm) | 0.10-0.17 r; g/r 0.88-1.07, **b/r 0.84-1.23** (neutral to blue) |
+| palms, median light | 0.018-0.075 r; g/r 0.70-0.81, b/r 0.36-0.66 | 0.07-0.14 r; g/r 1.05-1.18, **b/r 1.24-1.53** (blue) |
+| floor, median light (lightmap) | g/r 0.87-0.90, b/r 0.77-0.83 | g/r 0.81-0.82, b/r 0.78 (the same chroma) |
+| other foliage, brightest 10 % minus median (the sun) | g/r 0.53-0.61, b/r 0.23-0.36 | g/r 0.38-0.58, b/r 0.31-0.40 |
+| grass, the same | 0.29-0.38 r; g/r 0.58-0.64, b/r 0.32-0.40 | 0.50-0.69 r; g/r 0.63-0.75, b/r 0.52-0.70 |
+| palms, brightest 10 % | sun-warm: g/r 0.57-0.64, b/r 0.27-0.41 (grass view 0.84, 0.73: those palms are all in shade) | start / grass views: **sky-blue**, g/r 1.00-1.18, b/r 1.60-2.05 |
+| the sun's colour as set (3200 K) | `MakeFromColorTemperature`: 1.679, 0.866, 0.325 (g/r 0.516, b/r 0.193), **luminance 1** | Tanner Helland fit (`kelvinToRGB`): 1, 0.477, 0.198 (g/r 0.477, b/r 0.198), luminance 0.568 |
+
+**The sun is not the palm gap.** Its colour agrees within 8 % in g/r (the viewer's is slightly *redder*, which would move
+the palms toward UE's hue, not away), and the brightest foliage pixels carry the same warm chroma on both sides where the
+viewer's brightest are sun-lit (other foliage). What differs is the **shade**: UE's plant ambient (the volumetric lightmap,
+Lightmass bounce) is warm (b/r ~0.6) and 2-3x darker than the viewer's (the probes' SH, b/r 0.84-1.53: the probes see the
+sky through the glass); where the viewer's brightest palm pixels are sky-lit (start and grass views) they are blue, UE's
+are sun-lit and warm. One unit difference does exist, the other way: UE normalises a colour temperature to luminance 1,
+the viewer's `kelvinToRGB` to its largest channel, so the viewer's real-time sun on unlightmapped meshes (plants, people)
+is 0.57x UE's at 3200 K. It is not what the screen shows (the viewer's sun-lit grass is already 1.5-2x UE's, whose grass
+gets the sun through the volumetric lightmap: low resolution, shadowed by the canopy), so correcting it alone would push
+the plants away from UE.
+
+**Conclusion for item 9: a change is justified, and it is the plants' ambient, not a grass colour.** UE's grass is darker
+(v 0.30-0.40 vs 0.45-0.54) and warmer (hue 45-49 vs 60-61) in all three views that show it; light, not texture. The
+viewer's own `?plantamb=bake` (item 2: the plants' diffuse ambient scaled to the bake's level, 0.5 on Serre; built, not the
+default) closes most of the value gap (grass v 0.45 / 0.38 / 0.41 against UE's 0.40 / 0.30 / 0.38; palms 0.40 / 0.31 /
+0.30 / 0.29 against 0.40 / 0.22 / 0.16 / 0.25) and a quarter to a half of the hue gap (grass h 56 / 54 / 58, palms 59-68); it
+overshoots on the start view's trees (other foliage v 0.39 against 0.47). The rest of the hue gap is the ambient's chroma:
+with `bake` the light ratio stays bluest in blue (UE / viewer b about half of r), because the level is scaled but the
+probes' sky-blue SH is kept.
+
+Proposed (viewer, not done here): (1) make `plantamb=bake` the default for the grass class at least (measured above);
+(2) take the plants' ambient **chroma** from the baked floor under each plant, not from the probes: `plant_ambient.js`
+already decodes that floor texel per plant (for the visibility, luminance only); keep its rgb ratio and scale the SH's band
+0 to it (the floor's chroma matches UE's on both sides, b/r 0.78, against the probes' 0.84-1.53; UE's plants are warmer
+still, b/r ~0.6). Unmeasured; one uniform per instance, no new texture. (3) Leave the sun's colour normalisation as it is
+until the ambient is fixed; it is a real unit difference (0.57x) but fixing it first brightens the already too bright
+sun-lit blades.
+
+Doubts: (a) **the UE captures have no reflection term**: turning ReflectionEnvironment, ScreenSpaceReflections or Specular
+off changes no pixel in a commandlet capture (all lights are static, so no direct specular either); either the reflection
+captures are not loaded headless or they add nothing here. Hence the "viewer without reflection" column. (b) The
+lightmapped floor itself reads 1.2-1.6x brighter in the viewer (above); unexplained, and it inflates every absolute ratio
+(relative to the floor, the viewer's grass is still 1.9-2.9x too bright in g and b). (c) UE draws more grass than the web
+export (denser beds under the deck: the export culls), so a grass region partly covers different blades; the region means
+are robust to it, single pixels are not. (d) UE's climbing wall in the palm and far-grass views renders black, the
+viewer's bright: a separate lightmap question, outside the foliage masks. (e) The editor screenshot `ws_fx_2` (palm fronds
+h42 s0.67 v0.54) is a close, sun-lit frond; the palm view's fronds measure h52 s0.75 v0.22 in UE: the hue direction
+agrees, the value was that frame's, not the scene's.
+
 ## Plan for the rest, ranked
 
 Effort: S < 1 day, M 1-3 days, L a week or more. Quest cost: per-pixel cost on the headset's tiled GPU.
@@ -488,7 +599,7 @@ Effort: S < 1 day, M 1-3 days, L a week or more. Quest cost: per-pixel cost on t
 | 6 | **DONE 2026-12-12 (above): far grass 36 -> 103 % of its coverage, -0.33 MB.** **Alpha quality**: alpha-to-coverage with MSAA in WebXR (the Quest supports it); coverage-preserving alpha mipmaps (scale each mip's alpha so the alpha-test coverage matches the top mip, in `compress.mjs`) so far leaves don't thin out; UASTC for foliage colour + alpha (done: `alpha_uastc`); coverage-preserving mips now matter most (far grass thins out since item 1) | high once item 1 brings the alpha back | M | A2C cheap with MSAA on; UASTC costs download (about 4x ETC1S) | viewer + compress |
 | 7 | **EXPORT HALF DONE 2026-12-12 (above): 24 species, 18.7 MB; the viewer half is next.** **Impostors for the web**: the far plants are full meshes today (impostors are UE-only). Octahedral (hemi-octahedral) impostors with normal + depth atlases and a dithered cross-fade, rendered under the baked light; plus spatially clustered `InstancedMesh` so frustum culling works (one InstancedMesh's bounding sphere spans the whole greenhouse and never culls) | high for frame time; medium for the look | L | saves vertex work and overdraw at range | export + viewer |
 | 8 | **Quest budget**: overdraw / alpha test is the limiter on tile GPUs: budget foliage layers, grass density by distance, fixed foveation | needed before a Quest sign-off | M | the point of it | viewer (+ intake `grass_keep`) |
-| 9 | **Grass tone**: compare against a UE view of the same grass before changing anything (cause 5) | unknown | S | none | measure first |
+| 9 | **MEASURED 2026-12-12 (above): a change is justified; the cause is the plants' ambient (too bright, sky-blue), not the grass colour or the sun.** **Grass tone**: compare against a UE view of the same grass before changing anything (cause 5). Next: `plantamb=bake` as the default for grass, the plant ambient's chroma from the floor lightmap (proposed above) | medium-high (grass, palms) | S | none | viewer |
 
 Season tint from the `.tm` is not needed for Serre_GRP01 (no season set); it matters only for a project whose
 Twinmotion scene sets one.

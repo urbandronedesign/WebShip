@@ -45,6 +45,10 @@
                more per scenario, lit by that preset (WebShip\three\layers\scenario_<id>, with its lights.json + sky.hdr),
                which the viewer swaps for the base (menu Scenes, ?scene=<id>). -Quality as for bake. The
                real map, its built data and scene_c\scene.gltf are not touched. Run after the export (export-all.ps1).
+    refshots   NOT in "all", READ-ONLY: Unreal reference views for the three.js viewer (Tools\editor\tm_refshots.py;
+               webship\refshots.py, Docs\VEGETATION.md "Plan item 9"). Renders the viewer's cameras with a SceneCapture2D
+               under the static lighting as built (no bake, nothing saved): $env:WEBSHIP_REFSHOTS_VIEWS (the views),
+               _OUT (the folder), _EXPOSURE (the viewer exposure), _SETTLE (captures at the map's own exposure).
     audit      bake audit, gate + auto-fix (Tools\editor\tm_audit.py; webship\bake_audit.py, bake_rules.py): applies every
                fix WebShip can make safely to the edit map, saves, re-audits, writes reports\bake_audit.md. Only problems
                the source must fix (Twinmotion / SketchUp / DCC: "Fix in the source") fail the step.
@@ -79,7 +83,7 @@
 #>
 param(
     [Parameter(Mandatory = $true)] [string] $Project,
-    [Parameter(Mandatory = $true)] [ValidateSet("survey", "plan", "optimize", "materials", "impostors", "lighting", "audit", "density", "effects", "bake", "bakereport", "start", "vr", "ship", "testbake", "testbake_gate", "bakelayers", "gpuopen", "all")] [string] $Step,
+    [Parameter(Mandatory = $true)] [ValidateSet("survey", "plan", "optimize", "materials", "impostors", "lighting", "audit", "density", "effects", "bake", "bakereport", "start", "vr", "ship", "testbake", "testbake_gate", "bakelayers", "refshots", "gpuopen", "all")] [string] $Step,
     [ValidateSet("plan", "optimize", "materials", "impostors", "lighting", "audit", "effects", "start", "vr", "ship", "bake", "bakereport", "testbake", "testbake_gate")] [string] $From,
     [ValidateSet("Preview", "Medium", "High", "Production")] [string] $Quality,   # with -Step bake / testbake / bakelayers: overrides intake.json lighting (bake_quality / test_quality) and the mode's default
     [string[]] $Compare,                 # with -Step testbake: two run numbers, e.g. 1,2 (no bake, just the comparison)
@@ -592,6 +596,8 @@ switch ($Step) {
     "materials" { $args2 = @("-run=pythonscript", "-script=$scripts/tm_materials.py", "-AllowCommandletRendering"); $tag = "WEBSHIP_MATERIALS" }
     # captures the plants: needs a renderer
     "impostors" { $args2 = @("-run=pythonscript", "-script=$scripts/tm_impostors.py", "-AllowCommandletRendering"); $tag = "WEBSHIP_IMPOSTORS" }
+    # read-only captures of the viewer's cameras: needs a renderer
+    "refshots"  { $args2 = @("-run=pythonscript", "-script=$scripts/tm_refshots.py", "-AllowCommandletRendering"); $tag = "WEBSHIP_REFSHOTS" }
     # the HDRI sky dome compiles a material: needs a renderer
     "lighting"  { $args2 = @("-run=pythonscript", "-script=$scripts/tm_lighting.py", "-AllowCommandletRendering"); $tag = "WEBSHIP_LIGHTING" }
     # reads meshes + lightmap UVs through the geometry API; applies component overrides: no renderer

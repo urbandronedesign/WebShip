@@ -60,7 +60,7 @@ export function toneMapPixel(r, g, b, exposure = 1, tone = 'aces', out = [0, 0, 
 }
 
 // ctx: { THREE, renderer, scene, camera, flash, sceneName: () => string, pose: () => { pos, yaw, pitch }, size?: [w, h],
-//        webgpu?: bool, onChange?() }
+//        webgpu?: bool, onChange?(), around?: (fn, vr) => any (ssr.js: the desktop still marches its reflections) }
 export function createPhoto(ctx) {
   const { THREE, renderer, scene, camera } = ctx;
   const state = { busy: false, status: '', name: '', link: '', pending: false };
@@ -122,7 +122,7 @@ export function createPhoto(ctx) {
       renderer.xr.enabled = false;                         // the XR eye cameras would replace `cam`
       renderer.setRenderTarget(rt);
       renderer.clear();
-      renderer.render(scene, cam);
+      if (ctx.around) ctx.around(() => renderer.render(scene, cam), vr); else renderer.render(scene, cam);
       renderer.readRenderTargetPixels(rt, 0, 0, w, h, px);   // synchronous: the live frame's state is back before anything awaits
     } finally {
       renderer.setRenderTarget(prevRT);

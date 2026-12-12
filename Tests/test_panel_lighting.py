@@ -1,6 +1,6 @@
 """The panel's Lighting card, no Unreal: the mapping from the combo choices to the intake "lighting" keys and back
-(webship/panel_lighting.py) on recorded intake dicts: engine sky, every preset, the Twinmotion HDRI, a custom .hdr, a
-hand-set sun. Run with any Python 3.11+:
+(webship/panel_lighting.py) on recorded intake dicts: the automatic backdrop, engine sky, every preset, the Twinmotion
+HDRI, a custom .hdr, a hand-set sun. Run with any Python 3.11+:
 
     python Tests/test_panel_lighting.py
 
@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Plugins" / "WebShip" / "Content" / "Python"))
 sys.modules["unreal"] = mock.MagicMock(name="unreal")
 
+from webship import backdrop as bd  # noqa: E402
 from webship import panel_lighting as pl  # noqa: E402
 from webship import sun  # noqa: E402
 from webship import lighting_presets as lp  # noqa: E402
@@ -49,7 +50,7 @@ def run(lighting, inv, sky, sun_choice, exposure="", shown="", rotation="", cust
 
 
 def source(lighting, inv):
-    return sun.resolve(lighting, inv)["sun_source"]
+    return sun.resolve(bd.sun_lighting(lighting), inv)["sun_source"]   # as lighting.settings asks it
 
 
 def back(lighting, inv):
@@ -59,8 +60,8 @@ def back(lighting, inv):
 
 # ---- options
 opts = pl.sky_options(PRESETS, True)
-check("sky options: engine, presets in order, Twinmotion, picker",
-      opts == [pl.ENGINE, *LABEL.values(), pl.TM, pl.CUSTOM_NEW], str(opts))
+check("sky options: automatic backdrop first, engine, presets in order, Twinmotion, picker",
+      opts == [pl.AUTO, pl.ENGINE, *LABEL.values(), pl.TM, pl.CUSTOM_NEW], str(opts))
 check("sky options: Twinmotion not applicable when absent", pl.sky_options(PRESETS, False)[-2] == pl.TM_NONE)
 check("sky options: a known custom file before the picker",
       pl.sky_options(PRESETS, True, CUSTOM)[-2:] == ["Custom: studio.hdr", pl.CUSTOM_NEW])
@@ -73,16 +74,46 @@ check("Twinmotion sky available only with an extracted record", pl.tm_available(
       and not pl.tm_available({"hdri": {**TM_REC, "extracted": None}})
       and not pl.tm_available({"hdri": {**TM_REC, "reason": "not used by the scene"}}))
 
-# ---- engine sky
+# ---- the automatic backdrop: the default when nothing is chosen
+check("nothing chosen, no site: starts on the automatic backdrop and Default", back({}, None) == (pl.AUTO, pl.SUN_DEFAULT))
+ran = {"hdri_source": "auto", "hdri_auto": {"preset": "golden_hour", "hdri_exposure": 1.5}, "sun_source": "twinmotion",
+       "backdrop": {"center": [1.0, 2.0], "radius": 1000.0, "ground_z": 0.0, "projection_height": 1.7}}
+lab = f"{pl.AUTO} ({LABEL['golden_hour']})"
+check("after a run the label names the preset it matched", back(ran, INV_SITE) == (lab, pl.SUN_TM)
+      and pl.initial(ran, INV_SITE, PRESETS)["sky_options"][0] == lab)
+check("after a run the exposure box shows the matched preset's", pl.initial(ran, INV_SITE, PRESETS)["exposure"] == "1.5")
+new, why = run({}, INV_SITE, pl.AUTO, pl.SUN_TM)
+check("auto + date sun: no sky keys, the site's sun", new == {"sun": "twinmotion"} and source(new, INV_SITE) == "twinmotion", (new, why))
+new, why = run({}, None, lab, pl.SUN_HDRI)
+check("auto + aligned: the automatic image's sun (resolve sees an image)", new == {"sun": "hdri"}
+      and source(new, None) == "hdri", (new, why))
+new, why = run({"preset": "day", "hdri": PRESETS["day"]["hdri"], "hdri_exposure": 1.5, "sun_intensity": 3.14},
+               None, pl.AUTO, pl.SUN_DEFAULT)
+check("preset -> auto: the preset and its own keys go", new == {"sun": "default"}, (new, why))
+new, why = run({"sky": "engine"}, None, pl.AUTO, pl.SUN_DEFAULT)
+check("engine -> auto: the engine marker goes", new == {"sun": "default"}, (new, why))
+new, _ = run(ran, INV_SITE, lab, pl.SUN_TM)
+check("auto again keeps the run's outputs and the backdrop record", new.get("backdrop") == ran["backdrop"]
+      and new.get("hdri_auto") == ran["hdri_auto"], new)
+cur = pl.describe(ran, INV_SITE, PRESETS)
+check("current row: the automatic backdrop, its preset and projection", "automatic backdrop (Golden hour" in cur
+      and "hdri_source auto" in cur and "projected from 1.70 m" in cur and "1000 m radius" in cur, cur)
+
+# ---- engine sky: asked for by name ("sky": "engine"), else the automatic backdrop would take its place
 new, why = run({}, INV_SITE, pl.ENGINE, pl.SUN_TM)
-check("engine + date sun: no hdri, sun from the site", new == {"sun": "twinmotion"} and source(new, INV_SITE) == "twinmotion", (new, why))
-check("engine, no site: starts on Default", back({}, None) == (pl.ENGINE, pl.SUN_DEFAULT))
+check("engine + date sun: no hdri, sun from the site", new == {"sun": "twinmotion", "sky": "engine"}
+      and source(new, INV_SITE) == "twinmotion", (new, why))
+check("engine by name: starts on Engine sky", back({"sky": "engine"}, None) == (pl.ENGINE, pl.SUN_DEFAULT))
+check("engine by name, not the backdrop", not bd.wanted(new))
+new, _ = run({"sky": "engine"}, None, LABEL["day"], pl.SUN_HDRI)
+check("engine -> preset: the engine marker goes", "sky" not in new and new["preset"] == "day", new)
 new, why = run({}, INV_SITE, pl.ENGINE, pl.SUN_HDRI)
 check("engine + aligned sun: refused (no HDRI sun)", new is None and "can't go with" in why, why)
 new, why = run({}, None, pl.ENGINE, pl.SUN_HDRI)
 check("engine + aligned sun, no site: refused, says why", new is None and "no HDRI sun" in why, why)
 new, _ = run({}, None, pl.ENGINE, pl.SUN_DEFAULT, exposure="1.5", shown="0")
-check("engine exposure writes exposure_bias, not hdri_exposure", new == {"exposure_bias": 1.5, "sun": "default"}, new)
+check("engine exposure writes exposure_bias, not hdri_exposure", new == {"exposure_bias": 1.5, "sun": "default",
+                                                                          "sky": "engine"}, new)
 
 # ---- every preset
 for key, p in PRESETS.items():
@@ -163,10 +194,10 @@ check("old hand-edited sun_yaw also reads as Hand-set", back({"sun_yaw": 90.0}, 
 # ---- leaving a preset takes its own keys, never a hand edit
 night = {**{k: v for k, v in PRESETS["night"].items() if k != "label"}, "preset": "night"}
 new, _ = run(night, None, pl.ENGINE, pl.SUN_DEFAULT)
-check("preset -> engine: the night sun (0 lux) does not stay", new == {"sun": "default"}, new)
+check("preset -> engine: the night sun (0 lux) does not stay", new == {"sun": "default", "sky": "engine"}, new)
 night_hand = {**night, "sun_intensity": 4.0}
 new, _ = run(night_hand, None, pl.ENGINE, pl.SUN_DEFAULT)
-check("preset -> engine: a hand-set sun_intensity stays", new == {"sun_intensity": 4.0, "sun": "default"}, new)
+check("preset -> engine: a hand-set sun_intensity stays", new == {"sun_intensity": 4.0, "sun": "default", "sky": "engine"}, new)
 
 # ---- exposure and rotation boxes
 new, _ = run({}, None, LABEL["day"], pl.SUN_HDRI, exposure="1.5", shown="1.5")
@@ -193,10 +224,10 @@ check("current row: sky, sun source, exposure, turn", "Day, partly cloudy" in cu
       and "+1.5 EV" in cur and "12.3 deg" in cur and "hdri_source preset" in cur, cur)
 cur = pl.describe({**t1, "sun_source": "twinmotion_hdri"}, INV_TM_ONLY, PRESETS)
 check("current row: Twinmotion sky by name", "Twinmotion HDRI beach_2k" in cur and "hdri_source twinmotion" in cur, cur)
-check("current row: engine sky", "Engine sky" in pl.describe({"sun_source": "default"}, None, PRESETS))
+check("current row: engine sky", "Engine sky" in pl.describe({"sun_source": "default", "sky": "engine"}, None, PRESETS))
 
 # ---- every Sky x Sun pair the owner can pick is applicable (the combo hides the date's sun without a site)
-SKIES = [pl.ENGINE, *LABEL.values(), pl.TM, pl.CUSTOM_NEW]
+SKIES = [pl.AUTO, pl.ENGINE, *LABEL.values(), pl.TM, pl.CUSTOM_NEW]
 INVS = {"site + Twinmotion sky": INV_SITE_TM, "site only": INV_SITE, "Twinmotion sky only": INV_TM_ONLY, "nothing": None}
 refused, applied = [], 0
 for iname, inv in INVS.items():

@@ -103,7 +103,7 @@ The panel is the Editor Utility Widget `/WebShip/EUW_WebShip` (`Plugins/WebShip/
 | **Quest APK** | The **Meta Quest 3** card: last APK, Build combo, **Build APK**, **Install and launch**, **Check connection**. |
 | **Web** | The **Web** card: last build, checks, Build combo, **Build web**, **Play last build**. |
 | **VR interaction** | The **Grab and variants** card: the VR status text, **Make grabbable**, **Not grabbable**, **Add variant group**, **Edit variants.json**, **Set up VR**. |
-| **Audits & Baking** | Five cards. **Bake lighting** sits second, under Lighting: the combos `BakeRunBackend` (CPU Lightmass / GPU Lightmass) and `BakeRunQuality` (Preview, Medium, High, Production), the note `BakeRunText` (where the bake will run) and **Bake lighting** (`BtnBakeRun`, primary; `panel.bake_run`). CPU builds the lighting in this editor; GPU launches GPU Lightmass in this editor when the session has it (`panel._gpu_subsystem`), else it offers to save, close and reopen the editor with it (`tm-step.ps1 -Step gpuopen`). The choice is written to `intake.json` `lighting.backend` / `bake_quality`. **Lighting** comes first (`panel_lighting.py` holds its logic, pure Python): the **Sky** combo `LightSky` (Engine sky, the lighting presets by their menu names, Twinmotion HDRI, Custom .hdr...), the **Sun** combo `LightSun` (Twinmotion date and site, Aligned to the HDRI sun, Default, Hand-set (keep)), the boxes `LightExposure` (EV) and `LightRotation` (degrees, blank = automatic), the **Current** row `LightCurrentValue` (what the last setup used: sky, sun source, exposure, the turn applied) and **Apply lighting** (`BtnLightApply`, primary; `panel.light_apply`). The combos are filled from `intake.json` when the tab binds and after Apply (`panel._light_init`), never on the per-tick refresh. Then **Bake audit** (last audit, the three buttons) · **Last bake** (summary, then key/value rows `BakeLightmassValue`, `BakeMapsValue`, `BakeBuiltValue`, `BakeUvValue`, `BakeOracleValue`) · **Test bake and lightmap quality** (test bake, `BakeGateValue`, quality). The facts come from `panel.collect_bake`. |
+| **Audits & Baking** | Five cards. **Bake lighting** sits second, under Lighting: the combos `BakeRunBackend` (CPU Lightmass / GPU Lightmass) and `BakeRunQuality` (Preview, Medium, High, Production), the note `BakeRunText` (where the bake will run) and **Bake lighting** (`BtnBakeRun`, primary; `panel.bake_run`). CPU builds the lighting in this editor; GPU launches GPU Lightmass in this editor when the session has it (`panel._gpu_subsystem`), else it offers to save, close and reopen the editor with it (`tm-step.ps1 -Step gpuopen`). The choice is written to `intake.json` `lighting.backend` / `bake_quality`. **Lighting** comes first (`panel_lighting.py` holds its logic, pure Python): the **Sky** combo `LightSky` (Automatic backdrop (<the preset the last run matched>), Engine sky, the lighting presets by their menu names, Twinmotion HDRI, Custom .hdr...), the **Sun** combo `LightSun` (Twinmotion date and site, Aligned to the HDRI sun, Default, Hand-set (keep)), the boxes `LightExposure` (EV) and `LightRotation` (degrees, blank = automatic), the **Current** row `LightCurrentValue` (what the last setup used: sky, sun source, exposure, the turn applied) and **Apply lighting** (`BtnLightApply`, primary; `panel.light_apply`). The combos are filled from `intake.json` when the tab binds and after Apply (`panel._light_init`), never on the per-tick refresh. Then **Bake audit** (last audit, the three buttons) · **Last bake** (summary, then key/value rows `BakeLightmassValue`, `BakeMapsValue`, `BakeBuiltValue`, `BakeUvValue`, `BakeOracleValue`) · **Test bake and lightmap quality** (test bake, `BakeGateValue`, quality). The facts come from `panel.collect_bake`. |
 | **Guide** | The user guide (a `WebBrowser`, last child of the `Pages` switcher). |
 | Under every tab | The status line (`StatusText`), outside the switcher. |
 
@@ -225,18 +225,26 @@ HDRI with none extracted; the date's sun with no date and site, which the combo 
 engine sky). The sun combo is the explicit intake key `"lighting"."sun"` (`"twinmotion"` | `"hdri"` | `"default"`),
 which `sun.resolve` honours right after a hand-set `sun_rotation` and before the hand-edited pitch / yaw, the Twinmotion
 sky's matching and the preset rule; absent, the old precedence holds. A custom file's sun is found by
-`hdri.ensure_sidecar` (Tools/hdri_sun.py's analysis) when it has no `<file>.json` yet. **Engine sky** takes an earlier
-HDRI off the map: `lighting.setup` calls `hdri.remove` (deletes `WS_HDRISky`, the sky light captures the scene again, the
-engine sky sphere comes back) whenever no HDRI applies.
+`hdri.ensure_sidecar` (Tools/hdri_sun.py's analysis) when it has no `<file>.json` yet. **Automatic backdrop** is the
+default (`backdrop.wanted`: no sky chosen and no `"sky": "engine"`); the combo labels it with the preset the last run
+matched (`"hdri_auto"`), and the sun check sees it as an image (`backdrop.sun_lighting`), so **Aligned to the HDRI sun**
+works with it. **Engine sky** writes `"sky": "engine"` (else the backdrop would come back) and takes an earlier HDRI off
+the map: `lighting.setup` calls `hdri.remove` (deletes `WS_HDRISky`, the sky light captures the scene again, the engine
+sky sphere comes back) whenever no HDRI applies. The layout did not change for it (the combo is filled at bind time):
+still LayoutV6.
 `lighting_presets.apply_lighting()` then saves it and runs `lighting.setup` (the path `apply_preset` uses too: one undo
 step, map saved). Tests: `Tests/test_panel_lighting.py` (choices to keys and back).
 
 | Sky | Keys written |
 | --- | --- |
-| Engine sky | no `hdri`; its own sky keys removed; exposure in `exposure_bias` |
+| Automatic backdrop (...) | no `hdri`, no `sky`; the other skies' keys removed (a hand-set `backdrop` record stays); exposure in `hdri_exposure` (blank box = the matched preset's) |
+| Engine sky | `sky: engine`, no `hdri`; its own sky keys removed; exposure in `exposure_bias` |
 | a preset | the preset's keys + `preset` (same as the menu entry) |
 | Twinmotion HDRI | `tm_hdri.lighting_for`: `hdri`, `hdri_source` `twinmotion`, its angle and exposure (a hand-tuned value stays); `hdri_sun_matching` true for Aligned, false otherwise |
 | Custom .hdr | `hdri` = the file |
+
+Any choice but Engine sky removes `sky`. The Current row adds, for the automatic backdrop, the projection height above the
+ground and the radius (`"backdrop"`).
 
 | Sun | Key written | `sun_source` it gives |
 | --- | --- | --- |

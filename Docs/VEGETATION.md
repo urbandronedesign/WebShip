@@ -218,6 +218,118 @@ deterministic / bounded / zero-mean, the AO attribute, A2C on / off and the shad
 Not covered: the WebGPU path (`?post=`, `lightmap_node.js`) keeps the old foliage look (no A2C, variation or new term).
 Nothing of 6b / 5 / 3 was looked at on a Quest.
 
+### Plan item 7, export half (2026-12-12; `impostor_bake.mjs`, `viewer/impostor_math.js`, `viewer/instance_clusters.js`)
+
+The viewer does not draw these yet: this step writes the atlases and their contract, and gives the viewer the cluster
+split it will need. Nothing in `scene_c` that existed before is changed: the step only adds `scene_c/impostors/` and
+`scene_c/impostors.json` (and compress re-creates `scene_c`, so the step runs after it).
+
+**Survey of Serre's `scene_c`** (`node impostor_bake.mjs <Project> --survey`): 4.51 M triangles placed in all, 1.58 M of
+them foliage, in 56 species (a species = meshes with identical decoded geometry, indices and material names: the nine
+`Tropical_palm_1_*` meshes are one species with 12 placements). Start-view numbers below: the placements whose bounding
+sphere touches the viewer's 75 degree frustum from the PlayerStart eye (1.7 m), and the screen area those spheres cover at
+1920 x 1080 (an upper bound of the overdraw, not a measurement on screen).
+
+| | triangles x placements | radius | start: nearest / median | start: in view, area |
+|---|---|---|---|---|
+| grass, 5 instanced species (`Tall_grass_01/04`, `Long_grass_04`, `Weed_03`, `Clovers_01`) | 734 k (230-388 per clump x 507-508) | 0.19-0.83 m | 2.2-3.1 m / 18 m | 188-199 clumps each (~277 k triangles), 1.6 Mpx |
+| trees (`Growth_*`, 21 species) | ~700 k; one tree (`Growth_2_2`) 136 k on its own | 2-7.7 m | 5-26 m | 1-2 each; `Growth_1_8` 1.3 Mpx, `Growth_1_14` 1.0 Mpx (5 m away) |
+| palms, ferns, shrubs, small plants (30 species) | ~150 k | 0.3-2.7 m | 4-21 m | a few each, < 0.2 Mpx each |
+
+So at the start the grass dominates the triangles in view (thousands of small instances, one InstancedMesh per species,
+each spanning the greenhouse), and the nearby trees dominate the overdraw. Three merged meshes of plants
+(`merge_static.mjs`, `extras.wsSources`) are not species: one mesh, many plants, one origin.
+
+**The bake.** Per species, in headless Chrome (puppeteer-core, as `tests/visual/shots.mjs`), three's own GLTFLoader on
+`scene_c/scene.gltf` (KTX2 + meshopt, so mesh and node indices are the viewer's), one mesh decoded at a time (the glTF's
+scene list is emptied before parsing). 8 x 8 views of 128 px (1024 px atlases), rendered at 2x and box-filtered down
+(anti-aliased silhouette; colour weighted by coverage), colour dilated 4 texels past the silhouette inside its own cell then
+a flat fill, coverage-preserving alpha mips (`alpha_mips.mjs`, at the impostor's cutoff 0.5), 6 levels (down to 4 px cells:
+a level never mixes two cells), KTX2 UASTC + zstd 18 with `ktx create` (albedo sRGB with RDO as compress does; normal
+linear, no RDO). Captured unlit: albedo = base colour x colour map; normal = the plant-space geometric normal, flipped
+toward the camera on a back face, depth in its alpha. Default selection: the 24 species with the most triangles x placements,
+at least 4000 of them and a radius of at least 0.3 m (`--max-species`, `--min-worth`, `--min-radius`, `--only`).
+
+| Serre_GRP01, 2026-12-12 | |
+|---|---|
+| species baked / atlases | 24 / 48 (albedo + normal), 1024 px, 8 x 8 views |
+| bytes added to `scene_c` | 18.65 MB (0.47-1.06 MB a species; `scene_c` 200 -> 211 MB with the step's files) |
+| time | 45 s (read 0.4 s, render 13 s, encode 33 s); the first version, which dilated over the whole empty cell, took 76 s for 26.2 MB |
+| coverage (texels kept at 0.5) | grass 1.6-2.8 %, trees 6-25 %, palm 16 % |
+| suggested switch (`switch_m`) | grass 3-8.5 m, palm 14.6 m, ferns / shrubs 6-9 m, trees 20-78 m |
+
+Checked by eye (`--png <dir>` writes level 0 as PNG, plus a copy on grey; the KTX2 transcoded back with `ktx extract`):
+the palm, tall grass and a `Growth_1_17` tree. Silhouettes and leaf cut-outs are clean, the border ring is side views and
+the centre the view from above, as the layout says; no dark rim on grey at level 0 or level 3 (16 px cells).
+
+**The cluster split for culling** (`viewer/instance_clusters.js`, pure, no three import). Serre's five grass
+InstancedMeshes have one bounding sphere of 37-38 m radius each (never culled); with the defaults (k-d median split, at most
+64 instances, at most 12 m across) each becomes 21-22 clusters of 8-32 clumps, radius 2.8-9 m, in under 2 ms.
+
+#### The `impostors.json` contract (version 1)
+
+`scene_c/impostors.json`; paths relative to `scene_c`. Top level: `version` 1, `layout` `"hemi-octahedral"`, `frame`
+`"gltf-metres"`, `conventions` (the file that defines them: `viewer/impostor_math.js`), `alpha_cutoff` (0.5: the impostor's
+own test, not the plant's), `switch_rule` (`texelPx`, `screenPx`, `fovDeg`: how `switch_m` was computed), `source`
+(`scene.gltf`), `source_sha1`, `created`, `species`. Per species:
+
+| key | meaning |
+|---|---|
+| `id` | file-safe name (the prototype mesh's, lower case) |
+| `albedo`, `normal` | the two KTX2 atlases: albedo sRGB RGBA (alpha = coverage); normal linear RGBA = plant-space normal x 0.5 + 0.5, alpha = depth01 |
+| `grid`, `cell_px`, `atlas_px`, `levels` | N x N frames of `cell_px`, atlas `grid x cell_px` square, mip levels in the file |
+| `center`, `radius`, `half` | plant-space centre and radius of the bounding sphere (metres); each frame spans `[-half, +half]` on its right and up axes |
+| `geometry_to_plant` | 16 numbers, column-major: glTF mesh geometry -> plant space. Plant space = the world axes of the species' first placement, origin at its pivot |
+| `meshes`, `mesh_indices` | the glTF meshes this species replaces (names and indices in `scene.gltf`; all share one geometry) |
+| `nodes` | the glTF node indices that place them (an instanced node counts once; its instances are placements) |
+| `materials`, `placements`, `triangles` | for reports: material names, placements in the scene, triangles per placement |
+| `switch_m` | suggested mesh -> impostor distance for one placement of the prototype's size: where one atlas texel covers `texelPx` screen pixels (1.5 of 1080 at 60 degrees) |
+| `coverage`, `bytes` | fraction of texels kept at the cutoff; the two files' size |
+
+The frame conventions (all in `impostor_math.js`, used by the bake, tested in `tests/impostor_bake.test.mjs`):
+
+- A placement with world matrix `W` (three: `object.matrixWorld`, times `instanceMatrix` for an instance) draws the
+  impostor with `plantToWorld = W x inverse(geometry_to_plant)`; its centre is `plantToWorld x center`, its size scales
+  with that matrix (instances carry their own scale). The node is found through GLTFLoader's
+  `parser.associations.get(object).nodes`; a node whose `json.meshes[mesh_indices[k]].name` is not `meshes[k]` means
+  the file is stale (skip it).
+- The view direction is FROM the centre TOWARD the camera, in plant space (`inverse(plantToWorld)` applied to the camera
+  position, minus `center`, normalised). `hemiOctEncode` -> uv in [0, 1]; frames sit at the grid points uv = (i, j) / (N - 1),
+  so the outer ring of cells is the horizon and the centre straight above; `nearestFrame` picks one, `frameWeights` the
+  three to blend (weights sum to 1). Below the horizon folds onto it.
+- Cell (i, j) = column i from the left, row j from the top of the image (texture v = image y / height, three's KTX2
+  textures are not flipped). Inside a frame the camera's right / up are `frameBasis(dir)`; a cell pixel (s, t), t from
+  the top of the cell, is the plant-space point `framePoint(s, t, depth01, center, dir, half)`.
+
+The cluster API (`viewer/instance_clusters.js`):
+
+- `clusterInstances(count, matrices, { baseMatrix?, localBounds?, attributes?, method: 'kd' | 'grid', maxInstances: 64,
+  maxExtentM: 12, cellM: 8, axes: 'xz' })` -> `[{ indices: Uint32Array, matrices: Float32Array, attributes: { name:
+  { array, itemSize } }, bounds: { min, max }, center, radius }]`. Matrices column-major, 16 per instance (three's
+  `instanceMatrix.array`); `baseMatrix` = the mesh's world matrix (bounds come out in world space); `localBounds` = the
+  geometry's box (the bounds then hold whole members, not only pivots). Every attribute is copied by index, its typed-array
+  type kept. Every instance lands in exactly one cluster; clusters are ordered by their first index.
+- `clusterInstancedMesh(mesh, opts)`: the same on a three InstancedMesh, duck-typed: every geometry attribute flagged
+  `isInstancedBufferAttribute` and `instanceColor` are carried; call `updateMatrixWorld` and `computeBoundingBox` first.
+
+Doubts and what is not done:
+
+- **The switch distances do not fit Serre's trees.** At 128 px cells a tree's texel is 4-12 cm, so the 1.5 px rule puts the
+  switch at 20-78 m, past most of the greenhouse (the trees are 5-26 m from the start). Grass (3-8.5 m against a median of
+  18 m) is where the impostors would change the frame. Trees need 256 px cells (4x the bytes) or a looser rule, judged on
+  screen; `switch_m` is a suggestion and `switch_rule` says how it was made.
+- **Grass impostors are thin.** Blades are narrower than a texel of a 1 m frame at 128 px, so the atlas keeps 1.6-2.8 % of
+  its texels; whether a far impostor field matches the mesh field's coverage is not measured (the ID-mask method above
+  can do it once the viewer draws them).
+- **Unlit, no normal maps, no wind.** The normal atlas is the geometric normal (leaf normal maps are not baked in), the
+  albedo has no per-plant variation (`?leafvar`) and the impostor will not sway; the viewer step decides what to carry over.
+- **Bounding sphere frames.** The sphere is around the box centre, so a tall narrow tree uses about 2/3 of its cell's
+  width; a per-axis frame would fit tighter at the cost of a second size in the contract.
+- **Tilted prototypes.** Plant space takes the first placement's world axes, so a plant placed tilted is captured tilted
+  (the palm prototype: its top views sit off the atlas centre). Correct for every placement through `plantToWorld`, but the
+  horizon ring then is not that plant's own side view.
+- **Not covered:** the HD tier (`scene_c_hd`), the WebGPU path, merged plant meshes, and anything on a Quest.
+
 ## Plan for the rest, ranked
 
 Effort: S < 1 day, M 1-3 days, L a week or more. Quest cost: per-pixel cost on the headset's tiled GPU.
@@ -230,7 +342,7 @@ Effort: S < 1 day, M 1-3 days, L a week or more. Quest cost: per-pixel cost on t
 | 4 | **Canopy normals**: per-plant spherical / bent normals from the instance pivot blended with the card normal, so a tree reads as a volume and its shadowed side darkens | high on trees and bushes | M | none per pixel (vertex) | viewer |
 | 5 | **DONE 2026-12-12 (above).** **Per-instance colour variation + inner-canopy darkening**: a small hue / value jitter from the instance id, and a gradient from the pivot (height or distance) as cheap AO | medium-high: breaks the cloned look of 16,932 instances | S | negligible | viewer |
 | 6 | **DONE 2026-12-12 (above): far grass 36 -> 103 % of its coverage, -0.33 MB.** **Alpha quality**: alpha-to-coverage with MSAA in WebXR (the Quest supports it); coverage-preserving alpha mipmaps (scale each mip's alpha so the alpha-test coverage matches the top mip, in `compress.mjs`) so far leaves don't thin out; UASTC for foliage colour + alpha (done: `alpha_uastc`); coverage-preserving mips now matter most (far grass thins out since item 1) | high once item 1 brings the alpha back | M | A2C cheap with MSAA on; UASTC costs download (about 4x ETC1S) | viewer + compress |
-| 7 | **Impostors for the web**: the far plants are full meshes today (impostors are UE-only). Octahedral (hemi-octahedral) impostors with normal + depth atlases and a dithered cross-fade, rendered under the baked light; plus spatially clustered `InstancedMesh` so frustum culling works (one InstancedMesh's bounding sphere spans the whole greenhouse and never culls) | high for frame time; medium for the look | L | saves vertex work and overdraw at range | export + viewer |
+| 7 | **EXPORT HALF DONE 2026-12-12 (above): 24 species, 18.7 MB; the viewer half is next.** **Impostors for the web**: the far plants are full meshes today (impostors are UE-only). Octahedral (hemi-octahedral) impostors with normal + depth atlases and a dithered cross-fade, rendered under the baked light; plus spatially clustered `InstancedMesh` so frustum culling works (one InstancedMesh's bounding sphere spans the whole greenhouse and never culls) | high for frame time; medium for the look | L | saves vertex work and overdraw at range | export + viewer |
 | 8 | **Quest budget**: overdraw / alpha test is the limiter on tile GPUs: budget foliage layers, grass density by distance, fixed foveation | needed before a Quest sign-off | M | the point of it | viewer (+ intake `grass_keep`) |
 | 9 | **Grass tone**: compare against a UE view of the same grass before changing anything (cause 5) | unknown | S | none | measure first |
 

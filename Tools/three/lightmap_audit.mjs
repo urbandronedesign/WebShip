@@ -15,16 +15,20 @@ import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { MeshoptDecoder } from 'meshoptimizer';
 import sharp from 'sharp';
 import { EpicLightmapTextures, EPIC_LIGHTMAP_TEXTURES } from './epic_lightmaps.mjs';
+import { SRGB_LUT } from './lightmap_codec.mjs';
 
 // Decode constants, copied from viewer/lightmap.js DECODE (= UE GetLightMapColorHQ, LightmapCommon.ush):
 //   LogL = lm0.a + lm1.a / 255 - 0.5 / 255; LogL = LogL * Scale.w + Add.w; UVW = lm0.rgb^2 * Scale.rgb + Add.rgb;
+// where lm0.rgb is what UE's shader samples: the exported RGB bytes are sRGB-ENCODED (UE's glTF exporter; the viewer
+// loads them as sRGB textures, viewer/lightmap_decode.js), so lm0.rgb = SRGB_LUT[byte], and the alpha (LogL) is as is.
+// Read as linear (what this audit did until 2026-12) every colour came out too bright and the dark ones far too bright.
 //   L = max(exp2(LogL) - 0.01858136, 0); colour = L * Directionality * UVW.
 // Directionality: UE computes max(0, dot(SH, (N.yzx, 1))) from coefficient 1's RGB and the surface normal; the
 // exporter writes only coefficient 0's scale/add, so the viewer uses UE's constant 0.6 (its value when the
 // directional term is off) and so do we: no normal is needed, coefficient 1 contributes its alpha (LogL's low bits)
 // only. Units are UE's (the viewer's extra * PI is three's irradiance convention, left out here).
 const LOGL_BIAS = 0.5 / 255, LOGL_FLOOR = 0.01858136, DIRECTIONALITY = 0.6;
-// luminance of the decoded colour: Rec.709 weights (linear: the lightmap PNG is linear RGBA, no sRGB)
+// luminance of the decoded colour: Rec.709 weights on the linear light (the PNG's RGB is sRGB-encoded: decoded first)
 const LUMA = [0.2126, 0.7152, 0.0722];
 // black: decoded luminance under max(BLACK_ABS, BLACK_REL * the node's own p95). Relative to the node so a dim but
 // lit corner isn't "black"; the absolute floor makes a node that is black everywhere (p95 ~ 0) score 1.
@@ -149,7 +153,7 @@ function auditNode(node, lm, atlas) {
     const logL = (px[o + 3] / 255 + px[o1 + 3] / 255 / 255 - LOGL_BIAS) * sc[3] + ad[3];
     const l = Math.max(2 ** logL - LOGL_FLOOR, 0) * DIRECTIONALITY;
     let lum = 0;
-    for (let ch = 0; ch < 3; ch++) { const v = px[o + ch] / 255; lum += LUMA[ch] * l * (v * v * sc[ch] + ad[ch]); }
+    for (let ch = 0; ch < 3; ch++) { const v = SRGB_LUT[px[o + ch]]; lum += LUMA[ch] * l * (v * v * sc[ch] + ad[ch]); }
     L[k] = lum;
   }
   rec.covered = covered;

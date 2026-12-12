@@ -14,7 +14,7 @@ import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import sharp from 'sharp';
 import { EpicLightmapTextures, EpicLightmap, EPIC_LIGHTMAP_TEXTURES } from '../epic_lightmaps.mjs';
 import { audit } from '../lightmap_audit.mjs';
-import { decodeTexel, encodeTexel } from '../lightmap_codec.mjs';
+import { decodeTexel, encodeTexel, SRGB_LUT, linearToSrgb } from '../lightmap_codec.mjs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { denoiseGlb, dilationMap, dilate, findOidn, parseGlb, rebuildGlb, writePfm, readPfm, islands } from '../denoise_lightmaps.mjs';
@@ -28,8 +28,23 @@ const randEntry = () => ({
   lightmapAdd: [rnd() * 0.8, rnd() * 0.8, rnd() * 0.8, -10 + rnd() * 6],
 });
 
+test('codec: the sRGB transfer of the RGB bytes: all 256 codes round-trip, alpha is not converted', () => {
+  // UE's glTF exporter writes the atlas RGB sRGB-encoded (viewer/lightmap_decode.js): the byte -> linear -> byte pair must
+  // be the identity on every code, or an unchanged texel would drift when the tool re-encodes it
+  for (let b = 0; b < 256; b++) assert.equal(Math.round(linearToSrgb(SRGB_LUT[b]) * 255), b, `code ${b}`);
+  assert.equal(SRGB_LUT[0], 0); assert.ok(Math.abs(SRGB_LUT[255] - 1) < 1e-12);
+  assert.ok(Math.abs(SRGB_LUT[128] - 0.2158605) < 1e-6);   // the textbook value of sRGB 128: 0.2159, not 0.5
+  // end to end on one texel: rgb bytes (128, 128, 128) with unit UVW range decode to L * 0.2159^2, alpha enters LogL only
+  const e = { lightmapScale: [1, 1, 1, 1], lightmapAdd: [0, 0, 0, 0] }, px = Uint8Array.of(128, 128, 128, 255), o = new Float64Array(5);
+  decodeTexel(px, 0, 0, e, o);
+  const L = 2 ** (1 - 0.5 / 255) - 0.01858136;
+  assert.ok(Math.abs(o[0] - L * SRGB_LUT[128] ** 2) < 1e-9, `${o[0]}`);
+});
+
 test('codec: decode(encode(decode(x))) == decode(x), black and saturated texels included', () => {
-  const px = new Uint8Array(4), out = new Float32Array(5), back = new Float32Array(5);
+  // Float64 scratch: the codec itself is exact. (A float32 colour cannot resolve the darkest sRGB codes against a large
+  // Add: see the next test.)
+  const px = new Uint8Array(4), out = new Float64Array(5), back = new Float64Array(5);
   let n = 0, worst = 0;
   for (let e = 0; e < 50; e++) {
     const entry = randEntry();
@@ -61,6 +76,29 @@ test('codec: decode(encode(decode(x))) == decode(x), black and saturated texels 
   assert.ok(n === 20000 && worst < 1e-5);
 });
 
+test('codec: with float32 colours (the pipeline\'s) a texel comes back within one code at the dark end, exact elsewhere', () => {
+  // sRGB codes 0..3 are 3e-4 apart in linear (1/12.92 of a code), under float32's resolution of L * UVW when Add is large:
+  // such a texel may come back one code off in the byte, 1e-6 off in the colour. The pipeline therefore does not re-encode
+  // a texel it did not change (denoise_lightmaps.mjs), so kept texels stay byte-identical regardless
+  const px = new Uint8Array(4), out = new Float32Array(5), back = new Float32Array(5), enc = new Uint8Array(4);
+  let off = 0;
+  for (let e = 0; e < 50; e++) {
+    const entry = randEntry();
+    for (let i = 0; i < 400; i++) {
+      const b = [0, 1, 2, 3].map(() => rnd() * 256 | 0);
+      px.set(b); decodeTexel(px, 0, 100, entry, out);
+      if (out[4] === 0) continue;
+      const a1 = encodeTexel([out[0], out[1], out[2]], out[3], entry, enc, 0);
+      decodeTexel(enc, 0, a1, entry, back);
+      for (let c = 0; c < 3; c++) {
+        if (enc[c] !== b[c]) { off++; assert.ok(b[c] <= 3 && Math.abs(enc[c] - b[c]) <= 1, `code ${b[c]} -> ${enc[c]}`); }
+        assert.ok(Math.abs(back[c] - out[c]) <= 1e-5 * out[c] + 2e-6 * out[4], `ch ${c}: ${out[c]} -> ${back[c]}`);
+      }
+    }
+  }
+  assert.ok(off < 100, `${off} off-by-one texels`);
+});
+
 test('codec: a new colour encodes within the 8-bit quantisation (1/255 in the sqrt UVW and the LogL domain)', () => {
   const entry = { lightmapScale: [1, 1, 1, 16], lightmapAdd: [0, 0, 0, -8] };
   const enc = new Uint8Array(4), back = new Float32Array(5);
@@ -70,8 +108,14 @@ test('codec: a new colour encodes within the 8-bit quantisation (1/255 in the sq
     const a1 = encodeTexel(uvw.map(u => u * L), k, entry, enc, 0);
     decodeTexel(enc, 0, a1, entry, back);
     for (let c = 0; c < 3; c++) {
-      // sqrt(uvw) quantised to 1/255 (half a step: 0.5/255) -> uvw within 2 sqrt(uvw) 0.5/255 + (0.5/255)^2
-      const s = Math.sqrt(uvw[c]), tol = (2 * s * 0.5 / 255 + (0.5 / 255) ** 2) / uvw[c] + 1e-4;
+      // s = sqrt(uvw) is the LINEAR value, stored as an sRGB byte: the step is not 1/255 but (d linear / d code) =
+      // slope(v) / 255, with slope the sRGB EOTF's derivative at v = OETF(s): 1/12.92 in the dark, 2.28 at white. Rounding
+      // to the nearest code is off by at most half that step (taken at the upper neighbour, the larger slope), so
+      // uvw = s^2 is within 2 s h + h^2, h = 0.5 slope(v + 0.5/255) / 255. Same bound as the old uniform one, with the
+      // step the encoding actually has (at s = 0.45..0.95 the half step is 0.0028..0.0043, was 0.0020)
+      const s = Math.sqrt(uvw[c]), vv = Math.min(linearToSrgb(s) + 0.5 / 255, 1);
+      const slope = vv <= 0.04045 ? 1 / 12.92 : 2.4 / 1.055 * ((vv + 0.055) / 1.055) ** 1.4;
+      const h = 0.5 * slope / 255, tol = (2 * s * h + h * h) / uvw[c] + 1e-4;
       assert.ok(Math.abs(back[c] - L * uvw[c]) / (L * uvw[c]) <= tol, `${uvw[c]} * ${L} -> ${back[c]}`);
     }
   }

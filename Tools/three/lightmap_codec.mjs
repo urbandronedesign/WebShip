@@ -16,6 +16,14 @@
 // lightmap's own [Add, Add + Scale] range moves L instead (encodeTexel). The quantisation is UE's (LightMap.cpp QuantizeLightSamples): LogL to
 // 16 bits split over the two alphas, a0 = round(n * 255), lm1.a = round((n * 255 - a0 + 0.5) * 255), n = the
 // normalised LogL; UVW to 8 bits as sqrt.
+//
+// sRGB: UE's glTF exporter writes the atlas RGB sRGB-encoded (both halves) and alpha (LogL) as is (viewer/lightmap_decode.js,
+// Docs/VEGETATION.md "Floor brightness: viewer vs UE"). The shader's lm0.rgb is therefore srgbToLinear(byte / 255), and
+// the "sqrt UVW" of the text above is that linear value. decodeTexel decodes the byte through the sRGB EOTF, encodeTexel
+// writes round(255 * sRGB OETF(sqrt(t))). An unchanged texel keeps its byte: all 256 codes round-trip through the pair
+// (tests/denoise.test.mjs). Alpha, and coefficient 1 (which this codec never touches), are not converted.
+export const SRGB_LUT = Float64Array.from({ length: 256 }, (_, i) => { const v = i / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+export const linearToSrgb = l => (l <= 0.0031308 ? l * 12.92 : 1.055 * l ** (1 / 2.4) - 0.055);
 export const LOGL_BIAS = 0.5 / 255;
 export const LOG_BLACK_POINT = 0.01858136;   // LightmapCommon.ush LogBlackPoint
 export const LUMA709 = [0.2126, 0.7152, 0.0722];
@@ -31,7 +39,7 @@ export function decodeTexel(px, o0, a1, entry, out) {
   const L = Math.max(2 ** logL - LOG_BLACK_POINT, 0);
   let k = 0;
   for (let c = 0; c < 3; c++) {
-    const v = px[o0 + c] / 255, uvw = v * v * sc[c] + ad[c];
+    const v = SRGB_LUT[px[o0 + c]], uvw = v * v * sc[c] + ad[c];
     out[c] = L * uvw;
     k += LUMA709[c] * uvw;
   }
@@ -72,7 +80,7 @@ export function encodeTexel(rgb, k, entry, px, o0, clampOut = null) {
       // moved: stop one code short of the top (byte 254, not 255), so that a texel this tool moved does not read as
       // one the bake clipped (lightmap_audit's clip = a raw 255); where no level fits, the hue is clamped, short of
       // the top too, and the level clamps below
-      tTop = (254 / 255) ** 2;
+      tTop = SRGB_LUT[254] ** 2;   // the value of byte 254 (sRGB: one code is 0.9 %, not 0.4 %, of the range near the top)
       const inner = interval(tTop);
       if (inner[2] <= inner[3]) L = clamp(L, inner[2], inner[3]);
       else if (inner[0] <= inner[1]) L = clamp(L, inner[0], inner[1]);
@@ -85,7 +93,7 @@ export function encodeTexel(rgb, k, entry, px, o0, clampOut = null) {
     const uvw = L > 1e-12 ? v3[c] / L : k;
     const t = sc[c] !== 0 ? (uvw - ad[c]) / sc[c] : 0;
     if (clampOut && L > 1e-12 && (t < -1e-6 || t > tTop + 1e-6)) clampOut.uvw = 1;
-    px[o0 + c] = Math.round(Math.sqrt(clamp(t, 0, tTop)) * 255);
+    px[o0 + c] = Math.round(linearToSrgb(Math.sqrt(clamp(t, 0, tTop))) * 255);
   }
   // LogL: L = 2^LogL - black point. n is clamped to what the two alphas can hold: [-0.5, 255.5] / 255 (a0 = 0, a1 = 0
   // .. a0 = 255, a1 = 255). Black (L = 0) takes the bottom of that range: it decodes to 0 whenever the lightmap can

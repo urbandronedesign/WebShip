@@ -41,6 +41,7 @@ import { nearFirst } from './viewer/loading.js';
 import { nodeKeys } from './extract_layer.mjs';
 import { packCollisionFile } from './collision_pack.mjs';
 import { coverageMipChain, cutoffFor } from './alpha_mips.mjs';
+import { encodeLightmapKtx } from './lightmap_ktx.mjs';
 import { classifyTextures, materialExtents, mipFilter, ktx2Info, CLASSES, POLICY_DEFAULTS } from './texture_policy.mjs';
 import { planMerge, applyMerge, unsharePrimitives, variantsNamesOf, MERGE_DEFAULTS } from './merge_static.mjs';
 import { applyCull, CULL_DEFAULTS } from './cull_small.mjs';
@@ -390,6 +391,19 @@ const coverageMipsStep = (pol, colourCap, stats) => async doc => {
     await Promise.all(Array.from({ length: Math.min(4, jobs.length) }, work));
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 };
+// Lightmaps: their own step (lightmap_ktx.mjs): the exported RGB is sRGB-encoded, so the KTX2 is an sRGB format and the mips
+// are filtered in linear light; toktx would tag it linear (a lightmap has no material slot) and average the codes.
+const lightmapStep = pol => async doc => {
+  const jobs = [...pol].filter(([t, p]) => p.cls === 'lightmap' && p.mode === 'uastc' && !p.reuse && t.getMimeType() === 'image/png');
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(2, jobs.length) }, async () => {
+    for (let j = next++; j < jobs.length; j = next++) {
+      const [t] = jobs[j];
+      t.setImage(await encodeLightmapKtx(t.getImage(), { filter, threads: Math.max(2, Math.round(os.cpus().length / 4)) })).setMimeType('image/ktx2');
+      if (t.getURI()) t.setURI(path.basename(t.getURI()) + '.ktx2');
+    }
+  }));
+};
 const logCoverage = (stats, label = '') => {
   if (!stats.length) return;
   const avg = f => stats.reduce((n, s) => n + f(s), 0) / stats.length;
@@ -409,7 +423,7 @@ const ktxSteps = (pol, colourCap, stats = []) => {
   const normalCaps = [...new Set([...pol.values()].filter(p => /^normal/.test(p.cls)).map(p => p.cap || 0))];
   return [
     ...(coverageMips ? [coverageMipsStep(pol, colourCap, stats)] : []),
-    uastc('lightmap', { rdo: false }),
+    lightmapStep(pol),
     ...normalCaps.map(c => uastc(`normal_(near|far)_uastc_c${c}`, { rdo: true, rdoLambda: 1, resize: c ? [c, c] : sizeCap,
       pattern: new RegExp(`^${TAG}normal_(near|far)_uastc_c${c}_`) })),
     uastc('colour_pinned', { rdo: true, rdoLambda, resize: sizeCap }),

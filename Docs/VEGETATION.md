@@ -741,6 +741,34 @@ its own linear texels, and keeps alpha as is; no shader change, no cost, KTX2 (B
 alike, WebGL and WebGPU. `plant_ambient.js` reads the floor through the same textures, so its floor light follows.
 Pinned by `tests/lightmap_srgb.test.mjs` on the numbers above.
 
+**The Node tools read the bytes the same way now** (2026-12-12). Until then three of them took the exported RGB as linear:
+- `lightmap_codec.mjs` (the texel codec of `denoise_lightmaps.mjs`) decodes RGB through the sRGB EOTF before the HQ decode and
+  writes `round(255 * OETF(sqrt(t)))` back; alpha is untouched. All 256 codes round-trip; a texel the denoiser did not
+  change keeps its original bytes (float32 cannot resolve sRGB codes 0..3 against a large Add, so such a texel is not
+  re-encoded at all). `tests/denoise.test.mjs`: the 8-bit tolerance of "a new colour encodes within the quantisation"
+  now follows the sRGB step (1/12.92 of a code in the dark, 2.28 / 255 in linear near white, so the half step at the
+  top of the UVW range is about 0.0043 in sqrt UVW instead of 0.0020), derived from the curve, not widened by hand.
+- `lightmap_audit.mjs` measures the decoded light (luminance, black share, noise, blockiness) from the sRGB-decoded RGB. On
+  Serre's `scene.glb` the node medians are unchanged to the printed digits (black 0.0107, noise 0, waste 0.570, islands 20, seam
+  0.471; blockiness 0.938 -> 0.939), the per-node luminance median p50 moves 0.1008 -> 0.0920 (-9 %: the old read was the
+  same too bright everywhere), and the thresholds (black = luminance under max(0.002, 1 % of the node's p95), noise, block
+  edge) keep meaning the same, so they stay.
+- `compress.mjs` encodes the lightmaps in their own step (`lightmap_ktx.mjs`): `ktx create --format R8G8B8A8_SRGB
+  --assign-tf srgb`, mips by ktx. toktx (@gltf-transform) could not do it: a lightmap has no material slot, so it
+  tagged the KTX2 linear (UNORM) and averaged the codes in the mip chain. Now the RGB mips are filtered in linear light and alpha
+  (LogL) is averaged as is (an sRGB format's alpha is linear by definition; UE builds no lightmap mips, so there is no
+  engine behaviour to copy). The KTX2's DFD says sRGB, which is what the viewer sets anyway: no change in the viewer, and
+  three's KTX2Loader picks the sRGB GPU format on its own. On Serre's biggest atlas (HQ_Lightmap0_1, 2048 x 2048): the
+  64 x 64 mip's mean linear RGB was 0.31 / 0.35 / 0.41 (codes averaged), is 0.52 / 0.57 / 0.62 (light averaged): distant
+  lightmaps were far too dark and too grey; the file is 3.00 -> 2.91 MB. `tests/lightmap_ktx.test.mjs` pins it (checker
+  of black and white texels: mip code 188 = linear 0.5, alpha 128; DFD sRGB).
+
+Denoise on a copy of Serre's `scene_raw.glb` (OIDN, defaults), both measured with the corrected audit: mean per-node noise
+0.0058 raw -> 0.0032 (codec read as linear) / 0.0030 (sRGB-aware); total decoded light 1751181 raw -> 1751141 / 1751722 (the
+sRGB-aware codec keeps it within 0.03 %). More texels' hue now needs the split moved (clamped hue: 16283 vs 8459 in
+HQ_Lightmap0_1, 82578 vs 42376 in HQ_Lightmap0_3 of 224052 covered): the denoiser's blends probably fall outside the entry's UVW range
+more often once UVW is read correctly. They are written at the nearest in-range colour and counted in the log line.
+
 **Floor ratio UE / viewer** (light = colour / base colour, medians r g b over the floor samples of each view; "lamps off"
 = `?lights=baked`, the bake's own state: Serre's map was baked with every lamp off):
 

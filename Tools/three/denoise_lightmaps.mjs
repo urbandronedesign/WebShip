@@ -407,6 +407,9 @@ async function processAtlas({ px, W, H, owner, entries, oidn, strength, writeDil
     if (d > 0 && (!writeDilated || d > radius)) continue;
     const s = map.src[t];
     if (s < 0) continue;
+    // a covered texel whose colour is exactly the decoded one (a kept entry, the guard, dilation-only, a denoiser that
+    // changed nothing) keeps its original bytes: re-encoding from float32 can be one sRGB code off in the darkest codes
+    if (d === 0 && out[t * 3] === rgb[t * 3] && out[t * 3 + 1] === rgb[t * 3 + 1] && out[t * 3 + 2] === rgb[t * 3 + 2]) continue;
     flags.uvw = 0; flags.logL = 0;
     px[(t + n) * 4 + 3] = encodeTexel([out[t * 3], out[t * 3 + 1], out[t * 3 + 2]], kk[s], entries[owner[s]], px, t * 4, flags);
     // a padding texel takes its source's directional SH too (coefficient 1's rgb: never rewritten on a covered texel)

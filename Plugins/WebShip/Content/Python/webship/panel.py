@@ -599,11 +599,10 @@ def refresh_ui() -> None:
                 if exported else "Export first.")
     _set_button("BtnLightApply", True, "Set the sky, sun and exposure chosen above and re-run the lighting setup on the "
                 "open map (one undo step, map saved). Bake afterwards.")
-    _set_button("BtnBakeRun", True, "Bake the open map with the Lightmass and quality chosen above (GPU: here when this editor has GPU Lightmass, else it offers to reopen with it).")
-    gpu_here = _combo("BakeRunBackend", "").startswith("GPU") and _gpu_subsystem() is not None and _gpu_fixed_loaded()
-    _set_text("BakeRunText", ("GPU Lightmass is loaded in this editor: the bake runs here." if gpu_here else
-              "GPU Lightmass is not loaded in this editor: Bake lighting offers to reopen it with GPU Lightmass."
-              if _combo("BakeRunBackend", "").startswith("GPU") else "CPU Lightmass runs here, in this editor."))
+    _set_button("BtnBakeRun", True, "Bake the open map with the Lightmass and quality chosen above (Auto: GPU first, "
+                "CPU when this machine or map cannot; GPU: here when this editor has GPU Lightmass, else it offers to "
+                "reopen with it).")
+    _set_text("BakeRunText", _bake_run_text())
     _set_button("BtnBakeAudit", True, "Check the open map against the bake rules and write WebShip/reports/bake_audit.md.")
     _set_button("BtnBakeApply", True, "Apply the audit's safe fixes to the open map (one undo step), then rebuild the lighting.")
     _set_button("BtnBakeReports", True, "Open WebShip/reports: bake audit, bake report, lightmap quality, test bakes.")
@@ -649,20 +648,79 @@ def _gpu_subsystem():
     return None
 
 
+_BACKEND_LABEL = {"auto": "Auto (GPU first)", "cpu": "CPU Lightmass", "gpu": "GPU Lightmass"}
+
+
 def _bake_choice() -> tuple[str, str]:
-    backend = "gpu" if _combo("BakeRunBackend", "").startswith("GPU") else "cpu"
+    """("auto" | "cpu" | "gpu", quality) from the combos. An unknown label (an older built panel) reads as auto."""
+    label = _combo("BakeRunBackend", _BACKEND_LABEL["auto"])
+    backend = "gpu" if label.startswith("GPU") else "cpu" if label.startswith("CPU") else "auto"
     return backend, _combo("BakeRunQuality", "Production") or "Production"
 
 
 def _bake_init() -> None:
-    """The Bake card's combos from the intake (lighting.backend, bake_quality); on bind only."""
+    """The Bake card's combos from the intake (lighting.backend, bake_quality); on bind only. A panel asset built before
+    GPU first has no "Auto" option: it is added here (the widget's own list; a rebuild bakes it into the asset)."""
     from webship import intake as _in
     lt = _in.load_intake().get("lighting") or {}
-    for name, value in (("BakeRunBackend", "GPU Lightmass" if lt.get("backend") == "gpu" else "CPU Lightmass"),
-                        ("BakeRunQuality", lt.get("bake_quality") or "Production")):
+    c = _w("BakeRunBackend")
+    if c is not None and c.find_option_index(_BACKEND_LABEL["auto"]) < 0:
+        c.add_option(_BACKEND_LABEL["auto"])
+    want = _BACKEND_LABEL.get(str(lt.get("backend") or "auto").lower(), _BACKEND_LABEL["auto"])
+    for name, value in (("BakeRunBackend", want), ("BakeRunQuality", lt.get("bake_quality") or "Production")):
         c = _w(name)
         if c is not None and value:
             c.set_selected_option(value)
+
+
+def _gpu_auto() -> tuple[str, str]:
+    """Auto's machine check for this editor (gpu_bake.decide_auto: an RTX card, the engine's plugin, WebShip's fixed
+    build linked into this project or MSVC to build it), cached for the session: nvidia-smi and vswhere are processes,
+    and the panel refreshes every second."""
+    if "gpu_auto" not in _S:
+        from webship import gpu_bake
+        eng = unreal.Paths.convert_relative_path_to_full(unreal.Paths.engine_dir())
+        ready = gpu_bake.project_build_ready(_menu._project_dir(), eng)
+        _S["gpu_auto"] = gpu_bake.decide_auto(gpu_bake.bake_gpu(gpu_bake.query_gpus()),
+                                              gpu_bake.engine_plugin_present(eng), ready,
+                                              ready or gpu_bake.msvc_available())
+    return _S["gpu_auto"]
+
+
+def _gpu_here() -> bool:
+    """GPU Lightmass usable in THIS session: loaded, and WebShip's fixed copy (_gpu_fixed_loaded, the crash guard)."""
+    return _gpu_subsystem() is not None and _gpu_fixed_loaded()
+
+
+def _bake_run_text() -> str:
+    backend, _q = _bake_choice()
+    if backend == "cpu":
+        return "CPU Lightmass runs here, in this editor."
+    if _gpu_here():
+        return "GPU Lightmass is loaded in this editor: the bake runs here" + (
+            " (after the size check: too big for the card bakes on CPU)." if backend == "auto" else ".")
+    if backend == "gpu":
+        return "GPU Lightmass is not loaded in this editor: Bake lighting offers to reopen it with GPU Lightmass."
+    b, why = _gpu_auto()
+    return (f"Auto: GPU Lightmass ({why}); Bake lighting offers to reopen this editor with it." if b == "gpu"
+            else f"Auto: CPU Lightmass here ({why}).")
+
+
+def _gpu_size_check(quality: str, cfg: dict) -> tuple[str, str]:
+    """The size preflight on the open map, in this session (gpu_bake.plan in_session: the editor's own memory is already
+    in nvidia-smi's "used"). Returns (verdict, reason); "reduced" writes its overrides into cfg. A check that fails for
+    itself says "unknown" and the bake goes ahead, as tm-step's runner does."""
+    from webship import gpu_bake
+    try:
+        scene = gpu_bake.scene_from_world(_menu._editor_world())
+        gpu_bake.write_json(gpu_bake.scene_file(_menu._project_dir()), scene)
+        p = gpu_bake.plan(scene, cfg, gpu_bake.bake_gpu(gpu_bake.query_gpus()), in_session=True)
+    except Exception as e:  # noqa: BLE001
+        return "unknown", f"size check failed: {e}"
+    if p["verdict"] in ("reduced", "cpu"):
+        cfg.update(p["overrides"])
+    unreal.log(f"WebShip Bake lighting: size preflight {p['verdict']}: {p['reason']}")
+    return p["verdict"], p["reason"]
 
 
 def _gpu_fixed_loaded() -> bool:
@@ -689,17 +747,44 @@ def bake_run() -> None:
     when this session has it (WebShip's settings for the quality applied to the map's GPU Lightmass settings, then
     Launch: the editor shows "Building lighting N%"; save the map when it ends). Without it in this session: offer to save,
     close and reopen this editor with GPU Lightmass (tm-step -Step gpuopen), then press Bake lighting again.
-    The choice is kept in intake.json lighting.backend / bake_quality, which tm-step's bake step reads too."""
+    The choice is kept in intake.json lighting.backend / bake_quality, which tm-step's bake step reads too.
+    Auto (the default, GPU first): GPU Lightmass when this editor has WebShip's fixed copy loaded and the open map fits
+    the card (the size preflight), CPU here when this machine cannot or the map is too big (the reason is shown); when
+    the machine can but this session has no GPU Lightmass, the reopen is offered, and No bakes on CPU here instead."""
     from webship import intake as _in
     backend, quality = _bake_choice()
     data = _in.load_intake()
     lt = data.setdefault("lighting", {})
-    if lt.get("backend") != backend or lt.get("bake_quality") != quality:
-        lt["backend"], lt["bake_quality"] = backend, quality
+    stored = "auto" if backend == "auto" else backend
+    if (lt.get("backend") or "auto") != stored or lt.get("bake_quality") != quality:
+        if backend == "auto":
+            lt.pop("backend", None)          # absent = auto: the intake stays as tm-intake wrote it
+        else:
+            lt["backend"] = backend
+        lt["bake_quality"] = quality
         _in.save_intake(data)
+    cpu_why = ""
+    reopen_ok = False        # Auto's own dialog already asked to reopen: the GPU route below must not ask again
+    if backend == "auto":
+        if not _gpu_here():
+            b, why = _gpu_auto()
+            if b == "cpu":
+                backend, cpu_why = "cpu", why
+            elif _menu._ask("Bake lighting: Auto (GPU first)", (
+                    f"GPU Lightmass can bake this map ({why}), but this editor session was opened without it.\n\n"
+                    "Yes: save, close and reopen this editor with GPU Lightmass (WebShip prepares it first; press Bake "
+                    "lighting again when it is back).\nNo: bake with CPU Lightmass here, now.")):
+                backend, reopen_ok = "gpu", True
+            else:
+                backend, cpu_why = "cpu", "you chose CPU here instead of reopening with GPU Lightmass"
+        else:
+            backend = "gpu"
     if backend == "cpu":
+        if cpu_why:
+            unreal.log(f"WebShip Bake lighting: Auto chose CPU Lightmass: {cpu_why}")
         from webship import lighting_presets as _lp_
-        if not _menu._ask("Bake lighting", f"Build the lighting of this map now with CPU Lightmass ({quality})? "
+        if not _menu._ask("Bake lighting", (f"Auto chose CPU Lightmass: {cpu_why}.\n\n" if cpu_why else "") +
+                          f"Build the lighting of this map now with CPU Lightmass ({quality})? "
                           "The editor stays busy until it is done."):
             return
         with _menu._progress(f"baking the lighting (CPU Lightmass, {quality})") as task:
@@ -715,7 +800,7 @@ def bake_run() -> None:
     else:
         _why = "This editor session was opened without GPU Lightmass.\n\n"
     if sub is None:
-        if not _menu._ask("Bake lighting: GPU Lightmass", (
+        if not reopen_ok and not _menu._ask("Bake lighting: GPU Lightmass", (
                 _why +
                 "Save, close and reopen this editor with GPU Lightmass now? WebShip prepares it first (its fixed copy "
                 "of the plugin, about 2 minutes the first time; DX12 / SM6 / ray tracing in the project, which "
@@ -739,6 +824,18 @@ def bake_run() -> None:
                    "is None): open Window > GPU Lightmass once, then try again.")
         return
     cfg = gpu_bake.for_project(_menu._project_dir(), quality)
+    verdict, why = _gpu_size_check(quality, cfg)
+    if verdict == "cpu" and (lt.get("backend") or "auto") == "auto":
+        # too big for the card even reduced: GPU first means CPU here, never a bake that dies mid-way
+        from webship import lighting_presets as _lp_
+        if not _menu._ask("Bake lighting", f"This map is too big for GPU Lightmass on this card ({why}).\n\n"
+                          f"Build the lighting now with CPU Lightmass ({quality})? The editor stays busy until it is done."):
+            return
+        with _menu._progress(f"baking the lighting (CPU Lightmass, {quality})") as task:
+            task.enter_progress_frame(1, "Building the lighting: the editor is busy until it is done")
+            _lp_.bake_now(quality)
+        _menu._say("success", "Bake lighting", f"CPU Lightmass {quality} done. Save the map to keep it.")
+        return
     gpu_bake.apply(settings, cfg, _menu._editor_world())
     sub.set_realtime(False)                  # the full-speed workload, as tm-step's runner does
     sub.launch()
@@ -747,7 +844,8 @@ def bake_run() -> None:
                    "tracing off, or a dialog answered No).")
         return
     _menu._say("success", "Bake lighting", f"GPU Lightmass {quality} started: the progress is at the bottom right. "
-               "Save the map when it ends (File > Save Current Level).")
+               + (f"Reduced settings for this card ({why}). " if verdict == "reduced" else "")
+               + "Save the map when it ends (File > Save Current Level).")
 
 # ============================================================================================ actions
 

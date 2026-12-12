@@ -46,7 +46,9 @@ BAKE_ROWS = (("Lightmass", "Lightmass time"), ("Maps", "Lightmaps"), ("Built", "
 LIGHT_ROWS = (("Sky", "Sky"), ("Sun", "Sun"), ("Exposure", "Exposure (EV)"), ("Rotation", "Sky rotation (deg)"))
 LIGHT_DEFAULTS = {"Sky": ("Engine sky",), "Sun": ("Twinmotion date and site", "Aligned to the HDRI sun", "Default")}
 # The Bake card (owner, 2026-12-11: "I don't have a bake GPU button nor CPU"): which Lightmass and which quality.
-BAKE_BACKENDS = ("CPU Lightmass", "GPU Lightmass")
+# "Auto (GPU first)" = intake "lighting" "backend" absent / "auto": GPU Lightmass when this machine and this map can, else
+# CPU (webship/gpu_bake.py decide_auto + the size preflight); the other two force one
+BAKE_BACKENDS = ("Auto (GPU first)", "CPU Lightmass", "GPU Lightmass")
 BAKE_QUALITIES = ("Preview", "Medium", "High", "Production")
 
 # EStyleColor names (Engine/Source/Runtime/SlateCore/Public/Styling/StyleColors.h, 5.9): the only colours allowed.

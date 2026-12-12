@@ -54,6 +54,8 @@ WebShip/
 │                 three/ (three.js / WebXR viewer, export-all.ps1 = menu's first section, compress.mjs, tests),
 │                 install-into-project.ps1, quest-check.cmd, tm-intake.ps1 + tm_intake.py (Twinmotion import),
 │                 tm_survey.py (Twinmotion fidelity survey, no editor),
+│                 twinmotion/driver.py (W3: Twinmotion's Datasmith export with no click, step tables per version
+│                 in twinmotion/profiles/, proof against the .tm inventory; Tests/test_twinmotion_driver.py),
 │                 tm-step.ps1 (one intake step headless), editor/tm_*.py (step runners)
 └─ Tests/         headless checks (UnrealEditor-Cmd -run=pythonscript)
 ```

@@ -1,0 +1,216 @@
+{
+  "schema": "webship-tm-driver/1",
+  "twinmotion_version": "2026.2",
+  "calibrated": false,
+  "note": "NOT CALIBRATED: copied from 2025.2 (spike S1). Twinmotion 2026.2 may place its menus and dialogs differently: run 'driver.py calibrate --version 2026.2' with Twinmotion 2026.2 open, check every step once by hand, then set calibrated to true. Offsets are window-relative pixels at dpi_scale 1.0 from the named corner of the window rect.",
+  "exe_names": [
+    "TwinmotionCookedEditor-Win64-Shipping.exe"
+  ],
+  "launch_args": "-OpenProject=\"{tm}\"",
+  "ref_dpi_scale": 1.0,
+  "log": {
+    "opened": "Project file successfully opened: \"(?P<path>[^\"]+)\"",
+    "export_started": "CExportToDatasmithFile",
+    "export_finished": null
+  },
+  "windows": {
+    "main": {
+      "title": "^Twinmotion$",
+      "cls": "UnrealWindow"
+    },
+    "loading": {
+      "title": "^Progress dialog \\(Loading\\)$",
+      "cls": "UnrealWindow"
+    },
+    "export_progress": {
+      "title": "^Progress dialog \\(Export to Datasmith\\)$",
+      "cls": "UnrealWindow"
+    },
+    "save_dialog": {
+      "title": "^Export to Datasmith$",
+      "cls": "#32770"
+    }
+  },
+  "known_dialogs": [
+    {
+      "id": "missing_image",
+      "title": "^Missing image file dialog$",
+      "cls": "UnrealWindow",
+      "action": "click",
+      "at": {
+        "anchor": "bottom_right",
+        "x": -242,
+        "y": -45
+      },
+      "ref_size": [
+        684,
+        592
+      ],
+      "max_times": 10,
+      "gone_timeout_s": 15,
+      "note": "lists the project's missing images; OK continues the load. Spike: OK at (442,547) in the 684x592 window."
+    },
+    {
+      "id": "message_box",
+      "title": "^Message box dialog$",
+      "cls": "UnrealWindow",
+      "action": "fail",
+      "at": {
+        "anchor": "bottom_right",
+        "x": -107,
+        "y": -46
+      },
+      "ref_size": [
+        544,
+        248
+      ],
+      "reason": "Twinmotion showed a message box (its text is not readable: see the screenshot)",
+      "note": "opaque. After the Save dialog it is the warning 'Please select the root folder of your Unreal Engine project' (OK at (437,202) in 544x248)."
+    }
+  ],
+  "steps": [
+    {
+      "id": "opened",
+      "phase": "open",
+      "action": "wait_log",
+      "pattern": "opened",
+      "timeout_s": 1800,
+      "note": "Serre (430 MB): 3.5 min"
+    },
+    {
+      "id": "loading_gone",
+      "phase": "open",
+      "action": "wait_gone",
+      "window": "loading",
+      "settle_s": 3,
+      "timeout_s": 1800
+    },
+    {
+      "id": "main_window",
+      "phase": "open",
+      "action": "wait_window",
+      "window": "main",
+      "timeout_s": 120
+    },
+    {
+      "id": "maximise",
+      "phase": "export",
+      "action": "maximize",
+      "window": "main",
+      "wait_s": 2
+    },
+    {
+      "id": "settle",
+      "phase": "export",
+      "action": "wait",
+      "seconds": 8,
+      "note": "the Home panel slides in over the scene"
+    },
+    {
+      "id": "close_home",
+      "phase": "export",
+      "action": "click_rel",
+      "window": "main",
+      "at": {
+        "anchor": "top_right",
+        "x": -69,
+        "y": 101
+      },
+      "dwell_ms": 1500,
+      "optional": true,
+      "note": "the Home panel's close X; spike (1867,101) in the maximised 1936-wide rect. Optional: with a reference crop, a panel that is not there (Show on startup off) skips the click"
+    },
+    {
+      "id": "file_menu",
+      "phase": "export",
+      "action": "click_rel",
+      "window": "main",
+      "at": {
+        "anchor": "top_left",
+        "x": 24,
+        "y": 43
+      },
+      "dwell_ms": 600,
+      "note": "menu bar: File"
+    },
+    {
+      "id": "export_item",
+      "phase": "export",
+      "action": "hover",
+      "window": "main",
+      "at": {
+        "anchor": "top_left",
+        "x": 88,
+        "y": 339
+      },
+      "dwell_ms": 700,
+      "note": "File > Export to Datasmith file: the submenu opens on hover"
+    },
+    {
+      "id": "standard",
+      "phase": "export",
+      "action": "glide",
+      "window": "main",
+      "path": [
+        {
+          "anchor": "top_left",
+          "x": 180,
+          "y": 339
+        },
+        {
+          "anchor": "top_left",
+          "x": 255,
+          "y": 339
+        }
+      ],
+      "click": true,
+      "step_px": 6,
+      "step_ms": 12,
+      "dwell_ms": 300,
+      "note": "glide horizontally into the submenu (a jump closes it), click Standard. Optimized is 25 px lower."
+    },
+    {
+      "id": "save",
+      "phase": "export",
+      "action": "save_dialog",
+      "window": "save_dialog",
+      "timeout_s": 60,
+      "edit": {
+        "cls": "Edit",
+        "parent_cls": "ComboBox",
+        "ctrl_id": 1001
+      },
+      "ok_id": 1,
+      "gone_timeout_s": 30,
+      "on_dialog": {
+        "message_box": "Twinmotion refused the export folder (the 'select the root folder of your Unreal Engine project' warning): the folder needs a Content subfolder"
+      }
+    },
+    {
+      "id": "export_started",
+      "phase": "export",
+      "action": "wait_log",
+      "pattern": "export_started",
+      "timeout_s": 120,
+      "optional": true
+    },
+    {
+      "id": "export_progress",
+      "phase": "export",
+      "action": "wait_window",
+      "window": "export_progress",
+      "timeout_s": 60,
+      "optional": true,
+      "note": "a small scene can finish before the first look"
+    },
+    {
+      "id": "export_done",
+      "phase": "export",
+      "action": "wait_gone",
+      "window": "export_progress",
+      "settle_s": 5,
+      "timeout_s": "rest",
+      "note": "Serre: 5 min. 2025.2 logs no end line: the end is this window gone + files stable + counts"
+    }
+  ]
+}

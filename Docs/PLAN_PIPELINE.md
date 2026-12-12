@@ -132,6 +132,13 @@ Still to measure in the driver step: locked screen / RDP-minimised behaviour (re
 Twinmotion 2026.2 (positions differ: anchors per version), DPI / resolution independence (anchors found by image
 matching, not fixed coordinates as in the spike).
 
+**Driver (step 3, built 2026-12-12, not yet run live):** `Tools/twinmotion/driver.py` (`export`, `probe`, `calibrate`,
+`validate`, `selftest`). The spike sequence is a STEP TABLE per version (`Tools/twinmotion/profiles/2025.2.json`,
+`2026.2.json` = a copy marked `"calibrated": false` until checked): window-relative offsets from a corner, scaled by DPI;
+optional reference crops (recorded by `calibrate`) verify a target before the click. Known pop-ups (missing images ->
+OK, message box -> FAIL) are handled on every wait. The batch runner calls `export(tm, out_dir, timeout_s, log)`.
+Tested against a fake desktop only (`Tests/test_twinmotion_driver.py`).
+
 **Proof, not timing:** an export counts only when (a) `LogTwinmotionDatasmithExporter` logs the end of the
 export / `DatasmithExportFinished` in `%LOCALAPPDATA%\Twinmotion\Saved\Logs\Twinmotion.log`, (b) the
 `.udatasmith` and its `_Assets` folder stopped changing (the existing `wait_for_export`), (c) `check.py`

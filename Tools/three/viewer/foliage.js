@@ -77,7 +77,7 @@ export function leafVarOptions(param) {
 }
 
 // pcg3d (Jarzynski & Olano 2020) on the pivot in centimetres: the same arithmetic as the GLSL below, in uint32
-function pcg3d(x, y, z) {
+export function pcg3d(x, y, z) {
   x = (Math.imul(x, 1664525) + 1013904223) >>> 0; y = (Math.imul(y, 1664525) + 1013904223) >>> 0; z = (Math.imul(z, 1664525) + 1013904223) >>> 0;
   x = (x + Math.imul(y, z)) >>> 0; y = (y + Math.imul(z, x)) >>> 0; z = (z + Math.imul(x, y)) >>> 0;
   x = (x ^ (x >>> 16)) >>> 0; y = (y ^ (y >>> 16)) >>> 0; z = (z ^ (z >>> 16)) >>> 0;

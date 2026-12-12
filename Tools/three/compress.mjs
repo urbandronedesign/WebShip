@@ -46,7 +46,7 @@ import { classifyTextures, materialExtents, mipFilter, ktx2Info, CLASSES, POLICY
 import { planMerge, applyMerge, unsharePrimitives, variantsNamesOf, MERGE_DEFAULTS } from './merge_static.mjs';
 import { applyCull, CULL_DEFAULTS } from './cull_small.mjs';
 import { autoCell, AUTO_CELL } from './viewer/reflections.js';
-import { TIER_DEFAULTS, BUDGET_ITEMS, encodingKey, budgetsFor, checkBudgets, shareFiles } from './web_tiers.mjs';
+import { TIER_DEFAULTS, BUDGET_ITEMS, encodingKey, budgetsFor, checkBudgets, shareFiles, foliageSplit } from './web_tiers.mjs';
 
 const args = process.argv.slice(2);
 const project = args[0];
@@ -479,13 +479,13 @@ const { textureClasses, noMips } = classReport(policy, tagged);
 const questEncoded = new Map();
 if (tiers) for (const t of doc.getRoot().listTextures()) questEncoded.set(t, { image: t.getImage(), mime: t.getMimeType() });
 // colour pixels after the cap, for the Mpix budget (lightmaps and normal maps are not colour; read back from the KTX2 header)
-const colourMpix = pol => [...pol].filter(([, p]) => /^colour/.test(p.cls)).reduce((m, [t]) => {
-  const [w, h] = t.getMimeType() === 'image/ktx2' ? (k => [k.width, k.height])(ktx2Info(t.getImage())) : (t.getSize() || [0, 0]);
-  return m + w * h / 1e6;
-}, 0);
+const texMpix = t => { const [w, h] = t.getMimeType() === 'image/ktx2' ? (k => [k.width, k.height])(ktx2Info(t.getImage())) : (t.getSize() || [0, 0]); return w * h / 1e6; };
+const colourMpix = pol => [...pol].filter(([, p]) => /^colour/.test(p.cls)).reduce((m, [t]) => m + texMpix(t), 0);
 const questMpix = colourMpix(policy), questTextureMB = sizes() / 1e6;
 // draw calls of the final document, as merge_static.mjs counts them (primitives of the mesh nodes; an instanced node is one)
 const questDrawCalls = doc.getRoot().listNodes().reduce((n, nd) => n + (nd.getMesh() ? nd.getMesh().listPrimitives().length : 0), 0);
+// the foliage's share of both (web_tiers.mjs foliageSplit; VEGETATION.md item 8): scene totals, the same textures as questMpix
+const questFoliage = foliageSplit(doc, t => (/^colour/.test((policy.get(t) || {}).cls || '') ? texMpix(t) : 0));
 
 const lmAfter = doc.getRoot().listNodes().filter(n => n.getExtension('EPIC_lightmap_textures')).length;
 const notKtx = !doKtx ? [] : doc.getRoot().listTextures().filter(t => t.getMimeType() !== 'image/ktx2').map(t => t.getName() || t.getURI());
@@ -663,14 +663,14 @@ const budgets = (() => {
   const { limits: lim, from } = budgetsFor(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'Plugins', 'WebShip', 'Templates', 'Profiles'), intakeAll);
   const dl = [...sceneFiles.filter(f => !/^layers([\\/]|\.json$)/.test(path.relative(outDir, f.path))), ...dataFiles].reduce((n, f) => n + f.size, 0);
   const c = checkBudgets(lim, { download_mb: +(dl / MB).toFixed(1), draw_calls: questDrawCalls, mpix: +questMpix.toFixed(1) });
-  return { profile: intakeAll.profile || null, from, ...c };
+  return { profile: intakeAll.profile || null, from, ...c, foliage: questFoliage };
 })();
 const out = {
   src: fs.statSync(src).size, dst: sceneBytes, limits, seconds: Math.round((Date.now() - t0) / 1000),
   texturesBefore: before.textures, textureMBBefore: +(before.textureBytes / 1e6).toFixed(1),
   texturesAfter: doc.getRoot().listTextures().length, textureMBAfter: +questTextureMB.toFixed(1),
   lightmappedNodes: lmAfter, notKtx2: notKtx, cap, colorMode, textureClasses, nearColourDemoted: policy.demoted.length, nearColourDemotedNames: policy.demoted.map(t => t.getName() || t.getURI()), nearColourUastcMB: +policy.nearUastcMB.toFixed(1),
-  normalsSized: [...policy].filter(([, p]) => /^normal/.test(p.cls) && /\(small:/.test(p.reason)).map(([t, p]) => ({ name: t.getName() || t.getURI(), cap: p.cap, size_m: +p.size.toFixed(2) })), texturesWithoutMips: noMips.length, instancedMeshes: instanced, instancedNodes: instanceNodes, lightmappedInstanced: globalThis.__lmInstanced, merge: mergeRecord, cull: cullRecord, collisionPack, manifest, budgets: budgets.items, budgetsFrom: budgets.from,
+  normalsSized: [...policy].filter(([, p]) => /^normal/.test(p.cls) && /\(small:/.test(p.reason)).map(([t, p]) => ({ name: t.getName() || t.getURI(), cap: p.cap, size_m: +p.size.toFixed(2) })), texturesWithoutMips: noMips.length, instancedMeshes: instanced, instancedNodes: instanceNodes, lightmappedInstanced: globalThis.__lmInstanced, merge: mergeRecord, cull: cullRecord, collisionPack, manifest, budgets: budgets.items, budgetsFrom: budgets.from, budgetsFoliage: budgets.foliage,
   tiers: tiers ? { quest: { dir: 'scene_c', cap, colorMode, MB: +(sceneBytes / MB).toFixed(1), textureMB: +questTextureMB.toFixed(1), colourMpix: +questMpix.toFixed(1), drawCalls: questDrawCalls },
     hd: { ...hdRecord, MB: +(hdRecord.ownMB + hdRecord.sharedMB).toFixed(1) } } : null,
 };
@@ -685,6 +685,9 @@ if (tiers) console.log(`tiers: Quest ${(sceneBytes / MB).toFixed(1)} MB (colour 
 {
   const b = budgets.items, f = k => `${k} ${b[k].value}/${b[k].limit}${b[k].over ? ' OVER' : ''}`;
   console.log(`budgets (${budgets.from}): ${BUDGET_ITEMS.map(f).join(', ')}`);
+  const fd = budgets.foliage.draw_calls, fm = budgets.foliage.mpix;
+  console.log(`  of which foliage (scene totals, not a frame): draw calls ${fd.grass + fd.plant} (grass ${fd.grass}, other plants ${fd.plant}), ` +
+    `Mpix ${(fm.grass + fm.plant).toFixed(1)} (grass ${fm.grass}, other plants ${fm.plant}); overdraw needs a render: viewer ?overdraw=1`);
   if (budgets.warnings.length) console.warn(`WARN budgets over (Quest tier): ${budgets.warnings.join('; ')}`);
 }
 if (over.length || siteBytes > siteLimit) {

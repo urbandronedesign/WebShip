@@ -29,6 +29,8 @@ import { A2C, a2cWanted, guardShadowPass, LEAF_VAR_OPTS, leafVarOptions, addLeaf
 import { PLANT_AMB_OPTS, plantAmbOptions, computePlantVisibility } from './plant_ambient.js';
 import { CANOPY_OPTS, canopyOptions, addCanopyToScene } from './canopy.js';
 import { installVegetation, impostorOptions, clustersOptions } from './impostors.js';
+import { foliageTier, grassThinOptions } from './grass_thin.js';
+import { createOverdraw, overdrawMode, drawSplit } from './overdraw.js';
 import { createTour } from './tour.js';
 import { loadCredits, creditsPage } from './credits.js';
 import { createQuality, chooseTier } from './quality.js';
@@ -127,6 +129,7 @@ let glass = null, photo = null;                   // glass.js tint presets, phot
 let tour = null;                                  // tour.js: the camera stops of tour.json (no file = null)
 let veg = null;                                   // impostors.js: foliage clusters + impostors (null: none / WebGPU)
 let vegSide = null, vegKtx2 = null, vegParser = null;   // what the install needs from the scene load
+let overdraw = null, overdrawText = '';               // overdraw.js: ?overdraw=1|all, the foliage overdraw view (desktop)
 let start = scenarioStart(null), lightLayers = null;   // the load-time ?scene= switch (light_layers_plan.js)
 // lighting scenarios (applyScenarioLights): the scene's own lights.json, the baked sun light, the PMREM generator
 let mainLights = null, bakedSun = null, pm = null, irrOn = false, probesCaptured = false;
@@ -911,11 +914,20 @@ async function main() {
   // foliage clusters + impostors (impostors.js, VEGETATION.md item 7): after the probes' irradiance (the plants' own
   // materials are the impostors' templates). ?clusters=0 one InstancedMesh per plant mesh as exported, ?imp=0 no impostors,
   // ?imp=<k> every switch distance x k, ?impgrass=0|1 the grass species, ?impblend=1 the nearest frame only. WebGL only.
-  if (visual && !WGPU && vegParser && (params.get('imp') !== '0' || params.get('clusters') !== '0')) {
+  // The foliage budget follows the DEVICE's tier (grass_thin.js foliageTier: a headset, phone or software renderer = quest,
+  // a desktop GPU = hd; ?tier= forces it), not the scene tier loaded (an export without an HD tier loads scene_c/ everywhere).
+  // ?grassthin=0 off, ?grassthin=<k> on at any tier with every distance x k (VEGETATION.md item 8).
+  let vegGpu = '';
+  try { const gl = !WGPU && renderer.getContext(), x = gl && gl.getExtension('WEBGL_debug_renderer_info'); vegGpu = x ? gl.getParameter(x.UNMASKED_RENDERER_WEBGL) : ''; } catch { /* optional */ }
+  const fTier = foliageTier({ ua: navigator.userAgent, gpu: vegGpu, query: params.get('tier'), native: NATIVE,
+    coarse: typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches });
+  const thinOpts = grassThinOptions(params.get('grassthin'), { tier: fTier });
+  if (visual && !WGPU && vegParser && (params.get('imp') !== '0' || params.get('clusters') !== '0' || thinOpts.on)) {
     try {
       veg = installVegetation({ scene, visual, parser: vegParser, entries: litEntries, ktx2: vegKtx2, sideUrl: vegSide,
         opts: { imp: impostorOptions(params.get('imp'), { grass: params.get('impgrass'), blend: params.get('impblend') }),
-                clusters: clustersOptions(params.get('clusters')), irr: irrOn } });
+                clusters: clustersOptions(params.get('clusters')), irr: irrOn, thin: thinOpts } });
+      console.log(`[webship] foliage budget: tier ${fTier}, grass thinning ${thinOpts.on ? `on (x${thinOpts.k}, ${thinOpts.curve.near}-${thinOpts.curve.far} m)` : 'off'}`);
       veg.ready.then(() => console.log(`[webship] vegetation: ${veg.summary()} (clusters ${veg.stats.msClusters} ms, impostors ${veg.stats.msImpostors} ms` +
         (veg.stats.skipped.length ? `; skipped ${veg.stats.skipped.map(x => x.id + ': ' + x.why).join('; ')}` : '') + ')'))
         .catch(e => console.warn('[webship] impostors failed', e));
@@ -933,7 +945,10 @@ async function main() {
   const particles = await createParticles({ scene, renderer, camera, fx: params.get('fx'),   // ?fx=0 off, ?fx=rain|snow weather
     isVR: NATIVE || /OculusBrowser|Quest/i.test(navigator.userAgent),
     irradianceAt: probes.some(p => p.sh) ? createIrradianceField(probes, { collider }).irradianceAt : null });
-  window.__app = { THREE, scene, rig, camera, renderer, walker, grab, variants, xr, collider, lightLayers, veg };
+  // ?overdraw=1 (alpha-tested, kept fragments) | all (every foliage fragment): the foliage overdraw view (overdraw.js), desktop
+  if (visual && !WGPU && overdrawMode(params.get('overdraw'))) overdraw = createOverdraw(renderer, scene, camera, { mode: overdrawMode(params.get('overdraw')) });
+  window.__app = { THREE, scene, rig, camera, renderer, walker, grab, variants, xr, collider, lightLayers, veg,
+    foliage: { tier: fTier, thin: thinOpts, overdraw: mode => createOverdraw(renderer, scene, camera, { mode }), drawSplit: () => drawSplit(renderer, scene, camera) } };
   window.__ready = true;
   loading.ready();                                     // fade from black into the start view, help collapsed
 
@@ -978,7 +993,10 @@ async function main() {
       walker.eye(camera.position);
     } else orbit.update();
     if (veg) veg.update(camera.getWorldPosition(vegEye), shadowState(renderer.shadowMap));
-    if (fx) fx.render(); else renderer.render(scene, camera);
+    if (overdraw) {
+      overdraw.render();
+      if (DEBUG && frames === 0) { const s = overdraw.measure(); overdrawText = `overdraw (${s.mode}): foliage ${s.meanFoliageCovered} layers / covered px, p95 ${s.p95Foliage}, ${Math.round(100 * s.foliageShare)} % of fragments`; }
+    } else if (fx) fx.render(); else renderer.render(scene, camera);
     hud.style.display = DEBUG ? '' : 'none';           // visitors: no developer HUD (messages go to the toast)
     if (!DEBUG) return;
     const f = walker.feet();
@@ -992,7 +1010,8 @@ async function main() {
       (visual ? `<br>${view === 'scene' ? visualInfo : 'collision view'} (6) · exposure ${renderer.toneMappingExposure.toFixed(2)} ([ ])` : '') +
       (windMaterialCount() ? `<br>wind sway: ${windMaterialCount()} foliage materials (?wind=0 off)` : '') +
       (lod && lod.total ? `<br>distance culling: ${lod.culled()} of ${lod.total} small props hidden` : '') +
-      (veg ? `<br>vegetation: ${veg.summary()} (?clusters=0, ?imp=0)` : '') +
+      (veg ? `<br>vegetation: ${veg.summary()} (?clusters=0, ?imp=0, ?grassthin=0)` : '') +
+      (overdraw ? `<br>${overdrawText}` : '') +
       (visual ? `<br>reflections: ${probesOn ? probes.length + ' local probes' : 'generic environment'} (P)` +
         (mirrors.length ? `, ${mirrors.length} planar mirror${mirrors.length > 1 ? 's' : ''} (M)` : '') +
         (unbaked && unbaked.added.length ? `<br>live lights: ${unbaked.added.join(', ')} ${unbaked.group.visible ? 'on' : 'off'} (L)` : '') : '') +

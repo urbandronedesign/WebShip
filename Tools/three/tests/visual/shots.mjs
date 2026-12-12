@@ -1,5 +1,5 @@
 // Visual regression gate, step 1: screenshots of an exported map in headless Chrome.
-//   node tests/visual/shots.mjs <Project> [--out <dir>] [--port 8962] [--stops N] [--params "post=ssr&fill=0"]
+//   node tests/visual/shots.mjs <Project> [--out <dir>] [--port 8962] [--stops N] [--params "post=ssr&fill=0"] [--ua quest|<string>]
 // Serves the export with serve.py (the engine Python, started and killed here), loads the viewer once per view
 // (the start view, then each stop of <Project>/WebShip/three/tour.json), 1280x720, and writes <view>.png + shots.json
 // (seconds, draw calls, triangles, exposure, console errors per view). The first view lets the viewer measure its
@@ -15,15 +15,19 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SERVE = path.resolve(here, '..', '..', 'serve.py');
 const W = 1280, H = 720;
+// --ua quest: the Quest 3 Browser's user agent, so the viewer takes its headset paths (wind cap, probe size, light layers,
+// clear glass, the Quest foliage budget...): a desktop PROXY of the Quest path, rendered by this machine's GPU
+export const QUEST_UA = 'Mozilla/5.0 (X11; Linux x86_64; Quest 3) AppleWebKit/537.36 (KHTML, like Gecko) OculusBrowser/37.0.0.0 SamsungBrowser/4.0 Chrome/132.0.0.0 VR Safari/537.36';
 
 export function parseArgs(argv) {
-  const o = { project: null, out: null, port: 8962, stops: Infinity, params: '' };
+  const o = { project: null, out: null, port: 8962, stops: Infinity, params: '', ua: null };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--out') o.out = argv[++i];
     else if (a === '--port') o.port = Number(argv[++i]);
     else if (a === '--stops') o.stops = Number(argv[++i]);
     else if (a === '--params') o.params = argv[++i].replace(/^[?&]/, '');
+    else if (a === '--ua') { const u = argv[++i]; o.ua = u === 'quest' ? QUEST_UA : u; }
     else if (!a.startsWith('--') && !o.project) o.project = a;
     else throw new Error(`unknown argument ${a}`);
   }
@@ -99,6 +103,7 @@ export async function main(argv) {
       const file = slug(i, v.name) + '.png', t0 = Date.now(), errors = [];
       const page = await browser.newPage();
       await page.setViewport({ width: W, height: H, deviceScaleFactor: 1 });
+      if (o.ua) await page.setUserAgent(o.ua);
       // a 404 console line carries no URL: take it from the response instead, and let the optional files (favicon, site.json,
       // glass_presets.json: the loading screen's and the glass tints' project overrides, credits.json: the Sketchfab attribution page,
       // effects.json, tour.json ...) be absent without failing the view

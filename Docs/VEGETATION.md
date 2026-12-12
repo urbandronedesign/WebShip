@@ -26,6 +26,10 @@ for the rest. Everything below was measured; what was not is marked as such.
   `before`, `after6`, `after5`, `after3` (each includes the earlier items), views `start`, `palm`, `fargrass`. The ID mask now
   keeps the cut-out (the colour map + alpha test), so its grass pixels measure coverage; a third render of the mask with
   every map sampled at level 0 only (no mips: aliased but unbiased) is the reference coverage.
+- Plan item 8 (2026-12-12, below): the same three views, **as a Quest proxy on the desktop**: the Quest 3 Browser's user
+  agent (`shots.mjs --ua quest`, so the viewer takes its headset paths) and `?tier=quest`; stages `base8` (`?grassthin=0`) and
+  `after8` in `<Project>\WebShip\three\shots\20261212-vegplan\`, each view folder also holding `overdraw_test.png` /
+  `overdraw_all.png` (the `?overdraw` heat views).
 - Plan item 2 (2026-12-12, below): the same three views and method, stage `after2` (includes 6, 5 and 3), against `after3`.
 - Plan item 4 (2026-12-12, below): the same three views and method on the re-export of 2026-12-12 08:38, stages `base4`
   (`?canopy=0`, so items 6, 5, 3, 2 on the new export) and `after4`. Plus a measure of **volume**: a third render of the
@@ -808,6 +812,137 @@ codec sRGB-aware is a small change, but it coarsens the encode quantisation near
 coarser there in linear terms), which `tests/denoise.test.mjs` pins and would need re-deriving. `compress.mjs` builds the
 lightmaps' mips from the encoded bytes (a small bias at distance only).
 
+### Plan item 8 (2026-12-12; `viewer/grass_thin.js`, `viewer/overdraw.js`, `impostors.js`, `web_tiers.mjs`): Quest budget
+
+**No Quest was connected.** Every number below is the RTX desktop in headless Chrome (ANGLE D3D11, 1280 x 720, MSAA) taking
+the Quest's code paths: the Quest 3 Browser user agent (wind cap, 128 px probes, 4 light layers, clear glass, the Quest foliage
+budget) and `?tier=quest` (Serre has one tier: `scene_c/` loads everywhere). What is a property of the scene (layers per
+pixel, fragment shares, draw calls, triangles, coverage) carries over to the headset; frame times do not (the RTX is not
+fill-bound here and the medians move by 0.5-4 ms between two runs of the same URL). Not reproduced: the Quest's eye
+resolution (Quest 3 2064 x 2208 per eye at `xrscale` 1.0), multiview, fixed foveation, the tiler's binning.
+
+**1. The overdraw measure** (`?overdraw=1|all`, `overdraw.js`). Every fragment adds one to a count target (grass, other
+foliage + impostors, the rest in three channels), shown as a heat map; `measure()` reads it back. Two modes bound a tiled GPU's
+cost: `1` (`test`) = the fragments drawn with the real alpha and depth test in three's draw order, a lower bound (a discarded
+fragment ran its shader and is not counted); `all` = foliage with its alpha test and depth write off, every blade card's
+fragment in front of the solid scene, an upper bound (Adreno / Mali give a discarding draw no early depth write, so layers
+behind a cut-out leaf are shaded too). `drawSplit()` counts one render's draw calls and triangles by class.
+
+| view (`base8`) | foliage covers | foliage layers / covered px, mean (test / all) | p95 (test / all) | max (all) | foliage share of all fragments (test / all) | grass share of the foliage fragments (test / all) |
+|---|---|---|---|---|---|---|
+| start | 11 / 17 % of the frame | 1.69 / 3.58 | 4 / 11 | 46 | 18 / 40 % | 12 / 19 % |
+| palm | 19 / 31 % | 1.43 / 2.03 | 3 / 5 | 23 | 19 / 34 % | 0 / 0 % |
+| far grass | 15 / 26 % | 1.88 / 3.87 | 4 / 13 | 47 | 22 / 48 % | 5 / 8 % |
+
+All layers of every class, whole frame: 1.08 / 1.51 (start), 1.40 / 1.85 (palm), 1.35 / 2.09 (far grass) per pixel.
+**The overdraw is the trees' and palms' crowns, not the grass**: the heat maps (`all`) are white (10+) in the near palm crowns and the
+tree canopy, the grass band a thin mix of blue to red; the impostor quads show as flat blue cards (one layer each). The grass is 0-19 % of the foliage fragments.
+
+Draw calls and triangles by class (`base8`; the clusters split the grass into ~55 draws):
+
+| view | draws: other / plants / grass / impostors | triangles: other / plants / grass |
+|---|---|---|
+| start | 322 / 70 / 54 / 6 = 452 | 1.72 M / 403 k / 399 k = 2.52 M |
+| palm | 132 / 53 / 31 / 8 = 224 | 0.77 M / 227 k / 197 k = 1.19 M |
+| far grass | 335 / 77 / 56 / 17 = 485 | 1.86 M / 298 k / 428 k = 2.59 M |
+
+**2. Grass density by distance** (`?grassthin`, `grass_thin.js`; on by default on the Quest tier, off on a desktop GPU).
+- **Which clumps:** a threshold h in [0, 1) per clump, pcg3d of its pivot in world centimetres (the third word; item 5's colour
+  jitter takes the first two: tested uncorrelated), so the same clumps go at the same distance on every frame and reload,
+  whatever the instance order. Drawn while h < T(d), d the head-to-pivot distance.
+- **The curve (Quest):** T = 1.15 to 6 m (every clump), smoothstep down to 0.55 at 18 m (55 % of the clumps), `?grassthin=<k>`
+  scales both distances. A clump is not dropped at once: its scale fades with (T - h) / 0.15, so it shrinks away over a few
+  metres (no pop; tested continuous). An optional hard cap (`capM`, off) is there as a distance budget for a larger site.
+- **Coverage compensation:** the clumps that stay scale by 1 / sqrt(A), A = the expected area left (each clump's area goes as
+  its scale squared; closed form of the fade, tested against integration), capped at 1.5x: the expected covered area stays
+  1 up to 18 m (1.5^2 x 0.45 = 1.0 at the floor).
+- **Cost where it saves:** the vertex shader does the exact test every frame (a hash and a smoothstep per vertex); the saving
+  comes from item 7's clusters: once the frozen shadow map is drawn (it keeps the full field's shadows), each grass cluster's
+  list is rebuilt without the clumps the shader surely drops (h >= T(d - 1 m): conservative, tested never to miss a drawn
+  clump), on the same 0.5 m head moves as the impostor lists. Serre: 1724-1740 of the 2539 clumps listed.
+- Tried first, `minT` 0.45 and a 1.45x cap (expected area 0.74 at range): far-grass coverage -13 % (whole frame) / -8 % (the far
+  rect), visible as a sparser band under the deck. Shipped: 0.55 / 1.5x.
+
+| | base8 (`grassthin=0`) | after8 (default) | `grassthin=0.7` (first curve) | `grassthin=1.5` (first curve) |
+|---|---|---|---|---|
+| grass triangles drawn, start / palm / far grass | 399 k / 197 k / 428 k | **269 k / 148 k / 282 k** (-33 / -25 / -34 %) | 212 k / 116 k / 222 k | 310 k / 180 k / 326 k |
+| grass coverage (ID mask, alpha test), start | 16473 px | **16433** (-0.2 %) | 15135 | 16260 |
+| far-grass view, whole frame / far rect | 10127 / 5868 | **9562 / 5983** (-5.6 / +2.0 %) | 8664 / 5321 | 9964 / 5751 |
+| foliage fragments (all), start / far grass | 555 k / 916 k | 546 k / 909 k (-1.6 / -0.8 %) | 532 k / 900 k | 549 k / 912 k |
+| layers per covered px (test), all views | 1.69 / 1.43 / 1.88 | the same | | |
+
+Grass colour unchanged (far-grass region 129,130,79 -> 129,131,79). By eye (`base8` vs `after8`, the far grass zoomed 2x): fewer,
+slightly larger clumps in the 10-20 m band when the two are flipped; the field reads the same, no gaps. **It saves vertices, not
+fill:** a third of the grass triangles (5-6 % of the frame's), the foliage fragments by 1-2 %.
+
+**3. Impostors per tier.** From the same runs (`noimp` = `imp=0&grassthin=0`, `impgrass` = `impgrass=1&grassthin=0`):
+
+| far-grass view | no impostors | trees / palms / ferns (default) | + grass impostors |
+|---|---|---|---|
+| draws / triangles | 477 / 2.62 M | 485 / 2.59 M | 453 / 2.27 M |
+| foliage fragments test / all | 273 k / 809 k | 269 k / 916 k | 267 k / 1470 k |
+| layers per covered px test / all, p95 all | 1.91 / 4.16, 14 | 1.88 / 3.87, 13 | 1.89 / 5.60, 20 |
+| start: foliage fragments all | 534 k | 555 k | 1421 k (p95 25) |
+
+- **Trees, palms, ferns, shrubs: kept on the Quest tier.** On Serre they are 6-17 draws a view; they save 1 % of the
+  triangles and move the fragments by -2 % (lower bound) to +4..+13 % (upper bound: an impostor quad with its alpha test off is
+  a full card): neutral within the bounds. They are what a larger site needs (Serre's trees switch past 20-78 m, the greenhouse
+  is ~50 m), so the default stays as item 7 left it; `?imp=0` remains the escape.
+- **Grass impostors: off on the Quest tier too** (`FOLIAGE_BUDGET.quest.impGrass` false, as on the desktop). They cut the grass
+  triangles by 75 % but the upper bound of the foliage fragments by +60 % (far grass) to +156 % (start: p95 11 -> 25 layers),
+  each fragment fetching six atlas texels, and item 7 judged them blotchy. The grass thinning takes a third of the grass
+  vertices without either cost.
+
+**4. The export's budgets** (`compress.mjs`, `web_tiers.mjs foliageSplit`). Serre's last export reported `draw_calls 910/900 OVER`
+and `mpix 259.3/120 OVER`. Both are **scene totals, not a frame**: draw_calls = every primitive of every mesh node (an instanced
+node once), mpix = the texels of every non-normal, non-lightmap texture after the cap (colour, metal / roughness, occlusion:
+GPU memory, not screen pixels). Split by material (foliage = `extras.wsWind` or `MI_Imp_*`, bark included; grass by name):
+
+| Serre_GRP01 scene_c | grass | other plants (leaves + bark) | the rest | total / budget |
+|---|---|---|---|---|
+| draw calls (primitives) | 7 | 200 (131 leaf, 69 bark) | 703 | 910 / 900 |
+| Mpix | 10.5 (5.2 colour + 5.2 roughness) | 53.7 (26.4 leaf colour, 18.5 bark, 8.7 roughness) | 195.2 (133.3 colour, 58.2 metal / roughness, 3.7 occlusion) | 259.3 / 120 |
+
+So the Mpix overrun is not the foliage (the rest alone is 1.6x the budget: archviz surfaces' colour and packed roughness maps);
+the draw-call total passes the budget by 10 only because of the foliage's 207 primitives, but a frame draws 224-485 of the
+viewer's calls (above), half the budget, so this is not a frame problem either. Nothing to fix in the foliage for these two
+items; what the summary lacked was the split. `compress.mjs` now prints it under the budget line and writes
+`scene_c.json` `budgetsFoliage` (`{draw_calls: {grass, plant, other}, mpix: {...}}`). The overdraw is not in the export summary:
+it needs a render (the viewer's `?overdraw=1`).
+
+**5. Fixed foveation:** already the Quest default (`quality.js`: `setFoveation(0.5)` before the session, adaptive 0.3-1.0 on
+the measured frame time, `?foveation=` pins it). Not duplicated. It cuts the periphery's shading rate, which is where the
+grass at range mostly sits in a level view.
+
+Frame time, desktop proxy (medians of 300 frames; CPU = `render()`, full = render + a 1 px read-back, GPU = timer query):
+
+| view | base8 run 1 | base8 run 2 | after8 | no impostors | + grass impostors |
+|---|---|---|---|---|---|
+| start CPU / full / GPU ms | 2.7 / 3.4 / 0.80 | 2.3 / 3.0 / 0.65 | 3.5 / 4.2 / 0.90 | 4.2 / 4.9 / 1.06 | 3.0 / 3.8 / 0.75 |
+| palm | 1.4 / 2.2 / 0.14 | 1.2 / 2.0 / 0.16 | 1.7 / 2.7 / 0.15 | 1.3 / 2.1 / 0.15 | 1.4 / 2.3 / 0.30 |
+| far grass | 2.8 / 3.5 / 0.93 | 7.1 / 7.7 / 2.05 | 3.3 / 4.0 / 0.96 | 3.2 / 4.0 / 0.96 | 2.7 / 3.4 / 0.86 |
+
+Within the noise on this GPU (two runs of `base8` differ by up to 4 ms on the far-grass view): the desktop says nothing about
+the Quest's fill rate, which is why the overdraw and triangle counts above are the item's evidence.
+
+**Per-tier defaults** (`FOLIAGE_BUDGET`; the tier is the device's, `foliageTier`: a headset, phone or software renderer =
+quest, a desktop GPU = hd, `?tier=` forces it): Quest: grass thinning on (6-18 m, 55 %, 1.5x), tree / palm / fern impostors on,
+grass impostors off, foveation 0.5 adaptive; desktop: no thinning (`?grassthin=1` turns it on), the same impostors.
+
+**To check on a real Quest** (Quest Browser over `serve_https.py`, `?debug=1`, the perf panel): the frame time with
+`?grassthin=0` against the default at the three views (vertex-bound or not: the item's bet is that the tiler's binning pass
+pays for the grass vertices); `?imp=0` against the default (the fragment bounds straddle zero); whether the thinned band
+under the deck is visible in the headset (it was not at 1280 x 720; the Quest's eye is 1.6x wider); that a clump shrinking at
+its distance is not seen as motion in stereo (it scales about its own pivot, both eyes from one head distance); the
+foveation level the adaptation settles at. The heat maps (`?overdraw`) are a desktop tool: in VR the view is not drawn.
+
+Tests: `tests/quest_budget.test.mjs` (9: the tier defaults and switches, the hash's stability / uniformity / independence from
+the colour jitter, the density curve, the coverage compensation by integration and over hashed clumps, the conservative lists,
+the vertex patch's place and cache key, the grass clusters' lists on a real three scene incl. hold and `?grassthin=0`, the
+overdraw statistics, the export's foliage split).
+
+Not covered: the WebGPU path (`?post=`), grass impostor species (`?impgrass=1`: not thinned), merged grass meshes.
+
 ## Plan for the rest, ranked
 
 Effort: S < 1 day, M 1-3 days, L a week or more. Quest cost: per-pixel cost on the headset's tiled GPU.
@@ -821,7 +956,7 @@ Effort: S < 1 day, M 1-3 days, L a week or more. Quest cost: per-pixel cost on t
 | 5 | **DONE 2026-12-12 (above).** **Per-instance colour variation + inner-canopy darkening**: a small hue / value jitter from the instance id, and a gradient from the pivot (height or distance) as cheap AO | medium-high: breaks the cloned look of 16,932 instances | S | negligible | viewer |
 | 6 | **DONE 2026-12-12 (above): far grass 36 -> 103 % of its coverage, -0.33 MB.** **Alpha quality**: alpha-to-coverage with MSAA in WebXR (the Quest supports it); coverage-preserving alpha mipmaps (scale each mip's alpha so the alpha-test coverage matches the top mip, in `compress.mjs`) so far leaves don't thin out; UASTC for foliage colour + alpha (done: `alpha_uastc`); coverage-preserving mips now matter most (far grass thins out since item 1) | high once item 1 brings the alpha back | M | A2C cheap with MSAA on; UASTC costs download (about 4x ETC1S) | viewer + compress |
 | 7 | **DONE 2026-12-12 (above): export 24 species, 18.7 MB; viewer: clusters (triangles -10 to -31 %), impostors for trees / palms / ferns / shrubs by default, grass impostors off (blotchy; `?impgrass=1`).** **Impostors for the web**: the far plants are full meshes today (impostors are UE-only). Octahedral (hemi-octahedral) impostors with normal + depth atlases and a dithered cross-fade, rendered under the baked light; plus spatially clustered `InstancedMesh` so frustum culling works (one InstancedMesh's bounding sphere spans the whole greenhouse and never culls) | high for frame time; medium for the look | L | saves vertex work and overdraw at range | export + viewer |
-| 8 | **Quest budget**: overdraw / alpha test is the limiter on tile GPUs: budget foliage layers, grass density by distance, fixed foveation | needed before a Quest sign-off | M | the point of it | viewer (+ intake `grass_keep`) |
+| 8 | **DONE 2026-12-12 (above), desktop proxy, no Quest measured: the foliage overdraw is the tree / palm crowns (grass 0-19 % of the foliage fragments); grass thinned by distance on the Quest tier (-25 to -34 % grass triangles, coverage kept); grass impostors off there too; the export's budget overruns are not foliage.** **Quest budget**: overdraw / alpha test is the limiter on tile GPUs: budget foliage layers, grass density by distance, fixed foveation | needed before a Quest sign-off | M | the point of it | viewer (+ intake `grass_keep`) |
 | 9 | **MEASURED 2026-12-12 (above): a change is justified; the cause is the plants' ambient (too bright, sky-blue), not the grass colour or the sun.** **Grass tone**: compare against a UE view of the same grass before changing anything (cause 5). Next: `plantamb=bake` as the default for grass, the plant ambient's chroma from the floor lightmap (proposed above) | medium-high (grass, palms) | S | none | viewer |
 
 Season tint from the `.tm` is not needed for Serre_GRP01 (no season set); it matters only for a project whose

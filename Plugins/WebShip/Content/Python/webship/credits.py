@@ -79,11 +79,24 @@ def from_udatasmith(path: str | Path) -> list:
     return build(ET.parse(str(path)).getroot())
 
 
+def _kept(out_path: str) -> list:
+    """Entries another part of WebShip put in credits.json ("source": the Poly Haven sky, polyhaven.write_credit): a
+    rewrite from the .udatasmith keeps them."""
+    try:
+        with open(out_path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return []
+    lst = data.get("credits") if isinstance(data, dict) else None
+    return [c for c in lst or [] if isinstance(c, dict) and c.get("source")]
+
+
 def write(udatasmith: str | Path, out_path: str | Path) -> int:
     """Write credits.json next to the project's other WebShip files; returns the entry count. No credits = no file (and
-    no stale one): the viewer shows the Credits page only when the file exists."""
-    items = from_udatasmith(udatasmith)
+    no stale one): the viewer shows the Credits page only when the file exists. Entries with a "source" (the Poly Haven
+    sky) are kept."""
     out_path = str(out_path)
+    items = from_udatasmith(udatasmith) + _kept(out_path)
     if not items:
         if os.path.isfile(out_path):
             os.remove(out_path)

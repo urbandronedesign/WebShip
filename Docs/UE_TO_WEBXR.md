@@ -120,7 +120,7 @@ E:\UE5Projects\WebShip\Tools\three\export-all.ps1 -Project E:\UE5Projects\<Proje
 | `denoise` | Open Image Denoise on the lightmap atlases plus chart dilation (dilation only without the denoiser; off with `"web": {"denoise": false}`) | `scene.glb` rewritten, the export kept as `scene_raw.glb` |
 | `audit` | Scores the baked lightmaps (waste, black share, noise, clipping, seams) | `lightmap_audit.json`, `WebShip\reports\bake_quality.md` |
 | `probes` | Reflection captures and planar mirrors | `probes.json` |
-| `lights` | Lights that are not in the lightmaps, the sky, the Twinmotion effect anchors | `lights.json`, `sky.hdr`, `effects.json` (copied from the Effects step) |
+| `lights` | Lights that are not in the lightmaps, the sky (and its ground projection: section 10), the Twinmotion effect anchors | `lights.json`, `sky.hdr`, `effects.json` (copied from the Effects step) |
 | `tour` | The map's cameras, the Twinmotion images the export dropped (from the `.tm` pose) and the PlayerStart as tour stops (those outside the scene are skipped) | `tour.json` |
 | `compress` | KTX2 + meshopt, instancing, draw-call merge, distance culling of small props, quality tiers and budget check | `scene_c/` (and `scene_c_hd/`, `scene_c.json`, `manifest.json`) |
 | `shots` | Optional, needs Chrome and `puppeteer-core`: headless screenshots at the start and the tour stops, to compare two exports | `shots\<date>\*.png`, `shots.json` |
@@ -368,3 +368,20 @@ that alpha, as UE blends a translucent surface), the glTF
 for a before / after on one export. compress.mjs keeps `extras.webship_glass` and `KHR_materials_ior` (glTF-Transform's
 dedup compares extras, so two materials differing only in the marker stay apart; merge_static.mjs never merges
 materials and leaves BLEND ones alone).
+
+## 10. The HDRI backdrop (sky and ground)
+
+**In Unreal** the lighting step can ground-project the sky's HDRI: the dome `WS_HDRISky` is centred on the main building
+at the ground, and its material (`M_WS_HDRIBackdrop`) shows the image's lower half as a ground seen from where people
+stand, not a picture at infinity (USER_GUIDE, the Lighting card: **Backdrop**, and **Poly Haven...** to pick an HDRI
+from Poly Haven inside the panel). It is automatic for a scene with no sky of its own (a bundled sky with a synthetic
+ground) and, with `"backdrop_mode": "auto"`, for any HDRI that has a real ground (a Poly Haven photograph, a custom file);
+`webship/backdrop.py` decides it and finds the centre, the radius and the projection height (the weighted median eye
+height of the player start and the tour cameras).
+
+**On the web** the `lights` step reads the projection back from the dome (`lights.json` `"sky"` `"backdrop"`: projection
+centre, ground height, height and radius, in the glTF frame of every light position) and the viewer rebuilds it with
+three.js's `GroundedSkybox` around the same point, turned and exposed like the plain sky it replaces (THREE_VIEWER.md,
+the `lights.json` contract). A photographed ground only: a sky-only image's synthetic ground stays UE's, and the viewer
+shows that sky as before. `?backdrop=0` shows the plain background to compare; lighting scenarios bring their own.
+Re-run **Apply lighting** (or the lighting step), then the `lights` export step, after changing it.

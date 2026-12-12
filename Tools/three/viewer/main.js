@@ -9,6 +9,7 @@ import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
+import { GroundedSkybox } from 'three/addons/objects/GroundedSkybox.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { createWalker, teleportTarget, HEIGHT, WALK, RUN } from './physics.js';
 import { applyEpicLightmaps, makeMaterial, setUnlitSun, setUnlitFill, setSpecOcclusion, setGlassHook, LM_OPTS, FILL } from './lightmap.js';
@@ -33,6 +34,7 @@ import { foliageTier, grassThinOptions } from './grass_thin.js';
 import { createOverdraw, overdrawMode, drawSplit } from './overdraw.js';
 import { createTour } from './tour.js';
 import { loadCredits, creditsPage } from './credits.js';
+import { backdropParams, makeBackdrop, syncBackdrop, BACKDROP_RES } from './backdrop.js';
 import { createQuality, chooseTier } from './quality.js';
 import { createLoading } from './loading.js';
 import { createParticles } from './particles.js';
@@ -124,6 +126,7 @@ viewLights.add(new THREE.AmbientLight(0xffffff, 0.25));
 scene.add(viewLights);
 let envMap = null;                   // reflections only (lightmap.js drops its diffuse part)
 let skyTex = null;                   // the project's HDRI (lights.json "sky"): background of the lit view
+let backdrop = null;                 // backdrop.js: the ground-projected sky (lights.json sky.backdrop), else null
 const darkBackground = scene.background;
 
 const orbit = new OrbitControls(camera, renderer.domElement);
@@ -185,7 +188,9 @@ function setView(v) {
   if (lit) walkable.visible = false;
   viewLights.visible = !lit;
   scene.environment = lit && !probesOn ? envMap : null;
-  scene.background = lit && skyTex ? skyTex : darkBackground;
+  // a ground-projected sky covers the whole view: the plain clear colour behind it, not a second full-screen sky pass
+  scene.background = lit && skyTex && !backdrop ? skyTex : darkBackground;
+  if (backdrop) backdrop.visible = lit;
   renderer.toneMapping = lit ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
   if (fx) fx.pipeline.needsUpdate = true;
 }
@@ -313,8 +318,9 @@ function measureExposure() {
   const q = camera.quaternion.clone();
   const logs = [];
   let sum = 0, n = 0;
-  const bg = scene.background, glass = [];
+  const bg = scene.background, glass = [], bdWas = backdrop && backdrop.visible;
   scene.background = null;
+  if (backdrop) backdrop.visible = false;              // the sky doesn't count, projected or not
   visual.traverse(o => {
     if (o.isMesh) for (const m of [].concat(o.material)) if (m && m.userData.wsGlass && m.visible) { m.visible = false; glass.push(m); }
   });
@@ -334,6 +340,7 @@ function measureExposure() {
   finally {
     renderer.setRenderTarget(null); camera.quaternion.copy(q); camera.updateMatrixWorld(true); rt.dispose();
     scene.background = bg;
+    if (backdrop) backdrop.visible = bdWas;
     glass.forEach(m => { m.visible = true; });
   }
   if (logs.length < 100) return null;
@@ -388,8 +395,25 @@ function orientSky(tex, data) {
     scene.environmentRotation.set(0, domeYaw, 0);
   }
   scene.backgroundIntensity = sky.intensity || 1;
+  syncBackdrop(backdrop, scene);
   console.log(`[webship] sky ${sky.source || sky.hdri}, yaw ${THREE.MathUtils.radToDeg(scene.backgroundRotation.y).toFixed(1)} deg`);
   return tex;
+}
+
+// lights.json sky.backdrop (backdrop.js): the sky ground-projected around the building, as the UE dome shows it, built
+// again for each sky (a lighting scenario brings its own lights.json); none = the plain background. ?backdrop=0 never,
+// ?backdrop=1 also a sky-only image (its UE ground is synthetic). On a headset half the mesh resolution (one draw either way).
+// The caller's setView (load: the first one; a scenario: its own) puts the background behind it.
+function setBackdrop(data, tex) {
+  if (backdrop) { scene.remove(backdrop); backdrop.geometry.dispose(); backdrop.material.dispose(); backdrop = null; }
+  const p = backdropParams(data.sky, { param: params.get('backdrop'), far: camera.far });
+  if (p) {
+    const headset = NATIVE || /OculusBrowser|Quest/i.test(navigator.userAgent);
+    backdrop = makeBackdrop(GroundedSkybox, tex, p, headset ? BACKDROP_RES.headset : BACKDROP_RES.desktop);
+    scene.add(backdrop);
+    syncBackdrop(backdrop, scene);
+    console.log(`[webship] sky ${p.why}`);
+  }
 }
 
 // The sky exposed on its own, like an HDR photo: the interior's exposure (often 3-6 for a baked interior) burns a
@@ -415,6 +439,7 @@ function skyKey() {
   const median = ls[ls.length >> 1] * (scene.backgroundIntensity || 1);
   const k = Math.min(1, SKY_KEY / Math.max(median * renderer.toneMappingExposure, 1e-6));
   scene.backgroundIntensity *= k;
+  syncBackdrop(backdrop, scene);
   console.log(`[webship] sky key: median ${median.toFixed(3)}, background x${k.toFixed(2)}`);
 }
 
@@ -543,6 +568,7 @@ async function applyScenarioLights(scen, root, to, from) {
       if (c) orientSky(c.tex, data);
       else { const tex = await loadSky(data, root); c = { tex, env: pm.fromEquirectangular(tex).texture }; skyCache.set(to.id, c); }
       skyTex = c.tex; envMap = c.env; skyNew = true;
+      setBackdrop(data, c.tex);                          // the scenario's own projection, or none
       setView(view);                                     // background + environment of the lit view
     } catch (err) { console.warn('scenario sky.hdr not loaded', err); }
   }
@@ -765,6 +791,7 @@ async function main() {
         if (layers) skyCache.set(null, { tex: skyTex, env: envMap });
         visual.traverse(o => { if (/^WS_HDRISky/.test(o.name)) o.visible = false; });   // the flat-colour dome
         scene.background = skyTex;
+        setBackdrop(lightData, skyTex);                // the ground-projected sky when lights.json has one
       } catch (err) { console.warn('sky.hdr not loaded', err); }
     }
     visualInfo = `${sceneFile}: ${r.lit} meshes with lightmaps` + (r.skipped ? `, ${r.skipped} without` : '');

@@ -131,7 +131,9 @@ Also:
   attributes. Instanced components exported by UE carry no per-instance lightmap, hence the quest bake's expanded
   instancers.
 - **Sky:** `lights.json` `"sky"` names `sky.hdr` (the dome's HDRI, copied by the lights export) and its sun pixel; the
-  viewer turns it so that pixel faces the baked sun.
+  viewer turns it so that pixel faces the baked sun. When the UE dome is ground-projected (`"sky"` `"backdrop"`, a
+  photographed ground), the viewer shows the same projection with `GroundedSkybox` (`backdrop.js`) instead of the plain
+  background.
 - **Collision** leaves foliage out.
 - **Light layers load on the first switch** when the switches start where the bake had its lamps (`lights.json`
   `affects_world` per group); otherwise (lamps off in the bake but switches at 1, unknown state, `?scene=`, `?layers=eager`)
@@ -383,6 +385,7 @@ Combine with `&`, e.g. `?xrscale=0.8&mirrors=0`.
 | `leafspec=<k>` | 1 (0.25 with `plantamb=0`) | Override: the probe reflection on foliage without a lightmap x k, on top of the capture mixing (`plantamb=0`: the old 0.25 stopgap is the default) |
 | `shadow=<px>` | 4096 | Shadow map size (baked sun for unlit meshes, unbaked lights) |
 | `sky=0` | on | No HDRI background (`sky.hdr` from lights.json `"sky"`) |
+| `backdrop=0\|1` | on for a photographed ground | The ground-projected sky (`lights.json` `sky.backdrop`, `backdrop.js`): `0` = the plain background, to compare; `1` = also for a sky-only image (its ground in UE is synthetic, so the mirrored sky would lie on the floor here) |
 | `skykey=0` | on | The sky at the interior's exposure (default: the background alone dimmed until the HDRI's median sits at 0.6 after exposure; never brightened) |
 | `probes=0` | on | No reflection probes (generic environment) |
 | `probesize=<px>` | 256 desktop, 128 in a headset | Probe cube size (the SH irradiance of the probes comes from a separate 32 px cube) |
@@ -467,6 +470,7 @@ and the Lightmass bake already has the bounce and AO.
 | `reflections.js` | Renders one HDR cube per probe from the lightmapped scene; box projection; `probePicker` (smallest box containing a point) |
 | `mirrors.js` | Replaces the mirror-like surface at each planar reflection actor by a live planar reflection |
 | `lights.js` | Adds Stationary / Movable lights from `lights.json` (sun with shadows, spots, points; rect lights not yet) |
+| `backdrop.js` | The ground-projected sky: `backdropParams` (the `sky.backdrop` contract, `?backdrop=`, the radius kept under the far plane), `makeBackdrop` (three's `GroundedSkybox` at the projection centre, drawn first without depth, like a background), `syncBackdrop` (the background's turn and intensity) |
 | `post.js` | GTAO / SSR / SSGI pipelines (WebGPU only) |
 | `ssr.js` | Screen-space reflections on the WebGL path (`?ssr=`, `?ssrq=`): the switches per tier (`ssrOptions`), the march (GLSL, run inside the lit materials where the probe reflection is), the pipeline (`createSSR`: offscreen MSAA target, history, canvas copy), the ACES inverse of the history pass; pure weights and helpers for the tests (`tests\ssr.test.mjs`) |
 | `transparency.js` | Glass and blended materials (`?glass=old`, `?glassmarker=0`): the export's glass marker and the precedence rule (`glassRule`), the clear-glass heuristics, the pane's Fresnel alpha (heuristic and marker), the world-distance transparent sort, the per-mesh single pass of flat double-sided panes (`tests\transparency.test.mjs`, `tests\glass_marker.test.mjs`) |
@@ -535,6 +539,19 @@ and the Lightmass bake already has the bounce and AO.
 **`tour.json`** (`ws_tour.py`, optional, copied to the site): `{"stops": [...], "frame": "gltf-metres"}`. One stop per `CameraActor` (Twinmotion cameras keep their names, `"source": "camera"`; plus each Twinmotion image of the `.tm` that has no CameraActor of that name, from its pose track in the UE frame (cm, quaternion) through the same `to_gltf`, `"source": "tm"`, same scene check; a label starting with `_` is skipped), the PlayerStart first as `"Start"`: `name`, `position` (the EYE, metres), `direction` (unit forward vector), `fov` (horizontal degrees, informational: the viewer keeps its own), `order` (position in the list). Order = the label's trailing number (`Camera 2` before `Camera 10`), then labels without one. Same conversion as every export (`collision_export.to_gltf`). Fewer than two stops: no tour. A camera with no scene within 30 m, or no floor under its eye, is not a stop: it is listed under `skipped` (name, reason) and logged as `WEBSHIP_TOUR skipped:`.
 
 **`credits.json`** (`webship\credits.py`, written by `tm_intake` from the `.udatasmith` into `<Project>\WebShip\`, optional; `export-all.ps1` copies it next to `tour.json`, the site step into `scene\`): `{"credits": [{"name", "author", "licence" (CC BY, CC BY-SA...; an unknown slug as is), "slug", "url"?, "count"}]}`, one entry per author + model name (case-insensitive; `count` = placed copies), every licence listed. No Sketchfab props: no file, no Credits tab (the 404 is silent).
+
+**`lights.json` `"sky"`** (`webship\lights_export.py`, the `lights` step): `{"hdri": "sky.hdr", "source": <the .hdr's
+name>, "intensity", "rotation_deg"?, "sun_uv"?: [u, v from the top], "backdrop"?}`. `"backdrop"`, present when the UE dome is
+ground-projected (its material has `GroundZ` / `ProjectionCenter`, `webship\backdrop.py viewer_backdrop`):
+`{"projection_center": [x, y, z], "ground_y", "height", "radius", "photo_ground"}`, metres in the coordinates above (the
+same `(X, Z, Y) / 100` as every light's position): P = the projection centre (the visitors' eye height above the ground
+at the building's centre), `ground_y` the ground plane, `height` = P's height above it, `radius` the UE dome's (1-5 km;
+the viewer keeps it under 0.9 x its far plane), `photo_ground` false for a sky-only image whose ground UE synthesises
+(desaturated, warmed, blurred: the viewer then shows the plain background unless `?backdrop=1`). The viewer puts
+`GroundedSkybox(sky.hdr, height, radius)` at P, turned with `backgroundRotation` and dimmed with `backgroundIntensity`
+(the sky key), drawn first with no depth so every mesh draws over it; it takes the background's place (the clear colour
+behind it), is hidden for the auto exposure measure and the collision view, and is seen by the reflection probes. A
+lighting scenario's `lights.json` brings its own (`root + data.sky.hdri`, rebuilt on the switch).
 
 **`effects.json`** (`webship\effects.py`, Twinmotion intake step `effects`, optional, copied to the site): `{"frame": "gltf-metres", "effects": [...], "audio": [...]}`. Per effect: `type` (a `Templates\Particles\catalog.json` type: `fire`, `candle`, `smoke`, `steam`, `fountain`, `water_jet`, `waterfall`, `fog`, `dust`, `leaves`, `rain`, `snow`, `confetti`), `name`, `position` (metres, the anchor; a flame card: its base centre), `rotation_yaw` (degrees about +Y, right-handed: UE's yaw negated, so the anchor's forward, UE's actor X, is glTF `(cos, 0, -sin)`), `scale` (largest axis), `params` = the catalog defaults of the type (`size_m`, `rate`, `speed`, `colour` linear, `light` `{colour, intensity_cd, flicker}` or null, `sprite`), `niagara_present`. The viewer drops entries with an unknown type or a bad position and fills missing params from its own copy of the catalog defaults (`particles.js` `TYPES`, kept equal by `tests\particles.test.mjs`). `audio` (`name`, `position`, `asset`) is for the audio work, not drawn.
 

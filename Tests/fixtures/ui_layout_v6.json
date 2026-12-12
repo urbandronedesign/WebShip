@@ -2336,7 +2336,7 @@
      "halign": null,
      "valign": null,
      "props": {
-      "text": "Sky, sun and exposure for the next lighting setup. Blank rotation = automatic.",
+      "text": "Sky (a preset, Poly Haven, a file), backdrop, sun and exposure for the next lighting setup. Blank rotation = automatic.",
       "wrap": true
      },
      "typeface": "Regular",
@@ -2405,6 +2405,75 @@
        "Engine sky"
       ],
       "selected": "Engine sky"
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "HorizontalBox",
+     "name": "LightBackdropRow",
+     "parent": "LightBox",
+     "role": null,
+     "color": null,
+     "padding": [
+      0,
+      0,
+      0,
+      4
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "SizeBox",
+     "name": "LightBackdropBox",
+     "parent": "LightBackdropRow",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "min_width": 144
+     }
+    },
+    {
+     "class": "TextBlock",
+     "name": "LightBackdropLabel_Muted",
+     "parent": "LightBackdropBox",
+     "role": "NormalText",
+     "color": "Foreground@60",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Backdrop",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "ComboBoxString",
+     "name": "LightBackdrop",
+     "parent": "LightBackdropRow",
+     "role": "NormalText",
+     "color": null,
+     "padding": null,
+     "fill": true,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "options": [
+       "Auto",
+       "Ground-projected",
+       "Plain dome"
+      ],
+      "selected": "Auto"
      },
      "typeface": "Regular",
      "font_size": 10

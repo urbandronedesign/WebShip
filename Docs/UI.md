@@ -103,7 +103,8 @@ The panel is the Editor Utility Widget `/WebShip/EUW_WebShip` (`Plugins/WebShip/
 | **Quest APK** | The **Meta Quest 3** card: last APK, Build combo, **Build APK**, **Install and launch**, **Check connection**. |
 | **Web** | The **Web** card: last build, checks, Build combo, **Build web**, **Play last build**. |
 | **VR interaction** | The **Grab and variants** card: the VR status text, **Make grabbable**, **Not grabbable**, **Add variant group**, **Edit variants.json**, **Set up VR**. |
-| **Audits & Baking** | Five cards. **Bake lighting** sits second, under Lighting: the combos `BakeRunBackend` (CPU Lightmass / GPU Lightmass) and `BakeRunQuality` (Preview, Medium, High, Production), the note `BakeRunText` (where the bake will run) and **Bake lighting** (`BtnBakeRun`, primary; `panel.bake_run`). CPU builds the lighting in this editor; GPU launches GPU Lightmass in this editor when the session has it (`panel._gpu_subsystem`), else it offers to save, close and reopen the editor with it (`tm-step.ps1 -Step gpuopen`). The choice is written to `intake.json` `lighting.backend` / `bake_quality`. **Lighting** comes first (`panel_lighting.py` holds its logic, pure Python): the **Sky** combo `LightSky` (Automatic backdrop (<the preset the last run matched>), Engine sky, the lighting presets by their menu names, Twinmotion HDRI, Custom .hdr...), the **Sun** combo `LightSun` (Twinmotion date and site, Aligned to the HDRI sun, Default, Hand-set (keep)), the boxes `LightExposure` (EV) and `LightRotation` (degrees, blank = automatic), the **Current** row `LightCurrentValue` (what the last setup used: sky, sun source, exposure, the turn applied) and **Apply lighting** (`BtnLightApply`, primary; `panel.light_apply`). The combos are filled from `intake.json` when the tab binds and after Apply (`panel._light_init`), never on the per-tick refresh. Then **Bake audit** (last audit, the three buttons) · **Last bake** (summary, then key/value rows `BakeLightmassValue`, `BakeMapsValue`, `BakeBuiltValue`, `BakeUvValue`, `BakeOracleValue`) · **Test bake and lightmap quality** (test bake, `BakeGateValue`, quality). The facts come from `panel.collect_bake`. |
+| **Audits & Baking** | Five cards. **Bake lighting** sits second, under Lighting: the combos `BakeRunBackend` (CPU Lightmass / GPU Lightmass) and `BakeRunQuality` (Preview, Medium, High, Production), the note `BakeRunText` (where the bake will run) and **Bake lighting** (`BtnBakeRun`, primary; `panel.bake_run`). CPU builds the lighting in this editor; GPU launches GPU Lightmass in this editor when the session has it (`panel._gpu_subsystem`), else it offers to save, close and reopen the editor with it (`tm-step.ps1 -Step gpuopen`). The choice is written to `intake.json` `lighting.backend` / `bake_quality`. **Lighting** comes first (`panel_lighting.py` holds its logic, pure Python): the **Sky** combo `LightSky` (Automatic backdrop (<the preset the last run matched>), Engine sky, the lighting presets by their menu names, Twinmotion HDRI, Poly Haven..., Custom .hdr...), the **Backdrop** combo `LightBackdrop` (Auto (<what it gives>),
+Ground-projected, Plain dome: `backdrop_mode`; added 2026-12-12, a panel built before needs Rebuild panel), the **Sun** combo `LightSun` (Twinmotion date and site, Aligned to the HDRI sun, Default, Hand-set (keep)), the boxes `LightExposure` (EV) and `LightRotation` (degrees, blank = automatic), the **Current** row `LightCurrentValue` (what the last setup used: sky, sun source, exposure, the turn applied) and **Apply lighting** (`BtnLightApply`, primary; `panel.light_apply`). The combos are filled from `intake.json` when the tab binds and after Apply (`panel._light_init`), never on the per-tick refresh. Then **Bake audit** (last audit, the three buttons) · **Last bake** (summary, then key/value rows `BakeLightmassValue`, `BakeMapsValue`, `BakeBuiltValue`, `BakeUvValue`, `BakeOracleValue`) · **Test bake and lightmap quality** (test bake, `BakeGateValue`, quality). The facts come from `panel.collect_bake`. |
 | **Guide** | The user guide (a `WebBrowser`, last child of the `Pages` switcher). |
 | Under every tab | The status line (`StatusText`), outside the switcher. |
 
@@ -241,10 +242,17 @@ step, map saved). Tests: `Tests/test_panel_lighting.py` (choices to keys and bac
 | Engine sky | `sky: engine`, no `hdri`; its own sky keys removed; exposure in `exposure_bias` |
 | a preset | the preset's keys + `preset` (same as the menu entry) |
 | Twinmotion HDRI | `tm_hdri.lighting_for`: `hdri`, `hdri_source` `twinmotion`, its angle and exposure (a hand-tuned value stays); `hdri_sun_matching` true for Aligned, false otherwise |
-| Custom .hdr | `hdri` = the file |
+| Custom .hdr | `hdri` = the file (an earlier `hdri_polyhaven` removed) |
+| Poly Haven... / Poly Haven: <name> (2k) | `hdri` = the downloaded file (`WebShip/hdri/<id>_<res>.hdr`, project-relative) + `hdri_polyhaven` (`id`, `name`, `res`, `sky_only`, `url`, `hdri`): the gallery (`polyhaven_gallery.py`, shown in `GuideBrowser`) picks and downloads, `panel._polyhaven_tick` applies |
 
-Any choice but Engine sky removes `sky`. The Current row adds, for the automatic backdrop, the projection height above the
-ground and the radius (`"backdrop"`).
+| Backdrop | Key written |
+| --- | --- |
+| Auto (ground-projected / plain dome / no HDRI) | no `backdrop_mode` (`backdrop.decide`: a photo ground projected, a sky-only image, a preset and the Twinmotion sky plain, the automatic backdrop projected) |
+| Ground-projected | `backdrop_mode: on` |
+| Plain dome | `backdrop_mode: off` |
+
+Any choice but Engine sky removes `sky`. The Current row adds, for a ground-projected sky (`"backdrop_applied"`, the
+automatic backdrop before that key existed), the projection height above the ground and the radius (`"backdrop"`).
 
 | Sun | Key written | `sun_source` it gives |
 | --- | --- | --- |

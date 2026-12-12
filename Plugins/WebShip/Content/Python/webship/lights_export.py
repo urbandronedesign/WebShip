@@ -13,6 +13,10 @@ ies (texture name if any), use_temperature/temperature. Read-only.
 sky.hdr, with its intensity and the sun's pixel (from the <hdr>.json hdri_sun.py wrote), so the viewer shows the
 real sky as its background (the dome itself exports as a flat unlit colour: the glTF exporter can't bake a
 view-direction cubemap) and turns it until that pixel lines up with the sun.
+"sky" "backdrop" (when the dome is ground-projected: its material M_WS_HDRIBackdrop has the GroundZ / ProjectionCenter
+parameters, hdri.build_dome_material): {"projection_center": [x, y, z], "ground_y", "height", "radius" (m, the frame
+above), "photo_ground"}, backdrop.viewer_backdrop. The viewer's GroundedSkybox reproduces the projection from those
+numbers (Docs/THREE_VIEWER.md); without the key it shows the plain background, as before.
 """
 
 from __future__ import annotations
@@ -145,9 +149,37 @@ def _sky_dome(world, out_dir: str) -> dict | None:
                                     else mel.get_material_default_scalar_parameter_value(mat, "Rotation"))
     except Exception:
         pass
+    try:
+        bd = _backdrop_of(dome, mat)
+    except Exception as e:  # noqa: BLE001 - the plain background still works
+        unreal.log_warning(f"WebShip lights: the sky dome's ground projection is unreadable ({e}): plain background")
+        bd = None
+    if bd:
+        sky["backdrop"] = bd
     meta = os.path.splitext(src)[0] + ".json"
     if os.path.isfile(meta):
         with open(meta, encoding="utf-8") as f:
             m = json.load(f)
         sky["sun_uv"] = [m["u"], m["v"]]
     return sky
+
+
+def _backdrop_of(dome, mat) -> dict | None:
+    """The ground projection the dome's material holds (hdri.build_dome_material with `ground`), for the viewer, or None
+    for a view-direction dome. The parameters are read back the way build_dome_material checks them; the radius is the
+    actor's scale (hdri.apply: scale = radius_m x 100 / 50, the engine sphere is 50 cm in radius)."""
+    from webship import backdrop
+    mel = unreal.MaterialEditingLibrary
+    names = [str(n) for n in mel.get_scalar_parameter_names(mat)]
+    if "GroundZ" not in names:
+        return None
+    inst = isinstance(mat, unreal.MaterialInstance)
+    scalar = mel.get_material_instance_scalar_parameter_value if inst else mel.get_material_default_scalar_parameter_value
+    vector = mel.get_material_instance_vector_parameter_value if inst else mel.get_material_default_vector_parameter_value
+    gz = float(scalar(mat, "GroundZ"))
+    pc = vector(mat, "ProjectionCenter")
+    desat = float(scalar(mat, "GroundDesaturation")) if "GroundDesaturation" in names else 1.0
+    radius_m = float(dome.get_actor_scale3d().x) * 50.0 / 100.0
+    if pc.b - gz <= 0 or radius_m <= 0:
+        return None
+    return backdrop.viewer_backdrop((pc.r, pc.g, pc.b), gz, radius_m, photo_ground=desat < 0.01)

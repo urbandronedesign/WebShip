@@ -26,6 +26,15 @@ So the height is the eye height where people actually stand: a pavilion's 1.7 m,
 eye height when the viewpoints are mostly up there (the weighted median), so the ground they look down on keeps the
 photograph's perspective instead of sliding under them.
 
+BEYOND THE AUTOMATIC SKY (decide(), 2026-12-12: "I want a HDRI backdrop"): any chosen HDRI can be ground-projected the
+same way, by intake "lighting" "backdrop_mode": "auto" (default) | "on" | "off" (the panel's Backdrop combo). "auto" is
+on for an image with a real ground (a photograph taken standing on it: Poly Haven HDRIs not sky-only, a custom file)
+and off for a sky-only one (Poly Haven's "pure skies", a file name with "puresky": the bundled presets), whose lower half
+is a blurred mirror of the sky, not a ground. A photo ground is projected as it is (photo_ground: no desaturation, no
+tint, no blur); a sky-only one, when it is projected anyway (the automatic backdrop, or "on"), gets the synthetic ground
+of hdri._ground_tint. The Twinmotion sky stays a plain dome under "auto" (Twinmotion shows it that way unless its own
+backdrop mode was used, which no scene has yet: tm_hdri.MODE_KIND); "on" projects it. Same plan(), same overrides.
+
 Units: UE centimetres in, metres in the intake record (center [x, y], radius, ground_z, projection_height).
 """
 
@@ -142,6 +151,73 @@ def auto_sky(lighting: dict | None, inventory: dict | None, presets: dict, resol
     p = presets[key]
     return {"preset": key, "hdri": p["hdri"], "keys": {k: p[k] for k in AUTO_KEYS if k in p},
             "why": f"no HDRI in the scene: automatic backdrop {p['label']} ({swhy}; {pwhy})"}
+
+
+MODES = ("auto", "on", "off")
+SKY_ONLY_WORDS = ("puresky", "pure_sky", "pure sky")
+
+
+def mode(lighting: dict | None) -> str:
+    """intake "lighting" "backdrop_mode", "auto" when absent or not one of MODES (a typo must not switch it off)."""
+    m = str((lighting or {}).get("backdrop_mode") or "auto").strip().lower()
+    return m if m in MODES else "auto"
+
+
+def sky_only_name(path) -> bool:
+    """A file name that says sky-only (Poly Haven's "..._puresky_2k.hdr", the bundled presets)."""
+    import os
+    name = os.path.basename(str(path or "").replace("\\", "/")).lower()
+    return any(w in name for w in SKY_ONLY_WORDS)
+
+
+def sky_only(lighting: dict | None, hdr) -> tuple:
+    """(True / False, why): is the sky's image sky-only (no ground in its lower half)? The Poly Haven record the gallery
+    wrote (intake "hdri_polyhaven": its categories said it) when it is for this same file, else the file name."""
+    rec = (lighting or {}).get("hdri_polyhaven")
+    hdr_s = str(hdr or "").replace("\\", "/")
+    if isinstance(rec, dict) and rec.get("hdri") and hdr_s.endswith(str(rec["hdri"]).replace("\\", "/")):
+        if rec.get("sky_only"):
+            return True, f"Poly Haven lists {rec.get('name') or rec.get('id')} as a pure sky"
+        return False, f"Poly Haven's {rec.get('name') or rec.get('id')} has a ground (not a pure sky)"
+    if sky_only_name(hdr_s):
+        return True, f"{hdr_s.rsplit('/', 1)[-1]} is a sky-only image (puresky in its name)"
+    return False, f"{hdr_s.rsplit('/', 1)[-1] or 'the image'} is taken as a photograph with its ground"
+
+
+def decide(lighting: dict | None, hdr, automatic: bool = False) -> dict:
+    """Whether the dome is ground-projected: {"on", "photo_ground", "mode", "why"}. lighting = intake "lighting" (the
+    owner's keys), hdr = the sky's file (intake "hdri" or the automatic preset's), automatic = the automatic backdrop is
+    the sky (lighting.settings' hdri_source "auto"). No HDRI at all ("sky": "engine") is never projected."""
+    lighting = lighting or {}
+    m = mode(lighting)
+    if not hdr or lighting.get("sky") == "engine":
+        return {"on": False, "photo_ground": False, "mode": m, "why": "no HDRI: the engine sky"}
+    only, swhy = sky_only(lighting, hdr)
+    photo = not only
+    if m == "off":
+        return {"on": False, "photo_ground": photo, "mode": m, "why": "plain dome: backdrop_mode off"}
+    if m == "on":
+        return {"on": True, "photo_ground": photo, "mode": m,
+                "why": f"ground-projected: backdrop_mode on ({swhy}: " + ("its own ground" if photo else
+                                                                         "a synthetic ground") + ")"}
+    if automatic:
+        return {"on": True, "photo_ground": photo, "mode": m, "why": f"ground-projected: the automatic backdrop ({swhy})"}
+    if lighting.get("hdri_source") == "twinmotion":
+        return {"on": False, "photo_ground": photo, "mode": m,
+                "why": "plain dome: the Twinmotion sky shows as Twinmotion shows it (backdrop_mode on projects it)"}
+    if only:
+        return {"on": False, "photo_ground": False, "mode": m, "why": f"plain dome: {swhy}"}
+    return {"on": True, "photo_ground": True, "mode": m, "why": f"ground-projected: {swhy}"}
+
+
+def viewer_backdrop(center_cm, ground_z_cm: float, radius_m: float, photo_ground: bool) -> dict:
+    """lights.json "sky" "backdrop" (lights_export, the viewer's GroundedSkybox) from what the dome holds: the projection
+    centre P (cm, UE), the ground's z (cm), the dome's radius (m). The viewer's frame is lights.json's "frame": glTF metres,
+    (x, y, z) = (X, Z, Y)_ue / 100 (collision_export.to_gltf, the same conversion as every light position)."""
+    px, py, pz = (float(c) for c in center_cm)
+    return {"projection_center": [round(px / 100.0, 3), round(pz / 100.0, 3), round(py / 100.0, 3)],
+            "ground_y": round(float(ground_z_cm) / 100.0, 3), "height": round((pz - float(ground_z_cm)) / 100.0, 3),
+            "radius": round(float(radius_m), 1), "photo_ground": bool(photo_ground)}
 
 
 # ------------------------------------------------------------------------------------------------------ the building

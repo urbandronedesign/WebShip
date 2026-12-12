@@ -42,6 +42,7 @@ _S: dict = {
     "doctor": None, "doctor_busy": False, "quest": None, "quest_busy": False, "dirty": True,
     "files": None, "build": None, "guide_loaded": False, "error_logged": False,
     "light": {},         # the Lighting card: "custom" (a .hdr picked), "exposure_shown" (the box as filled), "init"
+    "ph": None,          # the Poly Haven gallery: {"server", "gallery", "project", "choices", "tick"} (_polyhaven_open)
     "tab": 0,            # the tab shown (an index into panel_spec.TABS); kept for the session, so a re-bind restores it
     "bound": {},   # widget name -> (button wrapper, callable): kept so a GC can't unbind the clicks (see _bind)
     "rebinds": 0,  # times _tick found a lost binding and bound again (Tools/test-ui.ps1 requires 0)
@@ -338,6 +339,7 @@ def _light_init(files: dict | None = None) -> None:
     init = _pl.initial(lt.get("keys"), lt.get("inventory"), lp.PRESETS, _menu._project_dir())
     _S["light"] = {"custom": init["custom"], "exposure_shown": init["exposure"], "init": init}
     for name, options, selected in (("LightSky", init["sky_options"], init["sky"]),
+                                    ("LightBackdrop", init["backdrop_options"], init["backdrop"]),
                                     ("LightSun", init["sun_options"], init["sun"])):
         c = _w(name)
         if c is None:
@@ -384,15 +386,29 @@ def _bake_rows(bl: dict | None, oracle: dict | None) -> None:
                   f"{left} left: " + ", ".join(names[:5]) + (" ..." if len(names) > 5 else ""), "ok" if not left else "warn")
 
 
+def _light_choices() -> dict:
+    """The Lighting card as it is now. backdrop None: a panel built before the Backdrop combo (Rebuild panel adds it),
+    so "backdrop_mode" stays as the intake has it."""
+    bd = _w("LightBackdrop")
+    return {"sky": _combo("LightSky", ""), "sun": _combo("LightSun", ""), "exposure": _text("LightExposure"),
+            "exposure_shown": (_S["light"] or {}).get("exposure_shown", ""), "rotation": _text("LightRotation"),
+            "backdrop": (bd.get_selected_option() or None) if bd is not None else None}
+
+
 def light_apply() -> None:
     """Apply lighting: the Lighting card's choices -> the intake "lighting" keys (panel_lighting.plan: the existing
     rules decide, a combination they cannot give is refused with the reason) -> the same save-and-run path as the
-    menu's presets (lighting_presets.apply_lighting: one undo step, the map saved) -> a toast -> the card re-read."""
+    menu's presets (lighting_presets.apply_lighting: one undo step, the map saved) -> a toast -> the card re-read.
+    Sky "Poly Haven...": the gallery opens first (_polyhaven_open), and its choice comes back through _polyhaven_tick."""
     lp = _lp()
     project = _menu._project_dir()
     files = collect_files(project)
     lt = files.get("lighting") or {}
-    sky, sun = _combo("LightSky", ""), _combo("LightSun", "")
+    ch = _light_choices()
+    sky, sun = ch["sky"], ch["sun"]
+    if sky == _pl.POLYHAVEN_NEW:
+        _polyhaven_open(ch)
+        return
     custom = (_S["light"] or {}).get("custom")
     if sky == _pl.CUSTOM_NEW:
         start = os.path.dirname(custom) if custom else os.path.join(project, "WebShip")
@@ -401,11 +417,18 @@ def light_apply() -> None:
             _menu._say("info", "Lighting", "No file chosen: the lighting is unchanged.")
             return
         _S["light"]["custom"] = custom
-    new, why = _pl.plan(lt.get("keys"), lt.get("inventory"), lp.PRESETS, sky, sun, _text("LightExposure"),
-                        (_S["light"] or {}).get("exposure_shown", ""), _text("LightRotation"), custom, project)
+    new, why = _pl.plan(lt.get("keys"), lt.get("inventory"), lp.PRESETS, sky, sun, ch["exposure"],
+                        ch["exposure_shown"], ch["rotation"], custom, project, backdrop=ch["backdrop"])
     if new is None:
         _menu._say("warning", "Lighting", why)
         return
+    _run_lighting(new, sky, project)
+
+
+def _run_lighting(new: dict, sky: str, project: str) -> bool:
+    """The intake "lighting" `new` saved and the lighting step run (lighting_presets.apply_lighting), the card re-read,
+    a toast. False (and a warning, nothing changed) when a custom file's sun cannot be found."""
+    lp = _lp()
     kind, path = _pl.sky_kind(new, lp.PRESETS)
     if kind == "custom":                 # a picked file has no sun file yet: made here, or said why it cannot be
         from webship import hdri
@@ -413,7 +436,7 @@ def light_apply() -> None:
             hdri.ensure_sidecar(hdri.resolve_hdr(path, project))
         except RuntimeError as e:
             _menu._say("warning", "Lighting", f"The lighting is unchanged. {e}")
-            return
+            return False
     warn = []
     p = lp.PRESETS.get(new.get("preset"))
     if p and p["twinmotion_lights"] == "on" and not lp.twinmotion_lighting(_menu._editor_world())["lamps"]:
@@ -429,6 +452,86 @@ def light_apply() -> None:
     extra = ("\n\nWarning: " + "\n".join(warn)) if warn else ""
     _menu._say("warning" if warn else "success", "Lighting", f"{now}\nReport: {r['report']}{extra}\n\n"
                "Bake to see it: WebShip > Bake lighting now.")
+    return True
+
+
+# ============================================================================================ Poly Haven gallery
+
+def _polyhaven_open(choices: dict) -> None:
+    """Sky "Poly Haven..." + Apply lighting: start the gallery (webship/polyhaven_gallery.py: a local page and server,
+    the download in a worker thread) and show it in the panel's web browser (the Guide tab's), else in the system
+    browser. The card's other choices (sun, exposure, rotation, backdrop) are kept for when an HDRI is chosen."""
+    from webship import hdri
+    from webship import polyhaven_gallery as phg
+    project = _menu._project_dir()
+    st = _S["ph"]
+    if st is not None and st["project"] != project:          # another project opened: a fresh gallery
+        st["server"].stop()
+        st = _S["ph"] = None
+    if st is None:
+        gallery = phg.Gallery(project, os.path.join(project, "Saved", "WebShip"), sidecar=hdri.ensure_sidecar)
+        try:
+            server = phg.Server(gallery)
+        except OSError as e:
+            _menu._say("warning", "Lighting", f"The Poly Haven gallery could not start a local server ({e}).")
+            return
+        st = _S["ph"] = {"server": server, "gallery": gallery, "project": project, "tick": None}
+    st["choices"] = dict(choices)
+    if st["tick"] is None:
+        st["tick"] = unreal.register_slate_post_tick_callback(_polyhaven_tick)
+    browser = _w("GuideBrowser")
+    if browser is not None:
+        _S["guide_loaded"] = True                              # _show_page must not load the guide over the gallery
+        _show_page(_spec.GUIDE_INDEX)
+        browser.load_url(st["server"].url)
+        where = "in the Guide tab"
+    else:
+        import webbrowser
+        webbrowser.open(st["server"].url)
+        where = "in your web browser"
+    _menu._say("info", "Lighting", f"Poly Haven gallery open {where}: click an HDRI to download it (1k / 2k / 4k) and "
+               "apply it with the card's sun, exposure, rotation and backdrop.")
+
+
+def _polyhaven_tick(_delta: float) -> None:
+    """On the game thread: a download the gallery finished (polyhaven_gallery.Gallery.ready) -> the intake and the
+    lighting run (_polyhaven_apply) -> the answer back to the page (finish)."""
+    st = _S["ph"]
+    if st is None:
+        return
+    try:
+        item = st["gallery"].ready.get_nowait()
+    except Exception:  # noqa: BLE001 - queue.Empty: nothing chosen yet
+        return
+    try:
+        ok, msg = _polyhaven_apply(item, st.get("choices") or {})
+    except Exception as e:  # noqa: BLE001 - the page must hear about it, and the editor log too
+        ok, msg = False, f"Applying it failed: {type(e).__name__}: {e}"
+        unreal.log_error(f"WebShip Poly Haven: {msg}")
+    st["gallery"].finish(item["seq"], ok, msg)
+    if ok:
+        _S["guide_loaded"] = False                             # the Guide tab shows the guide again next time
+        _show_page(_spec.TAB_BUTTONS.index("TabBake"))
+
+
+def _polyhaven_apply(item: dict, ch: dict) -> tuple:
+    """(ok, message): the downloaded HDRI as the sky (panel_lighting.plan with its Poly Haven record), with the card's
+    sun; a sun the rules cannot give with it (the date's sun without a site) falls back to the HDRI's own."""
+    lp = _lp()
+    project = _menu._project_dir()
+    lt = collect_files(project).get("lighting") or {}
+    args = (lt.get("keys"), lt.get("inventory"), lp.PRESETS, _pl.POLYHAVEN_NEW)
+    kw = dict(custom_path=item["rel"], project_dir=project, backdrop=ch.get("backdrop"), polyhaven=item["record"])
+    rest = (ch.get("exposure", ""), ch.get("exposure_shown", ""), ch.get("rotation", ""))
+    new, why = _pl.plan(*args, ch.get("sun") or _pl.SUN_HDRI, *rest, **kw)
+    if new is None:
+        new, why = _pl.plan(*args, _pl.SUN_HDRI, *rest, **kw)
+    if new is None:
+        return False, why
+    label = _pl.custom_label(item["rel"], item["record"])
+    if not _run_lighting(new, label, project):
+        return False, "The sun of the HDRI could not be found: the lighting is unchanged (see the editor)."
+    return True, f"{label} applied. Bake to see it (Bake lighting)."
 
 
 def _build_running() -> bool:

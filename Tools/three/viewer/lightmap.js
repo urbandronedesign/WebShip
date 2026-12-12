@@ -17,6 +17,7 @@ import { DECODE_GLSL as DECODE, SPEC_OCC_GLSL, SPEC_OCC, specOccUniforms, setSpe
   WS_LAYER_INST_GLSL, layerDeclGLSL, layerGLSL } from './lightmap_decode.js';
 import { layerRoom } from './light_layers_plan.js';
 import { PLANT_AMB_VERT_DECL, PLANT_AMB_VERT_MAIN, PLANT_AMB_FRAG_DECL, PLANT_AMB_MIX_GLSL, leafSpecFor } from './plant_ambient.js';
+import { CANOPY, CANOPY_OPTS, canopyWeight, canopyUp, CANOPY_VERT_DECL, CANOPY_VERT_MAIN, CANOPY_FRAG_DECL, CANOPY_BEGIN_GLSL, canopyReflection } from './canopy.js';
 export { LM_OPTS, setSpecOcclusion };
 
 // box projection: intersect the reflection ray from the shaded point with the probe box, look up the direction
@@ -71,7 +72,16 @@ function patchedChunks() {
   const nLine = 'vec3 shadowWorldNormal = transformNormalByInverseViewMatrix( transformedNormal, viewMatrix );';
   if (shadowVert.split(nLine).length !== 2) throw new Error('three.js shadowmap_vertex changed: update lightmap.js');
   shadowVert = shadowVert.replace(nLine, nLine + LEAF_SHADOW_GLSL);
-  return { maps, mapsT, env, fill, irr, irrPlant, begin, shadowVert };
+  // canopy normals (canopy.js, VEGETATION.md item 4): geometryNormal bent toward the plant's canopy right where three
+  // declares it; the light through the leaf and the reflection keep the card (wsCardN). Separate chunks, so a material
+  // without the canopy (?canopy=0, every non-plant) compiles the exact text it did before.
+  const gLine = 'vec3 geometryNormal = normal;';
+  if (begin.split(gLine).length !== 2) throw new Error('three.js lights_fragment_begin changed: update lightmap.js (canopy)');
+  const leafCard = LEAF_GLSL.split('geometryNormal').join('wsCardN');
+  const beginCanopy = (head + dirLine + tail.replace(re, re + leafCard)).replace(gLine, gLine + CANOPY_BEGIN_GLSL);
+  const canopy = { fill: canopyReflection(fill, 'fill'), irr: canopyReflection(irr, 'irr'), irrPlant: canopyReflection(irrPlant, 'irrPlant'),
+    begin: beginCanopy, end: canopyReflection(THREE.ShaderChunk.lights_fragment_end, 'lights_fragment_end') };
+  return { maps, mapsT, env, fill, irr, irrPlant, begin, shadowVert, canopy };
 }
 let CHUNKS = null;
 
@@ -316,6 +326,15 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null) {
     c.defines = Object.assign({}, c.defines, { WS_PLANT_AMB: '' }, irr.ambInst ? { WS_PLANT_AMB_INST: '' } : {});
     if (!irr.ambInst) u.uWsPlantAmb = { value: irr.amb };
   }
+  // canopy normals (canopy.js, item 4): leaf cards of a plant without a lightmap, per class (grass weaker, impostor cards
+  // none); not a merged mesh's copy (one bounds for many plants). The weight is a uniform: the classes share one program
+  const cw = fill && CANOPY_OPTS.on && isFoliage(src) && c.defines.WS_WRAP !== '0.0' && !(src.userData && src.userData.wsWind === false)
+    ? canopyWeight(src.name) : 0;
+  const canopy = cw > 0;
+  if (canopy) {
+    c.defines = Object.assign({}, c.defines, { WS_CANOPY: '', WS_CANOPY_V0: glslFloat(CANOPY.view[0]), WS_CANOPY_V1: glslFloat(CANOPY.view[1]) });
+    u.uWsCanopy = { value: new THREE.Vector2(cw, canopyUp(src.name)) };
+  }
   const noDirect = !!(tex && FILL.shadowedSun);   // the live sun is for the unlit meshes; this one has it baked
   if (noDirect) c.defines = Object.assign({}, c.defines, { WS_NO_DIRECT: '' });
   // the shared lightmap-less copy: probes.js swaps it per mesh for one with irr once the probes' SH exist
@@ -324,27 +343,29 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null) {
     Object.assign(shader.uniforms, u);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWsPos;' + (leaf ? '\nuniform vec3 uWsSunDir;' : '') + (inst ? LM_INST_VERT_DECL : '') + (instDir ? LM_INST_DIR_VERT_DECL : '') +
-        (layInst ? '\nvarying float vWsInst;' : '') + (leafVar ? LEAF_VAR_VERT_DECL : '') + (plantAmb ? PLANT_AMB_VERT_DECL : ''))
+        (layInst ? '\nvarying float vWsInst;' : '') + (leafVar ? LEAF_VAR_VERT_DECL : '') + (plantAmb ? PLANT_AMB_VERT_DECL : '') + (canopy ? CANOPY_VERT_DECL : ''))
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWsPos = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;' +
         (inst ? LM_INST_VERT_MAIN : '') + (instDir ? LM_INST_DIR_VERT_MAIN : '') + (layInst ? '\nvWsInst = float( gl_InstanceID );' : '') +
-        (leafVar ? LEAF_VAR_VERT_MAIN : '') + (plantAmb ? PLANT_AMB_VERT_MAIN : ''))
+        (leafVar ? LEAF_VAR_VERT_MAIN : '') + (plantAmb ? PLANT_AMB_VERT_MAIN : '') + (canopy ? CANOPY_VERT_MAIN : ''))
       .replace('#include <shadowmap_vertex>', leaf ? CHUNKS.shadowVert : '#include <shadowmap_vertex>');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWsPos;\nuniform vec3 uWsSunDir;\nuniform vec3 uWsSun;\nuniform vec3 uWsSky;\nuniform vec3 uWsGround;' + (inst ? LM_INST_FRAG_DECL + (instDir ? LM_INST_DIR_FRAG_DECL : '') : layInst ? '' : LM_DECL) +
         (lay ? layerDeclGLSL(nLay, { inst: layInst, dir: dirLay }) : '') + '\nuniform vec3 uProbeMin;\nuniform vec3 uProbeMax;\nuniform vec3 uProbePos;\nuniform float uWsSoRef;\nuniform float uWsSoK;' + (irr ? '\nuniform vec3 wsSh[ 9 ];' : '') +
-        (leafVar ? LEAF_VAR_FRAG_DECL : '') + (leaf ? '\nuniform float uWsLeafT;' : '') + (plantAmb ? PLANT_AMB_FRAG_DECL : ''))
+        (leafVar ? LEAF_VAR_FRAG_DECL : '') + (leaf ? '\nuniform float uWsLeafT;' : '') + (plantAmb ? PLANT_AMB_FRAG_DECL : '') + (canopy ? CANOPY_FRAG_DECL : ''))
       .replace('#include <map_fragment>', '#include <map_fragment>' + (leafVar ? LEAF_VAR_FRAG_COLOR : ''))
       .replace('#include <aomap_fragment>', '#include <aomap_fragment>' + (leafVar ? LEAF_VAR_FRAG_AO : ''))
       .replace('#include <envmap_physical_pars_fragment>', CHUNKS.env)
       // without a lightmap: the fill above (the probe's diffuse is then dropped: the fill holds the ambient), or,
       // when the bake had no Static sun, the environment's diffuse part as the only ambient light
-      .replace('#include <lights_fragment_maps>', tex ? mapsChunk : irr ? (plantAmb ? CHUNKS.irrPlant : CHUNKS.irr) : fill ? CHUNKS.fill : '#include <lights_fragment_maps>')
-      .replace('#include <lights_fragment_begin>', noDirect || leaf ? CHUNKS.begin : '#include <lights_fragment_begin>')
+      .replace('#include <lights_fragment_maps>', tex ? mapsChunk : canopy ? CHUNKS.canopy[irr ? (plantAmb ? 'irrPlant' : 'irr') : 'fill']
+        : irr ? (plantAmb ? CHUNKS.irrPlant : CHUNKS.irr) : fill ? CHUNKS.fill : '#include <lights_fragment_maps>')
+      .replace('#include <lights_fragment_begin>', canopy ? CHUNKS.canopy.begin : noDirect || leaf ? CHUNKS.begin : '#include <lights_fragment_begin>')
+      .replace('#include <lights_fragment_end>', canopy ? CHUNKS.canopy.end : '#include <lights_fragment_end>')
       .replace('#include <alphatest_fragment>', a2c ? A2C_ALPHATEST_GLSL : '#include <alphatest_fragment>');
   };
   c.customProgramCacheKey = () => 'ws-lightmap' + (tex ? (inst ? '-lmi' : '-lm') : '') + (dir ? '-dir' : '') +
     (lay ? `-L${nLay}${layInst ? 'i' : ''}${dirLay ? 'd' : ''}` : '') + (probe ? '-box' : '') + (fill ? (irr ? '-irr' : '-fill') + c.defines.WS_WRAP : '') + (noDirect ? '-nd' : '') +
-    (leaf ? '-leaf' : '') + (a2c ? '-a2c' : '') + (leafVar ? '-lv' : '') + (plantAmb ? (irr.ambInst ? '-pai' : '-pa') : '');
+    (leaf ? '-leaf' : '') + (a2c ? '-a2c' : '') + (leafVar ? '-lv' : '') + (plantAmb ? (irr.ambInst ? '-pai' : '-pa') : '') + (canopy ? '-cn' : '');
   applyWind(c, src);   // foliage sway (wind.js): chains the onBeforeCompile and the cache key above
   if (glassHook && (c.userData.wsGlass || c.transmission > 0)) glassHook(c);   // glass.js: the chosen tint survives a rebuild
   materialCache.set(key, c);

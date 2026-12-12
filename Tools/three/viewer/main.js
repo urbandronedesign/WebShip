@@ -27,6 +27,7 @@ import { installLod, shadowState } from './lod.js';
 import { createXR } from './xr.js';
 import { A2C, a2cWanted, guardShadowPass, LEAF_VAR_OPTS, leafVarOptions, addLeafDepth } from './foliage.js';
 import { PLANT_AMB_OPTS, plantAmbOptions, computePlantVisibility } from './plant_ambient.js';
+import { CANOPY_OPTS, canopyOptions, addCanopyToScene } from './canopy.js';
 import { createTour } from './tour.js';
 import { loadCredits, creditsPage } from './credits.js';
 import { createQuality, chooseTier } from './quality.js';
@@ -695,6 +696,8 @@ async function main() {
     A2C.on = a2cWanted({ param: params.get('a2c'), webgpu: !!WGPU, antialias: !WGPU && (renderer.getContext().getContextAttributes() || {}).antialias });
     if (A2C.on) guardShadowPass(renderer);
     Object.assign(LEAF_VAR_OPTS, leafVarOptions(params.get('leafvar')));   // ?leafvar=0 off, ?leafvar=<k> scales the amplitudes
+    // ?canopy=0: the leaf cards' own normals (no canopy normal); ?canopy=<k> every class's weight, ?canopy=<leaf>,<grass>
+    Object.assign(CANOPY_OPTS, canopyOptions(WGPU ? '0' : params.get('canopy')));
     const r = await applyEpicLightmaps(sg, makeMat);
     litEntries = r.entries;
     // the plants' height fraction for the inner-canopy darkening (foliage.js): one attribute per foliage geometry
@@ -704,6 +707,12 @@ async function main() {
         if (o.isMesh && !isMergedMesh(o) && [].concat(o.material).some(m => m && isFoliage(m) && !m.lightMap)) n += addLeafDepth(o.geometry, THREE) ? 1 : 0;
       });
       console.log(`[webship] foliage variation: ${n} plant geometries`);
+    }
+    // the canopy normals (canopy.js): one Int8 vec3 attribute per leaf geometry, around its plant's leaf bounds
+    if (CANOPY_OPTS.on && !WGPU) {
+      const t0 = performance.now();
+      const n = addCanopyToScene(sg.scene, THREE, { isPlant: isFoliage, skip: isMergedMesh });
+      console.log(`[webship] canopy normals: ${n} leaf geometries, ${(performance.now() - t0).toFixed(0)} ms`);
     }
     applyMaterialFeatures(sg.scene, { params, headset: NATIVE || /OculusBrowser|Quest/i.test(navigator.userAgent) });   // clearcoat / sheen floors; transmission -> clear glass on a headset
     // light switches through baked lighting layers (light_layers.js; scene_c/layers.json, absent = none; ?lights=Name:0.5)

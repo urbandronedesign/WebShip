@@ -13,7 +13,7 @@ project, then ships it as a **web build** (Wasm/WebGPU or a three.js/WebXR viewe
 | `Tests/` | Plain-Python tests for the parts that run without the editor. |
 | `WebShipHost.uproject`, `Source/`, `Config/` | A minimal host project the plugins compile in. |
 
-Status: experimental, version 0.2.0, Windows only, Unreal Engine 5.9.
+Status: experimental, version 0.3.0, Windows only, Unreal Engine 5.9.
 
 ## Twinmotion → baked Unreal project
 

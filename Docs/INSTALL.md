@@ -52,7 +52,7 @@ are not compiled, so Visual Studio is required.
    Right-click the zip ▸ **Properties** ▸ tick **Unblock** ▸ **OK**, or in PowerShell:
 
    ```powershell
-   Unblock-File "$env:USERPROFILE\Downloads\WebShip-0.2.0-UE5.9.0-Toolkit.zip"
+   Unblock-File "$env:USERPROFILE\Downloads\WebShip-0.3.0-UE5.9.0-Toolkit.zip"
    ```
 
 3. **Unzip it** to a short path that you'll keep. The zip holds one `WebShip` folder: extracted to `C:\`, it gives

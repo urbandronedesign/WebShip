@@ -26,20 +26,50 @@ TWIN_CM = 5.0           # a triangle facing back within 5 cm along the normal = 
 THIN_SHARE = 0.5        # share of a material's surface that must be single-faced for the material to be two-sided
 MIN_OPACITY = 0.05      # glass below this opacity is raised to it: Serre's MI_GlassSide is 0 (invisible in UE)
 TWO_SIDED_MODES = ("auto", "all", "none")
-DEFAULTS = {"min_opacity": MIN_OPACITY, "two_sided": "auto"}
+# Clear glass is see-through glass (owner, 2026-12-12: "the glass should be transparent and less reflective"). Twinmotion
+# authors greenhouse film and display glass at 0.25-0.42 opacity, which read as frosted panes in UE and the viewer:
+# - max_opacity: clear glass (no opacity map, a near-white tint) is capped here; tinted glass, water and dark glass
+#   keep their own opacity (their tint IS their look). null = no cap.
+# - specular: UE specular of every WebShip glass; 0.5 = F0 0.04 = real glass (ior 1.5). Twinmotion sets 1 (F0 0.08,
+#   twice as reflective as glass). null = keep the instance's value.
+# - fresnel: FresnelOpacity, how far the opacity rises toward 1 at grazing angles (1 = all the way, physical; the roof
+#   of a greenhouse seen at a low angle then reads as a white mirror). null = keep the instance's value.
+MAX_OPACITY = 0.15
+CLEAR_TINT_MIN = 0.8    # tint luminance at or above this = clear glass (Serre's film and panes: 1.0; its water: 0.13)
+DEFAULTS = {"min_opacity": MIN_OPACITY, "two_sided": "auto", "max_opacity": MAX_OPACITY, "specular": 0.5,
+            "fresnel": 0.5}
 
 
 def config(intake_materials: dict | None) -> dict:
-    """intake.json "materials": {"glass": {"min_opacity": 0.05, "two_sided": "auto" | "all" | "none"}} -> the settings.
+    """intake.json "materials": {"glass": {"min_opacity": 0.05, "two_sided": "auto" | "all" | "none",
+    "max_opacity": 0.15 | null, "specular": 0.5 | null, "fresnel": 0.5 | null}} -> the settings.
     A bad value raises (a typo must not quietly change every pane)."""
     g = dict(DEFAULTS)
     g.update(((intake_materials or {}).get("glass") or {}))
     if g["two_sided"] not in TWO_SIDED_MODES:
         raise ValueError(f'materials.glass.two_sided must be one of {", ".join(TWO_SIDED_MODES)}, not {g["two_sided"]!r}')
-    g["min_opacity"] = float(g["min_opacity"])
-    if not 0.0 <= g["min_opacity"] <= 1.0:
-        raise ValueError(f"materials.glass.min_opacity must be within 0..1, not {g['min_opacity']}")
+    for k in ("min_opacity", "max_opacity", "specular", "fresnel"):
+        if g[k] is None and k != "min_opacity":
+            continue
+        g[k] = float(g[k])
+        if not 0.0 <= g[k] <= 1.0:
+            raise ValueError(f"materials.glass.{k} must be within 0..1 (or null), not {g[k]}")
+    if g["max_opacity"] is not None and g["max_opacity"] < g["min_opacity"]:
+        raise ValueError(f"materials.glass.max_opacity {g['max_opacity']} is below min_opacity {g['min_opacity']}")
     return g
+
+
+def is_clear(tint) -> bool:
+    """A near-white tint (Rec. 709 luminance >= CLEAR_TINT_MIN): clear glass, not tinted glass or water."""
+    r, g, b = (list(tint) + [1.0, 1.0, 1.0])[:3]
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b >= CLEAR_TINT_MIN
+
+
+def capped_opacity(value: float, tint, cap: float | None = MAX_OPACITY) -> float | None:
+    """The opacity to set for clear glass over the cap, or None (tinted glass, no cap, or already at or under it)."""
+    if cap is None or not is_clear(tint):
+        return None
+    return cap if value > cap + 1e-6 else None
 
 
 # ---- geometry ------------------------------------------------------------------------------------------------------

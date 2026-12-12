@@ -306,6 +306,15 @@ The **glass rule** (`materials.glass_rule`, run by the Materials step, idempoten
   one-sided. `intake.json` `"materials": {"glass": {"two_sided": "auto" | "all" | "none"}}`.
 - **Opacity floor:** `OpacityAmount` below 0.05 is raised to 0.05 (`"min_opacity"`). Real clear glass dims what is
   behind it by a few percent, and at 0 it renders nothing in UE.
+- **Clear glass is see-through:** clear glass (no opacity map, a near-white tint: luminance 0.8 or more) over 0.15 is
+  lowered to 0.15 (`"max_opacity"`, `null` = no cap). Twinmotion authors greenhouse film and display glass at
+  0.25-0.42, which reads as frosted panes. Tinted glass, dark glass and water keep their own opacity.
+- **Reflection like real glass:** `SpecularAmount` 0.5 on every WebShip glass (`"specular"`; 0.5 = F0 0.04, ior 1.5;
+  Twinmotion sets 1, twice as reflective) and `FresnelOpacity` 0.5 (`"fresnel"`: the opacity rises halfway to 1 at
+  grazing angles, so a greenhouse roof seen low no longer reads as a white mirror; 1 = all the way, the physical
+  value). `null` keeps each instance's own value.
+- A lower opacity lets more light through in the bake too (`OpacityAmount x (1 - luminance(tint))`): re-bake after
+  the Materials step changes it.
 - The report (`reports\materials.md`, section *Glass (thin walls)*) lists each placed glass instance: two-sided or
   not, the single-faced share, and its area.
 

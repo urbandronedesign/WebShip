@@ -85,9 +85,23 @@ check("opacity floor: 0 -> 0.05, 0.03 -> 0.05, 0.2 untouched",
       and G.floored_opacity(0.05) is None)
 
 c = G.config({"glass": {"two_sided": "all", "min_opacity": 0.1}})
-check("config: intake values", c == {"two_sided": "all", "min_opacity": 0.1}, c)
-check("config: defaults", G.config(None) == {"two_sided": "auto", "min_opacity": 0.05})
-for bad in ({"two_sided": "yes"}, {"min_opacity": 2}):
+check("config: intake values", c == {"two_sided": "all", "min_opacity": 0.1, "max_opacity": 0.15, "specular": 0.5,
+                                     "fresnel": 0.5}, c)
+check("config: defaults", G.config(None) == {"two_sided": "auto", "min_opacity": 0.05, "max_opacity": 0.15,
+                                             "specular": 0.5, "fresnel": 0.5}, G.config(None))
+c = G.config({"glass": {"max_opacity": None, "specular": None, "fresnel": 1}})
+check("config: null keeps the instance's value", c["max_opacity"] is None and c["specular"] is None and c["fresnel"] == 1.0, c)
+
+# clear-glass cap: Serre's film (white tint, 0.42) and clear panes (0.25) come down to 0.15; its water (blue tint 0.3),
+# its dark item glass (0.2, tint 0.003) and panes already under the cap are left alone
+check("cap: white film 0.42 -> 0.15", G.capped_opacity(0.42, (1, 1, 1)) == 0.15)
+check("cap: clear pane 0.25 -> 0.15", G.capped_opacity(0.25, (1, 1, 1)) == 0.15)
+check("cap: pane at 0.1 untouched", G.capped_opacity(0.1, (1, 1, 1)) is None)
+check("cap: water tint keeps its 0.3", G.capped_opacity(0.3, (0.0883, 0.1412, 0.3177)) is None)
+check("cap: dark glass keeps its 0.2", G.capped_opacity(0.2, (0.003, 0.003, 0.003)) is None)
+check("cap: no cap (null)", G.capped_opacity(0.9, (1, 1, 1), None) is None)
+check("clear: a faint tint is still clear", G.is_clear((0.9, 0.95, 1.0)) and not G.is_clear((0.0974, 0.3698, 0.0)))
+for bad in ({"two_sided": "yes"}, {"min_opacity": 2}, {"specular": 1.5}, {"max_opacity": 0.01}, {"fresnel": -1}):
     try:
         G.config({"glass": bad})
         check(f"config rejects {bad}", False)

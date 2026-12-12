@@ -722,7 +722,8 @@ def glass_geometry(world) -> dict:
 def glass_rule(world, content_root: str = "/Game") -> dict:
     """Thin-wall glass on every M_WS_Glass instance (Docs/UE_TO_WEBXR.md "Glass (thin walls)"): two-sided when the
     glass is a single sheet of triangles (intake.json "materials": {"glass": {"two_sided": "auto" | "all" | "none"}}),
-    and OpacityAmount raised to the floor ("min_opacity", default 0.05: Twinmotion's opacity 0 glass rendered nothing).
+    and OpacityAmount raised to the floor ("min_opacity", default 0.05: Twinmotion's opacity 0 glass rendered nothing);
+    clear glass capped at "max_opacity" (0.15), SpecularAmount and FresnelOpacity set to "specular" (0.5) / "fresnel" (0.5).
     Idempotent: an instance already right is not touched or saved; every value is read back after the change.
     Returns {"decisions": {path: {...}}, "changed": [lines], "unused": n}."""
     cfg = _glass.config(_intake.load_intake().get("materials"))
@@ -750,6 +751,22 @@ def glass_rule(world, content_root: str = "/Game") -> dict:
                 if abs(got - floor) > 1e-4:
                     raise RuntimeError(f"{mi.get_name()}: OpacityAmount {got}, wanted {floor}")
                 dirty.append(f"OpacityAmount {v:.3f} -> {floor:.3f}")
+            # clear glass over the cap is lowered to it (glass.capped_opacity; tinted glass and water keep theirs)
+            v = MEL.get_material_instance_scalar_parameter_value(mi, "OpacityAmount")
+            t = MEL.get_material_instance_vector_parameter_value(mi, "TintColor")
+            cap = _glass.capped_opacity(v, (t.r, t.g, t.b), cfg["max_opacity"])
+            if cap is not None:
+                _set_scalar(mi, "OpacityAmount", cap)
+                dirty.append(f"OpacityAmount {v:.3f} -> {cap:.3f} (clear glass cap)")
+        # reflection strength and the grazing rise, the same on every WebShip glass (None = keep the instance's)
+        for param, key in (("SpecularAmount", "specular"), ("FresnelOpacity", "fresnel")):
+            want = cfg[key]
+            if want is None:
+                continue
+            v = MEL.get_material_instance_scalar_parameter_value(mi, param)
+            if abs(v - want) > 1e-4:
+                _set_scalar(mi, param, want)
+                dirty.append(f"{param} {v:.3f} -> {want:.3f}")
         if dirty:
             unreal.EditorAssetLibrary.save_loaded_asset(mi, False)
             out["changed"].append(f"{mi.get_name()}: " + ", ".join(dirty))
@@ -757,6 +774,15 @@ def glass_rule(world, content_root: str = "/Game") -> dict:
     unreal.log(f"WebShip materials: glass {len(decisions)} placed instances, {two} two-sided, "
                f"{len(out['changed'])} changed, {out['unused']} unused")
     return out
+
+
+def _set_scalar(mi, name: str, value: float) -> None:
+    """Set a scalar parameter override and read it back (effect, not call)."""
+    MEL.set_material_instance_scalar_parameter_value(mi, name, value)
+    MEL.update_material_instance(mi)
+    got = MEL.get_material_instance_scalar_parameter_value(mi, name)
+    if abs(got - value) > 1e-4:
+        raise RuntimeError(f"{mi.get_name()}: {name} {got}, wanted {value}")
 
 
 def glass_markers(world) -> dict:

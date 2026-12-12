@@ -44,7 +44,18 @@ def publish_files() -> dict:
         return json.load(f)
 
 
-_PF = publish_files()
+def _publish_files_or_empty() -> dict:
+    """publish_files() at import, or an empty list when Tools/ is not there (the plugin-only zip: menu.py and panel.py
+    import this module when the plugin loads, so a missing file must not take the whole WebShip menu down). Packaging
+    a site then fails with the reason (make_site checks PUBLISH_FILES_MISSING)."""
+    try:
+        return publish_files()
+    except OSError:
+        return {"scene": {"files": [], "dirs": [], "never": []}, "_missing": True}
+
+
+_PF = _publish_files_or_empty()
+PUBLISH_FILES_MISSING = bool(_PF.get("_missing"))
 # (name, fallback relative to WebShip/three/ or None): scene/<name> in the site
 SCENE_FILES = tuple((f["name"], f.get("fallback")) for f in _PF["scene"]["files"])
 # compress.mjs: scene.gltf + scene_<n>.bin + tex/ (no file near the 100 MB limit); scene_c_hd = the desktop tier (opt-in,
@@ -166,6 +177,9 @@ def make_site(project_dir: str, site_dir: str | None = None) -> dict:
     """Assemble the static site (viewer + scene/ + .nojekyll) for GitHub Pages. Never copies the uncompressed glb.
 
     The folder is emptied first (only if it looks like a WebShip site or is empty). Returns sizes and problems."""
+    if PUBLISH_FILES_MISSING:
+        raise RuntimeError(f"{os.path.join(tools_dir(), 'publish_files.json')} not found: packaging a site needs the "
+                           f"WebShip toolkit's Tools folder (Docs/INSTALL.md)")
     site = os.path.normpath(site_dir or default_site_dir(project_dir))
     src = out_dir(project_dir)
     if not os.path.isfile(os.path.join(src, "collision.glb")):

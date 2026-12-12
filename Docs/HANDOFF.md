@@ -3,9 +3,47 @@
 Read this first when resuming. The approved plan is in [PLAN.md](PLAN.md). Background knowledge from the earlier
 manual work is in `E:\UE5Projects\webproject\RUNBOOK.md` (§1–13) and `E:\UE5Projects\webproject\CLAUDE.md`.
 
+## Read first: state at the end of 2026-12-12
+
+Everything below is merged and pushed (origin/main = the last commit of the day). Two editor runs, one owner decision
+and the vegetation plan are what is left.
+
+**Shipped on 2026-12-11 / 12, by area (details in the dated entries below and in the linked docs):**
+- **Panel (UI.md):** one tab per workflow (LayoutV4), buttons that no longer die at the first GC + `Tools/test-ui.ps1`
+  (30 buttons, 4 rounds), a Lighting card (LayoutV5: sky, sun, exposure, rotation), a **Bake lighting** card (LayoutV6:
+  CPU / GPU Lightmass at a quality, baked in the open editor; `tm-step -Step gpuopen` reopens an editor with GPU Lightmass).
+- **Baking (PLAN_BAKE_AUDIT.md):** GPU Lightmass backend (`lighting.backend gpu`; the 5.9 VoxelizeScene crash fixed in
+  a patched project-level plugin copy), density equalisation (`-Step density`, menu entry: every lightmapped object to the
+  Lightmap Density view's green band; SUITE_1 blue 259 -> 23, red 2 -> 0), lightmaps-only export for the test bake.
+- **Twinmotion fidelity (TWINMOTION_FIDELITY.md):** the `.tm` read (Oodle + protobuf), sun from date and site, exposure /
+  white balance per image, images as tour stops, CC-BY credits, the authored HDRI sky extracted (BC6H cube).
+- **Effects (USER_GUIDE "Effects in Unreal"):** the Niagara library (13 systems, copied into each project).
+- **Web export (THREE_VIEWER.md, VEGETATION.md):** materials baked once (SIMPLE), meshes no longer lose their scale +
+  `scale_check.mjs` in every compress, foliage colour (light through the leaf, sky reflection reduced), leaf cut-outs from
+  the colour alpha (`UseColorAlpha` on M_WS_Foliage), Serre 283 -> 200 MB (texture ranking, normal sizing, packed collision,
+  lazy light layers).
+
+**Waiting on the owner:**
+- Serre's lamp start state on the web: lamps on (as now; 200 MB at start) or as baked (`?lights=baked`; 165 MB at start,
+  layers on the first switch). Either way Serre's light layers predate today's lightmaps: re-run `-Step bakelayers`.
+
+**Open (in order):**
+1. Vegetation plan (VEGETATION.md): coverage-preserving alpha mips (far grass thins), re-capture the 47 impostor cards
+   (`-Step impostors` then the export), occluded ambient for plants, then the shading items.
+2. SUITE_1 furniture with collapsed lightmap UVs (sofa, bed, cushions: 0.1-0.5 % coverage): fix in the source model.
+3. GPU Lightmass: atlas packing (32 nodes per 1024 atlas, 65 % of texels empty), testbake / bakelayers on GPU not run.
+4. New web defaults (`near_colour_mb` 60, `normal_px_per_m` 256) apply to every project: look at an interior up close at
+   its next export.
+5. Unverified in a render or on a device: the sky-turn sign, the Twinmotion sky angle, the Niagara look, the custom .hdr
+   picker, the headset menu, everything Quest.
+
+**Scratch on this PC (not in the repo):** `E:\UE5Projects\_webship_scratch\SUITE_1_gpu` (the GPU-baked, density-equalised
+SUITE_1 copy the owner looks at), `results\`, `logs\`, `density_shots\`. Serre_GRP01's material backup from the cut-out
+fix is in the session scratchpad only.
+
 ## State on 2026-12-12
 
-**Serre web size 283 -> 200 MB (uncommitted).** Near colour ranked by near meshes x world size, `near_colour_mb` default 60
+**Serre web size 283 -> 200 MB.** Committed 0dc381c. Near colour ranked by near meshes x world size, `near_colour_mb` default 60
 (Serre 20); normal maps capped by size (`normal_px_per_m` 256 default, Serre 128); `collision.glb` packed by compress
 (`collision_pack.mjs`, 37 -> 4.8 MB, walk test PASS) and the collision tolerance ladder now starts at the requested
 tolerance; light layers load on the first switch only when the switches start as baked (Serre: lamps off in the bake,
@@ -20,7 +58,7 @@ with the old mask), coverage-preserving alpha mips (far grass thins).
 
 ## State on 2026-12-11
 
-**Lightmap density equalisation (2026-12-12, uncommitted).** `webship/lightmap_density.py`, step `density` (not in `all`, after audit), menu Light baking > Equalise lightmap density: measures each component as the Lightmap Density view colours it (engine formula, validated 9/9 + 4/4 against the view's pixels), solves resolutions for the ideal (20 texels/m), repacks, budget loop, flags collapsed / uneven UVs (regen offered), then sets intake `lighting.density_sizing: "view"` so audit / lighting keep the sizes. SUITE_1 copy after audit: 591 components blue 258 / green 331 / red 2 -> 22 / 569 / 0, CPU Preview bake Success. The GPU "lighting needs rebuild" was the lighting preset re-applied after the bake, not the runner. PLAN_BAKE_AUDIT "Density equalisation".
+**Lightmap density equalisation (2026-12-12, committed 5afdfeb).** `webship/lightmap_density.py`, step `density` (not in `all`, after audit), menu Light baking > Equalise lightmap density: measures each component as the Lightmap Density view colours it (engine formula, validated 9/9 + 4/4 against the view's pixels), solves resolutions for the ideal (20 texels/m), repacks, budget loop, flags collapsed / uneven UVs (regen offered), then sets intake `lighting.density_sizing: "view"` so audit / lighting keep the sizes. SUITE_1 copy after audit: 591 components blue 258 / green 331 / red 2 -> 22 / 569 / 0, CPU Preview bake Success. The GPU "lighting needs rebuild" was the lighting preset re-applied after the bake, not the runner. PLAN_BAKE_AUDIT "Density equalisation".
 
 **Scale bug in scene_c fixed (Serre: socket props 15-20x too big).** The draw-call merge's partial path put the SAME
 primitive into a copy mesh per node; quantize() rescales a shared primitive for its first mesh only. Fixed in
@@ -28,7 +66,7 @@ primitive into a copy mesh per node; quantize() rescales a shared primitive for 
 by export-all's compress step (`WEBSHIP_SCALECHECK`); test `tests/scale_check.test.mjs`. Serre's scene_c needs a
 re-export (Export + preview, or `export-all.ps1 -Only compress`).
 
-**GPU Lightmass backend (in this tree; testbake / bakelayers on GPU wired, not run).** `intake.json` `"lighting": {"backend": "gpu"}` bakes with GPU
+**GPU Lightmass backend (committed 3d0a178; testbake / bakelayers on GPU wired, not run).** `intake.json` `"lighting": {"backend": "gpu"}` bakes with GPU
 Lightmass (bake, testbake, bakelayers); default CPU unchanged. The recorded VoxelizeScene crash is a 5.9 engine bug
 (dangling view family), fixed by WebShip's patched project-level copy of the plugin (`gpu_bake.PATCHES`, built and
 junctioned by tm-step; the engine install untouched). Proof: SUITE_1 copy, Production GPU bake 5:28 min, 2672/2672
@@ -165,7 +203,7 @@ Production bake 7 min 53 s, 1070 meshes, 24 atlases, `_BuiltData` 85.6 MB agains
   Adobe_Props_16 3.7 %, Rock_8 1.2 %. The bake report's oracle line lists them. The engine's measure cannot be matched
   (3e), so what is left is LOD0 layouts the engine itself generated; the next lever is a source re-export, not the audit.
 
-## 2026-12-11 (night): plan item 9, the Twinmotion HDRI sky (uncommitted)
+## 2026-12-11 (night): plan item 9, the Twinmotion HDRI sky (committed 023b1ea)
 
 The embedded HDRI is a **BC6H cube map** (six 512 x 512 faces, UE face order; a second record has the sun removed),
 not an image file: `webship\tm_hdri.py` decodes it in pure Python, rebuilds the 2048 x 1024 equirectangular with UE's

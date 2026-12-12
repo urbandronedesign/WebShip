@@ -33,8 +33,15 @@ sys.path.insert(0, str(WEBSHIP / "Plugins" / "WebShip" / "Content" / "Python"))
 
 from webship import check, classify, config, credits, machine, newproject, tm_hdri, tmfile  # noqa: E402
 
-ENGINE = Path(r"C:\Program Files\Epic Games\UE_5.9\Engine")
+ENGINE = Path(machine.load()["engine_dir"])            # this PC's engine (machine.json); --engine overrides
 EDITOR_CMD = ENGINE / "Binaries" / "Win64" / "UnrealEditor-Cmd.exe"
+
+
+def set_engine(engine: str | Path) -> None:
+    """--engine: another engine than machine.json's (the module-level ENGINE / EDITOR_CMD every step reads)."""
+    global ENGINE, EDITOR_CMD
+    ENGINE = Path(engine)
+    EDITOR_CMD = ENGINE / "Binaries" / "Win64" / "UnrealEditor-Cmd.exe"
 
 
 def say(msg: str = "") -> None:
@@ -146,12 +153,17 @@ class SkpImportWatch:
             say("=" * 78)
 
 
-def ensure_project(projects: Path, name: str, app_name: str) -> Path:
+def ensure_project(projects: Path, name: str, app_name: str, cpp: bool = False) -> Path:
     uproject = projects / name / f"{name}.uproject"
     if uproject.exists():
         say(f"Project exists: {uproject} (reused)")
         return uproject
-    say(f"Creating project {uproject} ...")
+    tpl = newproject.template_dir(ENGINE)
+    if not cpp and (tpl / f"{newproject.TEMPLATE_NAME}.uproject").is_file():
+        # the WebXR (WebShip) template: Blueprint-only, nothing to compile, WebShip from the engine (Docs/PLAN_PIPELINE.md W1)
+        say(f"Creating project {uproject} from the WebXR (WebShip) template ...")
+        return newproject.create_from_template(projects, name, tpl, fresh=False)
+    say(f"Creating project {uproject} (C++: {'asked' if cpp else 'no WebXR template installed at ' + str(tpl)}) ...")
     uproject = newproject.create_project(projects, name)
     result = config.apply_quest_profile(uproject.parent, None, app_name, ENGINE)
     say("Quest profile: " + "; ".join(result.get("changes", [])))
@@ -201,7 +213,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--projects", default=mach["projects_root"])
     ap.add_argument("--exports", default=str(Path(mach["projects_root"]) / "TwinmotionExports"))
     ap.add_argument("--udatasmith", help="use this export instead of opening Twinmotion")
+    ap.add_argument("--engine", help="the Engine folder (default: machine.json engine_dir)")
+    ap.add_argument("--cpp", action="store_true", help="a C++ project (the Unreal Quest / Wasm builds) instead of the WebXR template")
+    ap.add_argument("--no-open", action="store_true", help="don't open the import report at the end (batch runs)")
     args = ap.parse_args(argv)
+    if args.engine:
+        set_engine(args.engine)
     if args.tm and args.tm.lower().endswith(".skp") and not args.udatasmith:
         return main_skp(args)
     already_open = tmfile.open_project_in_twinmotion()
@@ -333,7 +350,7 @@ def finish(args, name: str, udatasmith: Path, app_name: str, source: dict) -> in
     if facts["status"] == "fail":
         raise RuntimeError("the export can't be used (see above)")
 
-    uproject = ensure_project(Path(args.projects), name, app_name)
+    uproject = ensure_project(Path(args.projects), name, app_name, cpp=getattr(args, "cpp", False))
     copy_twinmotion_assets(udatasmith, uproject.parent)
     result = run_import(uproject, udatasmith, name)
 
@@ -372,10 +389,11 @@ def finish(args, name: str, udatasmith: Path, app_name: str, source: dict) -> in
     say(f"Import report: {report}")
     say(f"Scene check: {uproject.parent / 'WebShip' / 'reports' / 'check.md'}")
     say(f"Next: {WEBSHIP / 'Tools' / 'tm-step.ps1'} -Project {uproject.parent} -Step all   (plan, optimize, materials, lighting, start, vr, ship, bake; or one -Step at a time)")
-    try:
-        os.startfile(report)  # noqa: S606
-    except OSError:
-        pass
+    if not getattr(args, "no_open", False):
+        try:
+            os.startfile(report)  # noqa: S606
+        except OSError:
+            pass
     return 0
 
 

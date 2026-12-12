@@ -44,6 +44,50 @@ def create_project(parent: str | Path, name: str) -> Path:
     return project_dir / f"{name}.uproject"
 
 
+TEMPLATE_NAME = "TP_WebXR_BP"
+
+
+def template_dir(engine_dir: str | Path = DEFAULT_ENGINE) -> Path:
+    """Where Install-WebShip.ps1 puts the WebXR (WebShip) template: <Engine>/../Templates/TP_WebXR_BP."""
+    return Path(engine_dir).parent / "Templates" / TEMPLATE_NAME
+
+
+def create_from_template(parent: str | Path, name: str, template: str | Path, fresh: bool = True) -> Path:
+    """A project from the WebXR (WebShip) template, made as the Project Browser makes it (Config/TemplateDefs.ini of the
+    template): Media/ and TemplateDefs.ini are not copied, <template>.uproject becomes <name>.uproject, and the template
+    name is replaced by the project name inside .ini and .json files. Blueprint-only: nothing to compile. `fresh`
+    False marks the first-run wizard done (a batch import does the import itself). Returns the .uproject path."""
+    if not NAME_RE.fullmatch(name):
+        raise ValueError(f"project name must be a letter then letters, digits or _ (at most 20): {name!r}")
+    template = Path(template)
+    if not (template / f"{TEMPLATE_NAME}.uproject").is_file():
+        raise FileNotFoundError(f"WebXR template not found in {template} (Tools/install/Install-WebShip.ps1 installs it)")
+    project_dir = Path(parent) / name
+    if project_dir.exists() and any(project_dir.iterdir()):
+        raise FileExistsError(f"{project_dir} exists and isn't empty")
+    pat = re.compile(re.escape(TEMPLATE_NAME).encode(), re.IGNORECASE)
+    for src in template.rglob("*"):
+        if src.is_dir():
+            continue
+        rel = src.relative_to(template).as_posix()
+        if rel.split("/")[0] == "Media" or rel == "Config/TemplateDefs.ini" or rel == ".webship-version":
+            continue
+        if rel == f"{TEMPLATE_NAME}.uproject":
+            rel = f"{name}.uproject"
+        dst = project_dir / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        data = src.read_bytes()
+        dst.write_bytes(pat.sub(name.encode(), data) if src.suffix.lower() in (".ini", ".json") else data)
+    if not fresh:
+        marker = project_dir / "WebShip" / "template.json"
+        if marker.is_file():
+            import json
+            d = json.loads(marker.read_text(encoding="utf-8"))
+            d["fresh"] = False
+            marker.write_text(json.dumps(d, indent=2) + "\n", encoding="utf-8")
+    return project_dir / f"{name}.uproject"
+
+
 def build_editor(uproject: str | Path, engine_dir: str | Path = DEFAULT_ENGINE) -> int:
     """Compile <Name>Editor (Win64 Development) so the editor opens without asking. Returns the exit code."""
     uproject = Path(uproject)

@@ -7,7 +7,24 @@
 // the same scale, so intensities are used as set in UE. UE colour temperature is applied when enabled.
 import * as THREE from 'three';
 
-export function kelvinToRGB(k) {                 // Tanner Helland's fit, enough for a light tint
+// A colour temperature as UE gives it to a light (FLinearColor::MakeFromColorTemperature): the Planckian locus in CIE 1960
+// UCS (Krystek's fit), XYZ -> linear BT.709 at LUMINANCE 1, so the temperature tints a light without dimming it (3200 K:
+// 1.679, 0.866, 0.325). The viewer used Tanner Helland's sRGB fit scaled to its largest channel (kelvinFit: 1, 0.477,
+// 0.198 at 3200 K, luminance 0.568), so every temperature-tinted live light was 0.57x UE's at a golden-hour 3200 K
+// (Docs/VEGETATION.md "Plant ambient from the bake"). ?kelvin=fit keeps the old fit (KELVIN.mode) for comparison.
+export const KELVIN = { mode: typeof location !== 'undefined' && new URLSearchParams(location.search).get('kelvin') === 'fit' ? 'fit' : 'ue' };
+export function kelvinUE(k) {
+  const T = Math.min(15000, Math.max(1000, k));
+  const u = (0.860117757 + 1.54118254e-4 * T + 1.28641212e-7 * T * T) / (1 + 8.42420235e-4 * T + 7.08145163e-7 * T * T);
+  const v = (0.317398726 + 4.22806245e-5 * T + 4.20481691e-8 * T * T) / (1 - 2.89741816e-5 * T + 1.61456053e-7 * T * T);
+  const x = 3 * u / (2 * u - 8 * v + 4), y = 2 * v / (2 * u - 8 * v + 4), z = 1 - x - y;
+  const X = x / y, Z = z / y;                       // Y = 1
+  const c = w => Math.max(0, w);                    // a negative blue under ~1900 K: no negative light
+  return new THREE.Color().setRGB(c(3.2404542 * X - 1.5371385 - 0.4985314 * Z), c(-0.9692660 * X + 1.8760108 + 0.0415560 * Z),
+    c(0.0556434 * X - 0.2040259 + 1.0572252 * Z), THREE.LinearSRGBColorSpace);
+}
+export function kelvinToRGB(k, mode = KELVIN.mode) { return mode === 'fit' ? kelvinFit(k) : kelvinUE(k); }
+export function kelvinFit(k) {                   // Tanner Helland's fit, scaled to its largest channel (the viewer until 2026-12-12)
   const t = k / 100;
   const r = t <= 66 ? 255 : 329.698727446 * Math.pow(t - 60, -0.1332047592);
   const g = t <= 66 ? 99.4708025861 * Math.log(t) - 161.1195681661 : 288.1221695283 * Math.pow(t - 60, -0.0755148492);

@@ -692,7 +692,7 @@ overshoots on the start view's trees (other foliage v 0.39 against 0.47). The re
 with `bake` the light ratio stays bluest in blue (UE / viewer b about half of r), because the level is scaled but the
 probes' sky-blue SH is kept.
 
-Proposed (viewer, not done here): (1) make `plantamb=bake` the default for the grass class at least (measured above);
+Proposed (viewer; done since, "Plant ambient from the bake" below): (1) make `plantamb=bake` the default for the grass class at least (measured above);
 (2) take the plants' ambient **chroma** from the baked floor under each plant, not from the probes: `plant_ambient.js`
 already decodes that floor texel per plant (for the visibility, luminance only); keep its rgb ratio and scale the SH's band
 0 to it (the floor's chroma matches UE's on both sides, b/r 0.78, against the probes' 0.84-1.53; UE's plants are warmer
@@ -780,6 +780,166 @@ codec sRGB-aware is a small change, but it coarsens the encode quantisation near
 coarser there in linear terms), which `tests/denoise.test.mjs` pins and would need re-deriving. `compress.mjs` builds the
 lightmaps' mips from the encoded bytes (a small bias at distance only).
 
+### Plant ambient from the bake (item 9 follow-up; 2026-12-12; `viewer/plant_ambient.js`, `probes.js`, `lights.js`)
+
+Viewer only, WebGL path, no re-export. Item 9's proposals, measured one at a time against its UE views, on top of the
+lightmap sRGB fix. `?plantamb=item2` gives back item 2 as it shipped and `?kelvin=fit` the old sun colour (together:
+the region means of main before this change, identical to the last digit in all four views); `?plantamb=0` is still the look before item 2.
+
+**What changed (the new default, `?plantamb=floor`):**
+
+- **The plant's ambient colour comes from the baked floor under it.** The item 2 pass already decoded that floor texel
+  per plant (rgb, for its luminance only); now its chroma (rgb over luminance) is kept too, smoothed over neighbours
+  within 0.5 m like the visibility, and each plant's band 0 takes that chroma at its own luminance (`ambientColour`).
+  The per-plant rgb scale the shader already had (`wsPlantAmb`: the SH x rgb) then carries it: the whole SH is scaled
+  per channel, so bands 1-2 keep their shape relative to band 0 and no shader changed. Serre's floor under the plants:
+  median g/r 0.78, b/r 0.64 (lamps off), against the probes' band 0 b/r 1.1-1.5 (sky through the glass).
+- **At the bake's level** (`bakeDiffuse`, item 2's `?plantamb=bake`, reconsidered): the probes' band 0 x visibility x
+  the open room's floor / probe ratio (0.46 on Serre). With the floor's colour it no longer overshoots the start view's
+  trees once the sun is fixed (below); at the probes' level the grass stays 1.5-3x too bright (`?plantamb=c1,lprobe`:
+  grass v 0.53 / 0.44 / 0.51 against UE's 0.40 / 0.30 / 0.38).
+- **A plant sunk below the floor now finds it.** The floor ray starts just above the plant's lowest point; four of
+  Serre's 22 palms (and 13 other plants) reach below the floor (a planter bed), so they read nothing and kept the open
+  room's light and the probes' sky-blue: those missed plants now ask again from their bounds' centre (`retryCentre`;
+  2724 -> 2741 of 2756 plants read a floor). This was most of the palms' remaining colour gap.
+- **A plain mesh takes its band 0 from the floor point too** (`plainFloor`), as an instance's always did. A tree's
+  crown, evaluated at its bounds' centre 3-7 m up, read an SH of 0.2-0.3 where the floor's was 1.2-1.5 (the collider
+  hides most probes from inside a canopy): the start view's trees UE / viewer 1.39 -> 1.11.
+- **The sun's colour temperature as UE gives it** (`lights.js kelvinToRGB` = UE's `MakeFromColorTemperature`,
+  luminance 1; below).
+
+**Method.** Item 9's, unchanged (`ue\<view>\` reference, the viewer dumped by the same camera, the ID mask, light =
+colour / base colour, the viewer tone map at 7.1295 on both sides). Viewer runs with `?lights=baked` (the bake's own
+state: Serre was baked with every lamp off; UE's reference has no lamps) and with the default lamps.
+
+Region means (sRGB from linear means, h s v) on main after the sRGB fix (the re-measure of item 9's table), this change, and UE:
+
+| view, region | main (lamps default) | main `lights=baked` | **after** (lamps default) | **after** `lights=baked` | **UE** |
+|---|---|---|---|---|---|
+| start, grass | 136,137,84 · h61 s0.39 v0.54 | 131,132,80 · h61 s0.39 v0.52 | 121,115,68 · h53 s0.44 v0.48 | 117,110,65 · h52 s0.45 v0.46 | **101,95,75 · h46 s0.26 v0.40** |
+| grass, grass | 112,112,64 · h61 s0.43 v0.44 | 104,105,58 · h60 s0.45 v0.41 | 103,93,50 · h49 s0.51 v0.40 | 97,87,45 · h48 s0.54 v0.38 | **76,67,30 · h48 s0.61 v0.30** |
+| fargrass, grass | 128,129,77 · h61 s0.40 v0.51 | 124,125,75 · h61 s0.40 v0.49 | 108,103,60 · h53 s0.45 v0.42 | 105,99,57 · h53 s0.45 v0.41 | **97,92,75 · h45 s0.23 v0.38** |
+| start, palms | 121,129,70 · h68 s0.46 v0.50 | 116,124,68 · h69 s0.45 v0.49 | 67,63,34 · h53 s0.49 v0.26 | 64,59,32 · h51 s0.50 v0.25 | **102,98,73 · h51 s0.28 v0.40** |
+| palm, palms | 91,95,53 · h65 s0.44 v0.37 | 87,91,49 · h66 s0.46 v0.36 | 77,74,50 · h54 s0.35 v0.30 | 73,70,47 · h55 s0.36 v0.29 | **56,51,14 · h52 s0.75 v0.22** |
+| grass, palms | 90,98,54 · h72 s0.45 v0.39 | 84,94,51 · h73 s0.46 v0.37 | 48,47,28 · h57 s0.42 v0.19 | 42,41,23 · h57 s0.45 v0.17 | **42,42,17 · h59 s0.60 v0.16** |
+| fargrass, palms | 90,93,53 · h64 s0.43 v0.36 | 80,84,43 · h65 s0.48 v0.33 | 77,73,45 · h51 s0.42 v0.30 | 68,64,34 · h52 s0.49 v0.27 | **65,60,30 · h52 s0.54 v0.25** |
+| start, other foliage | 117,104,63 · h45 s0.46 v0.46 | 111,96,57 · h44 s0.49 v0.43 | 115,102,60 · h46 s0.48 v0.45 | 110,97,56 · h46 s0.49 v0.43 | **120,105,76 · h39 s0.37 v0.47** |
+| palm, other foliage | 137,131,94 · h51 s0.32 v0.54 | 129,121,83 · h50 s0.36 v0.51 | 149,138,93 · h49 s0.38 v0.58 | 142,131,83 · h49 s0.42 v0.56 | **74,70,56 · h48 s0.24 v0.29** |
+| grass, other foliage | 120,113,69 · h51 s0.42 v0.47 | 102,94,56 · h49 s0.45 v0.40 | 105,92,61 · h41 s0.42 v0.41 | 95,80,52 · h39 s0.45 v0.37 | **63,56,23 · h50 s0.64 v0.25** |
+| fargrass, other foliage | 124,114,76 · h47 s0.39 v0.49 | 111,98,61 · h44 s0.45 v0.44 | 127,113,73 · h45 s0.42 v0.50 | 118,102,62 · h43 s0.48 v0.46 | **105,92,64 · h41 s0.39 v0.41** |
+
+Light UE / viewer (median r g b of scene colour / base colour; `lights=baked`; 1 = the same light), as shown and with the
+viewer's probe reflection off (UE's capture has none, item 9 doubt (a)):
+
+| view, region | main, as shown | main, no reflection | after, as shown | after, no reflection |
+|---|---|---|---|---|
+| start, grass | 0.37 0.34 0.26 | 0.37 0.34 0.27 | 0.64 0.67 0.57 | 0.67 0.68 0.67 |
+| grass, grass | 0.62 0.47 0.3 | 0.64 0.47 0.32 | 1.03 0.95 0.73 | 1.08 0.98 0.84 |
+| fargrass, grass | 0.36 0.34 0.26 | 0.36 0.34 0.28 | 0.68 0.69 0.59 | 0.7 0.7 0.66 |
+| start, palms | 0.51 0.42 0.23 | 0.66 0.49 0.33 | 2.56 2.72 1.92 | 3.19 3.16 3.59 |
+| palm, palms | 0.21 0.17 0.07 | 0.27 0.2 0.12 | 0.38 0.34 0.13 | 0.53 0.43 0.35 |
+| grass, palms | 0.26 0.18 0.08 | 0.34 0.22 0.13 | 1.11 0.95 0.61 | 1.37 1.14 1.15 |
+| fargrass, palms | 0.49 0.39 0.12 | 0.68 0.53 0.3 | 0.75 0.72 0.35 | 1.3 1.26 0.75 |
+| start, other foliage | 0.93 0.94 0.61 | 1.04 1.07 0.95 | 1.11 1.22 0.99 | 1.25 1.41 1.41 |
+| palm, other foliage | 0.15 0.13 0.06 | 0.19 0.17 0.12 | 0.12 0.11 0.08 | 0.14 0.14 0.15 |
+| grass, other foliage | 0.42 0.37 0.1 | 0.64 0.51 0.21 | 0.48 0.55 0.13 | 0.84 1.02 0.32 |
+| fargrass, other foliage | 0.83 0.78 0.44 | 1.04 0.97 0.71 | 0.99 1.2 0.86 | 1.16 1.52 1.48 |
+| start, floor | 0.66 0.62 0.51 | 0.96 0.96 0.96 | 0.66 0.62 0.52 | 0.97 0.97 0.97 |
+| grass, floor | 0.69 0.65 0.58 | 0.96 0.95 0.95 | 0.68 0.64 0.58 | 0.96 0.96 0.96 |
+| fargrass, floor | 0.65 0.61 0.52 | 0.97 0.97 0.97 | 0.66 0.61 0.52 | 0.98 0.98 0.98 |
+
+The re-measure first: the sRGB fix moved the floor (now UE / viewer 0.96-0.98 without reflection) but barely the plants
+(grass v 0.52-0.54 at the start view, as before the fix): item 2's visibility is a floor / probe ratio over the open
+room's, so the floor's level divides out. The plants' gap stood as item 9 measured it.
+
+Step by step (`lights=baked`, hue / value, region means):
+
+| step | start grass | grass grass | far-grass grass | palms (start / palm / grass / far-grass) | other foliage (start / palm / grass / far-grass) |
+|---|---|---|---|---|---|
+| main (item 2) | h61 v0.52 | h60 v0.41 | h61 v0.49 | h69 v0.49 / h66 v0.36 / h73 v0.37 / h65 v0.33 | h44 v0.43 / h50 v0.51 / h49 v0.40 / h44 v0.44 |
+| bake level (`?plantamb=bake`) | h56 v0.42 | h54 v0.34 | h58 v0.38 | h60 v0.38 / h59 v0.29 / h71 v0.28 / h58 v0.27 | h41 v0.38 / h46 v0.48 / h42 v0.35 / h41 v0.41 |
+| floor colour, probe level | h55 v0.53 | h51 v0.44 | h55 v0.51 | h68 v0.49 / h64 v0.36 / h73 v0.37 / h62 v0.33 | h42 v0.44 / h47 v0.51 / h45 v0.42 / h40 v0.45 |
+| floor colour, bake level | h51 v0.44 | h47 v0.36 | h52 v0.40 | h60 v0.38 / h58 v0.29 / h70 v0.28 / h56 v0.27 | h40 v0.38 / h45 v0.49 / h40 v0.36 / h39 v0.41 |
+| + sunk plants retried | h51 v0.44 | h47 v0.36 | h52 v0.40 | h50 v0.23 / h54 v0.27 / h57 v0.16 / h50 v0.24 | h40 v0.38 / h45 v0.49 / h39 v0.36 / h39 v0.41 |
+| + UE sun colour | h52 v0.46 | h48 v0.38 | h53 v0.41 | h51 v0.25 / h55 v0.28 / h57 v0.16 / h53 v0.27 | h44 v0.43 / h49 v0.56 / h41 v0.38 / h43 v0.46 |
+| + plain meshes' floor band 0 (**shipped**) | h52 v0.46 | h48 v0.38 | h53 v0.41 | h51 v0.25 / h55 v0.29 / h57 v0.17 / h52 v0.27 | h46 v0.43 / h49 v0.56 / h39 v0.37 / h43 v0.46 |
+| **UE** | h46 v0.40 | h48 v0.30 | h45 v0.38 | h51 v0.40 / h52 v0.22 / h59 v0.16 / h52 v0.25 | h39 v0.47 / h48 v0.29 / h50 v0.25 / h41 v0.41 |
+
+**Result.** The grass reaches UE's hue in the grass view (48) and comes 8-9 degrees warmer in the other two (52-53
+against 45-46), and its value most of the way (0.46 / 0.38 / 0.41 against 0.40 / 0.30 / 0.38). The palms reach UE's
+hue in all four views (51-57 against 51-59; main 65-73) and UE's value in three (0.29 / 0.17 / 0.27 against 0.22 / 0.16
+/ 0.25); in the start view they go too dark (0.25 against 0.40): there UE lights that palm with its sun (UE's brightest
+palm pixels minus the median: 0.24 r) and the viewer's shadow map leaves it in shade (0.02 r), a sun / shadow
+difference this change cannot reach. Their saturation stays under UE's (0.36-0.50 against 0.54-0.75: the probe
+reflection, sky-blue, b/r 2-4 on the palms, is now the largest blue term left; UE's capture shows none). Other foliage
+moves little: it is sun-dominated (the start trees: sun 0.13 r of 0.17), and the palm view's back-lit tree, already
+5x UE's light through the leaf (item 3), gets brighter with the sun's colour fix (v 0.51 -> 0.56 against UE's 0.29).
+The lightmapped floor does not move (UE / viewer 0.97 0.97 0.97 without reflection, as before). With the default lamps the same
+pattern holds, each value 0.01-0.03 higher (the lamp layers brighten the floor reading). The start view's auto exposure:
+7.33 on main (after the sRGB fix, `?plantamb=item2&kelvin=fit`) -> 7.66 (the plants a little darker overall).
+
+**Tall plants (measured, not shipped).** A crown sees more than the floor under its base: `?plantamb=floor,h<h0>-<h1>-<w>`
+blends a plant's visibility toward the open room and its colour toward the probes' with its height (weight `w` from h0
+to h1 metres; `heightWeight`, `crownAdjust`). h3-8-0.5: the palms brighter and greener (grass view v 0.17 -> 0.19, h57,
+far-grass h52 -> 54, UE / viewer 0.75 -> 0.67), the trees unchanged (start other foliage v 0.43 both, UE / viewer 1.11
+both). Earlier, h2-6-0.5 on the floor colour without the retry: palms 0.28 -> 0.30, trees +0.01. Away from UE on the
+palms and nothing on the trees, so off; the trees' real gap was their crown SH (fixed above by `plainFloor`). Sampling
+the floor at the crown's footprint edge was not tried: the palms, the tallest class here, are already at UE's level
+from their own floor.
+
+**Volume (item 4's C, default lamps, pinned exposure).** base = `?plantamb=item2&kelvin=fit` (reproduces item 4's
+`after4`: 0.383 / 0.174 / 0.009 against 0.379 / 0.165 / 0.008):
+
+| view | C per plant, base | C per plant, after | weighted mean |
+|---|---|---|---|
+| start | 0.46, 0.31, 0.37 | 0.57, 0.61, 0.42 | **0.383 -> 0.567** |
+| far-grass | 0.16, 0.51, -0.15, 0.16, 0.20, 0.09 | 0.12, 0.62, -0.20, 0.25, 0.25, 0.19 | 0.174 -> 0.181 |
+| palm (toward the sun) | -0.13, 0.15, 0.38, 0.03, -0.10, -0.22, 0.01 | -0.18, 0.12, 0.43, 0.07, -0.13, -0.34, 0.01 | 0.009 -> -0.014 |
+
+The volume holds and grows on the trees (a darker ambient under a brighter sun: the shade side loses, the sun side
+gains); the palm view stays near 0 (its plants sit across the sun, as item 4 noted).
+
+**The sun's colour temperature (step 3): applied.** UE gives a light at a colour temperature its colour at luminance 1
+(`FLinearColor::MakeFromColorTemperature`: the Planckian locus in CIE 1960 UCS, XYZ -> linear BT.709; 3200 K = 1.679,
+0.866, 0.325, as item 9 read it); the viewer's Tanner Helland fit was scaled to its largest channel (1, 0.477, 0.198,
+luminance 0.568). The tint agrees within 8 %, the level was 0.57x. `kelvinToRGB` is now UE's formula (blue clamped at 0
+under ~1900 K), the fit stays as `kelvinFit` behind `?kelvin=fit`. Where it acts: every live light with a temperature
+(`lights.js` Stationary / Movable lights, the lighting scenarios' directional lights in `main.js`) and the Static sun on
+the meshes without a lightmap (`lightmap.js setUnlitSun`: plants, people, small props). The lightmapped surfaces carry
+their sun baked (with UE's own colour) and skip the real-time one, so the floor does not move (measured: the floor rows
+above, identical). It moves the sun-lit regions toward UE where the sun is the light (start trees UE / viewer 1.61 ->
+1.39, far-grass trees 1.17 -> 0.98, start palms 2.60 -> 2.53, grass view grass 1.07 -> 1.03) and
+away in the back-lit palm view (other foliage v 0.49 -> 0.56, UE 0.29; that view's light through the leaf is already
+far above UE's). Applied because it is a unit correctness (the bake's sun and the live sun come from the same
+`lights.json` entry, and only one of them had UE's colour) and the measured sum moves toward UE. A check on the floor
+itself (the bake's sun patches against the live sun's shadow map on a white floor) was not usable: the viewer's shadow
+map and Lightmass disagree on where a 6-degree sun lands inside the greenhouse (most of the floor sun-lit in the shadow
+map, a step of 0.03-0.1 in the bake), so it measures the shadows, not the colour.
+
+Shots: `<Project>\WebShip\three\shots\20261212-vegplan\afterAmb\{start,palm,grass,fargrass}\00_start.png` (pinned
+7.1295, default lamps) and `afterAmb\auto\00_start.png` (the start view at its own exposure); side by side with UE:
+`afterAmb\cmp_<view>.png` (main, this change, UE; the viewer at `lights=baked`).
+
+What it looks like (the sheets, by eye): the grass under the deck loses its cyan-green cast and sits warmer and darker,
+closer to UE's golden beds though still lighter; the palms' fronds lose the sky-blue sheen and read olive / yellow-green
+in shade as UE's do; the start view's trees keep their sun side and get a darker inside. One visible regression: in the
+far-grass view one palm over a sun patch of the floor turns rusty brown (its floor chroma is the bake's 3200 K sun, b/r
+~0.25; UE shows it green-yellow): doubt (a). The glass, the sky and the floor do not change.
+
+Cost: the pass's rays +25 ms (the retried plants; Serre: 89 -> 115 ms, the whole pass 233 -> 273 ms), the chroma
+smoothing < 5 ms; per plant the same vec4 as before (no new attribute, uniform or shader).
+
+Doubts: (a) the floor's chroma includes the bake's sun where the floor is sun-lit, so a plant over a sun patch takes a
+sun-warm ambient (b/r down to ~0.3) on top of its own real-time sun; it is smoothed over 0.5 m and clamped by the per-
+channel ratio clamp (0.25-4), not removed. (b) With the default lamps the floor reading includes the lamp layers (the
+floor's chroma g/r 0.86, b/r 0.77 against 0.78 / 0.64 lamps off), so the plants follow the lamps' colour at load but
+not a later switch. (c) UE's capture has no reflection term (item 9 doubt (a)); the viewer's probe reflection is now
+the bluest term on the palms. (d) The start view's palm is a shadow mismatch (UE lights it, the shadow map does not).
+(e) The colour temperature change brightens every live temperature-tinted light in other projects too (by 1 / the
+fit's luminance: 1.76x at 3200 K, 1.19x at 4500 K, 1.0 at 6500 K): correct against UE, but a project tuned by eye on
+the old look will look brighter. (f) One scene, measured; not looked at on a Quest. The WebGPU path keeps the per-mesh
+SH (no plant ambient at all there).
+
 ## Plan for the rest, ranked
 
 Effort: S < 1 day, M 1-3 days, L a week or more. Quest cost: per-pixel cost on the headset's tiled GPU.
@@ -787,14 +947,14 @@ Effort: S < 1 day, M 1-3 days, L a week or more. Quest cost: per-pixel cost on t
 | # | Item | Value | Effort | Quest cost | Where |
 |---|---|---|---|---|---|
 | 1 | **DONE 2026-12-12 (cause 3).** **Leaf opacity from the colour map's alpha**: `M_WS_Foliage` opacity = lerp(ColorMap.A, OpacityMap.R, UseOpacityMap) as the decal master already does; re-run the materials step and the export (the exporter then keeps PNG with alpha), check the cut-out in the editor first | very high: real leaf silhouettes instead of quads, in UE too | S (+ a re-export) | none (alpha test is already on) | export (materials.py) |
-| 2 | **DONE 2026-12-12 (above), partly: grass and inner plants sit in their shade, the palms' colour is not reached.** **Occluded plant ambient**: probe SH per instance (today `probes.js` gives one SH per *mesh* at its bounds centre: an InstancedMesh of grass spread over the greenhouse gets one value) times a sky-visibility factor from the ground lightmap sampled under the plant's base (shadow of the canopy and roof already baked there), then UE's capture mixing so the reflection follows it and `leafspec` goes away | high: dark inner canopies, no sky veil, plants sit in their light | M | one uniform per instance, nothing per pixel | viewer (+ the base positions from the export) |
+| 2 | **DONE 2026-12-12 (above), partly: grass and inner plants sit in their shade, the palms' colour is not reached. Follow-up DONE 2026-12-12 ("Plant ambient from the bake"): the ambient's colour from the floor at the bake's level, sunk plants found; palms at UE's hue in all four views.** **Occluded plant ambient**: probe SH per instance (today `probes.js` gives one SH per *mesh* at its bounds centre: an InstancedMesh of grass spread over the greenhouse gets one value) times a sky-visibility factor from the ground lightmap sampled under the plant's base (shadow of the canopy and roof already baked there), then UE's capture mixing so the reflection follows it and `leafspec` goes away | high: dark inner canopies, no sky veil, plants sit in their light | M | one uniform per instance, nothing per pixel | viewer (+ the base positions from the export) |
 | 3 | **DONE 2026-12-12 (above).** **Foliage shading term**: wrap diffuse + a view-dependent transmission lobe toward the sun (`pow(saturate(dot(V, -L)), n)`), thickness from the alpha / a mask; replaces today's constant 0.35 through-light | high under a low sun (the UE reference's glowing fronds) | S-M | a few ALU per pixel | viewer |
 | 4 | **DONE 2026-12-12 (above): start-view trees' sun / shade contrast 0.26 -> 0.38, palms barely change.** **Canopy normals**: per-plant spherical / bent normals from the instance pivot blended with the card normal, so a tree reads as a volume and its shadowed side darkens | high on trees and bushes | M | none per pixel (vertex) | viewer |
 | 5 | **DONE 2026-12-12 (above).** **Per-instance colour variation + inner-canopy darkening**: a small hue / value jitter from the instance id, and a gradient from the pivot (height or distance) as cheap AO | medium-high: breaks the cloned look of 16,932 instances | S | negligible | viewer |
 | 6 | **DONE 2026-12-12 (above): far grass 36 -> 103 % of its coverage, -0.33 MB.** **Alpha quality**: alpha-to-coverage with MSAA in WebXR (the Quest supports it); coverage-preserving alpha mipmaps (scale each mip's alpha so the alpha-test coverage matches the top mip, in `compress.mjs`) so far leaves don't thin out; UASTC for foliage colour + alpha (done: `alpha_uastc`); coverage-preserving mips now matter most (far grass thins out since item 1) | high once item 1 brings the alpha back | M | A2C cheap with MSAA on; UASTC costs download (about 4x ETC1S) | viewer + compress |
 | 7 | **DONE 2026-12-12 (above): export 24 species, 18.7 MB; viewer: clusters (triangles -10 to -31 %), impostors for trees / palms / ferns / shrubs by default, grass impostors off (blotchy; `?impgrass=1`).** **Impostors for the web**: the far plants are full meshes today (impostors are UE-only). Octahedral (hemi-octahedral) impostors with normal + depth atlases and a dithered cross-fade, rendered under the baked light; plus spatially clustered `InstancedMesh` so frustum culling works (one InstancedMesh's bounding sphere spans the whole greenhouse and never culls) | high for frame time; medium for the look | L | saves vertex work and overdraw at range | export + viewer |
 | 8 | **Quest budget**: overdraw / alpha test is the limiter on tile GPUs: budget foliage layers, grass density by distance, fixed foveation | needed before a Quest sign-off | M | the point of it | viewer (+ intake `grass_keep`) |
-| 9 | **MEASURED 2026-12-12 (above): a change is justified; the cause is the plants' ambient (too bright, sky-blue), not the grass colour or the sun.** **Grass tone**: compare against a UE view of the same grass before changing anything (cause 5). Next: `plantamb=bake` as the default for grass, the plant ambient's chroma from the floor lightmap (proposed above) | medium-high (grass, palms) | S | none | viewer |
+| 9 | **MEASURED 2026-12-12 (above): a change is justified; the cause is the plants' ambient (too bright, sky-blue), not the grass colour or the sun. Proposals DONE 2026-12-12 ("Plant ambient from the bake"): grass h61 -> 48-53 (UE 45-48), palms h65-73 -> 51-57 (UE 51-59), sun colour at UE's luminance; open: the probe reflection's blue on palms, a sun-patch floor tinting a plant.** **Grass tone**: compare against a UE view of the same grass before changing anything (cause 5). (Done: the plant ambient's colour from the floor lightmap at the bake's level.) | medium-high (grass, palms) | S | none | viewer |
 
 Season tint from the `.tm` is not needed for Serre_GRP01 (no season set); it matters only for a project whose
 Twinmotion scene sets one.

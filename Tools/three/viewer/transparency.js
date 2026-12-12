@@ -23,10 +23,68 @@
 //    (markFlatGlass: forceSinglePass per mesh, the same pixels, one draw instead of two).
 //  - Kept from three: depthWrite off on blended glTF materials (GLTFLoader), and double-sided blended materials drawn
 //    back faces first then front faces (WebGLRenderer.renderObject, unless forceSinglePass).
-export const GLASS_OPTS = { old: false };
+//  - THE EXPORT'S GLASS MARKER (Docs/UE_TO_WEBXR.md section 9, "The export contract"): the plugin writes
+//    extras.webship_glass v1 on every material of its M_WS_Glass master (GLTFLoader puts extras in userData). When it
+//    is there it is the ONLY source for that material (glassMarker / markerGlass below): its double_sided, opacity and
+//    fresnel, the glTF roughnessFactor, F0 from its specular; no name or flatness test, no opacity / roughness threshold,
+//    no 0.08 cap, no Fresnel alpha beyond the marker's own (GLASS_MARKER_GLSL: UE's lerp(opacity, 1, Fresnel x fresnel)),
+//    and a pane exported doubleSided is drawn once (forceSinglePass), never duplicated. Without it (an older export, a
+//    glTF from elsewhere) everything above applies unchanged. ?glassmarker=0 (and ?glass=old) ignore the marker.
+export const GLASS_OPTS = { old: false, marker: true };
 export const GLASS_NAME = /glass|glas\b|verre|vitre|window/i;
 
-// pure: does a (glTF) material get the clear-glass look
+const unit = v => (typeof v === 'number' && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : null);
+// pure: the export's glass marker of a (glTF) material, cleaned, or null (none, not an object, no version). Version 1
+// keys; a later version only adds keys, so they are read the same. A bad value falls back to the material's own (opacity,
+// side) or the contract's default (fresnel 1, ior 1.5, specular 0.5, tint white).
+export function glassMarker(m) {
+  const k = m && m.userData && m.userData.webship_glass;
+  if (!k || typeof k !== 'object' || !(Number(k.v) >= 1)) return null;
+  const ior = typeof k.ior === 'number' && k.ior >= 1 && k.ior < 5 ? k.ior : 1.5;
+  const tint = Array.isArray(k.tint) && k.tint.length >= 3 && k.tint.slice(0, 3).every(c => unit(c) !== null)
+    ? k.tint.slice(0, 3).map(unit) : [1, 1, 1];
+  return {
+    v: Number(k.v), ior, tint,
+    doubleSided: typeof k.double_sided === 'boolean' ? k.double_sided : m.side === 2,   // THREE.DoubleSide = 2
+    opacity: unit(k.opacity) ?? unit(m.opacity) ?? 0.05,
+    fresnel: unit(k.fresnel) ?? 1,
+    specular: unit(k.specular) ?? 0.5,
+  };
+}
+// which rule set draws a material as glass: 'marker' (the export says so), 'heuristic' (isClearGlassMaterial) or null.
+// One or the other, never both (the precedence rule).
+export function glassRule(m, { old = GLASS_OPTS.old, marker = GLASS_OPTS.marker } = {}) {
+  if (!m) return null;
+  if (!old && marker && glassMarker(m)) return 'marker';
+  return isClearGlassMaterial(m, { old }) ? 'heuristic' : null;
+}
+// pure: what the marker path sets on the material. UE's F0 is 0.08 x Specular (default-lit; Twinmotion glass carries 1.0
+// = F0 0.08), three's physical F0 is ((ior - 1) / (ior + 1))^2 x specularColor: the colour scale that gives UE's F0 at the
+// marker's ior (2.0 for specular 1 at ior 1.5)
+export function markerGlass(k) {
+  const f0 = ((k.ior - 1) / (k.ior + 1)) ** 2;
+  return { side: k.doubleSided ? 'double' : 'front', singlePass: k.doubleSided, opacity: k.opacity, fresnel: k.fresnel,
+    ior: k.ior, f0: 0.08 * k.specular, specularScale: f0 > 0 ? (0.08 * k.specular) / f0 : 1 };
+}
+// pure twin of GLASS_MARKER_GLSL: UE's realtime opacity of M_WS_Glass, lerp(opacity, 1, Fresnel(exponent 5, base 0) x
+// fresnel), both faces (abs N.V)
+export function markerAlpha(opacity, ndv, fresnel = 1) {
+  const x = 1 - Math.min(1, Math.max(0, Math.abs(ndv)));
+  return opacity + (1 - opacity) * fresnel * x ** 5;
+}
+// ... and UE's blend: a translucent surface's light is scaled by its opacity (out = a x light + (1 - a) x behind), so
+// the reflection is weighed by the same alpha (the heuristic look adds it unscaled). Measured on Serre's new-glass
+// export against UE's renders of the same marker values: unscaled, the 0.42 film mirrored the dark interior over the
+// sky that UE shows through it.
+export const GLASS_MARKER_GLSL = /* glsl */`
+	{
+		float wsNdv = saturate( abs( dot( geometryNormal, geometryViewDir ) ) );
+		gl_FragColor.a = mix( gl_FragColor.a, 1.0, uWsGlassFresnel * pow( 1.0 - wsNdv, 5.0 ) );
+		gl_FragColor.rgb *= gl_FragColor.a;
+	}
+`;
+
+// pure: does a (glTF) material get the clear-glass look (the heuristics: a material WITHOUT the export's marker)
 export function isClearGlassMaterial(m, { old = false } = {}) {
   if (!m || !m.transparent || !(m.opacity < 0.6) || m.map) return false;
   const r = m.roughness ?? 1;
@@ -96,14 +154,16 @@ export function markFlatGlass(entries) {
   const done = new Set();
   let flat = 0, other = 0;
   for (const e of entries) {
-    if (!e || !e.src || !e.mesh || done.has(e.mesh) || !isClearGlassMaterial(e.src, { old: GLASS_OPTS.old })) continue;
+    // the marker's glass is not the flatness test's: a pane it calls double-sided is one sheet, drawn once whatever its
+    // shape (lightmap.js sets forceSinglePass on the material), and a one-sided one has a single pass anyway
+    if (!e || !e.src || !e.mesh || done.has(e.mesh) || glassRule(e.src) !== 'heuristic') continue;
     done.add(e.mesh);
     const a = e.mesh.geometry && e.mesh.geometry.getAttribute('normal');
     const isFlat = !!a && allParallel(normalsOf(a));
     if (isFlat) flat++; else other++;
     const prev = e.mesh.onBeforeRender;
     e.mesh.onBeforeRender = function (renderer, scene, camera, geometry, material, group) {
-      if (material && material.userData && material.userData.wsGlass) material.forceSinglePass = isFlat;
+      if (material && material.userData && material.userData.wsGlass && !material.userData.wsGlassMarker) material.forceSinglePass = isFlat;
       return prev.call(this, renderer, scene, camera, geometry, material, group);
     };
   }

@@ -15,6 +15,11 @@ apply(world, hdr_path, exposure_bias):
 - Lightmass Portals (WS_Portal_*) on the openings of the building's outer walls (wall_openings: empty or glazed
   holes in each side of its box);
 - manual exposure bias on the WebShip post-process.
+- the AUTOMATIC backdrop (apply(backdrop=...), webship/backdrop.py: no HDRI in the scene, none chosen): the same dome
+  actor WS_HDRISky and the same single sky light, but centred on the main building at the ground, sized to hold the site,
+  with M_WS_HDRIBackdrop: the image ground-projected from a projection centre at the visitors' eye height (the ground
+  plane the camera ray meets first, else the dome), its below-horizon half desaturated and warmed into a ground.
+  remove() takes it off like the dome. _house_box is now the main building (backdrop.main_building), not every mesh.
 Every actor change is one undo step; nothing is saved. Then bake (Build > Build Lighting Only, Production).
 """
 
@@ -142,11 +147,19 @@ def rotation_for(hdr_path: str | Path | None, rotation_deg: float | None = None,
                  f"the sun's {-aim[0]:.1f}): turning cannot close that")
 
 
-def build_dome_material(cube, report: list, name: str = "M_WS_HDRISky", rotation_deg: float = 0.0):
+def build_dome_material(cube, report: list, name: str = "M_WS_HDRISky", rotation_deg: float = 0.0,
+                        ground: dict | None = None):
     """name: another asset for a map copy with another sky (the lighting scenarios): the cube is the material's default
     texture, so rebuilding the shared M_WS_HDRISky would change the real map's dome too. rotation_deg: the scalar
     parameter "Rotation", the sky turned about the vertical so its content moves to a larger yaw (the lookup direction is
-    turned the other way)."""
+    turned the other way).
+    ground: the GROUND-PROJECTED backdrop (webship/backdrop.py; name M_WS_HDRIBackdrop): {"center_cm": (x, y, z) the
+    projection centre, "ground_z_cm"}. Instead of the view direction the cube is sampled at Q - P, P the projection
+    centre and Q the point the camera ray meets first: the ground plane z = GroundZ when it crosses it before the dome,
+    else the dome itself (WorldPosition). Below P's horizon the image is desaturated and warmed (GroundDesaturation,
+    GroundTint): the bundled skies are Poly Haven "puresky" images whose lower half is a blurred mirror of the sky, not a
+    ground. Parameters (defaults set here, read back like Rotation): ProjectionCenter, GroundZ, GroundDesaturation,
+    GroundTint."""
     mel = unreal.MaterialEditingLibrary
     path = f"{LIGHTING_DIR}/{name}"
     mat = unreal.load_asset(path) if unreal.EditorAssetLibrary.does_asset_exist(path) else None
@@ -157,10 +170,13 @@ def build_dome_material(cube, report: list, name: str = "M_WS_HDRISky", rotation
         mel.delete_all_material_expressions(mat)
     mat.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
     mat.set_editor_property("two_sided", True)
-    cam = mel.create_material_expression(mat, unreal.MaterialExpressionCameraVectorWS, -900, 0)
-    neg = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply, -700, 0)
-    neg.set_editor_property("const_b", -1.0)                 # camera vector points to the camera: flip it
-    mel.connect_material_expressions(cam, "", neg, "A")
+    if ground is None:
+        cam = mel.create_material_expression(mat, unreal.MaterialExpressionCameraVectorWS, -900, 0)
+        neg = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply, -700, 0)
+        neg.set_editor_property("const_b", -1.0)                 # camera vector points to the camera: flip it
+        mel.connect_material_expressions(cam, "", neg, "A")
+    else:
+        neg = _ground_lookup(mel, mat, ground)                     # the lookup vector Q - P (not normalized: a cube needn't)
     # the sky turned by Rotation degrees: sample at the view direction turned by -Rotation about Z. With c = cos, s = sin:
     # x' = x c + y s, y' = -x s + y c, z' = z (period 360: the Sine / Cosine nodes take degrees)
     rot = mel.create_material_expression(mat, unreal.MaterialExpressionScalarParameter, -900, 300)
@@ -211,7 +227,10 @@ def build_dome_material(cube, report: list, name: str = "M_WS_HDRISky", rotation
     inten.set_editor_property("parameter_name", "Intensity")
     inten.set_editor_property("default_value", 1.0)
     mul = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply, -250, 0)
-    mel.connect_material_expressions(tex, "RGB", mul, "A")
+    rgb_src, rgb_out = tex, "RGB"
+    if ground is not None:
+        rgb_src, rgb_out = _ground_tint(mel, mat, tex, neg, ground, xyz, cube), ""
+    mel.connect_material_expressions(rgb_src, rgb_out, mul, "A")
     mel.connect_material_expressions(inten, "", mul, "B")
     mel.connect_material_property(mul, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     # UE logs a broken graph as a Warning ("Failed to compile Material ... Default Material will be used") and the dome
@@ -232,8 +251,141 @@ def build_dome_material(cube, report: list, name: str = "M_WS_HDRISky", rotation
     got = mel.get_material_default_scalar_parameter_value(mat, "Rotation")
     if abs(got - float(rotation_deg)) > 1e-3:
         raise RuntimeError(f"{path}: Rotation reads {got}, expected {rotation_deg} (the rotation graph did not build)")
+    if ground is not None:
+        gz = mel.get_material_default_scalar_parameter_value(mat, "GroundZ")
+        pc = mel.get_material_default_vector_parameter_value(mat, "ProjectionCenter")
+        want = ground["center_cm"]
+        if abs(gz - ground["ground_z_cm"]) > 0.5 or max(abs(pc.r - want[0]), abs(pc.g - want[1]), abs(pc.b - want[2])) > 0.5:
+            raise RuntimeError(f"{path}: GroundZ / ProjectionCenter read {gz} / {pc}, expected {ground} (the ground "
+                               "projection graph did not build)")
+        _log(report, f"backdrop material {path} (unlit, ground-projected cubemap: projection centre "
+                     f"{[round(c / 100, 2) for c in want]} m, ground {ground['ground_z_cm'] / 100:.2f} m, "
+                     f"Rotation {float(rotation_deg):+.1f} deg)")
+        return mat
     _log(report, f"sky dome material {path} (unlit, view-direction cubemap, Rotation {float(rotation_deg):+.1f} deg)")
     return mat
+
+
+GROUND_DESATURATION = 0.8          # the bundled skies' lower half is a mirror of the sky: mostly grey it reads as ground
+GROUND_TINT = (0.85, 0.76, 0.6)    # warm, darker: dry earth / paving under the image's own light
+GROUND_BLUR_MIP = 6                # the ground reads the cube this many mips down: the mirrored clouds and the sun's
+                                   # glint, projected from a 10 m eye, became streaks radiating from the centre (Serre,
+                                   # 2026-12-12); a 1024 cube's mip 6 is 16 texels a face: a smooth ground colour
+GROUND_SHARPNESS = 60.0            # below-horizon factor = saturate(-z_normalized x this): full a degree under P's horizon
+
+
+def _conn(mel, a, out, b, pin):
+    """connect_material_expressions, but a pin name it does not know is an error, not a silently missing link."""
+    if not mel.connect_material_expressions(a, out, b, pin):
+        raise RuntimeError(f"cannot connect {a.get_name()}.{out or 'out'} to {b.get_name()}.{pin or 'in'}")
+
+
+def _ground_lookup(mel, mat, ground: dict):
+    """The ground-projection lookup (build_dome_material, ground=...): returns the node giving Q - P (cm, world axes).
+    Camera-relative, so no large-world-coordinate math in the pixel: V = W - C (WorldPosition, camera relative) is the
+    view ray to the dome point; the camera stands h_c = C.z - GroundZ above the ground (at least 1 cm: from below the
+    ground there is no ground to see); the ray meets the ground before the dome when V.z < -h_c, at t = h_c / -V.z, and
+    then Q - C = V t. Q - P = (Q - C) + (C - P). The switch is a saturated step (no If node: its pin names vary)."""
+    E = unreal
+
+    def node(cls, x, y, **props):
+        n = mel.create_material_expression(mat, cls, x, y)
+        for k, v in props.items():
+            n.set_editor_property(k, v)
+        return n
+
+    def link(a, b, pin="", out=""):
+        _conn(mel, a, out, b, pin)
+
+    def mask(src, ch, x, y):
+        m = node(E.MaterialExpressionComponentMask, x, y)
+        for c in ("r", "g", "b", "a"):                  # every channel explicitly: a new mask starts as R + G
+            m.set_editor_property(c, c in ch)
+        link(src, m)
+        return m
+
+    def binop(cls, a, b, x, y, const_b=None):
+        n = node(cls, x, y)
+        link(a, n, "A")
+        if b is not None:
+            link(b, n, "B")
+        elif const_b is not None:
+            n.set_editor_property("const_b", float(const_b))
+        return n
+
+    wp = node(E.MaterialExpressionWorldPosition, -1900, 0)
+    wp.set_editor_property("world_position_shader_offset", E.WorldPositionIncludedOffsets.WPT_CAMERA_RELATIVE)
+    cam = node(E.MaterialExpressionCameraPositionWS, -1900, 300)
+    pc = node(E.MaterialExpressionVectorParameter, -1900, 450, parameter_name="ProjectionCenter",
+              default_value=E.LinearColor(*[float(c) for c in ground["center_cm"]], 0.0))
+    gz = node(E.MaterialExpressionScalarParameter, -1900, 600, parameter_name="GroundZ",
+              default_value=float(ground["ground_z_cm"]))
+    pc3 = mask(pc, "rgb", -1750, 450)
+    cp = binop(E.MaterialExpressionSubtract, cam, pc3, -1600, 350)                 # C - P
+    camz = mask(cam, "b", -1750, 300)
+    hc0 = binop(E.MaterialExpressionSubtract, camz, gz, -1600, 250)               # C.z - GroundZ
+    hc = binop(E.MaterialExpressionMax, hc0, None, -1500, 250, const_b=1.0)
+    vz = mask(wp, "b", -1750, 100)
+    negvz = binop(E.MaterialExpressionMultiply, vz, None, -1600, 100, const_b=-1.0)
+    den = binop(E.MaterialExpressionMax, negvz, None, -1500, 100, const_b=0.001)
+    t = binop(E.MaterialExpressionDivide, hc, den, -1400, 150)                     # h_c / -V.z
+    vt = binop(E.MaterialExpressionMultiply, wp, t, -1300, 50)                     # V t: the ground point - C
+    # step: 1 when -V.z > h_c (the ray goes down more than the camera's height before the dome: the ground is nearer)
+    d = binop(E.MaterialExpressionSubtract, negvz, hc, -1400, 250)
+    big = binop(E.MaterialExpressionMultiply, d, None, -1300, 250, const_b=1.0e6)
+    step = node(E.MaterialExpressionSaturate, -1200, 250)
+    link(big, step)
+    q = node(E.MaterialExpressionLinearInterpolate, -1100, 50)                     # Q - C
+    link(wp, q, "A")
+    link(vt, q, "B")
+    link(step, q, "Alpha")
+    out = binop(E.MaterialExpressionAdd, q, cp, -1000, 100)                        # Q - P
+    return out
+
+
+def _ground_tint(mel, mat, tex, look, ground: dict, uvs, cube):
+    """The sampled colour, below the projection centre's horizon replaced by the same direction read GROUND_BLUR_MIP
+    mips down (a smooth ground: the bundled skies have none), desaturated (GroundDesaturation) and multiplied by
+    GroundTint, faded in over a degree (look = the Q - P node, uvs = the turned lookup the sharp sample reads)."""
+    E = unreal
+    blur = mel.create_material_expression(mat, E.MaterialExpressionTextureSampleParameterCube, -500, 650)
+    blur.set_editor_property("parameter_name", "HDRI")             # the same parameter: one texture to swap
+    blur.set_editor_property("texture", cube)
+    blur.set_editor_property("mip_value_mode", E.TextureMipValueMode.TMVM_MIP_LEVEL)
+    blur.set_editor_property("const_mip_value", int(ground.get("blur_mip", GROUND_BLUR_MIP)))
+    _conn(mel, uvs, "", blur, "UVs")
+    nrm = mel.create_material_expression(mat, E.MaterialExpressionNormalize, -900, 600)
+    _conn(mel, look, "", nrm, "")
+    nz = mel.create_material_expression(mat, E.MaterialExpressionComponentMask, -800, 600)
+    for c in ("r", "g", "b", "a"):
+        nz.set_editor_property(c, c == "b")
+    _conn(mel, nrm, "", nz, "")
+    k = mel.create_material_expression(mat, E.MaterialExpressionMultiply, -700, 600)
+    k.set_editor_property("const_b", -GROUND_SHARPNESS)
+    _conn(mel, nz, "", k, "A")
+    below = mel.create_material_expression(mat, E.MaterialExpressionSaturate, -600, 600)
+    _conn(mel, k, "", below, "")
+    des_p = mel.create_material_expression(mat, E.MaterialExpressionScalarParameter, -600, 450)
+    des_p.set_editor_property("parameter_name", "GroundDesaturation")
+    des_p.set_editor_property("default_value", float(ground.get("desaturation", GROUND_DESATURATION)))
+    des = mel.create_material_expression(mat, E.MaterialExpressionDesaturation, -450, 400)
+    _conn(mel, blur, "RGB", des, "Input")
+    _conn(mel, des_p, "", des, "Fraction")
+    tint_p = mel.create_material_expression(mat, E.MaterialExpressionVectorParameter, -450, 500)
+    tint_p.set_editor_property("parameter_name", "GroundTint")
+    tint_p.set_editor_property("default_value", E.LinearColor(*ground.get("tint", GROUND_TINT), 1.0))
+    tint3 = mel.create_material_expression(mat, E.MaterialExpressionComponentMask, -350, 500)
+    for c in ("r", "g", "b", "a"):
+        tint3.set_editor_property(c, c in "rgb")
+    _conn(mel, tint_p, "", tint3, "")
+    tinted = mel.create_material_expression(mat, E.MaterialExpressionMultiply, -300, 450)
+    _conn(mel, des, "", tinted, "A")
+    _conn(mel, tint3, "", tinted, "B")
+    mix = mel.create_material_expression(mat, E.MaterialExpressionLinearInterpolate, -200, 300)
+    _conn(mel, tex, "RGB", mix, "A")
+    _conn(mel, tinted, "", mix, "B")
+    _conn(mel, below, "", mix, "Alpha")
+    return mix
 
 
 def remove(world, report: list, sun: tuple | None = None) -> bool:
@@ -269,15 +421,65 @@ def remove(world, report: list, sun: tuple | None = None) -> bool:
     return True
 
 
-def _house_box(world):
+def _scene_box(world):
+    """Every placed mesh under 500 m, as one box: what the view-direction dome must hold (and what decides "a site")."""
     lo, hi = [1e18, 1e18, 1e18], [-1e18, -1e18, -1e18]
     for a in _actors(world, unreal.StaticMeshActor):
+        if a.get_actor_label() == DOME_LABEL:
+            continue
         o, e = a.get_actor_bounds(False)
         if max(e.x, e.y, e.z) > 25000 or e.x + e.y + e.z <= 0:
             continue
         for i, (c, x) in enumerate(((o.x, e.x), (o.y, e.y), (o.z, e.z))):
             lo[i], hi[i] = min(lo[i], c - x), max(hi[i], c + x)
     return lo, hi
+
+
+def _is_plant_actor(actor) -> bool:
+    from webship import impostors
+    for c in actor.get_components_by_class(unreal.StaticMeshComponent):
+        if impostors.FOLIAGE_MASTER in {impostors._root_name(x) for x in c.get_materials() if x}:
+            return True
+    return False
+
+
+def scene_facts(world) -> dict:
+    """What webship/backdrop.py decides from (cm): "boxes" [(label, centre, half extent)] of the placed meshes (WebShip's
+    own WS_ actors, effects and plants left out: a tree is not the building, and a forest would chain buildings
+    together), "start" the PlayerStart's location (the same pick as tour._collect), "cameras" [(label, eye)]."""
+    boxes = []
+    for a in _actors(world, unreal.StaticMeshActor):
+        label = a.get_actor_label()
+        if label.startswith("WS_") or _is_plant_actor(a):
+            continue
+        o, e = a.get_actor_bounds(False)
+        if e.x + e.y + e.z <= 0:
+            continue
+        boxes.append((label, (o.x, o.y, o.z), (e.x, e.y, e.z)))
+    starts = list(unreal.GameplayStatics.get_all_actors_of_class(world, unreal.PlayerStart))
+    start = None
+    if starts:
+        starts.sort(key=lambda a: (a.get_actor_label() != "WS_PlayerStart", "VR" not in [str(t) for t in a.tags],
+                                   a.get_actor_label()))
+        p = starts[0].get_actor_location()
+        start = (p.x, p.y, p.z)
+    cams = []
+    for c in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.CameraActor):
+        comp = getattr(c, "camera_component", None) or c
+        p = comp.get_world_location()
+        cams.append((c.get_actor_label(), (p.x, p.y, p.z)))
+    return {"boxes": boxes, "start": start, "cameras": cams}
+
+
+def _house_box(world):
+    """The main building's box (backdrop.main_building: the largest filled structure a viewpoint stands in, terrain,
+    backdrops, props and plants left out), else every mesh's (_scene_box). It used to be every mesh under 500 m: on an
+    exterior that is the terrain's box, not the house's (Lightmass Portals on the wrong walls)."""
+    from webship import backdrop, intake
+    f = scene_facts(world)
+    play = (intake.load_intake().get("zones") or {}).get("play")
+    b = backdrop.main_building(f["boxes"], play, ([f["start"]] if f["start"] else []) + [p for _l, p in f["cameras"]])
+    return (b["lo"], b["hi"]) if b else _scene_box(world)
 
 
 def _is_glass(material) -> bool:
@@ -467,8 +669,14 @@ SITE_M = 150.0                    # a "house" box wider than this is a site (Ser
 
 def apply(world=None, hdr_path: str | Path | None = None, exposure_bias: float = 2.0,
           portals: bool | None = None, dome_material: str = "M_WS_HDRISky", reuse_cube: bool = False,
-          rotation_deg: float | None = None, aim: tuple | None = None, twinmotion_angle: float | None = None) -> list:
-    """portals: OPT-IN (intake lighting "portals": true; None and False place none). The automatic ones were wrong on
+          rotation_deg: float | None = None, aim: tuple | None = None, twinmotion_angle: float | None = None,
+          backdrop: dict | None = None) -> list:
+    """backdrop: the automatic ground-projected backdrop (webship/backdrop.py: {"center" [x, y] m, "radius" m, "ground_z" m,
+    "projection_height" m}, as lighting._backdrop resolved it): the dome is then centred on the building at the ground,
+    with that radius, and M_WS_HDRIBackdrop projects the image onto the ground plane from the projection centre. None:
+    the view-direction dome (M_WS_HDRISky) over the house box, as before. The actor is WS_HDRISky either way (remove(),
+    lights_export, light_layers find it by that label) and the sky light is the same single WS_SkyLight.
+    portals: OPT-IN (intake lighting "portals": true; None and False place none). The automatic ones were wrong on
     SUITE_1 (Docs/HANDOFF.md: the owner deleted them by hand), and a bad portal costs a bake. When on, a site box
     wider than SITE_M still gets none: wall_openings rasterizes each side of the box at 10 cm, which a 1.8 km site
     can't afford, and a site's daylight doesn't come in through windows anyway.
@@ -480,14 +688,24 @@ def apply(world=None, hdr_path: str | Path | None = None, exposure_bias: float =
     sun_info = ensure_sidecar(hdr)
     turn, note = rotation_for(hdr, rotation_deg, aim, twinmotion_angle)
     cube = import_cube(hdr, report, reuse=reuse_cube)
-    mat = build_dome_material(cube, report, dome_material, turn)
+    ground = None
+    if backdrop:
+        from webship import backdrop as _bd
+        ground = {"center_cm": _bd.projection_center_cm(backdrop), "ground_z_cm": float(backdrop["ground_z"]) * 100.0}
+        if dome_material == "M_WS_HDRISky":
+            dome_material = "M_WS_HDRIBackdrop"
+    mat = build_dome_material(cube, report, dome_material, turn, ground=ground)
     if note:
         _log(report, note)
     eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
-    hlo, hhi = _house_box(world)
+    hlo, hhi = _scene_box(world)
     centre = unreal.Vector(*[(hlo[i] + hhi[i]) / 2 for i in range(3)])
     half_diag_m = math.sqrt(sum((hhi[i] - hlo[i]) ** 2 for i in range(3))) / 200.0
     dome_m = min(5000.0, max(DOME_RADIUS_M, 1.2 * half_diag_m))     # a site must fit inside the dome
+    if backdrop:
+        centre = unreal.Vector(float(backdrop["center"][0]) * 100.0, float(backdrop["center"][1]) * 100.0,
+                               float(backdrop["ground_z"]) * 100.0)
+        dome_m = float(backdrop["radius"])
     site = max(hhi[0] - hlo[0], hhi[1] - hlo[1]) > SITE_M * 100
     with unreal.ScopedEditorTransaction("WebShip: HDRI daylight"):
         for a in _actors(world, unreal.Actor):
@@ -502,7 +720,13 @@ def apply(world=None, hdr_path: str | Path | None = None, exposure_bias: float =
         smc.set_editor_property("cast_shadow", False)
         smc.set_collision_enabled(unreal.CollisionEnabled.NO_COLLISION)
         dome.set_actor_scale3d(unreal.Vector(1, 1, 1) * (dome_m * 100 / 50))
-        _log(report, f"sky dome {DOME_LABEL}: {dome_m:.0f} m radius, Movable, no shadow; engine sky sphere removed")
+        if backdrop:
+            _log(report, f"HDRI backdrop {DOME_LABEL}: ground-projected, centre ({centre.x / 100:.1f}, {centre.y / 100:.1f}) m "
+                         f"on the ground at {centre.z / 100:.2f} m, {dome_m:.0f} m radius, projected from "
+                         f"{float(backdrop['projection_height']):.2f} m above the ground; Movable, no shadow; engine sky "
+                         f"sphere removed")
+        else:
+            _log(report, f"sky dome {DOME_LABEL}: {dome_m:.0f} m radius, Movable, no shadow; engine sky sphere removed")
 
         skies = _actors(world, unreal.SkyLight)
         if not skies:

@@ -49,6 +49,32 @@ and the vegetation plan are what is left.
 SUITE_1 copy the owner looks at), `results\`, `logs\`, `density_shots\`. Serre_GRP01's material backup from the cut-out
 fix is in the session scratchpad only.
 
+## 2026-12-12: the automatic HDRI backdrop (branch work, not merged)
+
+A scene with no HDRI (no Twinmotion sky extracted, no preset, no custom `.hdr`, not `"sky": "engine"`) now gets a
+ground-projected HDRI backdrop from the lighting step. Owner's decisions: automatic by default with the choice kept in the
+panel; centred on the main building and big enough for the whole site; projected from the eye height where people stand.
+- `webship/backdrop.py` (pure; `Tests/test_backdrop.py`): the preset matched to the sun (night / golden hour under 15
+  degrees / overcast from the `.tm` cloud cover or rain / clear / day), the main building (largest enclosed structure a
+  viewpoint stands in, then one in the play zone; terrain, backdrops, props, plants, low or narrow structures left out;
+  none on a landscape: then the viewpoints' centre), the ground, the projection height (weighted median of standing eye
+  heights: the player start twice, each tour camera as a visitor on the floor under it), the radius, the intake overrides.
+- `hdri.py`: `apply(backdrop=...)` keeps the `WS_HDRISky` actor and the single sky light but uses `M_WS_HDRIBackdrop`
+  (ray / ground-plane projection, camera-relative; ground = the cube 6 mips down, desaturated and warmed). `_house_box`
+  is the main building now (portals); the view-direction dome keeps sizing on every mesh (`_scene_box`). `scene_facts`.
+  UE's HDRIBackdrop Blueprint was NOT used: it brings a second sky light and the pipeline keys on `WS_HDRISky`
+  (TWINMOTION_FIDELITY.md item 9 says why).
+- `lighting.py`: `settings()` resolves the automatic sky (precedence owner > Twinmotion > automatic > engine);
+  `setup()` writes `"hdri_source": "auto"`, `"hdri_auto"`, `"backdrop"` (values, why, auto) and removes them for another
+  sky. `panel_lighting.py`: **Automatic backdrop (<preset>)** first in the Sky combo, **Engine sky** writes
+  `"sky": "engine"`; no layout change (still LayoutV6).
+- Proof on scratch copies (SUITE_1, Desert, Serre with test cameras on its upper slabs): see TWINMOTION_FIDELITY.md item 9.
+- **Behaviour change**: every project that had only the engine sky gets the backdrop at its next lighting run.
+- **Open**: the web viewer shows `sky.hdr` as an infinite background (no ground projection, untinted lower half):
+  three's `GroundedSkybox` + the projection values in `lights.json` would match. The bundled skies are "puresky" (no
+  real ground); a ground-bearing CC0 HDRI per preset would look better from close. Lighting scenarios (light layers)
+  keep their view-direction dome. A Twinmotion backdrop's own projection settings are still not used.
+
 ## State on 2026-12-12
 
 **Serre web size 283 -> 200 MB.** Committed 0dc381c. Near colour ranked by near meshes x world size, `near_colour_mb` default 60

@@ -10,7 +10,10 @@ combination (the date's sun with no date and site in the scene; the HDRI's sun w
 
 Choices (the combo texts are the choices, so a label in the panel and a branch here cannot drift apart):
 
-  Sky   Engine sky              no "hdri": the engine's sky sphere (lighting.hdri_applies is False)
+  Sky   Automatic backdrop (<preset>)  no sky chosen (backdrop.wanted): the ground-projected backdrop, a preset matched to
+                                the sun, centred on the main building (webship/backdrop.py; the label names the preset
+                                the last run chose, from intake "hdri_auto")
+        Engine sky              "sky": "engine", no "hdri": the engine's sky sphere (lighting.hdri_applies is False)
         <preset label>          lighting_presets.PRESETS[key]: "preset" + the preset's keys (apply_preset's own)
         Twinmotion HDRI         the .tm's extracted sky: tm_hdri.lighting_for (hdri_source twinmotion, its angle, its
                                 exposure unless hand-tuned: twinmotion_auto)
@@ -28,9 +31,11 @@ import copy
 import math
 import os
 
+from webship import backdrop as _bd
 from webship import sun as _sun
 from webship import tm_hdri as _tm
 
+AUTO = "Automatic backdrop"
 ENGINE = "Engine sky"
 TM = "Twinmotion HDRI"
 TM_NONE = "Twinmotion HDRI (none in this scene)"
@@ -48,7 +53,8 @@ SUN_SOURCES = {SUN_TM: ("twinmotion",), SUN_HDRI: ("twinmotion_hdri", "preset", 
                SUN_KEEP: ("user",)}
 SUN_KEY = {SUN_TM: "twinmotion", SUN_HDRI: "hdri", SUN_DEFAULT: "default"}     # the intake "lighting" "sun" values
 USER_SUN_KEYS = ("sun_rotation", "sun_pitch", "sun_yaw")          # what makes sun.resolve say "user"
-SKY_OWNED = ("hdri", "preset", "hdri_source", "twinmotion_sky_angle_deg", "hdri_sun_matching", "twinmotion_auto")
+SKY_OWNED = ("hdri", "preset", "hdri_source", "twinmotion_sky_angle_deg", "hdri_sun_matching", "twinmotion_auto",
+             "hdri_auto")
 PRESET_OWNED = ("sun_intensity", "sun_temperature", "sky_intensity", "twinmotion_lights", "hdri_exposure")
 EXPOSURE_RANGE = (-10.0, 10.0)
 DEFAULT_HDRI_EV = 2.0            # lighting._apply_hdri's default when "hdri_exposure" is absent
@@ -72,7 +78,9 @@ def tm_available(inventory: dict | None, project_dir=None) -> bool:
 
 
 def sky_kind(lighting: dict | None, presets: dict) -> tuple:
-    """("engine", None) | ("preset", key) | ("twinmotion", None) | ("custom", path): what the intake keys say the sky is."""
+    """("auto", the preset the last run chose or None) | ("engine", None) | ("preset", key) | ("twinmotion", None) |
+    ("custom", path): what the intake keys say the sky is (the same order as lighting.settings: a chosen sky, then the
+    engine sky asked for by name, else the automatic backdrop)."""
     lighting = lighting or {}
     if lighting.get("preset") in presets:
         return "preset", lighting["preset"]
@@ -80,16 +88,25 @@ def sky_kind(lighting: dict | None, presets: dict) -> tuple:
         return "twinmotion", None
     if isinstance(lighting.get("hdri"), str) and lighting["hdri"]:
         return "custom", lighting["hdri"]
-    return "engine", None
+    if not _bd.wanted(lighting):
+        return "engine", None
+    return "auto", (lighting.get("hdri_auto") or {}).get("preset")
+
+
+def auto_label(lighting: dict | None, presets: dict) -> str:
+    """"Automatic backdrop (Day, partly cloudy)": the preset the last lighting run matched to the sun, when known."""
+    key = ((lighting or {}).get("hdri_auto") or {}).get("preset")
+    return f"{AUTO} ({presets[key]['label']})" if key in presets else AUTO
 
 
 def custom_label(path: str) -> str:
     return CUSTOM_PREFIX + os.path.basename(str(path).replace("\\", "/"))
 
 
-def sky_options(presets: dict, tm_ok: bool, custom_path: str | None = None) -> list[str]:
-    """The Sky combo's options, in order: engine sky, the presets, the Twinmotion sky, a known custom file, the picker."""
-    out = [ENGINE, *preset_labels(presets), TM if tm_ok else TM_NONE]
+def sky_options(presets: dict, tm_ok: bool, custom_path: str | None = None, auto: str = AUTO) -> list[str]:
+    """The Sky combo's options, in order: the automatic backdrop (the default), engine sky, the presets, the Twinmotion
+    sky, a known custom file, the picker."""
+    out = [auto, ENGINE, *preset_labels(presets), TM if tm_ok else TM_NONE]
     if custom_path:
         out.append(custom_label(custom_path))
     out.append(CUSTOM_NEW)
@@ -119,13 +136,18 @@ def initial(lighting: dict | None, inventory: dict | None, presets: dict, projec
         sky = TM if tm_ok else TM_NONE
     elif kind == "custom":
         sky = custom_label(detail)
+    elif kind == "auto":
+        sky = auto_label(lighting, presets)
     else:
         sky = ENGINE
-    src = _sun.resolve(lighting, inventory)["sun_source"]
+    src = _sun.resolve(_bd.sun_lighting(lighting), inventory)["sun_source"]
     sun = {"user": SUN_KEEP, "twinmotion": SUN_TM, "default": SUN_DEFAULT}.get(src, SUN_HDRI)   # preset / hdri: aligned
-    ev = lighting.get("exposure_bias", 0.0) if kind == "engine" else lighting.get("hdri_exposure", DEFAULT_HDRI_EV)
+    auto_ev = (lighting.get("hdri_auto") or {}).get("hdri_exposure", DEFAULT_HDRI_EV)
+    ev = lighting.get("exposure_bias", 0.0) if kind == "engine" else lighting.get(
+        "hdri_exposure", auto_ev if kind == "auto" else DEFAULT_HDRI_EV)
     rot = lighting.get("hdri_rotation_deg")
-    return {"sky": sky, "sun": sun, "sky_options": sky_options(presets, tm_ok, custom), "tm_ok": tm_ok,
+    return {"sky": sky, "sun": sun, "sky_options": sky_options(presets, tm_ok, custom, auto_label(lighting, presets)),
+            "tm_ok": tm_ok,
             "sun_options": sun_options(src == "user", has_site(inventory)), "custom": custom,
             "exposure": _num(ev), "rotation": "" if rot is None else _num(rot)}
 
@@ -149,15 +171,22 @@ def describe(lighting: dict | None, inventory: dict | None, presets: dict) -> st
         sky = f"Twinmotion HDRI {rec.get('name') or os.path.basename(str(lighting.get('hdri', '')))}".strip()
     elif kind == "custom":
         sky = "custom " + os.path.basename(detail.replace("\\", "/"))
+    elif kind == "auto":
+        sky = auto_label(lighting, presets).replace(AUTO, "automatic backdrop")
     else:
         sky = ENGINE
     key = "exposure_bias" if kind == "engine" else "hdri_exposure"
-    ev = lighting.get(key, 0.0 if kind == "engine" else DEFAULT_HDRI_EV)
+    auto_ev = (lighting.get("hdri_auto") or {}).get("hdri_exposure", DEFAULT_HDRI_EV)
+    ev = lighting.get(key, 0.0 if kind == "engine" else auto_ev if kind == "auto" else DEFAULT_HDRI_EV)
     text = (f"Sky {sky} (hdri_source {kind}) · sun {lighting.get('sun_source') or 'not set up yet'}"
             f" · exposure {float(ev):+.1f} EV")
     turned = lighting.get("hdri_rotation_applied")
     if kind != "engine" and isinstance(turned, (int, float)):
         text += f" · sky turned {turned:.1f} deg"
+    b = lighting.get("backdrop")
+    if kind == "auto" and isinstance(b, dict) and b.get("radius"):
+        text += (f" · ground-projected from {float(b.get('projection_height', 0)):.2f} m above "
+                 f"{float(b.get('ground_z', 0)):.2f} m, {float(b['radius']):.0f} m radius")
     return text
 
 
@@ -199,12 +228,22 @@ def plan(lighting: dict | None, inventory: dict | None, presets: dict, sky: str,
     except ValueError as e:
         return None, str(e)
 
-    # ---- the sky
-    if sky == ENGINE:
+    # ---- the sky ("sky": "engine" is the engine sky asked for by name; any other choice takes it away)
+    if sky.startswith(AUTO):
+        kind = ("auto", None)
+        new.pop("sky", None)
+        if before[0] != "auto":
+            _leave_preset(new, presets)
+            for k in SKY_OWNED:
+                new.pop(k, None)
+            if ev is None:
+                new.pop("hdri_exposure", None)       # the previous sky's exposure does not carry over
+    elif sky == ENGINE:
         kind = ("engine", None)
         _leave_preset(new, presets)
         for k in SKY_OWNED:
             new.pop(k, None)
+        new["sky"] = "engine"
     elif sky in labels:
         kind = ("preset", labels[sky])
         if before != kind:                       # the same preset again keeps its hand-tuned numbers
@@ -238,6 +277,8 @@ def plan(lighting: dict | None, inventory: dict | None, presets: dict, sky: str,
                 new.pop("hdri_exposure", None)       # the previous sky's exposure does not carry over
     else:
         return None, f"Unknown sky {sky!r}."
+    if kind[0] != "engine":
+        new.pop("sky", None)
 
     # ---- exposure and rotation
     new_key = "exposure_bias" if kind[0] == "engine" else "hdri_exposure"
@@ -258,7 +299,7 @@ def plan(lighting: dict | None, inventory: dict | None, presets: dict, sky: str,
         new["sun"] = SUN_KEY[sun]                                # sun.resolve honours it before the sky's own rules
         if kind[0] == "twinmotion":
             new["hdri_sun_matching"] = sun == SUN_HDRI           # Twinmotion's own switch, kept coherent with the choice
-    got = _sun.resolve(new, inventory)["sun_source"]
+    got = _sun.resolve(_bd.sun_lighting(new), inventory)["sun_source"]
     ok = SUN_SOURCES[sun]
     if sun != SUN_KEEP and got not in ok:
         return None, _refusal(sun, sky, got, kind[0])

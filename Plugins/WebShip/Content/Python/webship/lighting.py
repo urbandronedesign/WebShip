@@ -99,11 +99,22 @@ DEFAULTS = {
 def settings() -> dict:
     """DEFAULTS over intake "lighting", plus what the .tm decides when the user has not (sun.resolve: sun_source and, for
     "twinmotion", the sun's rotation / colour; look.volume_look: look_ev, white_temp). Nothing here writes intake.json."""
+    from webship import backdrop as _backdrop
     data = _intake.load_intake()
     mine = data.get("lighting") or {}
     inventory = (data.get("twinmotion") or {}).get("inventory")
+    resolved = _sun.resolve(_backdrop.sun_lighting(mine), inventory)
     cfg = {**DEFAULTS, **mine}
-    cfg.update({k: v for k, v in _sun.resolve(mine, inventory).items() if k != "sun_temperature" or "sun_temperature" not in mine})
+    # no sky in the scene and none chosen: the automatic backdrop (webship/backdrop.py), a preset matched to the sun,
+    # whose own values sit under the intake's (a hand-set exposure wins)
+    from webship import lighting_presets
+    auto = _backdrop.auto_sky(mine, inventory, lighting_presets.PRESETS, resolved, DEFAULTS)
+    if auto:
+        cfg = {**DEFAULTS, **auto["keys"], **mine, "hdri": auto["hdri"], "hdri_source": "auto",
+               "auto_preset": auto["preset"], "auto_why": auto["why"]}
+    elif cfg.get("hdri_source") == "auto":           # the last run's marker, while another sky is now chosen
+        cfg.pop("hdri_source")
+    cfg.update({k: v for k, v in resolved.items() if k != "sun_temperature" or "sun_temperature" not in mine})
     cfg.update({k: v for k, v in _look.volume_look(inventory).items() if k not in mine})
     return cfg
 
@@ -536,13 +547,35 @@ def hdri_applies(cfg, dynamic: bool) -> bool:
     return bool(cfg.get("hdri"))
 
 
+def _backdrop(world, cfg, report) -> dict | None:
+    """The automatic sky's ground projection (cfg "hdri_source" "auto", settings()): where the main building is, the
+    ground around it, the eye height people stand at, the dome's radius (backdrop.plan on hdri.scene_facts and the play
+    zone), with the owner's values from intake "lighting" "backdrop" over them (backdrop.resolve). Every reason goes to
+    the report; the record to write back is kept in cfg["backdrop_record"]. None for any other sky."""
+    if cfg.get("hdri_source") != "auto":
+        return None
+    from webship import backdrop, hdri
+    facts = hdri.scene_facts(world)
+    play = (_intake.load_intake().get("zones") or {}).get("play")
+    auto = backdrop.plan(facts["boxes"], facts["start"], facts["cameras"], play)
+    used, mine = backdrop.resolve(auto, (_intake.load_intake().get("lighting") or {}).get("backdrop"))
+    rec = backdrop.record(auto, used, mine, [cfg.get("auto_why", "")])
+    for line in rec["why"]:
+        report.append("backdrop: " + line)
+    report.append(f"backdrop: used centre {used['center']} m, radius {used['radius']:g} m, ground {used['ground_z']:g} m, "
+                  f"projected from {used['projection_height']:g} m above it")
+    cfg["backdrop_record"] = rec
+    return used
+
+
 def _apply_hdri(world, cfg, report, portals: bool):
     """hdri.apply with the settings' sky, turn and exposure, then the sun / sky intensities. Returns the applied turn.
-    Lightmass Portals are the only bake-only part of hdri.apply: the dynamic path passes portals=False."""
+    Lightmass Portals are the only bake-only part of hdri.apply: the dynamic path passes portals=False. The automatic
+    sky (hdri_source "auto") is ground-projected: hdri.apply gets its backdrop (_backdrop)."""
     from webship import hdri
     hdr = hdri.resolve_hdr(cfg["hdri"]) if isinstance(cfg["hdri"], str) else None
     report.extend(hdri.apply(world, hdr_path=hdr, exposure_bias=float(cfg.get("hdri_exposure", 2.0)) + cfg.get("look_ev", 0.0),
-                             portals=portals, **sky_turn_args(cfg)))
+                             portals=portals, backdrop=_backdrop(world, cfg, report), **sky_turn_args(cfg)))
     _sun_sky(world, cfg, report)
     return hdri.rotation_for(hdr, **sky_turn_args(cfg))[0]
 
@@ -760,6 +793,17 @@ def setup(world=None) -> dict:
     data.setdefault("lighting", {})["sun_source"] = cfg["sun_source"]       # output only: settings() recomputes it
     if sky_turn is not None:                         # output only too; "hdri_rotation_deg" is the key to SET by hand
         data["lighting"]["hdri_rotation_applied"] = sky_turn
+    lt = data["lighting"]
+    if cfg.get("hdri_source") == "auto":             # output only: which preset, why, and the backdrop's numbers
+        lt["hdri_source"] = "auto"
+        lt["hdri_auto"] = {"preset": cfg["auto_preset"], "hdri": cfg["hdri"],
+                           "hdri_exposure": float(cfg.get("hdri_exposure", 2.0)), "why": cfg.get("auto_why", "")}
+        if cfg.get("backdrop_record"):
+            lt["backdrop"] = cfg["backdrop_record"]  # its values, hand-edited, override the next run (backdrop.resolve)
+    else:                                            # another sky now: the automatic one's outputs go
+        if lt.get("hdri_source") == "auto":
+            lt.pop("hdri_source")
+        lt.pop("hdri_auto", None)
     _intake.save_intake(data)
     path = _intake.write_report("lighting", "# Lighting setup\n\n" + "\n".join(f"- {r}" for r in report) + "\n")
     return {"kind": kind, "report": path, "lines": report}

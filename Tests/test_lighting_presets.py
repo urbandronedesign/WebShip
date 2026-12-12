@@ -298,18 +298,18 @@ def test_the_sky_turns_with_the_sun_dome_and_sky_light_by_the_same_yaw_delta():
     skies = [_Sky()]
     sky_cls, sun_cls = hdri.unreal.SkyLight, hdri.unreal.DirectionalLight
     actors = lambda w, cls: skies if cls is sky_cls else [sun] if cls is sun_cls else []
-    with mock.patch.object(hdri, "_actors", actors), mock.patch.object(hdri, "_house_box", lambda w: ([0, 0, 0], [1000, 1000, 300])), \
+    with mock.patch.object(hdri, "_actors", actors), mock.patch.object(hdri, "_scene_box", lambda w: ([0, 0, 0], [1000, 1000, 300])), \
             mock.patch.object(hdri, "import_cube", lambda *a, **k: mock.MagicMock()), \
-            mock.patch.object(hdri, "build_dome_material", lambda cube, rep, name, rot=0.0: dome_args.update(rot=rot)), \
+            mock.patch.object(hdri, "build_dome_material", lambda cube, rep, name, rot=0.0, ground=None: dome_args.update(rot=rot)), \
             mock.patch.object(hdri.unreal, "Rotator", lambda roll, pitch, yaw: (roll, pitch, yaw)):
         hdri.apply(object(), hdr_path=hdr, aim=aim)
     assert dome_args["rot"] == -sky_props["source_cubemap_angle"] == turn, (dome_args, sky_props, turn)
     assert abs(sun.rot[2] - (230.7 + turn)) < 1e-9                            # the HDRI's sun, turned with its sky
     # unturned by default
     dome_args.clear(); sky_props.clear()
-    with mock.patch.object(hdri, "_actors", actors), mock.patch.object(hdri, "_house_box", lambda w: ([0, 0, 0], [1000, 1000, 300])), \
+    with mock.patch.object(hdri, "_actors", actors), mock.patch.object(hdri, "_scene_box", lambda w: ([0, 0, 0], [1000, 1000, 300])), \
             mock.patch.object(hdri, "import_cube", lambda *a, **k: mock.MagicMock()), \
-            mock.patch.object(hdri, "build_dome_material", lambda cube, rep, name, rot=0.0: dome_args.update(rot=rot)):
+            mock.patch.object(hdri, "build_dome_material", lambda cube, rep, name, rot=0.0, ground=None: dome_args.update(rot=rot)):
         hdri.apply(object(), hdr_path=hdr)
     assert dome_args["rot"] == -sky_props["source_cubemap_angle"] == 0.0
     # a preset keeps the HDRI's own sun: no aim, no turn

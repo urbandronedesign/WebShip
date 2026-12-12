@@ -494,7 +494,8 @@ def refresh_ui() -> None:
         _set_text("LightCurrentValue", _pl.describe(keys, lt.get("inventory"), _lp().PRESETS),
                   "ok" if keys.get("sun_source") else "unknown")
     else:
-        _set_text("LightCurrentValue", "Engine sky, no lighting setup run yet", "unknown")
+        _set_text("LightCurrentValue", ("Automatic backdrop" if _pl.sky_kind(keys, _lp().PRESETS)[0] == "auto"
+                                        else "Engine sky") + ", no lighting setup run yet", "unknown")
 
     # ---- Bake card
     bk = f.get("bake") or {}

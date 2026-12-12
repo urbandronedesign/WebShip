@@ -493,10 +493,47 @@ When the Twinmotion scene uses an HDRI or a backdrop image as its sky, WebShip u
   Without one, the background is turned by `90 deg - sky.rotation_deg` (three's long-lat lookup is UE's turned a
   quarter, and a larger UE yaw is a smaller three yaw); with both, the console logs it when they differ by more than
   2 degrees.
-- **Backdrop**: the image is used as a sky dome; the ground projection (`mBackdropSize`, `mBackdropOrigin`,
+- **Backdrop**: the Twinmotion image is used as a sky dome; its ground projection (`mBackdropSize`, `mBackdropOrigin`,
   `mBackdropHeightOffset`, `mBackdropProjectionOffset`, `mBackdropProjectionTilt`) is recorded but **not
-  reproduced**, in Unreal or on the web. UE's HDRI Backdrop actor could take it later; the viewer has no ground
-  projection.
+  reproduced**, in Unreal or on the web.
+- **The automatic backdrop (2026-12-12, owner's decisions)**: a scene with NO HDRI (none extracted, none chosen, not
+  `"sky": "engine"`) gets a ground-projected backdrop by itself, `webship/backdrop.py` (pure, `Tests/test_backdrop.py`)
+  + `hdri.apply(backdrop=...)`. Precedence: the owner's choice > the Twinmotion HDRI > the automatic backdrop > the engine
+  sky. Intake `"lighting"` records `"hdri_source": "auto"`, `"hdri_auto"` and `"backdrop": {center, radius, ground_z,
+  projection_height, why, auto}`; each of the four values can be overridden there.
+  - **Not UE's HDRIBackdrop actor.** The plugin is there (`Engine/Plugins/Runtime/HDRIBackdrop`, not Experimental; an
+    Editor module + a Blueprint, prebuilt, so a Blueprint-only project could enable it as WebShip enables
+    NiagaraToolsets), but the Blueprint brings its own sky light component (a second sky light, which the pipeline's
+    `_actors(world, SkyLight)` would not even find), and `lights_export`, `light_layers`, `hdri.remove` and the
+    Lightmass rules all key on the `WS_HDRISky` StaticMeshActor and its material's `HDRI` / `Intensity` / `Rotation`.
+    So the same dome actor gets an equivalent material, `M_WS_HDRIBackdrop`, and the one `WS_SkyLight` keeps the cube.
+  - **The projection** (camera-relative, so no large-world-coordinate math): the dome is a sphere centred on the main
+    building at the ground plane `GroundZ`; a view ray that reaches that plane before the sphere samples the cube at
+    `G - P` (G its ground point, P = `ProjectionCenter`, the projection height above the ground), else at `W - P` (the
+    sphere point). The two meet at the plane's rim: no seam, and no dome edge to see from inside. The bundled skies are
+    Poly Haven "puresky" images whose lower half is a blurred mirror of the sky: under P's horizon the colour is
+    desaturated (`GroundDesaturation` 0.8) and warmed (`GroundTint`), faded in over about a degree.
+  - **Heights**: the ground is the building's base (10th percentile of its meshes' bottoms) or a viewpoint floor just
+    above it; the projection height is the weighted median of where people stand (the player start twice, each tour
+    camera as a visitor standing on the floor under it: the camera's own height is the photographer's), clamped to
+    1.5 m .. the building's top + 1.65 m. Seen from height h, the dome's horizon sits (projection height - h) / radius
+    off eye level: hundredths of a degree for a 1 km dome, so it stays level from every floor; the height sets the
+    ground's scale (from the projection centre the image is the photograph as taken).
+  - **Measured** (scratch copies, 2026-12-12, headless lighting step + SceneCapture renders): SUITE_1 (interior
+    apartment, no player start in the map): the apartment (448 meshes, 8.3 x 9.8 x 2.8 m), ground 0, 1.7 m, 1 km
+    radius (Twinmotion's flat 4 km `Starting_Ground` no longer sizes it); Engine sky by name removes it (sky sphere
+    back, the sky light captures the scene) and the next automatic run puts it back; a hand-set `projection_height` 3.0
+    is kept. Desert (a landscape, no building, 11 cameras): centred on the 12 viewpoints, ground 0.00 m, 1.65 m, 3.46 km
+    (the background mountains, 3 km out, stay inside). Serre (preset removed in the copy; four test cameras added on its
+    upper slabs): the greenhouse, not its 80 m rock plinth (26.1 m high above its base), ground 80.07 m, the five
+    Twinmotion cameras 75 m below left out (no floor), projection height 11.06 m (the start twice at 1.65 m, one camera
+    at 11.06, three at 15.62: the weighted median), 1.29 km. Horizon at eye level from 1.65, 11 and 15.6 m, no dome
+    edge; a second run changes nothing. The first Serre renders showed the mirrored clouds of the "puresky" lower half
+    as streaks radiating from the projection centre: the ground now reads the cube 6 mips down (smooth).
+  - **Web**: the viewer gets the same image as `sky.hdr` (`lights_export._sky_dome` reads the dome's material, which
+    keeps the `HDRI` / `Intensity` / `Rotation` parameters) and shows it as an infinite background with the untinted
+    lower half. **Follow-up (not done)**: three's `GroundedSkybox` (examples/jsm/objects) with `lights.json` carrying the
+    projection height, radius and ground tint would match Unreal.
 
 **Not verified (no scene uses its HDRI).**
 - What `mHDRIMode`'s values mean: 1 = sky dome, 2 = backdrop is a guess; another value falls back to whichever

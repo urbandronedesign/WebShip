@@ -5,6 +5,13 @@ manual work is in `E:\UE5Projects\webproject\RUNBOOK.md` (§1–13) and `E:\UE5P
 
 ## State on 2026-12-12
 
+**Serre web size 283 -> 200 MB (uncommitted).** Near colour ranked by near meshes x world size, `near_colour_mb` default 60
+(Serre 20); normal maps capped by size (`normal_px_per_m` 256 default, Serre 128); `collision.glb` packed by compress
+(`collision_pack.mjs`, 37 -> 4.8 MB, walk test PASS) and the collision tolerance ladder now starts at the requested
+tolerance; light layers load on the first switch only when the switches start as baked (Serre: lamps off in the bake,
+switches at 1, so still at start; `?lights=baked` = 165 MB initial). Serre's layer base no longer matches its scene
+lightmaps (SSIM 0.93 palm view): re-run bakelayers after the next bake. THREE_VIEWER.md keys.
+
 **Foliage cut-out fixed (VEGETATION.md cause 3).** `M_WS_Foliage` masks with the colour map's alpha when
 `UseColorAlpha` is on; the materials step sets it (`materials.color_alpha`, `webship/foliage_alpha.py`, idempotent).
 Serre re-run (materials step + export): 124 instances on; scene.glb MASK materials with alpha 0 -> 124 of 197, scene_c

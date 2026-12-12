@@ -7,7 +7,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Document } from '@gltf-transform/core';
 import { EpicLightmapTextures, EpicLightmap } from '../epic_lightmaps.mjs';
-import { classifyTextures, mipFilter, ktx2Info } from '../texture_policy.mjs';
+import { classifyTextures, materialExtents, mipFilter, ktx2Info } from '../texture_policy.mjs';
+import { EXTMeshGPUInstancing } from '@gltf-transform/extensions';
 
 const ZONES = { play: { min: [0, 0], max: [1000, 1000] } };          // 10 x 10 m, x / z of glTF in [0, 10]
 // a PNG header with real IHDR dimensions (Texture.getSize() reads them): n x n pixels, n is the name length * 1000 unless given
@@ -65,11 +66,13 @@ test('uastc_materials pins a material by glob, far or not, and gives it the near
 
 test('normal caps per class', () => {
   const { doc } = scene();
-  const p = byName(doc, classifyTextures(doc, ZONES, { normal_cap: 512, normal_cap_near: 1024 }));
+  const off = { normal_px_per_m: 0 };                  // the 1 m test quads would be "small" (normal_px_per_m, below)
+  const p = byName(doc, classifyTextures(doc, ZONES, { ...off, normal_cap: 512, normal_cap_near: 1024 }));
   assert.equal(p.nA.cap, 1024); assert.equal(p.nB.cap, 512);
-  const d = byName(doc, classifyTextures(doc, ZONES, {}));
+  const d = byName(doc, classifyTextures(doc, ZONES, off));
   assert.equal(d.nA.cap, 1024); assert.equal(d.nB.cap, 1024);       // defaults
-  const same = byName(doc, classifyTextures(doc, ZONES, { normal_cap: 512 }));
+  assert.equal(byName(doc, classifyTextures(doc, ZONES, {})).nA.cap, 256, 'default normal_px_per_m 256: the 1 m quad gets 256');
+  const same = byName(doc, classifyTextures(doc, ZONES, { ...off, normal_cap: 512 }));
   assert.equal(same.nA.cap, 512);                    // normal_cap_near unset = normal_cap: no upsizing
 });
 
@@ -173,4 +176,66 @@ test('alpha cut-out colour (PNG base colour of a MASK material) is UASTC near or
   assert.equal(m.nearUastcMB, 0);                        // the cut-outs do not eat the near budget
   p = byName(doc, classifyTextures(doc, ZONES, { alpha_uastc: false }, { cap: 1024 }));
   assert.equal(p.leafFar.mode, 'etc1s'); assert.equal(p.leafNear.mode, 'uastc');   // off: back to near / far rules
+});
+
+// ---- material sizes: the normal-map caps by size (normal_px_per_m) and the near_colour_mb ranking read them
+// a material per object: name, box side (m), copies (separate nodes), at x / z inside the play box
+function sized(list) {
+  const doc = new Document(), buf = doc.createBuffer(), sc = doc.createScene(), mats = {};
+  for (const { name, side, copies = 1, px = 1024, x = 1, normal = true } of list) {
+    const tex = doc.createTexture(name).setMimeType('image/png').setImage(png(1, px));
+    const nrm = doc.createTexture(name + '_n').setMimeType('image/png').setImage(png(1, px));
+    const mat = mats[name] = doc.createMaterial(name).setBaseColorTexture(tex);
+    if (normal) mat.setNormalTexture(nrm);
+    for (let i = 0; i < copies; i++) {
+      const pos = doc.createAccessor().setType('VEC3').setBuffer(buf).setArray(new Float32Array([0, 0, 0, side, 0, 0, side, side, side]));
+      sc.addChild(doc.createNode(`${name}${i}`).setTranslation([x + i * 0.01, 0, 1])
+        .setMesh(doc.createMesh(name + i).addPrimitive(doc.createPrimitive().setAttribute('POSITION', pos).setMaterial(mat))));
+    }
+  }
+  return { doc, mats };
+}
+
+test('materialExtents: the largest object, or the square of all of them together (tiles read as a surface)', () => {
+  const { doc, mats } = sized([{ name: 'cup', side: 0.1 }, { name: 'tile', side: 1, copies: 100 }, { name: 'wall', side: 6 }, { name: 'books', side: 0.3, copies: 4 }]);
+  const e = materialExtents(doc);
+  assert.ok(Math.abs(e.get(mats.cup) - 0.1) < 1e-6);
+  assert.ok(Math.abs(e.get(mats.tile) - 10) < 1e-6, `100 tiles of 1 m: ${e.get(mats.tile)}`);
+  assert.ok(Math.abs(e.get(mats.wall) - 6) < 1e-6);
+  assert.ok(Math.abs(e.get(mats.books) - 0.6) < 1e-6, 'sqrt(4 x 0.3^2)');
+  // instanced copies count per copy, with their scale
+  const d2 = new Document(), b2 = d2.createBuffer(), m = d2.createMaterial('grass');
+  const pos = d2.createAccessor().setType('VEC3').setBuffer(b2).setArray(new Float32Array([0, 0, 0, 0.5, 0, 0, 0, 0.5, 0]));
+  const T = d2.createAccessor().setType('VEC3').setBuffer(b2).setArray(new Float32Array([0, 0, 0, 1, 0, 0, 2, 0, 0, 3, 0, 0]));
+  const S = d2.createAccessor().setType('VEC3').setBuffer(b2).setArray(new Float32Array([1, 1, 1, 2, 2, 2, 1, 1, 1, 1, 1, 1]));
+  const inst = d2.createExtension(EXTMeshGPUInstancing).createInstancedMesh().setAttribute('TRANSLATION', T).setAttribute('SCALE', S);
+  d2.createScene().addChild(d2.createNode('g').setMesh(d2.createMesh('g').addPrimitive(d2.createPrimitive().setAttribute('POSITION', pos).setMaterial(m)))
+    .setExtension('EXT_mesh_gpu_instancing', inst));
+  assert.ok(Math.abs(materialExtents(d2).get(m) - Math.sqrt(3 * 0.25 + 1)) < 1e-6, 'copies of 0.5, 1, 0.5, 0.5 m');
+});
+
+test('normal_px_per_m: a small prop\'s normal map is capped by its size, a floor / tiled surface / pinned material keeps the class cap', () => {
+  const { doc } = sized([{ name: 'cup', side: 0.1 }, { name: 'stool', side: 0.6 }, { name: 'tile', side: 1, copies: 100 }, { name: 'counter', side: 0.4 }, { name: 'far', side: 0.3, x: 50 }]);
+  const run = cfg => byName(doc, classifyTextures(doc, ZONES, { normal_cap: 512, ...cfg }, { cap: 1024 }));
+  let p = run({ normal_px_per_m: 0 });                 // 0 = off
+  assert.deepEqual([p.cup_n.cap, p.stool_n.cap, p.tile_n.cap], [512, 512, 512]);
+  assert.equal(run({}).cup_n.cap, 128, 'on by default (256 px/m, at least 128)');
+  p = run({ normal_px_per_m: 256, normal_cap_min: 128, uastc_materials: ['counter'] });
+  assert.equal(p.cup_n.cap, 128, '0.1 m x 256 = 26 px: the floor of normal_cap_min');
+  assert.equal(p.stool_n.cap, 256, '0.6 m x 256 = 154 px: the next power of two');
+  assert.equal(p.tile_n.cap, 512, '100 tiles read as 10 m: the class cap');
+  assert.equal(p.counter_n.cap, 512, 'pinned: never small');
+  assert.equal(p.far_n.cls, 'normal_far'); assert.equal(p.far_n.cap, 128, 'far props too');
+  assert.match(p.cup_n.reason, /small: 0\.10 m/);
+  p = run({ normal_px_per_m: 256, normal_cap_min: 128, normal_cap_near: 256 });
+  assert.equal(p.tile_n.cap, 256, 'never above the class cap');
+  assert.equal(p.cup.cap, null, 'colour maps are not touched');
+});
+
+test('near_colour_mb ranking: the near meshes drawing a texture times its material size (a floor outranks small props drawn more often)', () => {
+  const { doc } = sized([{ name: 'gravel', side: 40, normal: false }, { name: 'wing', side: 0.1, copies: 5, normal: false }, { name: 'stool', side: 0.6, copies: 2, normal: false }]);
+  const p = byName(doc, classifyTextures(doc, ZONES, { near_colour_mb: 1.1 }, { cap: 1024 }));   // room for one 1 Mpx map
+  assert.equal(p.gravel.mode, 'uastc', '1 mesh x 40 m');
+  assert.equal(p.wing.mode, 'etc1s', '5 meshes x 0.22 m (sqrt of 5 x 0.1^2)');
+  assert.equal(p.stool.mode, 'etc1s');
 });

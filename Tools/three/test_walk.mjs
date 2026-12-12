@@ -8,6 +8,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'meshoptimizer';
+import { bakeCollider } from './viewer/collision_load.js';
 import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
 import { createWalker, teleportTarget, HEIGHT, WALK } from './viewer/physics.js';
 
@@ -19,8 +21,8 @@ if (!project) { console.error('usage: node test_walk.mjs <Project> [collision|co
 const dir = path.join(project, 'WebShip', 'three');
 const info = JSON.parse(fs.readFileSync(path.join(dir, NAME + '.json'), 'utf8'));
 const buf = fs.readFileSync(path.join(dir, NAME + '.glb'));
-const gltf = await new GLTFLoader().parseAsync(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), '');
-gltf.scene.updateMatrixWorld(true);
+const gltf = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parseAsync(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), '');
+bakeCollider(gltf.scene);              // a packed file (compress.mjs) back to float world positions, as the viewer does
 let collider = null;
 gltf.scene.traverse(o => { if (o.isMesh && o.name === 'solid') collider = o; });
 collider.geometry.boundsTree = new MeshBVH(collider.geometry);

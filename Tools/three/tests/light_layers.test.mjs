@@ -452,3 +452,69 @@ test('scenarios: lightsOn keeps every lamp switchable (attachLights reads its in
   assert.equal(base * 1, 500, 'switched on, the lamp gives its authored light');
   assert.equal(base * 0, 0);
 });
+
+test('bake state per group (lights.json affects_world), ?lights=baked', async () => {
+  const { bakeWeights, wantsBaked } = await import('../viewer/light_layers_plan.js');
+  const groups = [{ name: 'A', lamps: ['a1', 'a2'] }, { name: 'B', lamps: ['b1'] }, { name: 'C', lamps: ['c1', 'c2'] }, { name: 'D', lamps: ['gone'] }];
+  const lights = [{ name: 'a1' }, { name: 'a2', affects_world: true }, { name: 'b1', affects_world: false },
+    { name: 'c1', affects_world: false }, { name: 'c2' }];
+  assert.deepEqual(bakeWeights(groups, lights), [1, 0, null, null], 'on (no key = on), off, mixed, not in lights.json');
+  assert.deepEqual(bakeWeights(groups, null), [null, null, null, null]);
+  assert.ok(wantsBaked('baked') && wantsBaked('IES:1, Baked') && !wantsBaked('baked:1') && !wantsBaked(''));
+  assert.deepEqual(parseLightsParam('baked,B:0.5', groups, 1, [1, 0, 1, 1]), [1, 0.5, 1, 1], 'the bake first, then the named ones');
+});
+
+test('lazy: only layers.json at start; the first switch fetches the layers, remakes the layered materials, applies', async () => {
+  const THREE = await import('three');
+  const { loadLightLayers } = await import('../viewer/light_layers.js');
+  const node = { b: [0.5, 0.5, 0, 0], s: [1, 1, 1, 1], a: [0, 0, 0, 0] };
+  const files = { 'layers.json': { base: 'layers/base.json', groups: [{ name: 'Lamps', id: 'Lamps', lamps: ['L1'], layer: 'layers/L.json' }], merged: [] },
+    'layers/base.json': { textures: ['b/lm_0.ktx2'], nodes: { K: { t: 0, uv: 1, s: node.s, a: node.a, sb: node.b, peak: 1 } } },
+    'layers/L.json': { textures: ['L/lm_0.ktx2'], nodes: { K: { t: 0, uv: 1, s: node.s, a: node.a, sb: node.b, peak: 2 } } } };
+  const fetched = [];
+  const saved = globalThis.fetch;
+  globalThis.fetch = async u => { const k = u.replace(/^x\//, ''); fetched.push(k); const f = files[k]; return { ok: !!f, status: f ? 200 : 404, json: async () => f }; };
+  const log = console.log; console.log = () => {};
+  try {
+    const mesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial());
+    const gltf = { parser: { json: { nodes: [{ name: 'K', extras: { wsKey: 'K' } }] }, associations: new Map([[mesh, { nodes: 0 }]]) } };
+    const entries = [{ mesh, slot: 0, src: mesh.material, tex: new THREE.Texture(), lm: { texture: { index: 0, texCoord: 1 } }, lmIndex: 0 }];
+    const made = [];
+    const make = (src, tex, lm, idx, probe) => { made.push({ lm, idx, probe }); return new THREE.MeshStandardMaterial(); };
+    const ktx2 = { loadAsync: async () => new THREE.Texture() };
+    const probe = { id: 'p' };
+    const lampOn = { lights: [{ name: 'L1', type: 'spot' }] }, lampOff = { lights: [{ name: 'L1', type: 'spot', affects_world: false }] };
+    const opts = { url: 'x/', gltf, entries, make, ktx2, probeFor: () => () => probe, bakeLights: lampOn };
+    const L = await loadLightLayers(opts);
+    assert.deepEqual(fetched, ['layers.json'], 'nothing but the index at start');
+    assert.equal(made.length, 0); assert.equal(L.loaded(), false);
+    assert.match(L.summary, /loaded on the first switch/);
+    let told = 0; L.onChange(() => told++);
+    L.set(0, 0);
+    assert.equal(L.weight(0), 0, 'the panel reads the new state at once');
+    assert.ok(told >= 1, 'and is told before the layers arrive');
+    await L.load();
+    assert.deepEqual(fetched.slice(1).sort(), ['layers/L.json', 'layers/base.json']);
+    assert.equal(made.length, 1); assert.ok(made[0].lm.wsLayers, 'the layered material'); assert.equal(made[0].probe, probe, 'keeps its probe');
+    assert.equal(made[0].lm.wsLayers.slots[0].w.value, 0, 'the switch applied');
+    assert.match(String(entries[0].lmIndex), /layers:K/);
+    L.set(0, 1);
+    assert.equal(made[0].lm.wsLayers.slots[0].w.value, 1, 'later switches act at once');
+    assert.equal(made.length, 1, 'no second remake');
+    // a start away from the bake loads at start (the scene must show it from the first frame): ?lights= moving a
+    // switch, or the default 1 on a map baked with the lamp off (Serre_GRP01); unknown bake state too
+    const reset = () => { fetched.length = 0; made.length = 0; entries[0].lmIndex = 0; entries[0].lm = { texture: { index: 0, texCoord: 1 } }; };
+    reset();
+    const E = await loadLightLayers({ ...opts, param: 'Lamps:0' });
+    assert.equal(E.loaded(), true); assert.equal(made.length, 1); assert.equal(made[0].lm.wsLayers.slots[0].w.value, 0);
+    reset();
+    assert.equal((await loadLightLayers({ ...opts, bakeLights: lampOff })).loaded(), true, 'lamp off in the bake, switch at 1');
+    reset();
+    assert.equal((await loadLightLayers({ ...opts, bakeLights: null })).loaded(), true, 'no lights.json: unknown');
+    reset();
+    const B = await loadLightLayers({ ...opts, bakeLights: lampOff, param: 'baked' });
+    assert.equal(B.loaded(), false, '?lights=baked: the switch starts off, as baked'); assert.equal(B.weight(0), 0);
+    reset();
+    assert.equal((await loadLightLayers({ ...opts, param: 'Lamps:1', eager: true })).loaded(), true, 'eager (?layers=eager)');
+  } finally { globalThis.fetch = saved; console.log = log; }
+});

@@ -21,10 +21,11 @@ export function parseWeight(v) {
   return s !== '' && Number.isFinite(n) ? Math.min(Math.max(n, 0), 1) : null;
 }
 
-// groups: [{ name, id }]. Returns an array of weights (default 1 = every group on, as the real map was baked).
-// Entries without ":" are ignored: a bare ?lights=0 keeps its older meaning (no live lights, main.js).
-export function parseLightsParam(str, groups, def = 1) {
-  const w = groups.map(() => def);
+// groups: [{ name, id }]. Returns an array of weights (default 1 = every group on; `start`, when given, is the
+// starting array instead, e.g. bakeWeights for ?lights=baked). Entries without ":" are ignored: a bare ?lights=0 keeps
+// its older meaning (no live lights, main.js), and "baked" is read by the caller.
+export function parseLightsParam(str, groups, def = 1, start = null) {
+  const w = start ? groups.map((g, i) => start[i]) : groups.map(() => def);
   for (const part of String(str || '').split(',')) {
     const i = part.lastIndexOf(':');
     if (i <= 0) continue;
@@ -242,3 +243,20 @@ export function replaceBaseRows(data, width, keys, nodes) {
   });
   return [...ts][0];
 }
+
+// Which groups the real bake (the scene's own lightmaps) has on: per group 1 when every lamp of the group found in
+// lights.json was on in the bake, 0 when every one was off ("affects_world": false), null when unknown (no lamp found,
+// or some on and some off). light_layers.js loads the layers lazily only when the start weights equal these: the
+// scene's own lightmaps are then the start state already. Serre_GRP01 baked every lamp off while the switches start
+// at 1 (on), so its layers must load at start to show the lamps the viewer starts with.
+export function bakeWeights(groups, lights) {
+  const byName = new Map((lights || []).filter(l => l && (l.name || l.label)).map(l => [l.name || l.label, l]));
+  return (groups || []).map(g => {
+    const found = (g.lamps || []).map(n => byName.get(n)).filter(Boolean);
+    if (!found.length) return null;
+    const on = found.filter(l => l.affects_world !== false).length;
+    return on === found.length ? 1 : on === 0 ? 0 : null;
+  });
+}
+// ?lights= asks for the bake's own state ("baked" among its parts: ?lights=baked, ?lights=baked,IES:1)
+export const wantsBaked = str => String(str || '').split(',').some(p => p.trim().toLowerCase() === 'baked');

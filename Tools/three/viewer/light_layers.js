@@ -30,7 +30,7 @@
 // of the load (main.js: the real bake is loaded and measured first, its probes wait for that switch).
 import * as THREE from 'three';
 import { parseLightsParam, planSlots, slotWeight, nodeSlots, instanceRows, LAYER_OPTS, K_QUEST, K_DESKTOP,
-  scenarioList, parseSceneParam, scenarioUrls, baseValues, replaceBaseRows, lruTouch, hasStaticSun } from './light_layers_plan.js';
+  scenarioList, parseSceneParam, scenarioUrls, baseValues, replaceBaseRows, lruTouch, hasStaticSun, bakeWeights, wantsBaked } from './light_layers_plan.js';
 
 // Does any scenario have a Static sun that is on? (main.js, before the materials compile: the unlit meshes' sun is
 // fixed then.) url = the scene_c folder; no layers / unreadable: false.
@@ -59,11 +59,22 @@ export async function initialScenario(url, param) {
 }
 
 // opts: { url: folder of scene_c (ends with /), gltf, entries (lightmap.js), make, ktx2 (KTX2Loader), quest, param
-// (?lights=), maxTextures, maxTextureSize (the instance data texture's rows), reserve (texture units for shadow maps) }.
+// (?lights=), maxTextures, maxTextureSize (the instance data texture's rows), reserve (texture units for shadow maps),
+// probeFor (() => (mesh => probe | null): the materials made after the probe capture keep their probe), eager }.
 // Returns null without layers.json, or when the scene's nodes carry no keys (compressed before the layers existed).
 // Node keys come only from compress.mjs's extras (wsKey / wsInstanceOf): matching by name order would hand a
 // repeated name (StaticMeshComponent0...) another node's entry.
-export async function loadLightLayers({ url, gltf, entries, make, ktx2, quest = false, param = '', maxTextures = 16, maxTextureSize = 4096, reserve = 0 }) {
+// Loaded on the FIRST SWITCH when the start state is the bake's: the base and every layer are a full set of lightmap
+// atlases (Serre_GRP01: 36 MB on disk of a 283 MB site), and when every switch starts where the real bake had its lamps
+// (bakeWeights of lights.json: on = 1, off = 0) the scene's own lightmaps already show that state, so nothing is
+// missing until a switch moves. Only layers.json (a few kB) is read at start, for the switch panel. The first press then
+// fetches the layers, remakes the layered materials (one shader compile for them: a short hitch) and applies the switch;
+// the panel shows the new state at once. Loaded at start (eager) otherwise: a switch starting away from the bake (the
+// default 1 on a map baked with its lamps off, as Serre_GRP01; ?lights= moving one), a group whose bake state is
+// unknown, ?scene= (a scenario at start swaps the base), opts.eager (?layers=eager, an A/B of the two paths).
+// ?lights=baked starts every switch at the bake's state (then the named ones, ?lights=baked,IES:1).
+// bakeLights: the scene's lights.json data (main.js mainLights; its lamps keep "affects_world").
+export async function loadLightLayers({ url, gltf, entries, make, ktx2, quest = false, param = '', maxTextures = 16, maxTextureSize = 4096, reserve = 0, probeFor = () => () => null, eager = false, bakeLights = null }) {
   const res = await fetch(url + 'layers.json').catch(() => null);
   if (!res || !res.ok) return null;
   const index = await res.json();
@@ -74,16 +85,21 @@ export async function loadLightLayers({ url, gltf, entries, make, ktx2, quest = 
   LAYER_OPTS.maxTextures = maxTextures;
   LAYER_OPTS.reserve = reserve;
   const getJson = async f => { const r = await fetch(url + f); if (!r.ok) throw new Error(`${f}: ${r.status}`); return r.json(); };
-  const [base, ...layers] = await Promise.all([getJson(index.base), ...plan.slots.map(s => getJson(s.layer))]);
+  let base = null, layers = null;                // the base and slot layer jsons: materialise()
 
-  // textures, once per (file, uv channel)
-  const texCache = new Map();
+  // textures, once per (file, uv channel); each FILE fetched once (an atlas read through two UV channels used to be
+  // downloaded twice, Serre_GRP01: 65 MB fetched for 36 MB of layers): the second channel gets a clone (same data)
+  const texCache = new Map(), fileCache = new Map(), claimed = new Set();
   const bitmaps = new THREE.ImageBitmapLoader().setOptions({ premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+  const loadFile = file => {
+    if (!fileCache.has(file)) fileCache.set(file, file.endsWith('.ktx2') ? ktx2.loadAsync(url + 'layers/' + file)
+      : bitmaps.loadAsync(url + 'layers/' + file).then(b => new THREE.Texture(b)));
+    return fileCache.get(file);
+  };
   const texture = (layer, t, channel) => {
     const file = layer.textures[t], k = `${file}/${channel}`;
     if (!texCache.has(k)) {
-      const p = file.endsWith('.ktx2') ? ktx2.loadAsync(url + 'layers/' + file)
-        : bitmaps.loadAsync(url + 'layers/' + file).then(b => new THREE.Texture(b));
+      const p = loadFile(file).then(t0 => (claimed.has(file) ? t0.clone() : (claimed.add(file), t0)));
       texCache.set(k, p.then(tex => {
         tex.colorSpace = THREE.NoColorSpace;
         tex.flipY = false;
@@ -96,9 +112,10 @@ export async function loadLightLayers({ url, gltf, entries, make, ktx2, quest = 
   };
 
   // the switches: one shared uniform object per slot (lightmap_node.js adds its TSL twin as .node)
-  const weights = parseLightsParam(param, index.groups);
+  const bake = bakeWeights(index.groups, bakeLights && bakeLights.lights);
+  const weights = parseLightsParam(param, index.groups, 1, wantsBaked(param) ? bake.map(b => b ?? 1) : null);
+  const asBaked = weights.every((w, i) => bake[i] !== null && w === bake[i]);
   const W = plan.slots.map(s => ({ value: slotWeight(s, weights) }));
-
   // glTF node of each lightmapped mesh, and its key(s)
   const parser = gltf.parser, json = parser.json;
   if (!(json.nodes || []).some(n => n.extras && (n.extras.wsKey || n.extras.wsInstanceOf))) {
@@ -106,13 +123,8 @@ export async function loadLightLayers({ url, gltf, entries, make, ktx2, quest = 
                  'recompress with compress.mjs; no light switches');
     return null;
   }
-  const nodeOf = new Map();
-  for (const [obj, assoc] of parser.associations) {
-    if (!obj || !obj.isObject3D || !assoc || assoc.nodes === undefined) continue;
-    const meshes = obj.isMesh ? [obj] : obj.children.filter(c => c.isMesh && !(parser.associations.get(c) || {}).nodes);
-    for (const m of meshes) nodeOf.set(m, assoc.nodes);
-  }
 
+  const nodeOf = new Map();               // mesh -> glTF node index: materialise()
   const stats = { nodes: 0, instanced: 0, unmatched: 0, droppedLayers: 0, bound: 0 };
   // the base slot of every layered node, for setScenario: { key | keys, uv, base (lay.base), data, width }
   const records = [];
@@ -171,14 +183,38 @@ export async function loadLightLayers({ url, gltf, entries, make, ktx2, quest = 
     done.set(n, out);
     return out;
   }
-  for (const e of entries) {
-    if (!e.tex) continue;
-    const l = await layered(e);
-    if (!l) continue;
-    Object.assign(e, { tex: l.tex, lm: l.lm, lmIndex: `${e.lmIndex}|layers:${l.key}` });
-    const mat = make(e.src, e.tex, e.lm, e.lmIndex, null);
-    if (Array.isArray(e.mesh.material)) e.mesh.material[e.slot] = mat; else e.mesh.material = mat;
+  // the layer data, the layered materials: once, at the first switch (or at start when eager). Every texture is loaded
+  // before any material changes, then all are swapped in one go, so no frame shows half the scene on the new path.
+  let ready = false, loading = null;
+  async function materialise() {
+    const t0 = performance.now();
+    [base, ...layers] = await Promise.all([getJson(index.base), ...plan.slots.map(s => getJson(s.layer))]);
+    bases.set(null, base);
+    for (const [obj, assoc] of parser.associations) {
+      if (!obj || !obj.isObject3D || !assoc || assoc.nodes === undefined) continue;
+      const meshes = obj.isMesh ? [obj] : obj.children.filter(c => c.isMesh && !(parser.associations.get(c) || {}).nodes);
+      for (const m of meshes) nodeOf.set(m, assoc.nodes);
+    }
+    const swap = [];
+    for (const e of entries) {
+      if (!e.tex) continue;                      // no lightmap, or a grabbed prop (grab.js unbakes it)
+      const l = await layered(e);
+      if (l) swap.push([e, l]);
+    }
+    const pf = probeFor();
+    for (const [e, l] of swap) {
+      Object.assign(e, { tex: l.tex, lm: l.lm, lmIndex: `${e.lmIndex}|layers:${l.key}` });
+      const mat = make(e.src, e.tex, e.lm, e.lmIndex, pf(e.mesh));
+      if (Array.isArray(e.mesh.material)) e.mesh.material[e.slot] = mat; else e.mesh.material = mat;
+    }
+    ready = true;
+    console.log(`[webship] light layers loaded in ${(performance.now() - t0).toFixed(0)} ms: ${summary()}`);
   }
+  const ensure = () => loading || (loading = materialise().catch(err => {
+    loading = null;                              // a failed fetch: the next press tries again
+    console.warn('[webship] light layers: not loaded', err);
+    throw err;
+  }));
 
   // lamp shades: emissive x the group's weight
   const shades = [];
@@ -200,16 +236,21 @@ export async function loadLightLayers({ url, gltf, entries, make, ktx2, quest = 
     for (const { light, gi, base: b } of lamps) { light.intensity = b * weights[gi]; }
     listeners.forEach(f => f());
   }
-  apply();
-  const summary = `${plan.slots.length} switches (${index.groups.length} groups), ${stats.nodes} nodes layered ` +
+  // a switch moved: on the layers when they are there, else the panel now and the light once they are
+  function update() {
+    if (ready) { apply(); return; }
+    listeners.forEach(f => f());
+    ensure().then(apply, () => {});
+  }
+  const summary = () => !ready ? `${plan.slots.length} switches (${index.groups.length} groups), loaded on the first switch` :
+    `${plan.slots.length} switches (${index.groups.length} groups), ${stats.nodes} nodes layered ` +
     `(${stats.instanced} instanced), ${(stats.bound / Math.max(stats.nodes, 1)).toFixed(1)} layers per node` +
     (stats.unmatched ? `, ${stats.unmatched} nodes not in the base layer (kept as baked)` : '') +
     (stats.droppedLayers ? `, ${stats.droppedLayers} instanced layers left off (copies in several atlases)` : '');
-  console.log('[webship] light layers: ' + summary);
 
   // ---- lighting scenarios: which base the layers are summed with (null = the real bake, index.base)
   const scenarios = scenarioList(index);
-  const bases = new Map([[null, base]]);         // scenario id -> its layer json, loaded on first use
+  const bases = new Map();                       // scenario id -> its layer json, loaded on first use (null: materialise)
   let current = null, busy = null, environment = null;
   const saidNoLights = new Set();                // a scenario without lights.json: said once
   // Quest: at most 2 scenarios' lightmap sets resident (the real bake's always is); the least recently used other one
@@ -227,6 +268,7 @@ export async function loadLightLayers({ url, gltf, entries, make, ktx2, quest = 
       p.then(t => t.dispose(), () => {});
       n++;
     }
+    for (const f of L.textures) { fileCache.delete(f); claimed.delete(f); }
     bases.delete(id);
     console.log(`[webship] lighting scenario ${id}: ${n} lightmaps released (Quest keeps ${MAX_RESIDENT} scenarios resident)`);
   }
@@ -263,8 +305,15 @@ export async function loadLightLayers({ url, gltf, entries, make, ktx2, quest = 
     return s;
   }
 
+  // a switch away from the real bake at start, or asked for: the layers now
+  if (eager || !asBaked) { await ensure(); apply(); }
+  else console.log('[webship] light layers: ' + summary());
+
   return {
-    index, slots: plan.slots, summary, scenarios,
+    index, slots: plan.slots, scenarios,
+    get summary() { return summary(); },
+    loaded: () => ready,
+    load: () => ensure().then(() => { apply(); }),
     scenario: () => current,
     // main.js: async (lights.json of the scenario | null = the scene's own, folder of its sky | null, the scenario
     // entry switched to, the one switched from: { id, label, exposure }) after a base swap
@@ -274,6 +323,7 @@ export async function loadLightLayers({ url, gltf, entries, make, ktx2, quest = 
     setScenario(id = null, { environment: env = true } = {}) {
       const run = async () => {
         if (id === current) return;
+        await ensure();
         const t0 = performance.now();
         const from = scenarios.find(x => x.id === current);
         const s = await swapBase(id);
@@ -298,9 +348,9 @@ export async function loadLightLayers({ url, gltf, entries, make, ktx2, quest = 
     },
     weight: si => slotWeight(plan.slots[si], weights),
     // a slot's groups all to w (0..1)
-    set(si, w) { for (const gi of plan.slots[si].groups) weights[gi] = w; apply(); },
+    set(si, w) { for (const gi of plan.slots[si].groups) weights[gi] = w; update(); },
     toggle(si) { this.set(si, this.weight(si) > 0 ? 0 : 1); },
-    all(w) { for (const s of plan.slots) for (const gi of s.groups) weights[gi] = w; apply(); },
+    all(w) { for (const s of plan.slots) for (const gi of s.groups) weights[gi] = w; update(); },
     onChange(f) { listeners.add(f); },
     // lights.js addUnbakedLights's result: its lights whose label is a lamp of a group follow that group
     attachLights(unbaked) {

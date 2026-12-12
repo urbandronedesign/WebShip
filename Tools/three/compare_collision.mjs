@@ -5,6 +5,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'meshoptimizer';
+import { bakeCollider } from './viewer/collision_load.js';
 import { MeshBVH } from 'three-mesh-bvh';
 
 const project = process.argv[2];
@@ -13,7 +15,8 @@ const dir = path.join(project, 'WebShip', 'three');
 
 async function load(name) {
   const buf = fs.readFileSync(path.join(dir, name));
-  const g = await new GLTFLoader().parseAsync(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), '');
+  const g = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parseAsync(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), '');
+  bakeCollider(g.scene);                 // packed (compress.mjs) or raw: float world positions
   let m; g.scene.traverse(o => { if (o.isMesh && o.name === 'solid') m = o; });
   m.geometry.boundsTree = new MeshBVH(m.geometry);
   return m.geometry;

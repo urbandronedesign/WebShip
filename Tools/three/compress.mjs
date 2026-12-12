@@ -36,7 +36,8 @@ import sharp from 'sharp';
 import { EpicLightmapTextures } from './epic_lightmaps.mjs';
 import { nearFirst } from './viewer/loading.js';
 import { nodeKeys } from './extract_layer.mjs';
-import { classifyTextures, mipFilter, ktx2Info, CLASSES, POLICY_DEFAULTS } from './texture_policy.mjs';
+import { packCollisionFile } from './collision_pack.mjs';
+import { classifyTextures, materialExtents, mipFilter, ktx2Info, CLASSES, POLICY_DEFAULTS } from './texture_policy.mjs';
 import { planMerge, applyMerge, unsharePrimitives, variantsNamesOf, MERGE_DEFAULTS } from './merge_static.mjs';
 import { applyCull, CULL_DEFAULTS } from './cull_small.mjs';
 import { autoCell, AUTO_CELL } from './viewer/reflections.js';
@@ -202,6 +203,9 @@ let variantsNames = null, layeredKeys = null;
 // bounds, 2-6 m): the viewer picks ONE probe (and one SH irradiance) per mesh at its bounds centre, so a merged mesh
 // wider than a probe cell would reflect / be lit from the wrong probe at its far end.
 let mergeRecord = null;
+// each material's world size (texture_policy.mjs materialExtents: the normal_px_per_m caps, the near_colour_mb ranking),
+// measured now: after the merge a merged mesh spans a whole cell, and its small props would read as one big surface
+const materialSize = materialExtents(doc);
 {
   let want = Number(opt('merge-cell-m', numOr(intakeWeb.merge_cell_m, MERGE_DEFAULTS.cellM)));
   if (!Number.isFinite(want)) { console.warn('merge: merge_cell_m is not a number, merge off'); want = 0; }
@@ -292,10 +296,17 @@ if (startPoint) {
 }
 
 // per-texture policy (texture_policy.mjs); a texture is tagged by a throw-away URI so that toktx's pattern selects its class
-const policy = classifyTextures(doc, intakeZones, webCfg, { colorFar: colorMode, cap });
+const policy = classifyTextures(doc, intakeZones, webCfg, { colorFar: colorMode, cap, materialSize });
 console.log(`near colour UASTC: ~${policy.nearUastcMB.toFixed(0)} MB estimated (near_colour_mb ${numOr(webCfg.near_colour_mb, POLICY_DEFAULTS.near_colour_mb)}); ` +
   `${policy.demoted.length} textures demoted to ETC1S: over the near_colour_mb budget (fewest near meshes / smallest first)`);
 if (policy.alphaCount) console.log(`alpha cut-out colour UASTC: ${policy.alphaCount} textures, ~${policy.alphaUastcMB.toFixed(0)} MB estimated before zstd (outside near_colour_mb; "web" alpha_uastc false = ETC1S)`);
+{
+  const small = [...policy.values()].filter(p => /^normal/.test(p.cls) && /\(small:/.test(p.reason));
+  const pxm = numOr(webCfg.normal_px_per_m, POLICY_DEFAULTS.normal_px_per_m);
+  console.log(`normal maps sized by their material (normal_px_per_m ${pxm}, normal_cap_min ${numOr(webCfg.normal_cap_min, POLICY_DEFAULTS.normal_cap_min)}): ` +
+    `${small.length} of ${[...policy.values()].filter(p => /^normal/.test(p.cls)).length} under their class cap` +
+    (small.length ? ` (${Object.entries(small.reduce((o, p) => ({ ...o, [p.cap]: (o[p.cap] || 0) + 1 }), {})).map(([c, n]) => `${n} at ${c}`).join(', ')})` : ''));
+}
 const filter = mipFilter(webCfg.mip_filter);
 const rdoLambda = numOr(webCfg.uastc_rdo, POLICY_DEFAULTS.uastc_rdo), etc1sQ = numOr(webCfg.etc1s_quality, POLICY_DEFAULTS.etc1s_quality);
 const TAG = '__ws_';
@@ -306,7 +317,8 @@ const tagPolicy = pol => {
   if (doKtx) [...pol].forEach(([t, p], i) => {
     const ext = t.getMimeType() === 'image/png' ? 'png' : t.getMimeType() === 'image/ktx2' ? 'ktx2' : 'jpg';
     const key = `${p.cls}.${p.mode}`;
-    t.setURI(p.reuse ? `reused_${i}.${ext}` : `${TAG}${key.replace('.', '_')}_${i}.${ext}`);
+    // the cap travels in the tag (c<side>, c0 = the step's own): a normal map's cap is per texture (normal_px_per_m)
+    t.setURI(p.reuse ? `reused_${i}.${ext}` : `${TAG}${key.replace('.', '_')}_c${p.cap || 0}_${i}.${ext}`);
     tg.set(t, key);
   });
   return tg;
@@ -315,11 +327,12 @@ const ktxSteps = (pol, colourCap) => {
   const sizeCap = [colourCap, colourCap];
   const common = { encoder: sharp, mipmaps: true, filter };
   const uastc = (cls, extra) => toktx({ ...common, mode: Mode.UASTC, level: 2, zstd: 18, pattern: new RegExp(`^${TAG}${cls}_uastc_`), ...extra });
-  const sizeOf = cls => { const c = [...pol.values()].find(p => p.cls === cls); return c && c.cap ? [c.cap, c.cap] : sizeCap; };
+  // one toktx step per normal-map cap (toktx resizes a whole pattern to one size; the caps differ per texture)
+  const normalCaps = [...new Set([...pol.values()].filter(p => /^normal/.test(p.cls)).map(p => p.cap || 0))];
   return [
     uastc('lightmap', { rdo: false }),
-    uastc('normal_near', { rdo: true, rdoLambda: 1, resize: sizeOf('normal_near') }),
-    uastc('normal_far', { rdo: true, rdoLambda: 1, resize: sizeOf('normal_far') }),
+    ...normalCaps.map(c => uastc(`normal_(near|far)_uastc_c${c}`, { rdo: true, rdoLambda: 1, resize: c ? [c, c] : sizeCap,
+      pattern: new RegExp(`^${TAG}normal_(near|far)_uastc_c${c}_`) })),
     uastc('colour_pinned', { rdo: true, rdoLambda, resize: sizeCap }),
     uastc('colour_near', { rdo: true, rdoLambda, resize: sizeCap }),
     uastc('colour_far', { rdo: true, rdoLambda, resize: sizeCap }),
@@ -490,8 +503,9 @@ let hdRecord = null, hdManifest = null;
 if (tiers) {
   const th = Date.now();
   for (const [t, o] of originals) t.setImage(o.image).setMimeType(o.mime);   // the sources again (a texture toktx failed on is one already)
-  const webHd = { ...webCfg, normal_cap: hdCaps.normal, normal_cap_near: hdCaps.normal, near_colour_mb: hdCaps.nearColourMB };
-  const policyHd = classifyTextures(doc, intakeZones, webHd, { colorFar: 'uastc', cap: hdCaps.colour, budgetAll: true });
+  // normal_px_per_m 0: the desktop tier keeps every normal map at normal_cap_hd (the size rule is a download lever of the Quest tier)
+  const webHd = { ...webCfg, normal_cap: hdCaps.normal, normal_cap_near: hdCaps.normal, near_colour_mb: hdCaps.nearColourMB, normal_px_per_m: 0 };
+  const policyHd = classifyTextures(doc, intakeZones, webHd, { colorFar: 'uastc', cap: hdCaps.colour, budgetAll: true, materialSize });
   let reused = 0;
   for (const [t, p] of policyHd) {
     const q = questEncoded.get(t);
@@ -523,6 +537,14 @@ if (tiers) {
   fs.writeFileSync(path.join(outDir, 'manifest.json'), JSON.stringify(manifest) + '\n');
 }
 
+// collision.glb packed for the download (collision_pack.mjs: 16-bit positions + meshopt; the viewer reads it through
+// viewer/collision_load.js). Before the limits below, which count it. An already packed file is left alone.
+let collisionPack = null;
+try {
+  collisionPack = await packCollisionFile(path.join(dir, 'collision.glb'), path.join(dir, 'collision.json'));
+  console.log(collisionPack.skipped ? `collision: ${collisionPack.skipped}` : `collision: packed ${(collisionPack.rawBytes / MB).toFixed(1)} -> ` +
+    `${(collisionPack.bytes / MB).toFixed(1)} MB (${collisionPack.vertices} vertices, step ${collisionPack.step_mm} mm)`);
+} catch (e) { console.warn(`WARN collision.glb not packed (${e.message}): it ships raw`); }
 // GitHub Pages limits on what make_site publishes
 const walk = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(path.join(d, e.name))
   : [{ path: path.join(d, e.name), size: fs.statSync(path.join(d, e.name)).size }]);
@@ -550,7 +572,8 @@ const out = {
   src: fs.statSync(src).size, dst: sceneBytes, limits, seconds: Math.round((Date.now() - t0) / 1000),
   texturesBefore: before.textures, textureMBBefore: +(before.textureBytes / 1e6).toFixed(1),
   texturesAfter: doc.getRoot().listTextures().length, textureMBAfter: +questTextureMB.toFixed(1),
-  lightmappedNodes: lmAfter, notKtx2: notKtx, cap, colorMode, textureClasses, nearColourDemoted: policy.demoted.length, nearColourUastcMB: +policy.nearUastcMB.toFixed(1), texturesWithoutMips: noMips.length, instancedMeshes: instanced, instancedNodes: instanceNodes, lightmappedInstanced: globalThis.__lmInstanced, merge: mergeRecord, cull: cullRecord, manifest, budgets: budgets.items, budgetsFrom: budgets.from,
+  lightmappedNodes: lmAfter, notKtx2: notKtx, cap, colorMode, textureClasses, nearColourDemoted: policy.demoted.length, nearColourDemotedNames: policy.demoted.map(t => t.getName() || t.getURI()), nearColourUastcMB: +policy.nearUastcMB.toFixed(1),
+  normalsSized: [...policy].filter(([, p]) => /^normal/.test(p.cls) && /\(small:/.test(p.reason)).map(([t, p]) => ({ name: t.getName() || t.getURI(), cap: p.cap, size_m: +p.size.toFixed(2) })), texturesWithoutMips: noMips.length, instancedMeshes: instanced, instancedNodes: instanceNodes, lightmappedInstanced: globalThis.__lmInstanced, merge: mergeRecord, cull: cullRecord, collisionPack, manifest, budgets: budgets.items, budgetsFrom: budgets.from,
   tiers: tiers ? { quest: { dir: 'scene_c', cap, colorMode, MB: +(sceneBytes / MB).toFixed(1), textureMB: +questTextureMB.toFixed(1), colourMpix: +questMpix.toFixed(1), drawCalls: questDrawCalls },
     hd: { ...hdRecord, MB: +(hdRecord.ownMB + hdRecord.sharedMB).toFixed(1) } } : null,
 };

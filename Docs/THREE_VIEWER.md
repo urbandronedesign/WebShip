@@ -98,7 +98,9 @@ glTF exporter sees. The collision export and `compress.mjs` read the same block:
 | `etc1s_quality` | 255 | ETC1S quality (1-255) of the far colour maps |
 | `uastc_rdo` | 2 | UASTC RDO lambda of the colour maps (higher: smaller, blurrier) |
 | `normal_cap_near` | = `normal_cap` | Largest side of the normal maps of near materials. Not set: same as `normal_cap` (no automatic upsizing); set it higher to opt in |
-| `near_colour_mb` | 120 | Budget of the near UASTC colour set (pixels x 1 byte). Beyond it the textures drawn by the fewest near meshes (then the smallest) fall back to ETC1S; `uastc_materials` are kept and count first |
+| `near_colour_mb` | 60 | Budget of the near UASTC colour set (pixels x 1 byte). Beyond it the least visible textures fall back to ETC1S: ranked by near meshes drawing them x their material's world size (the largest object, or all its objects as one square: tiles read as a surface), then pixels; `uastc_materials` are kept and count first. Was 120 ranked by mesh count alone, which kept 0.1 m props in UASTC and demoted the gravel under the start point. `scene_c.json` `nearColourDemotedNames` lists the demoted ones |
+| `normal_px_per_m` | 256 | Normal-map cap by size: about this many texels per metre of the material's world size (power of two, at least `normal_cap_min`, never above the class cap); floors, walls and tiled surfaces keep the class cap, pinned materials are exempt, the HD tier ignores it; 0 = off. `scene_c.json` `normalsSized` lists the capped ones |
+| `normal_cap_min` | 128 | Smallest normal-map cap `normal_px_per_m` gives |
 | `mip_filter` | `lanczos4` | Filter that builds the mip chain of every KTX2 (`lanczos` = `lanczos4`; also `mitchell`, `kaiser`, `box`...) |
 | `alpha_uastc` | `true` | Colour maps with a cut-out (the PNG base colour of an alpha-tested material: foliage cards) are UASTC near or far, outside `near_colour_mb`; `false` = the near / far rules (ETC1S codes alpha as a second low-quality slice: leaf edges block) |
 | `merge_cell_m` | 8 | Draw-call merge cell (`compress.mjs`, `--merge-cell-m` wins; 0 or not a number = off), capped at the automatic probes' cell (2-6 m; without `collision.json`: 6 m) |
@@ -112,7 +114,7 @@ glTF exporter sees. The collision export and `compress.mjs` read the same block:
 | `normal_cap_hd` | 1024 | Largest normal-map side of the HD tier, near and far (`--normal-cap-hd` wins). 1024, not 2048: a desktop at 1080p-1440p sees little from 2048 normals on archviz surfaces, and on Serre_GRP01 they were 410 MB of a 685 MB HD tier (site 859 of 1024 MB) against 152 MB / 438 MB / 613 MB at 1024. Raise it for a project that wants it and has the room |
 | `near_colour_mb_hd` | 400 | Budget of the HD tier's UASTC colour set, near AND far (`--near-colour-mb-hd` wins); the rest falls back to ETC1S, near meshes first |
 | `budgets` | the profile's | Overrides of the profile's web budgets (`download_mb`, `draw_calls`, `mpix`), one item or all |
-| `collision_tolerance_cm` | 1 | Collision simplification tolerance (env `WEBSHIP_COLLISION_TOLERANCE_CM` wins) |
+| `collision_tolerance_cm` | 1 | Collision simplification tolerance (env `WEBSHIP_COLLISION_TOLERANCE_CM` wins). Tried first, then the finer 1 / 0.3 / 0.1 cm rungs; a raw point may drift max(2 cm, 1.5 x tolerance). Before 2026-12-12 a request above 1 cm was never tried. `compress.mjs` then packs `collision.glb` (`collision_pack.mjs`: 16-bit positions in one volume, meshopt; `collision.json` `packed`), the viewer bakes it back to float world positions (`viewer/collision_load.js`) |
 | `denoise` | true | `false`: no denoising or dilation (the lightmaps go out as baked; a `scene.glb` denoised by an earlier export is restored from `scene_raw.glb`) |
 | `denoise_strength` | 1 | Blend of the denoised lightmap with the baked one (0..1; `--strength` of `denoise_lightmaps.mjs`) |
 
@@ -127,6 +129,10 @@ Also:
 - **Sky:** `lights.json` `"sky"` names `sky.hdr` (the dome's HDRI, copied by the lights export) and its sun pixel; the
   viewer turns it so that pixel faces the baked sun.
 - **Collision** leaves foliage out.
+- **Light layers load on the first switch** when the switches start where the bake had its lamps (`lights.json`
+  `affects_world` per group); otherwise (lamps off in the bake but switches at 1, unknown state, `?scene=`, `?layers=eager`)
+  at start as before. `?lights=baked` starts every switch at the bake's state. Each layer atlas is fetched once even when
+  read through two UV channels.
 - **Texture encoding** (`compress.mjs`, policy in `texture_policy.mjs`): lightmaps UASTC full size without RDO; normal maps
   UASTC capped at `normal_cap_near` / `normal_cap`; colour maps UASTC when near (or pinned by `uastc_materials`), ETC1S
   when far or over the `near_colour_mb` budget; colour maps with a cut-out (alpha-tested foliage) UASTC everywhere

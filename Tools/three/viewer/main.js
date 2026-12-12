@@ -21,6 +21,7 @@ import { createContactShadows } from './contact_shadow.js';
 import { configureWind, updateWind, windOptions, windMaterialCount } from './wind.js';
 import { createVariants } from './variants.js';
 import { loadLightLayers, initialScenario, scenarioSuns } from './light_layers.js';
+import { bakeCollider } from './collision_load.js';
 import { shadowReserve, scenarioLights, lightsOn, exposureFactor, scenarioStart, refreshProbes } from './light_layers_plan.js';
 import { installLod, shadowState } from './lod.js';
 import { createXR } from './xr.js';
@@ -584,9 +585,11 @@ async function main() {
   info = await (await fetch('scene/collision.json')).json();
   loading.setTitle(String(info.map || '').split('/').pop());
   loading.vrPanel(renderer, camera, scene, THREE);   // progress panel in VR if a session starts before the load ends
-  const gltf = await new GLTFLoader().loadAsync('scene/collision.glb');
+  // packed by compress.mjs (collision_pack.mjs: 16-bit positions + meshopt); bakeCollider turns it back into float
+  // world positions at identity transforms, the layout every collision user below expects (a raw export passes through)
+  const gltf = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync('scene/collision.glb');
   loading.finish('collision');
-  gltf.scene.updateMatrixWorld(true);
+  bakeCollider(gltf.scene);
   gltf.scene.traverse(o => {
     if (!o.isMesh) return;
     if (o.name === 'solid') collider = o;
@@ -672,7 +675,11 @@ async function main() {
     litEntries = r.entries;
     applyMaterialFeatures(sg.scene, { params, headset: NATIVE || /OculusBrowser|Quest/i.test(navigator.userAgent) });   // clearcoat / sheen floors; transmission -> clear glass on a headset
     // light switches through baked lighting layers (light_layers.js; scene_c/layers.json, absent = none; ?lights=Name:0.5)
-    const layers = await loadLightLayers({ url: sideUrl, gltf: sg, entries: litEntries, make: makeMat, ktx2, quest: NATIVE || /OculusBrowser|Quest/i.test(navigator.userAgent), param: params.get('lights'), maxTextures: WGPU ? 16 : renderer.capabilities.maxTextures, maxTextureSize: WGPU ? 8192 : renderer.capabilities.maxTextureSize, reserve: shadowReserve(lightData, { bakedSun: params.get('sunshadow') !== '0' }) + (scenarioSun && sunShadowed ? 1 : 0) });
+    // the layers' lightmaps load on the first switch when the switches start as the bake had its lamps (light_layers.js;
+    // ?lights=baked asks for that); at start otherwise, and for ?scene= or ?layers=eager (A/B). probeFor: materials
+    // remade after the probe capture keep their probe
+    const layers = await loadLightLayers({ url: sideUrl, gltf: sg, entries: litEntries, make: makeMat, ktx2, quest: NATIVE || /OculusBrowser|Quest/i.test(navigator.userAgent), param: params.get('lights'), maxTextures: WGPU ? 16 : renderer.capabilities.maxTextures, maxTextureSize: WGPU ? 8192 : renderer.capabilities.maxTextureSize, reserve: shadowReserve(lightData, { bakedSun: params.get('sunshadow') !== '0' }) + (scenarioSun && sunShadowed ? 1 : 0),
+      probeFor: () => (probesOn ? pickProbe : () => null), eager: !!scen || params.get('layers') === 'eager', bakeLights: mainLights });
     start = scenarioStart(layers && scen ? scen.id : null);
     sg.scene.traverse(o => { if (o.isMesh) o.raycast = () => {}; });   // walking and teleport use the collision
     visual = sg.scene;
@@ -866,7 +873,7 @@ async function main() {
   const particles = await createParticles({ scene, renderer, camera, fx: params.get('fx'),   // ?fx=0 off, ?fx=rain|snow weather
     isVR: NATIVE || /OculusBrowser|Quest/i.test(navigator.userAgent),
     irradianceAt: probes.some(p => p.sh) ? createIrradianceField(probes, { collider }).irradianceAt : null });
-  window.__app = { THREE, scene, rig, camera, renderer, walker, grab, variants, xr, collider };
+  window.__app = { THREE, scene, rig, camera, renderer, walker, grab, variants, xr, collider, lightLayers };
   window.__ready = true;
   loading.ready();                                     // fade from black into the start view, help collapsed
 

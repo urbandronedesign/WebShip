@@ -49,8 +49,23 @@ def to_gltf(x: float, y: float, z: float) -> tuple:
 
 # ------------------------------------------------------------------------------------------------ geometry
 
-TOLERANCE_LADDER_CM = (1.0, 0.3, 0.1)     # tried in order (those <= the requested tolerance); then planar
-DEVIATION_MAX_CM = 2.0                    # a raw point may end up at most 2 cm from the result (walking can't tell)
+TOLERANCE_LADDER_CM = (1.0, 0.3, 0.1)     # tried in order after the requested tolerance (those below it); then planar
+DEVIATION_MAX_CM = 2.0                    # a raw point may end up at most 2 cm from the result (walking can't tell)...
+DEVIATION_PER_TOLERANCE = 1.5             # ...or 1.5 x a coarser requested tolerance (5 cm: 7.5 cm)
+
+
+def tolerance_ladder(tolerance: float) -> list[float]:
+    """Tolerances to try, coarsest first: the requested one, then the finer rungs of the ladder. The ladder used to
+    be filtered to rungs <= the request and START at 1 cm, so a coarser request (Serre_GRP01: 5 cm) was never tried and
+    every asset came out at 1 cm whatever intake.json said."""
+    return [tolerance] + [t for t in TOLERANCE_LADDER_CM if t < tolerance]
+
+
+def deviation_max(tolerance: float) -> float:
+    """How far a raw point may end up from the simplified mesh: 2 cm, or more when a coarser tolerance was asked for
+    (a deviation check at 2 cm would reject every 5 cm result and fall back to the finer rungs, i.e. ignore the request
+    again). The walker's capsule stops at the simplified surface: a wall 5 cm off is a step 5 cm shorter."""
+    return max(DEVIATION_MAX_CM, DEVIATION_PER_TOLERANCE * tolerance)
 PROBES_MAX = 20000
 
 
@@ -132,12 +147,12 @@ def _read_simplified(mesh, cache: dict, stats: dict):
         simplify = unreal.GeometryScriptSimplifyMeshOptions()
         simplify.set_editor_property("allow_seam_collapse", True)
         losses = []
-        for tol in [t for t in TOLERANCE_LADDER_CM if t <= tolerance] or [tolerance]:
+        for tol in tolerance_ladder(tolerance):
             dm = unreal.DynamicMesh()
             unreal.GeometryScript_MeshEdits.append_mesh(dm, raw, unreal.Transform())
             unreal.GeometryScript_MeshSimplification.apply_simplify_to_tolerance(dm, tol, simplify)
             worst = _deviation(dm, probes)
-            if worst <= DEVIATION_MAX_CM:
+            if worst <= deviation_max(tolerance):
                 if losses:
                     stats["finer_tolerance"].append(f"{mesh.get_name()} {tol} cm")
                 break
@@ -424,7 +439,7 @@ def _report(info: dict) -> str:
         lines.append(f"- Surface area of the assets (once each): {a['before']} -> {a['after']} m2; "
                      f"{len(info['finer_tolerance'])} assets needed a finer tolerance"
                      + (" (" + ", ".join(info["finer_tolerance"][:15]) + ")" if info["finer_tolerance"] else "")
-                     + f"; {len(info['planar_fallback'])} drifted > {DEVIATION_MAX_CM:g} cm at every tolerance and "
+                     + f"; {len(info['planar_fallback'])} drifted > {deviation_max(info['tolerance_cm']):g} cm at every tolerance and "
                      f"were simplified losslessly" + (": " + "; ".join(info["planar_fallback"][:15]) if info["planar_fallback"] else ""))
     if info["unreadable"]:
         lines.append(f"- Unreadable meshes: {', '.join(info['unreadable'][:20])}")

@@ -31,6 +31,7 @@
 import * as THREE from 'three';
 import { parseLightsParam, planSlots, slotWeight, nodeSlots, instanceRows, LAYER_OPTS, K_QUEST, K_DESKTOP,
   scenarioList, parseSceneParam, scenarioUrls, baseValues, replaceBaseRows, lruTouch, hasStaticSun, bakeWeights, wantsBaked } from './light_layers_plan.js';
+import { LIGHTMAP_COLOR_SPACE } from './lightmap_decode.js';
 
 // Does any scenario have a Static sun that is on? (main.js, before the materials compile: the unlit meshes' sun is
 // fixed then.) url = the scene_c folder; no layers / unreadable: false.
@@ -101,7 +102,7 @@ export async function loadLightLayers({ url, gltf, entries, make, ktx2, quest = 
     if (!texCache.has(k)) {
       const p = loadFile(file).then(t0 => (claimed.has(file) ? t0.clone() : (claimed.add(file), t0)));
       texCache.set(k, p.then(tex => {
-        tex.colorSpace = THREE.NoColorSpace;
+        tex.colorSpace = LIGHTMAP_COLOR_SPACE;   // the same exporter: sRGB-encoded RGB (lightmap_decode.js)
         tex.flipY = false;
         tex.channel = channel;
         tex.needsUpdate = true;

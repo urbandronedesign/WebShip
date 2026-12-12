@@ -12,6 +12,20 @@
 // coefficient 0's (GLTFLightMapConverters.cpp: GetScaleArray()[0]), so the directional term needs lightmapScale1 /
 // lightmapAdd1 on the lightmap entry; without them the decode is UE's own fallback, Directionality 0.6.
 // UE: diffuse = albedo * lightmap; three: diffuse = irradiance * albedo / PI, hence * PI.
+//
+// The exported texels are NOT UE's bytes: UE's glTF exporter writes the lightmap atlas with its RGB sRGB-ENCODED (both
+// halves: coefficient 0's sqrt UVW and coefficient 1's SH) and its alpha (LogL) as UE holds it. Measured on Serre_GRP01
+// (Docs/VEGETATION.md, "Floor brightness: viewer vs UE"): the atlas as UE's GPU samples it (refshots
+// WEBSHIP_REFSHOTS_DUMP_TEX) = the sRGB EOTF of the exported RGB within 1.2 / 255 on all 4.2 M texels, alpha identical.
+// Read as linear, the lit floor came out 1.2-1.5x UE's and redder (UVW too high in r, the directional term too high).
+// So lightmaps are uploaded as sRGB textures (LIGHTMAP_COLOR_SPACE: lightmap.js, light_layers.js): the GPU decodes RGB
+// before filtering, as UE filters its own linear texels, and leaves alpha alone, at no shader cost; the decode below then
+// reads UE's values. A tool reading the exported bytes directly converts them with exportedTexel.
+
+export const LIGHTMAP_COLOR_SPACE = 'srgb';   // THREE.SRGBColorSpace (no three.js import here: node tests load this file)
+export const srgbToLinear = v => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+// one exported texel (4 bytes 0..255, as in the PNG / KTX2) -> what UE's shader samples (0..1): rgb decoded, alpha as is
+export const exportedTexel = b => [srgbToLinear(b[0] / 255), srgbToLinear(b[1] / 255), srgbToLinear(b[2] / 255), b[3] / 255];
 
 export const LOG_BLACK_POINT = 0.01858136;   // LightmapCommon.ush: const half LogBlackPoint
 export const DIRECTIONALITY_OFF = 0.6;       // LightmapCommon.ush, !USE_LM_DIRECTIONALITY
@@ -91,7 +105,8 @@ export function layerGLSL(i, { inst = false, dir = false } = {}) {
 `;
 }
 
-// JS twin of DECODE_GLSL for one texel: lm0 / lm1 = the two samples (0..1), lm = the glTF lightmap entry,
+// JS twin of DECODE_GLSL for one texel: lm0 / lm1 = the two samples (0..1) as the GPU returns them from the sRGB texture
+// (exportedTexel of the exported bytes), lm = the glTF lightmap entry,
 // n = the world normal (glTF frame, unit) or null for the constant. Returns [r, g, b] (three's irradiance).
 export function decodeTexel(lm0, lm1, lm, n = null) {
   const sc = lm.lightmapScale, ad = lm.lightmapAdd;

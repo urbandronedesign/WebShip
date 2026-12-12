@@ -533,6 +533,7 @@ sides): light UE / viewer 0.45-0.58 r, 0.49-0.63 g, 0.40-0.55 b as shown; 0.58-0
 viewer without its probe reflection; and with UE's SSAO off as well 0.63-0.77 / 0.75-0.89 / 0.74-0.88. So even where both
 read the same bake, the viewer is ~1.2-1.6x brighter and a little redder: the probe reflection is a fifth to a quarter of
 the viewer's floor, the rest is not explained here (a doubt below). The plants' gap is far larger than that.
+**Since explained and fixed: the export's lightmap RGB is sRGB-encoded** ("Floor brightness: viewer vs UE" below).
 
 Shaded light (the region's median, reflections off in the viewer) and the sun estimate, chroma as g/r, b/r:
 
@@ -578,12 +579,81 @@ Doubts: (a) **the UE captures have no reflection term**: turning ReflectionEnvir
 off changes no pixel in a commandlet capture (all lights are static, so no direct specular either); either the reflection
 captures are not loaded headless or they add nothing here. Hence the "viewer without reflection" column. (b) The
 lightmapped floor itself reads 1.2-1.6x brighter in the viewer (above); unexplained, and it inflates every absolute ratio
-(relative to the floor, the viewer's grass is still 1.9-2.9x too bright in g and b). (c) UE draws more grass than the web
+(relative to the floor, the viewer's grass is still 1.9-2.9x too bright in g and b). **Explained and fixed** below. (c) UE draws more grass than the web
 export (denser beds under the deck: the export culls), so a grass region partly covers different blades; the region means
 are robust to it, single pixels are not. (d) UE's climbing wall in the palm and far-grass views renders black, the
 viewer's bright: a separate lightmap question, outside the foliage masks. (e) The editor screenshot `ws_fx_2` (palm fronds
 h42 s0.67 v0.54) is a close, sun-lit frond; the palm view's fronds measure h52 s0.75 v0.22 in UE: the hue direction
 agrees, the value was that frame's, not the scene's.
+
+#### Floor brightness: viewer vs UE (2026-12-12; cause found, fixed in the viewer)
+
+**Cause: UE's glTF exporter writes the lightmap atlas with its RGB sRGB-encoded; the viewer read it as linear.** Both
+halves are affected (coefficient 0's sqrt UVW and coefficient 1's directional SH); the alpha (LogL) is UE's own byte.
+Measured with a refshots diagnosis (`WEBSHIP_REFSHOTS_DUMP_TEX=HQ_Lightmap0_1`: the atlas drawn 1:1 into a float target,
+i.e. as UE's GPU samples it) against the same atlas in `scene_raw.glb`: on all 4.2 M texels of the 2048 x 2048 atlas,
+UE's RGB = the sRGB EOTF of the exported RGB within 1.16 / 255 (mean 0.4 / 255), alpha identical (0 difference).
+
+The arithmetic, start view pixel (1168, 568), gravel floor, entry scale (1.519, 0.667, 0.812, 6.366), add (0.976, 0.382,
+0.188, -5.750), coefficient 1 scale (0.925, 0.504, 0.952), add (-0.454, 0, -0.481, 0.282):
+
+| | exported bytes, read as linear (the viewer until now) | UE's texel (= sRGB-decoded export) |
+|---|---|---|
+| coefficient 0 / 1 bytes | (139, 249, 249, 169) / (187, 219, 187, 178) | (66, 241, 241, 169) / (127, 181, 127, 178) |
+| L = 2^LogL - 0.0186 (alpha: the same) | 0.329 | 0.329 |
+| UVW = rgb^2 scale + add | 1.428, 1.018, 0.962 | 1.078, 0.978, 0.913 |
+| Directionality = dot(SH, (N.yzx, 1)), UE's shading normal (`WEBSHIP_REFSHOTS_NORMAL`, n.z 0.99) | 0.742 | 0.637 |
+| light = L x Dir x UVW | 0.349, 0.249, 0.235 (1.53, 1.20, 1.23 x UE) | 0.226, 0.205, 0.191 |
+| UE's rendered light (hdr / basecolor, SSAO off) | | 0.227, 0.208, 0.191 (within 1.4 %) |
+
+Over all 767 gravel floor samples of the start, grass and far-grass views, UE's light / the decode is 0.674, 0.857, 0.846
+from the exported bytes and **1.000, 1.000, 1.000** from UE's texels. The red is hit hardest because the 3200 K sun makes
+the floor's UVW red-heavy (red byte high, where the sRGB curve departs most from the identity in UVW).
+
+**Fix** (viewer only): the lightmap textures are uploaded as sRGB textures (`lightmap_decode.js`
+`LIGHTMAP_COLOR_SPACE`, used by `lightmap.js` and `light_layers.js`): the GPU decodes RGB before filtering, as UE filters
+its own linear texels, and keeps alpha as is; no shader change, no cost, KTX2 (BC7 / ASTC / ETC2 have sRGB forms) and PNG
+alike, WebGL and WebGPU. `plant_ambient.js` reads the floor through the same textures, so its floor light follows.
+Pinned by `tests/lightmap_srgb.test.mjs` on the numbers above.
+
+**Floor ratio UE / viewer** (light = colour / base colour, medians r g b over the floor samples of each view; "lamps off"
+= `?lights=baked`, the bake's own state: Serre's map was baked with every lamp off):
+
+| view | | as shown | viewer without reflection | + UE SSAO off |
+|---|---|---|---|---|
+| start | before, lamps off | 0.46 0.51 0.41 | 0.63 0.79 0.79 | 0.68 0.86 0.86 |
+| | **after, lamps off** | 0.60 0.57 0.44 | 0.96 0.96 0.96 | **1.04 1.04 1.03** |
+| | before, default | 0.42 0.44 0.38 | 0.57 0.68 0.68 | 0.60 0.73 0.73 |
+| | after, default | 0.47 0.44 0.39 | 0.68 0.73 0.77 | 0.73 0.77 0.83 |
+| grass | before, lamps off | 0.49 0.57 0.48 | 0.65 0.81 0.81 | 0.69 0.88 0.86 |
+| | **after, lamps off** | 0.68 0.65 0.55 | 0.94 0.95 0.94 | **1.02 1.02 1.02** |
+| | before, default | 0.54 0.58 0.49 | 0.74 0.84 0.81 | 0.82 0.93 0.91 |
+| | after, default | 0.61 0.59 0.52 | 0.87 0.88 0.89 | 0.97 0.98 0.99 |
+| far-grass | before, lamps off | 0.50 0.57 0.46 | 0.65 0.81 0.81 | 0.69 0.87 0.87 |
+| | **after, lamps off** | 0.67 0.65 0.52 | 0.98 0.98 0.98 | **1.03 1.04 1.04** |
+| | before, default | 0.45 0.49 0.41 | 0.58 0.67 0.68 | 0.62 0.75 0.73 |
+| | after, default | 0.51 0.52 0.45 | 0.71 0.73 0.77 | 0.77 0.78 0.82 |
+
+With the bake's own lighting the floor now matches UE within 2-4 % and with no colour cast. Two differences remain, both
+outside the decode: (1) **the viewer's default turns the lamp layers on** (IES and Spots at 1, `light_layers.js`) while
+the map was baked with them off, so the default viewer's floor is 1.1-1.4x the bake's (the start and far-grass views most) where UE's reference has no lamps
+(`?lights=baked` for a like-for-like comparison); (2) **the probe reflection** is now 40-55 % of the viewer's floor as
+shown (bluest in blue), and UE's commandlet capture has no reflection term at all (doubt (a)): unresolved which side is right there.
+
+Eliminated on the way (measured, not the cause): UE's HQ decode (5.9 `LightmapCommon.ush` = the viewer's, line for line);
+an extra term in the viewer (the viewer's render = the JS decode of the texel it samples, exactly, with lights, emissive
+and reflection toggled one at a time); mips (UE matches the top mip best); the denoise / KTX2 steps (`scene_raw.glb`,
+`scene.glb` and the KTX2 give the same decode at the gravel texels: that entry was kept as baked); exposure, indirect
+lighting intensity (1) and UE's normals (the normal map barely tilts the floor). The item 9 numbers for the
+plants above were measured before this fix and are not re-measured here; `?plantamb=bake` and the plant visibility read the
+floor, now 0.65-0.85x its old level and less red.
+
+Not changed (follow-ups): `lightmap_codec.mjs` (the export's denoise step) and `lightmap_audit.mjs` still read the
+exported bytes as linear. The denoiser re-encodes with the same mapping, so a kept texel stays byte-identical and a
+denoised one is a blend taken in the encoded space (second order); the audit's statistics are in that space. Making the
+codec sRGB-aware is a small change, but it coarsens the encode quantisation near the top (sRGB steps are up to 2.2x
+coarser there in linear terms), which `tests/denoise.test.mjs` pins and would need re-deriving. `compress.mjs` builds the
+lightmaps' mips from the encoded bytes (a small bias at distance only).
 
 ## Plan for the rest, ranked
 

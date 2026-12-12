@@ -90,7 +90,8 @@ Ce qu'il fait, dans cet ordre :
 3. Installe avec winget ce qui manque : Git, Node.js LTS, 7-Zip, Google Chrome, Android platform-tools.
 4. Vérifie la boîte à outils (`Tools\webship.ps1`).
 5. Copie le plugin dans `Plugins\Marketplace\WebShip` du dossier du moteur et note sa version. Seule une boîte à outils
-   de version (release) contient le plugin compilé.
+   de version (release) contient le plugin compilé. Elle copie aussi le modèle de projet **WebXR (WebShip)** dans
+   `Templates\TP_WebXR_BP`, à côté du dossier du moteur (chapitre 4).
 6. Lance `Tools\setup-pc.ps1` : les paquets three.js, le compresseur de textures (KTX-Software) et le débruiteur de
    lightmaps (Open Image Denoise).
 7. Indique l'état du correctif GPU Lightmass (construit au premier bake GPU).
@@ -224,6 +225,39 @@ Twinmotion, WebShip fait le reste.
 4. Patientez. WebShip détecte la fin de l'export, le vérifie (fichiers manquants, maillages énormes, decals, vitrages),
    crée le projet Unreal, le compile (quelques minutes la première fois), importe la scène dans `/Game/Maps/<Name>` et
    ouvre le rapport d'import.
+
+### Le modèle de projet WebXR
+
+Au lieu de l'import ci-dessus, vous pouvez partir d'un projet vide déjà réglé pour WebShip.
+
+1. Dans le navigateur de projets d'Unreal, choisissez **New Project ▸ Architecture ▸ WebXR (WebShip)**. La tuile
+   apparaît une fois l'installateur passé (chapitre 2) ; redémarrez Unreal s'il était ouvert.
+2. Le nouveau projet a déjà ce qu'il faut à un projet WebShip : l'**éclairage précalculé** (lightmaps, ni Lumen ni
+   Nanite), une carte de départ éclairée par le **ciel de jour**, les outils d'import **Datasmith**, et aucun C++ (pas
+   besoin de Visual Studio). **Fab y est désactivé**, car un plugin Fab mis à jour par le Launcher d'Epic Games
+   séparément du moteur empêche Unreal de démarrer (chapitre 15).
+3. À la première ouverture du projet, le panneau WebShip s'ouvre aussi et dit quoi faire : amenez votre scène. Il ne
+   s'affiche qu'une fois ; après le premier import, il ne revient plus.
+4. Amenez la scène dans **ce** projet, par **WebShip ▸ Setup** :
+   - **Import Twinmotion project into this project...** choisit un fichier `.tm`. WebShip l'exporte **tout seul** depuis
+     Twinmotion, dans une fenêtre de console à part, puis importe le résultat ici.
+   - **Import Datasmith file into this project...** choisit un fichier `.udatasmith` déjà exporté. Gardez ses dossiers
+     `_Assets` et `Content` à côté.
+
+   Les deux font les mêmes vérifications qu'un nouveau projet créé par l'import (fichiers manquants, maillages énormes,
+   decals, vitrages) et écrivent le même rapport d'import.
+
+**Pendant que Twinmotion exporte.** Le pilote actionne l'exporteur de Twinmotion, **File ▸ Export to Datasmith file ▸
+Standard**, à votre place : **il déplace la souris et tape au clavier**. Ne touchez ni à la souris ni au clavier
+pendant quelques minutes, et n'ouvrez aucun autre programme par-dessus Twinmotion. Le `.tm` d'origine n'est jamais
+ouvert : le pilote travaille sur une copie.
+
+**Si une étape échoue** (Twinmotion affiche une fenêtre que le pilote ne connaît pas, ou l'interface a changé), le pilote
+n'abandonne pas : il vous demande de cliquer **vous-même** **File ▸ Export to Datasmith file ▸ Standard**, remplit la
+boîte d'enregistrement, vérifie le résultat et poursuit l'import. Ses captures d'écran sont dans
+`<Project>\WebShip\twinmotion_export\<Name>\_driver`.
+
+La suite de la préparation est la même que pour un projet créé par l'import (section suivante).
 
 ### La suite
 
@@ -883,6 +917,123 @@ C:\WebShip\Tools\three\export-all.ps1 -Project D:\Projects\MyScene -ServeOnly -L
 | `-Lan` | Avec `-ServeOnly` : servir en HTTPS sur le réseau, sans câble |
 | `-Port` | Un autre port que 8960 |
 
+### webship-batch.ps1 : plusieurs projets, sans surveillance
+
+Un lot (batch) prend une liste de projets Twinmotion (ou d'exports Datasmith) et les mène à travers toute la chaîne, l'un
+après l'autre ou côte à côte, sans personne devant la machine, et écrit un seul rapport. Chaque étape appelle un outil
+qui marche aussi seul (`tm-intake`, `tm-step.ps1`, `export-all.ps1`) : une étape en échec se relance et se lit donc à la
+main.
+
+**Le fichier de travail.** `batch.json` :
+
+```json
+{
+  "batch": "week50",
+  "defaults": {"profile": null, "quality": "Production", "outputs": ["web", "quest_app"]},
+  "projects": [
+    {"tm": "D:\\Scenes\\Serre\\Serre.tm", "name": "Serre"},
+    {"tm": "D:\\Exports\\Loft\\Loft.udatasmith", "name": "Loft", "quality": "Medium"}
+  ]
+}
+```
+
+Ou un `batch.csv` rempli dans un tableur (seul `tm` est obligatoire ; une cellule vide prend la valeur par défaut ; un
+CSV n'a pas de bloc `defaults` : passez `--defaults defaults.json`) :
+
+```
+tm,name,profile,quality,outputs
+D:\Scenes\Serre\Serre.tm,Serre,,Production,web;quest_app
+```
+
+| Clé | Sens | Par défaut |
+| --- | --- | --- |
+| `tm` | le `.tm`, ou un `.udatasmith` (il n'y a alors pas d'étape d'export). Gardez ses dossiers `_Assets` et `Content` à côté | obligatoire |
+| `name` | le nom du projet Unreal : une lettre, puis lettres, chiffres ou `_`, 20 caractères au plus ; unique dans le lot | le nom du fichier |
+| `profile` | `exterior`, `interior`, `large_site`, `product` (gardé comme votre choix dans `intake.json`) ; `null` laisse l'étape plan décider | `null` |
+| `quality` | qualité du bake : `Preview`, `Medium`, `High`, `Production` | celle du projet |
+| `outputs` | `web` (dossier du site) et / ou `quest_app` (application Quest) | les deux |
+| `intake` | tout ce qu'il faut fusionner dans l'`intake.json` du projet avant la préparation (chapitre 13) | rien |
+| `timeout_min` | minutes par étape, par exemple `{"bake": 480}` | export 60, import 120, prepare 240, bake 240 (ou selon la taille de la scène), web 120, app 30, publish 30 |
+| `reuse_project` | `true` autorise un dossier de projet qui existe déjà | `false` |
+| `publish`, `publish_command` | `"site"` et une liste d'arguments, pour lancer votre propre commande de publication | désactivé |
+
+Le fichier est vérifié avant tout démarrage ; une erreur nomme la ligne en cause.
+
+**Le lancer**, dans PowerShell :
+
+```powershell
+C:\WebShip\Tools\batch\webship-batch.ps1 run D:\Jobs\week50.json --dry-run
+C:\WebShip\Tools\batch\webship-batch.ps1 run D:\Jobs\week50.json
+C:\WebShip\Tools\batch\webship-batch.ps1 run D:\Jobs\week50.json --from bake
+C:\WebShip\Tools\batch\webship-batch.ps1 run D:\Jobs\week50.json --only web
+C:\WebShip\Tools\batch\webship-batch.ps1 status week50
+C:\WebShip\Tools\batch\webship-batch.ps1 watch
+```
+
+`--dry-run` affiche chaque commande et ne change rien. `--from <étape>` refait cette étape et toutes les suivantes ;
+`--only <étape>` refait cette seule étape. `--collect` copie les résultats terminés dans `<data_root>\out\<name>\`.
+`run` se termine par le code 0 quand tous les projets sont finis, 1 sinon.
+
+**Les étapes**, dans l'ordre :
+
+| Étape | Ce qui tourne |
+| --- | --- |
+| `export` | Le pilote Twinmotion transforme le `.tm` en `.udatasmith`. Sautée quand le travail donne un `.udatasmith` |
+| `import` | Vérification de la scène, nouveau projet dans `projects_root`, import sans fenêtre |
+| `prepare` | Le `profile` et l'`intake` du travail vont dans `WebShip\intake.json`, puis les étapes `tm-step.ps1` jusqu'au bake (`ship` seulement avec `"prep_stage": "edit"`) |
+| `bake` | Le bake et bakereport de `tm-step.ps1` ; avant, un bake de test et sa barrière quand `lighting.bake_gate` vaut `measured`. Sautée pour l'éclairage dynamique (extérieurs) |
+| `web` | `export-all.ps1`, puis le dossier du site (`<Project>\Saved\WebShip\Three-Site`) |
+| `app` | Le dossier de l'application Quest ; l'APK aussi là où Docker a le conteneur `w2n` (chapitre 10). Sans lui, l'étape passe avec la note « APK not packed » |
+| `publish` | Désactivée. Mettre un site sur GitHub Pages reste une décision humaine ; elle lance votre `publish_command` seulement si le travail indique `"publish": "site"` |
+
+**Le dossier de dépôt.** `watch` regarde `<data_root>\inbox` toutes les 10 secondes. Un fichier `.tm`, un fichier
+`.udatasmith` (avec son dossier `_Assets`) ou un dossier d'export Twinmotion complet déposé là, et laissé tranquille 30
+secondes, devient un nouveau lot dont les résultats sont copiés dans `<data_root>\out\<name>\`. `inbox\defaults.json`
+(les mêmes clés qu'un bloc `defaults`) s'applique à tout ce qui est déposé. Laissez `watch` tourner dans une tâche
+planifiée du poste de build.
+
+**Où vont les fichiers.**
+
+| Où | Quoi |
+| --- | --- |
+| `<data_root>\jobs\<batch>\report.html` | Le rapport en direct, réécrit après chaque étape : une ligne par projet, état et durée de chaque étape, rapport de bake, liens vers les résultats et les journaux. Ouvrez-le pendant le lot |
+| `<data_root>\jobs\<batch>\<name>\logs\<stage>-<try>.log` | Tout ce qu'une étape a affiché |
+| `<projects_root>\<name>\` | Le projet Unreal, avec ses `WebShip\reports\` et `WebShip\three\` comme à la main |
+| `<data_root>\out\<name>\` | Avec `--collect` ou `watch` : le site, l'APK, les rapports |
+
+**Quand un projet échoue.** Une étape en échec est retentée une fois toute seule. Si elle échoue encore, ce projet
+s'arrête là, avec sa raison dans le rapport, et les autres continuent. Une étape qui dépasse son temps limite est
+arrêtée et pas retentée : augmentez son `timeout_min`. **Pour reprendre, relancez la même commande** : chaque projet
+repart à sa première étape non terminée (dans `prepare` et `bake`, à l'étape qui a échoué) ; les projets finis ne sont
+pas touchés. **Ctrl+C** arrête les étapes en cours et les remet en attente.
+
+**Limites de places.** Les limites valent pour tous les lots qui tournent sur la machine : un seul Twinmotion à la fois
+(l'étape `export`), au plus `max_editors` éditeurs sans fenêtre en même temps (`import`, `prepare`, `web`), un bake par
+GPU (`gpus`). Les deux nombres viennent du `machine.json` de la machine. Deux étapes d'un même projet ne tournent jamais
+ensemble.
+
+**Le poste de build.** L'étape `export` pilote la fenêtre de Twinmotion : la machine a besoin d'un **bureau ouvert et
+déverrouillé** (ni écran de verrouillage, ni économiseur d'écran, ni veille). L'étape de l'installateur propre au poste de
+build affiche comment créer un **compte à ouverture de session automatique**, local et non administrateur, pour le lot
+(chapitre 2) ; connectez-vous une fois à Twinmotion avec ce compte. Toutes les autres étapes tournent sans fenêtre. Avec
+un `.udatasmith` dans le travail, rien n'a besoin du bureau.
+
+### Le pilote Twinmotion et tm_intake.py
+
+Ils tournent avec le Python du moteur (`<Engine>\Binaries\ThirdParty\Python3\Win64\python.exe`).
+
+- `driver.py export <fichier.tm> <dossier_sortie>` (dans `Tools\twinmotion`) : l'export sans clic, vérifié par rapport
+  au `.tm`. Options : `--version 2026.2` (profil Twinmotion ; `2025.2` existe aussi), `--assisted` (vous cliquez, il
+  remplit la boîte d'enregistrement), `--fallback-assisted` (assisté quand une étape échoue), `--unattended` (poste de
+  build : n'attend pas votre propre activité, ferme Twinmotion en cas d'échec), `--timeout <secondes>`.
+- `driver.py probe` : liste les fenêtres d'un Twinmotion ouvert, pour voir ce que voit le pilote.
+- `driver.py calibrate --version <profil>` : Twinmotion ouvert, une personne enregistre les vignettes de référence d'une
+  nouvelle version de Twinmotion.
+- `tm_intake.py <fichier.tm> --auto` (dans `Tools`) : l'import d'un nouveau projet avec le pilote pour l'export, et le
+  mode assisté quand une étape échoue. `tm-intake.ps1` ne transmet pas `--auto` : utilisez la forme Python.
+- `tm_intake.py --cpp` : un projet C++ (pour les builds Unreal Quest et web) au lieu d'un projet du modèle WebXR.
+  `--no-open` : n'ouvre pas le rapport d'import à la fin. `--engine <dossier Engine>` : un autre moteur.
+
 ### Autres scripts
 
 - `Tools\webship.ps1 -Target Quest -Project <dossier> -Config Shipping` : les builds Unreal (`-Target Web` ;
@@ -905,6 +1056,10 @@ C:\WebShip\Tools\three\export-all.ps1 -Project D:\Projects\MyScene -ServeOnly -L
 | Verre invisible d'un côté, ou qui fait miroir | Relancez l'étape Materials, puis le bake et l'export |
 | Une ossature ou un objet montre plusieurs matériaux sans rapport | Réaffectez-les par leur nom dans `materials.assign` (chapitre 5), puis relancez Materials |
 | L'audit échoue avec « Fix in the source » | Ouvrez `bake_audit.md`, section **Fix in the source**. Objet en miroir : faites une vraie symétrie dans le logiciel source. Maillage abîmé : nettoyez-le ou remodélisez-le. Réimportez, puis `-Step all -From plan` |
+| Unreal s'arrête sur « Plugin Fab failed to load » | Le Launcher d'Epic Games a mis Fab à jour séparément du moteur. Dans le Launcher : Unreal Engine ▸ Bibliothèque ▸ 5.9 ▸ la flèche ▸ **Verify**, puis mettez à jour. Les projets du modèle WebXR ont Fab désactivé et s'ouvrent quand même. `Install-WebShip.ps1` signale l'écart |
+| La tuile WebXR manque dans New Project | Redémarrez Unreal. Relancez `Install-WebShip.ps1` (PowerShell administrateur). Vérifiez que le dossier `<Engine>\..\Templates\TP_WebXR_BP` existe |
+| L'export Twinmotion s'arrête sur une fenêtre inconnue | Ouvrez les captures du pilote dans `<out>\_driver`. `driver.py probe` liste les fenêtres que Twinmotion affiche. Passez en mode assisté : `--assisted`, ou `--fallback-assisted` (les entrées de menu d'import le font déjà), puis cliquez vous-même **File ▸ Export to Datasmith file ▸ Standard** |
+| Un projet du lot a échoué | Ouvrez le `report.html` du lot (`<data_root>\jobs\<batch>`) : il nomme l'étape et la raison ; le journal de l'étape est dans le dossier `logs` du projet. Corrigez la cause, puis relancez la même commande : elle reprend à l'étape en échec |
 | Plafonds ou pièces noirs après un bake | Les lumières sont **Movable**, ou aucune lumière n'entre : passez-les en Static ou Stationary et refaites le bake |
 | Noir ou taché après la régénération des UV de lightmap par l'audit | L'ancien bake ne correspond plus : refaites le bake, puis l'export |
 | Intérieur tout sombre après l'étape Lighting | Ni lampe ni soleil à l'intérieur : ajoutez des lumières, ou augmentez **Exposure** dans la carte Lighting |

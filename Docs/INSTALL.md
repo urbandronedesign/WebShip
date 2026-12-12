@@ -76,11 +76,13 @@ One line per check: `[ OK ]`, `[WARN]` (optional, missing), `[FAIL]` (required, 
 | 1 | Looks for **Unreal Engine 5.9** and **Twinmotion** (the Epic launcher's list and the standard folders). It never installs them: when missing, it says what to install |
 | 2 | Installs with winget what is missing: Git, Node.js LTS, 7-Zip, Google Chrome, Android platform-tools |
 | 3 | Checks the toolkit (`Tools\webship.ps1`) |
-| 4 | Copies the plugin to `<Engine>\Plugins\Marketplace\WebShip` and writes `.webship-version`. Only from a release toolkit (compiled plugin); a git checkout skips it. The WebXR project template travels with the plugin |
+| 4 | Copies the plugin to `<Engine>\Plugins\Marketplace\WebShip` and writes `.webship-version` (only from a release toolkit: compiled plugin), and the WebXR project template to `<Engine>\..\Templates\TP_WebXR_BP` |
 | 5 | Runs `Tools\setup-pc.ps1` (npm packages, KTX-Software, Open Image Denoise) |
 | 6 | Reports the state of the GPU Lightmass patch (it is built on the first GPU bake, never by the installer) |
 | 7 | Build node only: checks Docker Desktop and prints the auto-logon steps (changes no logon setting) |
 | 8 | Writes `%ProgramData%\WebShip\machine.json`, creates `<DataRoot>\inbox`, `jobs`, `out`, `machines`, and writes the **machine report** |
+
+**The engine plugin and the WebXR template (step 4).** Besides the plugin in `<Engine>\Plugins\Marketplace\WebShip`, step 4 copies the WebXR project template to `<Engine>\..\Templates\TP_WebXR_BP` (the engine's own `Templates` folder, so that WebShip is not enabled in every project). To see it, restart Unreal: **New Project > Architecture > WebXR (WebShip)**. A project made from it has baked lighting, a starter map with the day sky and the Datasmith tools, and opens the WebShip panel on first run. `-CheckOnly` reports whether the template is installed. The same step 1 check warns when the Epic launcher has updated the Fab plugin apart from the engine (Unreal then stops on `Plugin Fab failed to load`): in the launcher, Verify 5.9.
 
 **The machine report.** `<DataRoot>\machines\<computer>.html` (and `.json`) lists this PC's versions (WebShip,
 Unreal, Twinmotion, Node.js, GPU and driver), paths and free space, PASS or FAIL per line. `index.html` in the same

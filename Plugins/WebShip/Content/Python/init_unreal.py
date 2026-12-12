@@ -2,14 +2,23 @@
 
 import unreal
 
+_ui = False   # True once the menu is in: an editor with a Level Editor (never a commandlet / headless run)
 try:
     from webship import menu
     if menu.register():
+        _ui = True
         unreal.log("WebShip: menu added")
         from webship import panel
         panel.ensure_tick()   # binds the panel if the editor layout restores its tab
 except Exception as e:  # never block editor start
     unreal.log_warning(f"WebShip: menu/panel not added ({e!r})")
+
+try:
+    from webship import firstrun
+    if _ui and firstrun.on_startup():
+        unreal.log("WebShip: first run of a WebXR template project: welcome shown")
+except Exception as e:  # never block editor start
+    unreal.log_warning(f"WebShip: first-run welcome not shown ({e!r})")
 
 try:
     from webship import toolsets

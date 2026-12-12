@@ -216,6 +216,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--engine", help="the Engine folder (default: machine.json engine_dir)")
     ap.add_argument("--cpp", action="store_true", help="a C++ project (the Unreal Quest / Wasm builds) instead of the WebXR template")
     ap.add_argument("--no-open", action="store_true", help="don't open the import report at the end (batch runs)")
+    ap.add_argument("--auto", action="store_true", help="export from Twinmotion with the driver (no click), assisted if a step fails")
     args = ap.parse_args(argv)
     if args.engine:
         set_engine(args.engine)
@@ -235,6 +236,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.udatasmith:
         udatasmith = Path(args.udatasmith)
+    elif getattr(args, "auto", False):
+        udatasmith = export_with_driver(args.tm, Path(args.exports) / name)
     else:
         export_dir = Path(args.exports) / name
         # Twinmotion's "Export to Datasmith file" only accepts an Unreal project root, i.e. a folder with a Content
@@ -258,6 +261,30 @@ def main(argv: list[str] | None = None) -> int:
         udatasmith = wait_for_export(export_dir, started)
 
     return finish(args, name, udatasmith, info and Path(args.tm).stem or name, {"twinmotion": info} if info else {})
+
+
+def export_with_driver(tm: str, export_dir: Path, unattended: bool = False) -> Path:
+    """The Twinmotion export with nobody clicking (Tools/twinmotion/driver.py, Docs/PLAN_PIPELINE.md W3); when a UI
+    step fails the driver falls back to assisted mode (a person clicks File > Export, the driver does the rest)."""
+    sys.path.insert(0, str(WEBSHIP / "Tools" / "twinmotion"))
+    import driver  # noqa: PLC0415 - only when asked: it drives the desktop
+    r = driver.export(str(tm), str(export_dir), log=say, fallback_assisted=not unattended, unattended=unattended)
+    if not r.get("ok"):
+        raise RuntimeError(f"Twinmotion export failed: {r.get('reason')} (screenshots in {export_dir / '_driver'})")
+    say(f"Twinmotion export: {r['udatasmith']}{' (assisted)' if r.get('assisted') else ''}")
+    return Path(r["udatasmith"])
+
+
+def import_into_project(uproject: str | Path, udatasmith: str | Path, tm: str | None = None, importer=None,
+                        name: str | None = None) -> int:
+    """The template's first run: the same check, assets, facts and credits as a new project, into an EXISTING project
+    (normally the one open in the editor, with `importer` doing the import in that editor)."""
+    uproject = Path(uproject)
+    info = tmfile.tm_info(tm) if tm else None
+    name = name or tmfile.project_name_for(tm or str(udatasmith))
+    args = argparse.Namespace(no_open=True)
+    return finish(args, name, Path(udatasmith), info and Path(tm).stem or name, {"twinmotion": info} if info else {},
+                  uproject=uproject, importer=importer)
 
 
 def main_skp(args) -> int:
@@ -336,7 +363,11 @@ def tm_inventory(tm: dict | None) -> tuple[dict | None, str | None]:
         return None, err
 
 
-def finish(args, name: str, udatasmith: Path, app_name: str, source: dict) -> int:
+def finish(args, name: str, udatasmith: Path, app_name: str, source: dict, uproject: Path | None = None,
+           importer=None) -> int:
+    """Check, project, import, facts. `uproject`: import into this existing project (the WebXR template's first run,
+    from the open editor) instead of creating one; `importer(uproject, udatasmith, name) -> {"map", "report", ...}`
+    replaces the headless import (the editor calls webship.intake.import_datasmith itself)."""
     # AutoPrep pre-import check (seconds, no Unreal): stop before making a project from a broken export
     inv, tm_err = tm_inventory(source.get("twinmotion"))
     facts = check.check(udatasmith, tm_inventory=inv, tm_error=tm_err)
@@ -350,9 +381,10 @@ def finish(args, name: str, udatasmith: Path, app_name: str, source: dict) -> in
     if facts["status"] == "fail":
         raise RuntimeError("the export can't be used (see above)")
 
-    uproject = ensure_project(Path(args.projects), name, app_name, cpp=getattr(args, "cpp", False))
+    if uproject is None:
+        uproject = ensure_project(Path(args.projects), name, app_name, cpp=getattr(args, "cpp", False))
     copy_twinmotion_assets(udatasmith, uproject.parent)
-    result = run_import(uproject, udatasmith, name)
+    result = (importer or run_import)(uproject, udatasmith, name)
 
     reports = uproject.parent / "WebShip" / "reports"
     reports.mkdir(parents=True, exist_ok=True)

@@ -1,0 +1,179 @@
+"""First run of a project made from the WebXR (WebShip) template (Docs/PLAN_PIPELINE.md W1).
+
+The template ships <Project>/WebShip/template.json {"fresh": true}. At editor start (init_unreal.py) a fresh project
+opens the WebShip panel and says what to do first: bring the scene in, from a Twinmotion project or a Datasmith file,
+into THIS project (the editor is open on it, so the import runs here, not headless). The same checks, assets, facts
+and credits as a new project from Tools/tm_intake.py run first (tm_intake.import_into_project); once a scene is in,
+the marker is set to "fresh": false and the welcome is not shown again.
+
+A Twinmotion project goes through the export driver (Tools/twinmotion/driver.py) in its own console window, because it
+drives Twinmotion for minutes; the editor watches the driver's result file on a Slate tick and imports when it lands.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import time
+
+import unreal
+
+MARKER = os.path.join("WebShip", "template.json")
+_W: dict = {"tick": None, "result": None, "tm": None, "out": None, "started": 0.0, "next": 0.0}
+TWINMOTION_TIMEOUT_S = 3 * 3600
+
+
+def _project_dir() -> str:
+    return os.path.normpath(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir()))
+
+
+def _uproject() -> str:
+    return os.path.normpath(unreal.Paths.convert_relative_path_to_full(unreal.Paths.get_project_file_path()))
+
+
+def _marker_path() -> str:
+    return os.path.join(_project_dir(), MARKER)
+
+
+def marker() -> dict | None:
+    try:
+        with open(_marker_path(), encoding="utf-8-sig") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def is_fresh() -> bool:
+    m = marker()
+    return bool(m and m.get("fresh"))
+
+
+def mark_done(source: str) -> None:
+    m = marker() or {}
+    m.update({"fresh": False, "first_import": source, "first_import_at": time.strftime("%Y-%m-%d %H:%M:%S")})
+    with open(_marker_path(), "w", encoding="utf-8", newline="\n") as f:
+        json.dump(m, f, indent=2)
+        f.write("\n")
+
+
+def _say(kind: str, text: str) -> None:
+    from webship import menu
+    menu._say(kind, "First steps", text)
+
+
+def on_startup() -> bool:
+    """init_unreal.py: a fresh template project opens the panel and says what to do. False when not fresh."""
+    if not is_fresh():
+        return False
+    try:
+        from webship import menu
+        menu.open_panel()
+    except Exception as e:  # noqa: BLE001 - the welcome must never block the editor
+        unreal.log_warning(f"WebShip: panel not opened at first run ({e!r})")
+    _say("info", "New WebXR project. Bring your scene in: WebShip > Setup > Import Twinmotion project into this "
+                 "project (exported for you), or Import Datasmith file into this project. Then follow the panel's steps.")
+    return True
+
+
+def pick_file(title: str, filter_: str) -> str | None:
+    """The Windows file dialog (the editor's own is not exposed to Python), in a PowerShell child. None if cancelled."""
+    ps = ("Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; "
+          f"$d.Title = '{title}'; $d.Filter = '{filter_}'; "
+          "if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($d.FileName) }")
+    r = subprocess.run(["powershell.exe", "-NoProfile", "-STA", "-Command", ps], capture_output=True, text=True,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    path = r.stdout.strip()
+    return path or None
+
+
+def _tm_intake():
+    from webship import menu
+    tools = os.path.join(menu.webship_root(), "Tools")
+    if tools not in sys.path:
+        sys.path.insert(0, tools)
+    import tm_intake  # noqa: PLC0415
+    return tm_intake
+
+
+def _editor_importer(uproject, udatasmith, name):
+    from webship import intake
+    return intake.import_datasmith(str(udatasmith), name)
+
+
+def import_datasmith_here(path: str | None = None, tm: str | None = None) -> bool:
+    """Import a .udatasmith into the open project, with tm_intake's checks and facts. True when it is in."""
+    path = path or pick_file("WebShip: a Datasmith file to import into this project", "Datasmith (*.udatasmith)|*.udatasmith")
+    if not path:
+        return False
+    with unreal.ScopedSlowTask(1, "WebShip: importing the scene into this project") as task:
+        task.make_dialog(False)
+        task.enter_progress_frame(1, os.path.basename(path))
+        try:
+            _tm_intake().import_into_project(_uproject(), path, tm=tm, importer=_editor_importer)
+        except Exception as e:  # noqa: BLE001 - say it, never crash the editor
+            unreal.log_error(f"WebShip: import failed: {e!r}")
+            _say("error", f"The import failed: {e}")
+            return False
+    mark_done(tm or path)
+    _say("success", "Scene imported. Next, in the WebShip panel: materials, lighting, bake, then export for the web "
+                    "and the Quest. The import report is in WebShip/reports.")
+    return True
+
+
+def import_twinmotion_here() -> bool:
+    """Pick a .tm; the driver exports it from Twinmotion in its own window (no click; assisted if a step fails); the
+    editor imports the result when the driver writes it (a Slate tick watches the file)."""
+    if _W["tick"] is not None:
+        _say("warning", "A Twinmotion export is already running for this project.")
+        return False
+    tm = pick_file("WebShip: a Twinmotion project to import into this project", "Twinmotion (*.tm)|*.tm")
+    if not tm:
+        return False
+    from webship import machine, menu
+    name = os.path.splitext(os.path.basename(tm))[0].replace(" ", "_")
+    out = os.path.join(_project_dir(), "WebShip", "twinmotion_export", name)
+    os.makedirs(out, exist_ok=True)
+    result = os.path.join(out, "_driver", "driver.json")
+    if os.path.isfile(result):
+        os.remove(result)                                     # a previous attempt's result must not be read as this one
+    py = os.path.join(machine.load()["engine_dir"], "Binaries", "ThirdParty", "Python3", "Win64", "python.exe")
+    driver = os.path.join(menu.webship_root(), "Tools", "twinmotion", "driver.py")
+    subprocess.Popen([py, "-I", "-B", driver, "export", tm, out, "--fallback-assisted"],
+                     creationflags=subprocess.CREATE_NEW_CONSOLE)
+    _W.update(result=result, tm=tm, out=out, started=time.time(), next=0.0)
+    _W["tick"] = unreal.register_slate_post_tick_callback(_watch)
+    _say("info", "Twinmotion is exporting your project in its own window (a few minutes; leave the mouse alone while "
+                 "it clicks). The scene is imported here when the export is done.")
+    return True
+
+
+def _stop_watch() -> None:
+    if _W["tick"] is not None:
+        unreal.unregister_slate_post_tick_callback(_W["tick"])
+        _W["tick"] = None
+
+
+def _watch(_dt: float) -> None:
+    now = time.time()
+    if now < _W["next"]:
+        return
+    _W["next"] = now + 3.0
+    if now - _W["started"] > TWINMOTION_TIMEOUT_S:
+        _stop_watch()
+        _say("error", "The Twinmotion export did not finish in 3 hours: see its window and the screenshots in "
+                      f"{os.path.join(_W['out'], '_driver')}.")
+        return
+    if not os.path.isfile(_W["result"]):
+        return
+    try:
+        with open(_W["result"], encoding="utf-8") as f:
+            r = json.load(f)
+    except (OSError, ValueError):
+        return                                               # still being written
+    _stop_watch()
+    if not r.get("ok"):
+        _say("error", f"The Twinmotion export failed: {r.get('reason')}. Screenshots: {os.path.join(_W['out'], '_driver')}")
+        return
+    import_datasmith_here(r["udatasmith"], tm=_W["tm"])

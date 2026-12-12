@@ -5,7 +5,7 @@ manual work is in `E:\UE5Projects\webproject\RUNBOOK.md` (§1–13) and `E:\UE5P
 
 ## Read first: state at the end of 2026-12-12
 
-Everything below is merged and pushed (origin/main = the last commit of the day). Two editor runs, one owner decision
+Everything below is merged; the late vegetation work (after 2bb9b36) is merged locally and waits for a push. Two editor runs, one owner decision
 and the vegetation plan are what is left.
 
 **Shipped on 2026-12-11 / 12, by area (details in the dated entries below and in the linked docs):**
@@ -28,9 +28,16 @@ and the vegetation plan are what is left.
   layers on the first switch). Either way Serre's light layers predate today's lightmaps: re-run `-Step bakelayers`.
 
 **Open (in order):**
-1. Vegetation plan (VEGETATION.md): items 6, 5, 3 done 2026-12-12 (coverage-preserving alpha mips + A2C: far grass 36 ->
-   103 % of its coverage, -0.33 MB; per-plant variation `?leafvar`; UE-shaped light through the leaf); next: re-capture the
-   47 impostor cards (`-Step impostors` then the export), occluded ambient for plants (item 2). Nothing tested on a Quest.
+1. Vegetation plan (VEGETATION.md): **all nine items done 2026-12-12** (desktop-measured; nothing on a Quest). Late
+   additions: per-plant ambient from the baked floor + UE capture mixing (item 2 and its follow-up), canopy normals (4),
+   web impostors + instance clusters (7: on for trees / palms / ferns / shrubs, off for grass), Quest grass thinning +
+   `?overdraw` (8), UE reference views `tm-step -Step refshots` (9), the 47 impostor cards re-captured
+   (`WEBSHIP_IMPOSTORS_FORCE=1`). **Lightmap bug found by item 9:** UE's glTF exporter writes the atlas RGB sRGB-encoded;
+   the viewer read it as linear (every baked surface 1.2-1.6x too bright, too red). Fixed in the viewer, the denoiser, the
+   audit, compress's lightmap KTX2 (sRGB, linear-light mips) and the layer extractor; Serre re-exported and its layers
+   re-packed. Floor UE/viewer now 0.96-1.04. Owner checks on a Quest: `?grassthin=0` vs default, `?imp=0` vs default,
+   the thinned grass band, foveation. Other projects: the UE colour-temperature formula brightens warm live lights
+   (1.76x at 3200 K), re-export any project to get the lightmap fix in its KTX2 (the viewer fix applies at once).
 2. SUITE_1 furniture with collapsed lightmap UVs (sofa, bed, cushions: 0.1-0.5 % coverage): fix in the source model.
 3. GPU Lightmass: atlas packing (32 nodes per 1024 atlas, 65 % of texels empty), testbake / bakelayers on GPU not run.
 4. New web defaults (`near_colour_mb` 60, `normal_px_per_m` 256) apply to every project: look at an interior up close at

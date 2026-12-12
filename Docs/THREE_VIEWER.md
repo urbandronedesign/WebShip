@@ -25,6 +25,8 @@ Unreal project (baked map)
   ├─ ws_lights.py ────► lights.json                      lights NOT in the lightmaps (Stationary / Movable)
   └─ ws_tour.py ──────► tour.json                        cameras + PlayerStart as tour stops (optional)
 compress.mjs: scene.glb ─► scene_c/scene.gltf            KTX2 textures + meshopt geometry, in files < 100 MB
+impostor_bake.mjs ─► scene_c/impostors.json               foliage impostor atlases (hemi-octahedral, KTX2), opt-in;
+                   + scene_c/impostors/*.ktx2              the viewer does not draw them yet (VEGETATION.md plan item 7)
 tm-step.ps1 -Step bakelayers ─► scene_c/layers.json      light switches: one bake per lamp group on a map copy, their
                               + scene_c/layers/<id>/*    lightmaps (extract_layer.mjs); optional, after the export;
                                                          + one base per lighting scenario (scenario_<preset>, its
@@ -41,7 +43,7 @@ All exports are **read-only** on the project and land in `<Project>\WebShip\thre
 **`Tools\three\export-all.ps1`**, which you can also run by hand:
 
 ```powershell
-Tools\three\export-all.ps1 -Project <dir> [-Map /Game/...] [-Only collision,gltf,denoise,audit,probes,lights,tour,compress,shots] [-Serve] [-Quest]
+Tools\three\export-all.ps1 -Project <dir> [-Map /Game/...] [-Only collision,gltf,denoise,audit,probes,lights,tour,compress,impostors,shots] [-Serve] [-Quest]
 Tools\three\export-all.ps1 -Project <dir> -ServeOnly [-Quest | -Lan] [-Port 8960]
 ```
 
@@ -74,6 +76,7 @@ The step-by-step commands (without the script) are in [PUBLISH_THREE_WEBXR.md](P
 | Lightmap audit | `node Tools\three\lightmap_audit.mjs <Project>` | `--glb f` `--out f` `--report f` `--worst 20` | Step `audit` of `export-all.ps1`, after `gltf`: reads the **uncompressed** `scene.glb` (not `scene_c`: compression re-encodes the lightmaps). Writes `lightmap_audit.json` and `WebShip\reports\bake_quality.md`; prints `WEBSHIP_LMAUDIT PASS/FAIL`. A FAIL marks the step but the next ones still run. How to read it: USER_GUIDE section 6.3 |
 | Light layers | `Tools\tm-step.ps1 -Project <dir> -Step bakelayers [-Quality Preview\|Medium\|High\|Production]` | not in `-Step all` | Light switches (section 8): per layer a copy + light state (`tm_layers.py`), a bake of `<Map>_Layer`, an export to `WebShip\three\layers\<id>` and `node extract_layer.mjs <Project> <id>`, then `extract_layer.mjs <Project> --finish` writes `scene_c\layers.json`. One `WEBSHIP_BAKELAYER PASS <id>` line per bake. 1 + groups (+ merged) bakes, + 1 per lighting scenario (`scenario_<id>`, section 8): at Production, plan the time. `compress.mjs` keeps `scene_c\layers` across a re-compress |
 | Compression | `node Tools\three\compress.mjs <Project>` | `--cap 2048 --normal-cap 1024 --color etc1s\|uastc --no-ktx --no-meshopt --out f` | Needs KTX-Software 4.4.2 at `%LOCALAPPDATA%\WebShip\KTX-Software-4.4.2`. Vol3: 141.6 → 65.3 MB, 34 s. |
+| Impostors | `node Tools\three\impostor_bake.mjs <Project>` | `--grid 8` `--cell 128` `--ss 2` `--max-species 24` `--min-worth 4000` `--min-radius 0.3` `--only id,id` `--png <dir>` (level 0 as PNG, for a look) `--survey` (the species table only) `--no-ktx` | Step `impostors` of `export-all.ps1`, after `compress`, **opt-in**: `-Only impostors`, or intake.json `"web"` `"impostors": true` to run it with every export. Needs Chrome + puppeteer-core (as `shots`) and KTX-Software. Groups the foliage meshes of `scene_c` into species, renders each in headless Chrome (`impostor_capture.js`, three's GLTFLoader) into an albedo and a normal + depth atlas, writes `scene_c\impostors\<id>_albedo.ktx2` / `_normal.ktx2` and `scene_c\impostors.json` (contract: VEGETATION.md "Plan item 7, export half"). Adds files only; compress re-creates `scene_c`, so re-run it after every compress. Prints `WEBSHIP_IMPOSTORS PASS/FAIL`. Serre_GRP01: 24 species, 18.7 MB, 45 s. The site step publishes them with `scene_c` |
 | Scale check | `node Tools\three\scale_check.mjs <Project>` | `--glb f` (a single output, relative to `three\`) `--src f` (default `scene.glb`) `--tol 0.01` | Step `compress` of `export-all.ps1` runs it after the compression and FAILS the step on `WEBSHIP_SCALECHECK FAIL`: every named node's world box per material and every material's world triangle area, against `scene.glb`, within 1 %. Serre_GRP01: a few seconds |
 
 `WEBSHIP_MAP` (environment) picks the map; the default is the project's `GameDefaultMap`.
@@ -451,6 +454,8 @@ and the Lightmass bake already has the bounce and AO.
 | `credits.js` | Credits page of the menu from `credits.json`: the pure `parseCredits` / `pageItems` (six entries a page, then More) and the page definition for `variants.setPage('credits', ...)`; no file or no entry = no tab |
 | `tour.js` | Guided tour from `tour.json`: keys 1-9 / N / P, the Tour page of the menu, `?tour=` `?dwell=`; a jump fades through black and places the visitor on the floor |
 | `pose.js` | Camera pose in the URL: the pure `?pos= ?yaw= ?pitch=` encode / decode and the photo share link (used by `main.js` and `photo.js`) |
+| `impostor_math.js` | Hemi-octahedral impostor maths shared by the bake and the viewer: direction <-> atlas cell, frame axes, blend weights, depth, the suggested switch distance; no imports |
+| `instance_clusters.js` | Splits one InstancedMesh's instances into spatial clusters (k-d or grid), carrying every per-instance attribute, with world bounds: per-cluster culling and impostor switching (not wired into `main.js` yet); no imports |
 | `light_layers.js` + `light_layers_plan.js` | Light switches: loads `scene_c/layers.json`, binds the base + up to K layer lightmaps per material, the switches (shared uniforms), lamp shades and live lamps; lighting scenarios (`setScenario`: swaps the base under the same layers, `initialScenario` for `?scene=`); `light_layers_plan.js` is the pure part (`?lights=` / `?scene=` parsing, K-slot plan, per-node choice, sampler room, instance rows, a scenario's lights and base slot) |
 
 ### Tools (`Tools\three\`)
@@ -465,6 +470,7 @@ and the Lightmass bake already has the bounce and AO.
 | `merge_static.mjs` | Draw-call merge of `compress.mjs`: static nodes per material + lightmap texture + grid cell become one world-space mesh (section 1, "Draw-call merge") |
 | `compress.mjs` + `epic_lightmaps.mjs` | glTF-Transform compression that keeps the UE lightmap extension and the lightmap UVs |
 | `extract_layer.mjs <Project> <id> [--png]` / `--finish` | Light layers: a layer export's lightmaps to `scene_c\layers\<id>\lm_<k>.ktx2` (UASTC, mips, like compress) + `scene_c\layers\<id>.json` (per node key); `--finish` writes `scene_c\layers.json` |
+| `impostor_bake.mjs <Project>` + `impostor_capture.js` | Foliage impostor atlases (section 1 table, "Impostors"); `impostor_capture.js` is the page half that runs in headless Chrome |
 | `inspect_textures.mjs <glb>` | Texture bytes by slot (base colour, normal, lightmap, ...) |
 | `denoise_lightmaps.mjs <Project>` + `lightmap_codec.mjs` | Denoises (Open Image Denoise) and dilates the lightmap atlases of `scene.glb` before compression (section 1); `lightmap_codec.mjs` is UE's HQ lightmap texel decode and its exact inverse |
 | `lightmap_audit.mjs <Project>` | Scores the baked lightmaps per lightmapped node and per atlas: waste (allocated texels no triangle uses), black share, noise, clipping, UV islands, seam texels and DXT blockiness. It rasterises each node's lightmap UVs into its atlas region (`coordinateScaleBias`) and decodes the texels like `viewer\lightmap.js` (UE `GetLightMapColorHQ`, directionality 0.6, no normal needed). The thresholds and definitions are in `THRESHOLDS` at the top of the file. Also run by `tm-step.ps1` (steps `bakereport`, `testbake`) |
@@ -545,6 +551,10 @@ statistics (triangles before / after, `left_out`, `tolerance_cm`, `seconds`).
   sun off that way and keeps its intensity). No `scenarios` key = no Scenes page. The scenario's light-state step runs
   with `-nullrhi` like the other layer steps (it imports an HDRI cube and compiles the dome material); if it fails there,
   drop `-nullrhi` for that step only (`Invoke-Layer`'s step 1 when `$Scenario` is set).
+
+**`scene_c/impostors.json`** (`impostor_bake.mjs`, optional; no file = no impostors): foliage species -> their two KTX2 atlases,
+frame size, the geometry -> plant matrix, the glTF meshes / nodes they replace and a suggested switch distance. The full
+contract and the frame conventions: [VEGETATION.md](VEGETATION.md), "Plan item 7, export half".
 
 **`variants.json`** (same file as the APK, `<Project>\WebShip\variants.json`):
 
@@ -790,6 +800,10 @@ textures and geometries.
   scorer on a small fixture glb with known waste, black, noisy and blocky nodes. The bake audit rules have plain-Python tests on
   recorded facts (`Tests\test_bake_rules.py`, `test_bake_rules_scene.py`, `test_bake_budget.py`, `test_bake_uv.py`,
   `test_bake_log.py`, `test_testbake.py`): no Unreal needed.
+- **Impostors and clusters:** `tests\impostor_bake.test.mjs` (the hemi-octahedral mapping round trip and frame <-> cell, the
+  frame axes against three's `lookAt`, the atlas layout, species grouping on an in-memory document, dilation, the
+  `impostors.json` contract) and `tests\instance_clusters.test.mjs` (a partition, bounds holding every member, attributes
+  carried, a real InstancedMesh): no browser.
 - **Glass presets, photo, pose:** `tests\glass_photo.test.mjs` (pose encode / decode / share link, preset application on a
   material-like object, the presets file against the built-in list, the photo file name + sizes + tone map): no browser.
 - **Quality tiers and budgets:** `tests\tiers.test.mjs` (the tier choice by user agent / GPU / `?tier=`, the budget check and the
@@ -829,7 +843,7 @@ textures and geometries.
 | Vol3 exports | `scene.glb` / `lights.json` predate the full bake (sun now Static): re-export with the editor closed |
 | Variant materials unused in the map | Show "(n/a)": needs the material-library export |
 | Rect lights | Not added by `lights.js` (Vol3's are all Static, so baked) |
-| Plants | Colour and quality: measured, partly fixed, ranked plan in [VEGETATION.md](VEGETATION.md) (lost leaf opacity, canopy occlusion, impostors not exported) |
+| Plants | Colour and quality: measured, partly fixed, ranked plan in [VEGETATION.md](VEGETATION.md) (canopy occlusion open; impostor atlases exported by the opt-in `impostors` step, not drawn by the viewer yet) |
 | Grab physics | Ballistic fall + rays, no rotation or bounce, no object-to-object collision |
 | Quest quality pass (90 Hz, foveation, scale defaults) | Needs headset measurements |
 | One-click export | Built: menu + panel (first) → `export-all.ps1`. Not in `webship.ps1 -Target` (separate script) |

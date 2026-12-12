@@ -7,7 +7,9 @@
   lightmap denoiser (denoise: denoise_lightmaps.mjs, Open Image Denoise + chart dilation on scene.glb, which keeps the
   export as scene_raw.glb; dilation only without oidnDenoise.exe; intake.json "web" denoise false restores the export), the
   lightmap scorer (audit: lightmap_audit.mjs, a measurement of the lit scene: WebShip\three\lightmap_audit.json and
-  reports\bake_quality.md; a FAIL there does not stop the steps after it), then the GPU compression (compress.mjs), then (optional, needs Chrome + puppeteer-core) screenshots of the export in headless
+  reports\bake_quality.md; a FAIL there does not stop the steps after it), then the GPU compression (compress.mjs), then
+  (opt-in: -Only impostors, or intake.json "web" impostors true; needs Chrome + puppeteer-core) the foliage impostor atlases
+  (impostors: impostor_bake.mjs -> scene_c\impostors\ + scene_c\impostors.json), then (optional, needs Chrome + puppeteer-core) screenshots of the export in headless
   Chrome (shots: tests\visual\shots.mjs -> <Project>\WebShip\three\shots\<date>\, compare two runs with compare.mjs). Files go to <Project>\WebShip\three\; a summary to export.json + ExportReport.txt
   there. The exporters read the map from disk: save it first. Works with the project's editor open (read-only).
 
@@ -25,7 +27,8 @@
 param(
     [Parameter(Mandatory = $true)] [string] $Project,
     [string] $Map,
-    [string[]] $Only,                    # collision, gltf, denoise, audit, probes, lights, tour, compress, shots (default: all)
+    [string[]] $Only,                    # collision, gltf, denoise, audit, probes, lights, tour, compress, impostors, shots
+                                         # (default: all but impostors, which runs by default only with intake.json "web" impostors true)
     [switch] $Serve,                     # after the export: serve and open the browser
     [switch] $ServeOnly,                 # no export: serve the last one
     [switch] $Quest,                     # with -Serve / -ServeOnly: adb reverse so the Quest Browser opens localhost
@@ -135,8 +138,14 @@ function Start-Viewer {
 if ($ServeOnly) { Start-Viewer; exit 0 }
 
 # ---------------------------------------------------------------------------------------------- export
-$AllSteps = @("collision", "gltf", "denoise", "audit", "probes", "lights", "tour", "compress", "shots")
-$steps = $AllSteps
+$AllSteps = @("collision", "gltf", "denoise", "audit", "probes", "lights", "tour", "compress", "impostors", "shots")
+# impostors (Docs/VEGETATION.md plan item 7) is opt-in until the viewer draws them: it adds ~19 MB to Serre_GRP01's scene_c
+$steps = $AllSteps | Where-Object { $_ -ne "impostors" }
+$intakeFile = Join-Path $ProjectDir "WebShip\intake.json"
+if (Test-Path $intakeFile) {
+    $ji = Get-Content $intakeFile -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($ji.web -and ($ji.web.PSObject.Properties.Name -contains "impostors") -and ($ji.web.impostors -eq $true)) { $steps = $AllSteps }
+}
 if ($Only) { $steps = $Only | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim().ToLower() } | Where-Object { $_ } }
 $bad = @($steps | Where-Object { $_ -notin $AllSteps })   # check the step names before anything else (F16)
 if ($bad) { throw "Unknown step '$($bad -join "', '")'. Steps: $($AllSteps -join ', ')." }
@@ -265,6 +274,30 @@ foreach ($s in $steps) {
         $report.steps["compress"] = [ordered]@{ ok = [bool]$ok; seconds = $secs; result = $text; log = $log }
         if (-not $ok) { $failed += "compress" }
     }
+    elseif ($s -eq "impostors") {
+        # foliage impostor atlases (impostor_bake.mjs, Docs/VEGETATION.md plan item 7): renders each plant species of scene_c in
+        # headless Chrome into hemi-octahedral albedo + normal atlases (KTX2) and writes scene_c\impostors.json. Only adds
+        # files to scene_c (compress re-creates the folder, so this runs after it). A FAIL marks the step; nothing stops.
+        $chrome = @($env:CHROME_PATH, "C:\Program Files\Google\Chrome\Application\chrome.exe", "C:\Program Files (x86)\Google\Chrome\Application\chrome.exe") |
+            Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+        if (-not $chrome -or -not (Test-Path (Join-Path $ThreeTools "node_modules\puppeteer-core"))) { Write-Host "== impostors: no Chrome or no puppeteer-core, skipped"; continue }
+        if (-not (Test-Path (Join-Path $Out "scene_c\scene.gltf"))) { Write-Host "== impostors: no scene_c\scene.gltf (run compress first), skipped"; continue }
+        $log = Join-Path $LogDir ("three-impostors-{0:yyyyMMdd-HHmmss}.log" -f (Get-Date))
+        Write-Host ""
+        Write-Host "== impostors  (log: $log)"
+        $t0 = Get-Date
+        Push-Location $ThreeTools
+        cmd /c "node impostor_bake.mjs `"$ProjectDir`" > `"$log`" 2>&1"
+        $code = $LASTEXITCODE
+        Pop-Location
+        $secs = [int]((Get-Date) - $t0).TotalSeconds
+        $line = Select-String -Path $log -Pattern "WEBSHIP_IMPOSTORS (PASS|FAIL)" | Select-Object -Last 1
+        $ok = ($code -eq 0) -and $line -and ($line.Line -match "WEBSHIP_IMPOSTORS PASS")
+        $text = if ($line) { ($line.Line -replace "^.*?WEBSHIP_IMPOSTORS (PASS|FAIL) ", '') } else { "exit code ${code}: " + ((Get-Content $log -Tail 3) -join " | ") }
+        Write-Host ("   {0} in {1} s: {2}" -f $(if ($ok) { "PASS" } else { "FAIL" }), $secs, $text)
+        $report.steps["impostors"] = [ordered]@{ ok = [bool]$ok; seconds = $secs; result = $text; log = $log }
+        if (-not $ok) { $failed += "impostors" }
+    }
     elseif ($s -eq "shots") {
         # visual regression shots: optional, only with Chrome + puppeteer-core installed (npm install in Tools\three). A view with
         # console errors makes it FAIL; nothing stops (it is the last step). Compare two runs: npm run compare -- <dirA> <dirB>.
@@ -288,7 +321,7 @@ foreach ($s in $steps) {
         $report.steps["shots"] = [ordered]@{ ok = [bool]$ok; seconds = $secs; result = $text; log = $log }
         if (-not $ok) { $failed += "shots" }
     }
-    else { throw "Unknown step '$s' (collision, gltf, denoise, audit, probes, lights, tour, compress, shots)" }
+    else { throw "Unknown step '$s' (collision, gltf, denoise, audit, probes, lights, tour, compress, impostors, shots)" }
 }
 
 # effects.json (tm-step effects: Twinmotion particle + sound anchors) travels with the export, next to lights.json. It is

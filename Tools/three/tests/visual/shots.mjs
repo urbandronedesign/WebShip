@@ -11,10 +11,12 @@ import path from 'node:path';
 import os from 'node:os';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
+import { optionalRegex } from '../../publish_files.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SERVE = path.resolve(here, '..', '..', 'serve.py');
 const W = 1280, H = 720;
+const OPTIONAL = optionalRegex();
 // --ua quest: the Quest 3 Browser's user agent, so the viewer takes its headset paths (wind cap, probe size, light layers,
 // clear glass, the Quest foliage budget...): a desktop PROXY of the Quest path, rendered by this machine's GPU
 export const QUEST_UA = 'Mozilla/5.0 (X11; Linux x86_64; Quest 3) AppleWebKit/537.36 (KHTML, like Gecko) OculusBrowser/37.0.0.0 SamsungBrowser/4.0 Chrome/132.0.0.0 VR Safari/537.36';
@@ -106,9 +108,10 @@ export async function main(argv) {
       if (o.ua) await page.setUserAgent(o.ua);
       // a 404 console line carries no URL: take it from the response instead, and let the optional files (favicon, site.json,
       // glass_presets.json: the loading screen's and the glass tints' project overrides, credits.json: the Sketchfab attribution page,
-      // effects.json, tour.json, impostors.json: the opt-in plant cards ...) be absent without failing the view
+      // effects.json, tour.json, impostors.json: the opt-in plant cards ...: publish_files.json's optional ones) be absent without
+      // failing the view
       page.on('console', m => { if (m.type() === 'error' && !/status of 404/.test(m.text())) errors.push(m.text()); });
-      page.on('response', r => { if (r.status() >= 400 && !/favicon\.ico|\/site\.json$|\/(effects|tour|lights|probes|variants|glass_presets|credits|impostors)\.json$/.test(r.url())) errors.push(`HTTP ${r.status()} ${r.url()}`); });
+      page.on('response', r => { if (r.status() >= 400 && !/favicon\.ico$/.test(r.url()) && !OPTIONAL.test(new URL(r.url()).pathname)) errors.push(`HTTP ${r.status()} ${r.url()}`); });
       page.on('pageerror', e => errors.push('PAGEERROR ' + e.message));
       page.on('requestfailed', r => errors.push('REQFAIL ' + r.url()));
       // wind=0, fx=0: the foliage sway and the particles move with time, so two shots of the same export differed on

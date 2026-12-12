@@ -15,9 +15,6 @@ import shutil
 import sys
 import time
 
-SCENE_FILES = ("collision.glb", "collision.json", "scene_c.glb", "probes.json", "lights.json", "effects.json", "tour.json", "credits.json", "sky.hdr")
-SCENE_DIRS = ("scene_c", "scene_c_hd")    # compress.mjs: scene.gltf + scene_<n>.bin + tex/ (no file near the 100 MB limit); scene_c_hd = the desktop tier (opt-in, shares its geometry with scene_c via ../scene_c/ URIs)
-NEVER_PUBLISH = ("scene.glb", "collision_raw.glb")       # uncompressed / test files
 PAGES_FILE_LIMIT = 100 * 2**20                            # GitHub: hard limit per file
 PAGES_SITE_LIMIT = 1024 * 2**20                           # GitHub Pages: published site size
 
@@ -37,6 +34,23 @@ def webship_root() -> str:
 
 def tools_dir() -> str:
     return os.path.join(webship_root(), "Tools", "three")
+
+
+def publish_files() -> dict:
+    """Tools/three/publish_files.json: what the viewer reads, so what every package of it carries. The SAME list feeds
+    the native Quest app (native/build.mjs), the preview server (serve.py) and the screenshot gate (shots.mjs);
+    tests/publish_files.test.mjs fails when the viewer reads a path it doesn't account for."""
+    with open(os.path.join(tools_dir(), "publish_files.json"), encoding="utf-8") as f:
+        return json.load(f)
+
+
+_PF = publish_files()
+# (name, fallback relative to WebShip/three/ or None): scene/<name> in the site
+SCENE_FILES = tuple((f["name"], f.get("fallback")) for f in _PF["scene"]["files"])
+# compress.mjs: scene.gltf + scene_<n>.bin + tex/ (no file near the 100 MB limit); scene_c_hd = the desktop tier (opt-in,
+# shares its geometry with scene_c via ../scene_c/ URIs)
+SCENE_DIRS = tuple(d["name"] for d in _PF["scene"]["dirs"])
+NEVER_PUBLISH = tuple(_PF["scene"]["never"])            # uncompressed / test files
 
 
 def out_dir(project_dir: str) -> str:
@@ -175,27 +189,25 @@ def make_site(project_dir: str, site_dir: str | None = None) -> dict:
         if os.path.isfile(os.path.join(viewer, name)):
             shutil.copy2(os.path.join(viewer, name), site)
     copied = []
-    for f in SCENE_FILES:
-        if os.path.isfile(os.path.join(src, f)):
-            shutil.copy2(os.path.join(src, f), os.path.join(site, "scene"))
+    # publish_files.json: WebShip/three/<name>, else its fallback (variants.json and thumb.jpg: the project's WebShip/
+    # copy, shared with the Unreal APK / made by the operator, ~1200 x 630 px)
+    for f, fallback in SCENE_FILES:
+        p = os.path.join(src, f)
+        if not os.path.isfile(p) and fallback:
+            p = os.path.normpath(os.path.join(src, fallback))
+        if os.path.isfile(p):
+            shutil.copy2(p, os.path.join(site, "scene", f))
             copied.append(f)
     for d in SCENE_DIRS:
         if os.path.isfile(os.path.join(src, d, "scene.gltf")):
             shutil.copytree(os.path.join(src, d), os.path.join(site, "scene", d))
             copied.append(d + "/")
-    vpath = os.path.join(project_dir, "WebShip", "variants.json")
-    if os.path.isfile(vpath):
-        shutil.copy2(vpath, os.path.join(site, "scene"))
-        copied.append("variants.json")
-    # the loading screen (viewer/loading.js): the title (intake.json "name") and an optional thumbnail the operator makes
-    # (<Project>/WebShip/thumb.jpg, ~1200 x 630 px)
+    # the loading screen (viewer/loading.js): the title (intake.json "name") and the thumbnail when there is one
+    # (publish_files.mjs siteInfo writes the same for the native app)
     info = {"title": (_json(os.path.join(project_dir, "WebShip", "intake.json")) or {}).get("name") or
             os.path.basename(os.path.normpath(project_dir))}
-    thumb = os.path.join(project_dir, "WebShip", "thumb.jpg")
-    if os.path.isfile(thumb):
-        shutil.copy2(thumb, os.path.join(site, "scene", "thumb.jpg"))
+    if "thumb.jpg" in copied:
         info["thumb"] = "scene/thumb.jpg"
-        copied.append("thumb.jpg")
     with open(os.path.join(site, "site.json"), "w", encoding="utf-8") as f:
         json.dump(info, f, indent=2)
         f.write("\n")

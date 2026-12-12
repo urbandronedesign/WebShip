@@ -1165,11 +1165,26 @@ def _show_page(index: int) -> None:
         if b is not None:
             _pb.style_button(b, "PrimaryButton" if i == index else "Button")
     if index == _spec.GUIDE_INDEX and not _S["guide_loaded"]:
-        browser = _w("GuideBrowser")
+        load_guide()
+
+
+def load_guide(lang: str | None = None) -> bool:
+    """Put the manual in the Guide tab: English and French on one page with a switch at the top, `lang` (default: the
+    editor's language) shown first. Falls back to the repo's Docs/USER_GUIDE.md when the manual files are missing."""
+    browser = _w("GuideBrowser")
+    if browser is None:
+        return False
+    manuals = _guide.read_manuals()
+    if manuals:
+        page = _guide.bilingual_html(manuals, lang or _guide.editor_language())
+    else:
         md = _read(os.path.join(_menu.webship_root(), "Docs", "USER_GUIDE.md"))
-        if browser is not None and md:
-            browser.load_string(_guide.markdown_to_html(md), "https://webship.local/guide.html")
-            _S["guide_loaded"] = True
+        if not md:
+            return False
+        page = _guide.markdown_to_html(md)
+    browser.load_string(page, "https://webship.local/guide.html")
+    _S["guide_loaded"] = True
+    return True
 
 
 ACTIONS = {

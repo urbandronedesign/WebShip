@@ -8,7 +8,8 @@ project, then ships it as a **web build** (Wasm/WebGPU or a three.js/WebXR viewe
 | `Plugins/WebShip` | Editor-only plugin, mostly Python, plus one small editor-only C++ module (`WebShipEditor`: the editor's styles and toasts for the panel): the scene check, planner, optimizer, material and lighting steps, the bake audit, the WebShip menu and panel. |
 | `Plugins/WebShipXR` | Runtime C++ module for the native Quest build: hand-pinch teleport and select, a variant menu, floor spawn (Win64 + Android). |
 | `Tools/` | The headless pipeline: `setup-pc.ps1` (once per PC), `install-into-project.ps1`, `tm-intake.ps1` (Twinmotion → new project), `tm-step.ps1` (one prep step, or all of them), `webship.ps1` (builds), `three/` (three.js/WebXR export and viewer). |
-| `Docs/` | `INSTALL.md` (install), `USER_GUIDE.md` (start here), the three.js viewer, Quest setup, plans and design notes. |
+| `Plugins/WebShip/Content/Docs/` | The manual, in English ([manual_en.md](Plugins/WebShip/Content/Docs/manual_en.md)) and French ([manual_fr.md](Plugins/WebShip/Content/Docs/manual_fr.md)). In Unreal: **WebShip ▸ Help ▸ Open WebShip guide**. |
+| `Docs/` | `INSTALL.md` (install), `USER_GUIDE.md` (reference), the three.js viewer, Quest setup, plans and design notes. |
 | `Tests/` | Plain-Python tests for the parts that run without the editor. |
 | `WebShipHost.uproject`, `Source/`, `Config/` | A minimal host project the plugins compile in. |
 

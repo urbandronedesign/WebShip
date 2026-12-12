@@ -124,7 +124,7 @@ The **WebShip** menu in the menu bar has seven sections. Every entry has a toolt
 | **Setup** | Open WebShip panel · New project from Twinmotion / SketchUp... · Check setup (doctor) · Rebuild panel (reset design) · Rebuild Niagara library |
 | **Meta Quest 3** | Set up project for Quest... · Set up VR for this map · Build Quest APK (Development) · Build Quest APK (Shipping) · Install and launch on Quest · Check Quest connection |
 | **Web** | Build web (Development) and play · Build web (Shipping) · Play last web build |
-| **Help** | Open output folder · Open WebShip guide |
+| **Help** | Open output folder · Open WebShip guide · Guide WebShip (français) · Open guide in web browser |
 
 Short results appear as a notification in the corner of the editor and fade away. Errors, and results you must act
 on (a command to paste, a restart), stay as a dialog. Long actions show a progress bar. Exports and builds run in
@@ -148,7 +148,11 @@ when it is done.
 | **Guide** | This manual, inside the editor | none |
 
 The **Guide** tab shows this manual. At the top of the page, the **English / Français** switch changes its language.
-**WebShip ▸ Help ▸ Open WebShip guide** opens the panel; click its **Guide** tab to read the manual.
+To open it:
+
+- **WebShip ▸ Help ▸ Open WebShip guide** opens the panel on its **Guide** tab, in the editor's language (French when the editor runs in French, English otherwise).
+- **WebShip ▸ Help ▸ Guide WebShip (français)** opens it in French.
+- **WebShip ▸ Help ▸ Open guide in web browser** opens both languages in your web browser, as a page you can keep, print or send (it is saved in the project's `Saved/WebShip/guide` folder).
 
 When an update of WebShip adds widgets to the panel (for example the **Backdrop** row or the GPU Lightmass settings),
 a panel built earlier does not have them yet: the Output Log names what is missing. **WebShip ▸ Setup ▸ Rebuild panel

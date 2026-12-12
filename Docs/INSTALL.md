@@ -4,7 +4,8 @@ WebShip runs on **Windows** with **Unreal Engine 5.9**. It turns a Twinmotion or
 Unreal project, a three.js / WebXR web page that also opens in the Meta Quest Browser, and an optional Quest app.
 
 This page covers what to download, what else to install, how to add WebShip to a project, and how to check that it
-works. Once it's installed, go on to [USER_GUIDE.md](USER_GUIDE.md).
+works. Once it's installed, read the manual: in Unreal, **WebShip ▸ Help ▸ Open WebShip guide** (English or French), or
+[manual_en.md](../Plugins/WebShip/Content/Docs/manual_en.md) / [manual_fr.md](../Plugins/WebShip/Content/Docs/manual_fr.md). The detailed reference is [USER_GUIDE.md](USER_GUIDE.md).
 
 ## 1. Choose a download
 

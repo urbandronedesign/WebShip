@@ -127,7 +127,7 @@ Le menu **WebShip** de la barre de menus compte sept sections. Chaque entrée a 
 | **Setup** (configuration) | Open WebShip panel · New project from Twinmotion / SketchUp... · Check setup (doctor) · Rebuild panel (reset design) · Rebuild Niagara library |
 | **Meta Quest 3** | Set up project for Quest... · Set up VR for this map · Build Quest APK (Development) · Build Quest APK (Shipping) · Install and launch on Quest · Check Quest connection |
 | **Web** | Build web (Development) and play · Build web (Shipping) · Play last web build |
-| **Help** (aide) | Open output folder · Open WebShip guide |
+| **Help** (aide) | Open output folder · Open WebShip guide · Guide WebShip (français) · Open guide in web browser |
 
 Les résultats courts s'affichent en notification dans un coin de l'éditeur, puis disparaissent. Les erreurs, et les
 résultats qui demandent une action (une commande à coller, un redémarrage), restent affichés dans une boîte de
@@ -152,7 +152,11 @@ tourne et quand il est terminé.
 | **Guide** | Ce manuel, dans l'éditeur | aucun |
 
 L'onglet **Guide** affiche ce manuel. En haut de la page, le sélecteur **English / Français** change la langue.
-**WebShip ▸ Help ▸ Open WebShip guide** ouvre le panneau ; cliquez sur son onglet **Guide** pour lire le manuel.
+Pour l'ouvrir :
+
+- **WebShip ▸ Help ▸ Open WebShip guide** ouvre le panneau sur son onglet **Guide**, dans la langue de l'éditeur (en français si l'éditeur est en français, sinon en anglais).
+- **WebShip ▸ Help ▸ Guide WebShip (français)** l'ouvre directement en français.
+- **WebShip ▸ Help ▸ Open guide in web browser** (ouvrir dans le navigateur) affiche les deux langues dans votre navigateur web, une page à garder, imprimer ou envoyer (enregistrée dans le dossier `Saved/WebShip/guide` du projet).
 
 Quand une mise à jour de WebShip ajoute des éléments au panneau (par exemple la ligne **Backdrop** ou les réglages GPU
 Lightmass), un panneau construit auparavant ne les a pas encore : l'Output Log indique ce qui manque.

@@ -8,6 +8,7 @@ Relative links (other .md files) become plain text: the panel can't follow them.
 from __future__ import annotations
 
 import html
+import os
 import re
 
 try:
@@ -78,7 +79,10 @@ def _table(rows: list[str]) -> str:
     return "".join(out) + "</table>"
 
 
-def markdown_to_html(md: str, title: str = "WebShip guide") -> str:
+def markdown_to_html(md: str, title: str = "WebShip guide", contents: str = "Contents", anchor: str = "s",
+                     body_only: bool = False) -> str:
+    """The page for one Markdown text. `contents` labels the contents list, `anchor` prefixes the chapter ids (two
+    languages on one page need distinct ids), `body_only` returns the body HTML without <html>/<head>."""
     lines = md.splitlines()
     out: list[str] = []
     para: list[str] = []
@@ -129,7 +133,7 @@ def markdown_to_html(md: str, title: str = "WebShip guide") -> str:
             close_lists()
             level = len(m.group(1))
             if level == 2:                     # anchors for the contents list (UX audit F14)
-                toc.append((f"s{len(toc) + 1}", m.group(2)))
+                toc.append((f"{anchor}{len(toc) + 1}", m.group(2)))
                 out.append(f"<h2 id='{toc[-1][0]}'>{_inline(m.group(2))}</h2>")
             else:
                 out.append(f"<h{level}>{_inline(m.group(2))}</h{level}>")
@@ -179,10 +183,79 @@ def markdown_to_html(md: str, title: str = "WebShip guide") -> str:
                    for chunk in re.split(r"(<code>.*?</code>)", "".join(out), flags=re.S))
     if len(toc) > 2:                           # contents after the title: jump to a chapter
         links = "".join(f"<li><a href='#{a}'>{_inline(t)}</a></li>" for a, t in toc)
-        nav = f"<nav class='toc'><b>Contents</b><ul>{links}</ul></nav>"
+        nav = f"<nav class='toc'><b>{html.escape(contents)}</b><ul>{links}</ul></nav>"
         body = body.replace("</h1>", "</h1>" + nav, 1) if "</h1>" in body else nav + body
+    if body_only:
+        return body
     return (f"<!doctype html><html><head><meta charset='utf-8'><title>{html.escape(title)}</title>"
             f"<style>{css()}</style></head><body>{body}</body></html>")
+
+
+# ------------------------------------------------------------------------------------ the bilingual manual
+
+# The manual ships inside the plugin (Content/ is copied by BuildPlugin, a Docs/ folder beside it is not), one file
+# per language. English is the reference: a language whose file is missing falls back to it.
+LANGS = {"en": ("English", "Contents", "WebShip guide"), "fr": ("Français", "Sommaire", "Guide WebShip")}
+MANUAL_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "Docs"))
+
+_SWITCH_CSS = """
+.langbar { position:sticky; top:0; background:@Background; padding:6px 0 8px; margin:-18px 0 10px; z-index:2;
+           border-bottom:1px solid @Header; }
+.langbar a { display:inline-block; padding:3px 12px; margin-right:6px; border:1px solid @Header; border-radius:3px;
+             color:@Foreground; text-decoration:none; cursor:pointer; }
+.langbar a.on { background:@Header; color:@ForegroundHover; }
+.lang { display:none; } .lang.on { display:block; }
+"""
+_SWITCH_JS = """
+function wsLang(l){document.querySelectorAll('.lang').forEach(function(d){d.classList.toggle('on',d.id=='lang-'+l)});
+document.querySelectorAll('.langbar a').forEach(function(a){a.classList.toggle('on',a.dataset.l==l)});
+window.scrollTo(0,0);return false}
+"""
+
+
+def manual_path(lang: str) -> str:
+    return os.path.join(MANUAL_DIR, f"manual_{lang}.md")
+
+
+def read_manuals() -> dict[str, str]:
+    """{lang: markdown} for every language whose manual file exists."""
+    out = {}
+    for lang in LANGS:
+        try:
+            with open(manual_path(lang), encoding="utf-8") as f:
+                out[lang] = f.read()
+        except OSError:
+            pass
+    return out
+
+
+def editor_language() -> str:
+    """'fr' when the editor runs in French, else 'en' (also outside the editor)."""
+    try:
+        import unreal
+        code = str(unreal.KismetInternationalizationLibrary.get_current_language() or "")
+    except Exception:  # noqa: BLE001 - no editor, or an engine without the call
+        return "en"
+    return "fr" if code.lower().startswith("fr") else "en"
+
+
+def bilingual_html(manuals: dict[str, str], lang: str = "en") -> str:
+    """One page holding every language, a switch at the top (English | Français) and `lang` shown first. The switch is
+    a few lines of script (the editor's web browser runs it). Python picks the first language: the editor's, or the
+    one the menu entry asks for."""
+    langs = [l for l in LANGS if l in manuals] or ["en"]
+    lang = lang if lang in langs else langs[0]
+    bar = "".join(f"<a data-l='{l}' class='{'on' if l == lang else ''}' href='#' onclick=\"return wsLang('{l}')\">"
+                  f"{html.escape(LANGS[l][0])}</a>" for l in langs)
+    parts = "".join(f"<div class='lang{' on' if l == lang else ''}' id='lang-{l}' lang='{l}'>"
+                    + markdown_to_html(manuals.get(l, ""), contents=LANGS[l][1], anchor=f"{l}-s", body_only=True)
+                    + "</div>" for l in langs)
+    switch_css = _SWITCH_CSS
+    for name in sorted(_CSS_COLORS, key=len, reverse=True):
+        switch_css = switch_css.replace("@" + name, _style.color_hex(name))
+    bar_html = f"<div class='langbar'>{bar}</div>" if len(langs) > 1 else ""
+    return (f"<!doctype html><html lang='{lang}'><head><meta charset='utf-8'><title>{html.escape(LANGS[lang][2])}</title>"
+            f"<style>{css()}{switch_css}</style><script>{_SWITCH_JS}</script></head><body>{bar_html}{parts}</body></html>")
 
 
 if __name__ == "__main__":   # preview: python guide_html.py USER_GUIDE.md out.html

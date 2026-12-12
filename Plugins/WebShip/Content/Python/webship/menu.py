@@ -744,12 +744,39 @@ def open_panel():
     panel.open_panel()
 
 
+def _open_guide_in_panel(lang: str | None) -> None:
+    from webship import panel, panel_spec
+    panel.open_panel()
+    panel.load_guide(lang)          # first: the tab then finds it loaded and keeps the language asked for
+    panel._show_page(panel_spec.GUIDE_INDEX)
+
+
 @_guard
 def open_guide():
-    """Open the WebShip user guide, inside the editor (the panel's Guide page)."""
-    from webship import panel
-    panel.open_panel()
-    panel._show_page(1)
+    """Open the WebShip guide in the panel's Guide page, in the editor's language (English or French, switch at the top)."""
+    _open_guide_in_panel(None)
+
+
+@_guard
+def open_guide_fr():
+    """Ouvrir le guide WebShip en français (page Guide du panneau ; bouton English en haut pour l'anglais)."""
+    _open_guide_in_panel("fr")
+
+
+@_guard
+def open_guide_browser():
+    """Open the WebShip guide (English and French) in your web browser, as a page you can keep, print or send."""
+    from webship import guide_html
+    manuals = guide_html.read_manuals()
+    if not manuals:
+        _say("error", "Guide", f"The manual is missing from the plugin ({guide_html.MANUAL_DIR}). Reinstall WebShip.")
+        return
+    folder = os.path.join(_project_dir(), "Saved", "WebShip", "guide")
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, "index.html")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(guide_html.bilingual_html(manuals, guide_html.editor_language()))
+    os.startfile(path)  # noqa: S606
 
 
 # --------------------------------------------------------------------------------------------- menu
@@ -832,6 +859,8 @@ ENTRIES = [
     ("Web", "Play last web build", play_web),
     ("Help", "Open output folder", open_output_folder),
     ("Help", "Open WebShip guide", open_guide),
+    ("Help", "Guide WebShip (français)", open_guide_fr),
+    ("Help", "Open guide in web browser", open_guide_browser),
 ]
 SECTION_LABELS = {"Three": "three.js / WebXR", "Lighting": "Light baking", "Interact": "Grab and variants",
                   "Setup": "Setup", "Quest": "Meta Quest 3", "Web": "Web", "Help": "Help"}
@@ -856,6 +885,7 @@ ICONS = {
     "build_quest_shipping": "Icons.Package", "install_quest": "Icons.Download", "check_quest": "Icons.Search",
     "build_web_development": "Icons.Tools", "build_web_shipping": "Icons.Package", "play_web": "Icons.Play",
     "open_output_folder": "Icons.FolderOpen", "open_guide": "Icons.Documentation",
+    "open_guide_fr": "Icons.Documentation", "open_guide_browser": "Icons.OpenInBrowser",
 }
 LIGHTING_PRESET_ICON = ICON_LIGHTS      # lighting_preset_<name>
 TOOLBAR_MENU = "LevelEditor.LevelEditorToolBar.User"     # the Level Editor toolbar section meant for plugins

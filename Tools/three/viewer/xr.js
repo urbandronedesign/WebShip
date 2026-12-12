@@ -14,6 +14,7 @@ import * as THREE from 'three';
 import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js';
 import { XRHandModelFactory } from 'three/addons/webxr/XRHandModelFactory.js';
 import { teleportTarget, createWalker, WALK, RUN } from './physics.js';
+import { withProfiles } from './native.js';
 
 const PINCH_ON = 0.015, PINCH_OFF = 0.030;          // m, as UWebShipHandInteraction
 const GRAB_HAND = 0.05, GRAB_GRIP = 0.10;          // m from the object's bounds
@@ -33,7 +34,8 @@ function pulse(s, intensity = 0.3, ms = 25) {
 
 // ctx: { renderer, scene, rig, camera, collider, grab (grab.js), menu (variants.js), onTeleport?(point),
 //        floorY? (lowest floor: falling 10 m under it calls onFall), onFall?() }
-// opts: { move: 'both' | 'teleport' (no stick walking), turn: 'snap' | 'smooth', snapDeg, vignette (0..1, 0 = off) }
+// opts: { move: 'both' | 'teleport' (no stick walking), turn: 'snap' | 'smooth', snapDeg, vignette (0..1, 0 = off),
+//         native: null | { profiles, hands, controllerProfiles } (the native app: main.js, native.js) }
 export function createXR(ctx, opts = {}) {
   const { renderer, scene, rig, camera, collider } = ctx;
   const stickWalk = opts.move !== 'teleport';
@@ -45,6 +47,10 @@ export function createXR(ctx, opts = {}) {
 
   const ctrlModels = new XRControllerModelFactory();
   const handModels = new XRHandModelFactory();
+  // native app (main.js, native.js): the models from the app's own files, and the Quest Browser's profiles where the
+  // host reports other controllers (the model three draws is picked from the profile list)
+  const nat = opts.native || null;
+  if (nat) { ctrlModels.setPath(nat.profiles); handModels.setPath(nat.hands); }
   const sides = {};                                  // 'left' | 'right' → state
   const slots = [0, 1].map(i => {
     const s = {
@@ -53,7 +59,13 @@ export function createXR(ctx, opts = {}) {
       pinching: false, wasStickFwd: false, stickTurned: false, buttons: [],
       holder: new THREE.Object3D(), held: null, aiming: false,
     };
+    // around the factory's own listener (registered by createControllerModel): three hands every listener, and the
+    // ray, grip and hand in turn, the same event object, so the factory alone reads the source with the browser's
+    // profiles and the real one is put back for the hand after it
+    let real = null;
+    if (nat && nat.controllerProfiles) s.grip.addEventListener('connected', e => { real = e.data; if (e.data && !e.data.hand) e.data = withProfiles(e.data, nat.controllerProfiles); });
     s.grip.add(ctrlModels.createControllerModel(s.grip));
+    if (nat && nat.controllerProfiles) s.grip.addEventListener('connected', e => { if (real) e.data = real; real = null; });
     s.hand.add(handModels.createHandModel(s.hand, 'mesh'));
     rig.add(s.ray, s.grip, s.hand);
     scene.add(s.holder);

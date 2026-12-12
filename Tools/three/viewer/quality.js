@@ -103,7 +103,7 @@ export function createController(o = {}) {
 }
 
 // ---- wiring ---------------------------------------------------------------------------------------------------
-// opts: targetHz (desktop target, 60), hz (VR: ask the system for this rate), minScale/maxScale (desktop pixel
+// opts: ua (the user agent the device tests read), targetHz (desktop target, 60), hz (VR: ask the system for this rate), minScale/maxScale (desktop pixel
 // ratio), foveation (VR start value 0.5; a number from ?foveation= pins it: no adaptation), xrscale (number or
 // null), adapt (false = measure only), hud: () => boolean, hudEl (desktop <div>), log (console line each minute).
 export function createQuality(renderer, opts = {}) {
@@ -112,7 +112,7 @@ export function createQuality(renderer, opts = {}) {
   const o = { targetHz: 60, hz: 0, minScale: 0.75, maxScale: dprMax, foveation: 0.5, adapt: true,
               hud: () => false, hudEl: null, ...opts };
   const pinnedFov = opts.foveation != null;                    // explicit ?foveation=: respect it
-  const ua = globalThis.navigator?.userAgent || '';
+  const ua = o.ua ?? (globalThis.navigator?.userAgent || '');   // main.js passes its UA (the native app's: native.js nativeUa)
   const xrscale = o.xrscale != null && o.xrscale !== '' ? Number(o.xrscale) : xrScaleFor(ua);
   if (xrm) {                                                   // before the session: framebuffer scale + foveation
     xrm.setFramebufferScaleFactor(xrscale);

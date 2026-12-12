@@ -331,6 +331,47 @@ calibrate the constants from `gpu_vram.jsonl`; whether a pool of 32 thrashes on 
 whether GPU first is worth it on small scenes (SUITE_1 Production: 5.5 min GPU against 45 s CPU, table above: the
 owner's rule stands, the numbers are there); non-NVIDIA DXR cards are CPU under auto (no memory query).
 
+## GPU Lightmass settings in the panel (2026-12-12)
+
+The owner: "the most important parameters of GPU Lightmass exposed in the plugin". The Bake lighting card has a
+**GPU Lightmass settings** section (operator view: USER_GUIDE "GPU Lightmass settings"); it is a front for the owner's
+layer of `gpu_bake.resolve`, `intake.json` `"lighting"` `"gpu"`, nothing else. Code: `webship/panel_gpu.py` (pure: the
+fields, their ranges, the pin rules, Reset), `webship/panel.py` (`_gpu_*`, `gpu_save`, `gpu_reset`), `gpu_bake.py`
+(`project_layers`, `owner_pins`, `apply_reduced`). Tests: `Tests/test_panel_gpu.py`.
+
+| Field | Intake key(s) under `"lighting"` `"gpu"` | Pins | Range (engine clamp) |
+| --- | --- | --- | --- |
+| GI samples | `gi_samples` | per quality | 32-65536 |
+| Shadow samples | `stationary_light_shadow_samples` | per quality | 32-65536 |
+| Irradiance cache | `use_irradiance_caching` | flat | On / Off |
+| Cache quality | `irradiance_cache_quality` | per quality | 4-65536 |
+| Cache cell size | `irradiance_cache_spacing` | flat | 4-1024 |
+| Corner rejection | `irradiance_cache_corner_rejection` | flat | 0-8 |
+| Leak prevention | `use_irradiance_cache_backface_detection` (new in `BASE`, Epic's default off) | flat | On / Off |
+| Ray guiding | `use_first_bounce_ray_guiding` | flat | On / Off |
+| Denoiser | `denoising_options` + `denoiser`: OIDN = `ON_COMPLETION` + `INTEL_OIDN`, firefly = `ON_COMPLETION` + `SIMPLE_FIREFLY_REMOVER`, None = `NONE` | flat | 3 choices |
+| Volumetric quality | `volumetric_lightmap_quality_multiplier` | per quality | 1-256 |
+| Volumetric cell (cm) | `volumetric_lightmap_detail_cell_size` (blank = `null` = the world's) | flat | 1-20000 |
+| Compress lightmaps | `compress_lightmaps` (Auto = `null` = the world's, i.e. the bake mode's) | flat | Auto / On / Off |
+
+Per quality = `"gpu": {"quality": {"<Q>": {...}}}`: exactly the keys `QUALITY` varies, so switching quality still
+changes them unless that quality is pinned. Flat = `"gpu": {...}`, every quality (a flat write also drops a per-quality
+pin of the same key). A value equal to what the quality gives without the owner layer is never written (it would freeze
+the table's value), and one already pinned is removed. A bad entry raises one message naming every bad field and
+nothing is written. Reset to quality removes the pins of these keys only (flat and every quality); other `"gpu"` keys
+(`lightmap_tile_pool_size`, `tile_passes_in_full_speed_mode`, `mode`) and the rest of `"lighting"` stay.
+
+**Both bake paths read it unchanged:** the panel's in-editor GPU bake and tm-step's `bake` / `testbake` / `bakelayers`
+call `gpu_bake.for_project` (tm-step through `preflight`), whose owner layer is this dict. The card writes it on
+Save settings and on Bake lighting (before the bake reads it), so a headless `tm-step bake` after a Save uses it too.
+
+**The preflight against pins.** The card never writes the two `REDUCED` keys (machine bounds, not quality), so its pins
+and the size preflight cannot conflict. A hand-written pin of one can: `apply_reduced` treats `REDUCED` as ceilings. A
+pin at or below the reduction is kept; a pin above is lowered, the preflight wins (the alternative is a bake that runs
+out of video memory), and it is never silent: tm-step's `size preflight:` line carries "your pin
+lightmap_tile_pool_size 64 lowered to 32 ...", the bake session logs `WEBSHIP_GPU_BAKE PREFLIGHT your pin ...`, the
+panel logs it and says it in the bake-started message.
+
 ## Density equalisation (2026-12-12)
 
 Why: the owner's Lightmap Density view of SUITE_1 (walls green; bed, sofa, rugs, tiles blue; armchair, cabinets, shelves,

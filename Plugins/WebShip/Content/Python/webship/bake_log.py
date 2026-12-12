@@ -385,6 +385,18 @@ def _mb(n: float | None) -> str:
     return "unknown" if n is None else f"{n:.1f} MB"
 
 
+def _choice_line(c: dict | None) -> str:
+    """The backend choice tm-step recorded (intake.json "bake_backend" "bake", gpu_bake.record_backend): what was asked,
+    what was picked and why, and the GPU failure a CPU fallback came from."""
+    if not c:
+        return "- Backend choice: not recorded (a bake from the editor, or before GPU first)"
+    s = f"- Backend choice: requested {c.get('requested', '?')}, chose {str(c.get('chosen', '?')).upper()}"
+    s += f" ({c['reason']})" if c.get("reason") else ""
+    if c.get("fallback"):
+        s += f"; the GPU bake failed ({c['fallback']}), so CPU Lightmass baked it"
+    return s
+
+
 def to_markdown(parsed: dict, built_bytes: int | None = None) -> str:
     p = parsed
     res = {"success": "Success", "failure": "FAILURE", None: "no result line (the editor stopped before the end)"}[p["result"]]
@@ -393,6 +405,7 @@ def to_markdown(parsed: dict, built_bytes: int | None = None) -> str:
                              else " (GPU Lightmass keeps no error / warning tally)" if p["result"] else ""), "",
              f"- Backend: {'GPU Lightmass' if p.get('backend') == 'gpu' else 'CPU Lightmass'}"
              + (f", quality {p['gpu']['quality']}" if p.get("gpu") and p["gpu"].get("quality") else ""),
+             _choice_line(p.get("backend_choice")),
              f"- Lightmass time: {_dur(p['lightmass_seconds'])}" + (f" (from {p['how']})" if p["how"] else ""),
              f"- Lit meshes: {p['meshes_stored'] if p['meshes_stored'] is not None else 'unknown'}"
              + (f" in {p['clusters'] if p['clusters'] is not None else 'unknown'} lightmap resource clusters"
@@ -555,6 +568,10 @@ def report(project_dir: str, map_path: str | None = None) -> dict:
     if parsed is None:
         raise FileNotFoundError(f"no bake run in the logs under {os.path.join(project_dir, 'Saved', 'Logs')} "
                                 "(run the bake step first)")
+    # what tm-step chose and what actually baked (gpu_bake.record_backend), when it is this log's backend: a choice
+    # recorded for another run (an editor bake since) would explain the wrong bake
+    choice = (intake.get("bake_backend") or {}).get("bake")
+    parsed["backend_choice"] = choice if choice and choice.get("used") == (parsed.get("backend") or "cpu") else None
     built = built_data_size(project_dir, parsed["built_package"] or map_path or "")
     parsed["built_data_bytes"] = built
     parsed["log"] = log
@@ -569,7 +586,8 @@ def report(project_dir: str, map_path: str | None = None) -> dict:
                            "lightmass_seconds": parsed["lightmass_seconds"], "meshes": parsed["meshes_stored"],
                            "lightmap_mb": parsed["lightmap_texture_mb"], "built_data_bytes": built,
                            "uv_meshes": len({w["mesh"] for w in parsed["uv_warnings"]}), "worst_overlap_pct": worst,
-                           "report": parsed["report"], "backend": parsed.get("backend") or "cpu"}
+                           "report": parsed["report"], "backend": parsed.get("backend") or "cpu",
+                           "backend_choice": parsed["backend_choice"]}
     if parsed.get("backend") == "gpu":
         # no overlap warnings in a GPU Lightmass log at all (not "none found"): the oracle is unavailable, so it is
         # recorded as None / "n/a", never as 0 left (a 0 would read as "the audit caught everything")

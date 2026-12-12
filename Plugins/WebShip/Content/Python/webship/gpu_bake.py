@@ -80,6 +80,9 @@ BASE = {
     "use_first_bounce_ray_guiding": False,
     "irradiance_cache_spacing": 32,
     "irradiance_cache_corner_rejection": 1.0,
+    # "Aggressive Leak Prevention" in the engine's panel (bUseIrradianceCacheBackfaceDetection): Epic's default, off.
+    # Listed so the panel's GPU settings (panel_gpu.py) can pin it: interiors that leak light under walls want it on.
+    "use_irradiance_cache_backface_detection": False,
     "denoising_options": "ON_COMPLETION",
     "denoiser": "INTEL_OIDN",
     "compress_lightmaps": None,
@@ -322,8 +325,9 @@ def _read_json(path: str) -> dict:
         return json.load(f)
 
 
-def for_project(project_dir: str, quality: str) -> dict:
-    """resolve() from the project's intake.json ("profile", "lighting" "gpu") and the profile's "bake" "gpu" key."""
+def project_layers(project_dir: str) -> tuple[dict, dict]:
+    """(the profile's "bake" "gpu" key, the owner's intake "lighting" "gpu") of a project: resolve()'s two layers. The
+    panel's GPU settings (panel_gpu.py) read the same pair, so what it shows is what for_project bakes."""
     intake = _read_json(os.path.join(project_dir, "WebShip", "intake.json"))
     prof = intake.get("profile")
     pgpu = {}
@@ -331,7 +335,13 @@ def for_project(project_dir: str, quality: str) -> dict:
         here = os.path.dirname(os.path.abspath(__file__))
         pfile = os.path.join(here, "..", "..", "..", "Templates", "Profiles", prof + ".json")
         pgpu = (_read_json(pfile).get("bake") or {}).get("gpu") or {}
-    return resolve(quality, pgpu, (intake.get("lighting") or {}).get("gpu"))
+    return pgpu, (intake.get("lighting") or {}).get("gpu") or {}
+
+
+def for_project(project_dir: str, quality: str) -> dict:
+    """resolve() from the project's intake.json ("profile", "lighting" "gpu") and the profile's "bake" "gpu" key."""
+    pgpu, own = project_layers(project_dir)
+    return resolve(quality, pgpu, own)
 
 
 # ------------------------------------------------------------------------------------------------ backend "auto"
@@ -509,6 +519,32 @@ LIGHTMAP_MIN_SIZE = 32               # StaticMesh.cpp: a lower LOD's lightmap is
 REDUCED = {"lightmap_tile_pool_size": 32, "tile_passes_in_full_speed_mode": 8}
 
 
+def owner_pins(own_gpu: dict | None, quality: str | None) -> set:
+    """The keys the owner pinned for this quality (intake "lighting" "gpu": flat keys + its "quality" sub-table)."""
+    own = own_gpu or {}
+    per_q = ((own.get("quality") or {}).get(quality) or {}) if quality else {}
+    return (set(own) - {"quality"}) | set(per_q)
+
+
+def apply_reduced(cfg: dict, overrides: dict, own_gpu: dict | None = None, quality: str | None = None) -> list[str]:
+    """Apply the preflight's REDUCED overrides to cfg as CEILINGS, and say where that overrode an owner pin. Both keys
+    are memory / frame-length bounds (smaller = safer), so a value already at or below the reduction (a profile's, or
+    the owner's) is kept, never raised. An owner pin ABOVE it is lowered: the preflight wins, because the alternative it
+    is avoiding is a bake that runs out of video memory (a crash, or the CPU fallback); the returned notes say so, one
+    per overridden pin, and every caller prints them. The panel's GPU settings never write these two keys (they are
+    machine bounds, not quality), so a conflict only comes from a hand-written intake key."""
+    pins = owner_pins(own_gpu, quality)
+    notes = []
+    for key, value in overrides.items():
+        cur = cfg.get(key)
+        if isinstance(cur, (int, float)) and not isinstance(cur, bool) and cur <= value:
+            continue
+        if key in pins:
+            notes.append(f"your pin {key} {cur} lowered to {value} by the size preflight (it does not fit this card)")
+        cfg[key] = value
+    return notes
+
+
 def _lod_tri_factor(lods) -> float:
     n = max(1, int(lods or 1))
     return sum(LOD_TRIANGLE_SHARE ** i for i in range(n))
@@ -614,7 +650,7 @@ def plan(scene: dict | None, cfg: dict, gpu: dict | None, in_session: bool = Fal
         return {"verdict": "gpu", "reason": f"needs ~{full['need_mb']} MB of {free} MB free",
                 "overrides": {}, "estimate": full, "free_mb": free}
     red_cfg = dict(cfg)
-    red_cfg.update(REDUCED)
+    apply_reduced(red_cfg, REDUCED)
     red = estimate(scene, red_cfg, gpu["total_mb"], in_session)
     if red["need_mb"] <= free:
         return {"verdict": "reduced", "reason": (f"needs ~{full['need_mb']} MB of {free} MB free; with the tile pool at "
@@ -645,12 +681,16 @@ def preflight(project_dir: str, quality: str, map_path: str, run=None) -> dict:
     """tm-step's check before it opens the bake editor: plan() on the map's last measured numbers (gpu_scene.json, only
     when it is this map) against the card's free memory now. Returns plan() + "settings": for_project(quality) with the
     plan's overrides applied (what WEBSHIP_GPU_SETTINGS carries to the session)."""
-    cfg = for_project(project_dir, quality)
+    pgpu, own = project_layers(project_dir)
+    cfg = resolve(quality, pgpu, own)
     scene = _read_json(scene_file(project_dir))
     if scene.get("map") != map_path:
         scene = None
     p = plan(scene, cfg, bake_gpu(query_gpus(run)))
-    cfg.update(p["overrides"] if p["verdict"] in ("reduced", "cpu") else {})
+    notes = apply_reduced(cfg, p["overrides"], own, quality) if p["verdict"] in ("reduced", "cpu") else []
+    if notes:                                     # tm-step prints the reason: an overridden owner pin is never silent
+        p["reason"] += "; " + "; ".join(notes)
+    p["pin_notes"] = notes
     p["settings"] = cfg
     return p
 

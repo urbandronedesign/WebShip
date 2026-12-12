@@ -148,7 +148,11 @@ def _preflight(world, cfg):
                                     "instances": scene.get("instances"), "vlm_cells": scene.get("vlm_cells")},
                                    sort_keys=True))
     if p["verdict"] in ("reduced", "cpu"):
-        cfg.update(p["overrides"])
+        # as ceilings (gpu_bake.apply_reduced): an owner pin already lower is kept, one above is lowered AND logged
+        from webship import intake
+        own = (intake.load_intake().get("lighting") or {}).get("gpu")
+        for note in gpu_bake.apply_reduced(cfg, p["overrides"], own, cfg.get("quality")):
+            _log("PREFLIGHT " + note)
     if p["verdict"] == "cpu":
         if os.environ.get("WEBSHIP_GPU_FORCED") == "1":
             _log(f"PREFLIGHT too big, baking anyway (backend forced to gpu), reduced: {p['reason']}")

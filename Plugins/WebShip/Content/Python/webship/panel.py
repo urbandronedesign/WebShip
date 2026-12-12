@@ -23,6 +23,7 @@ from webship import doctor as _doctor
 from webship import guide_html as _guide
 from webship import menu as _menu
 from webship import panel_build as _pb
+from webship import panel_gpu as _pg
 from webship import panel_lighting as _pl
 from webship import panel_spec as _spec
 from webship import style as _style
@@ -43,6 +44,7 @@ _S: dict = {
     "files": None, "build": None, "guide_loaded": False, "error_logged": False,
     "light": {},         # the Lighting card: "custom" (a .hdr picked), "exposure_shown" (the box as filled), "init"
     "ph": None,          # the Poly Haven gallery: {"server", "gallery", "project", "choices", "tick"} (_polyhaven_open)
+    "gpu": None,         # the Bake card's GPU Lightmass settings: {"quality", "backend", "prof", "own"} (_gpu_init)
     "tab": 0,            # the tab shown (an index into panel_spec.TABS); kept for the session, so a re-bind restores it
     "bound": {},   # widget name -> (button wrapper, callable): kept so a GC can't unbind the clicks (see _bind)
     "rebinds": 0,  # times _tick found a lost binding and bound again (Tools/test-ui.ps1 requires 0)
@@ -822,10 +824,15 @@ def _gpu_size_check(quality: str, cfg: dict) -> tuple[str, str]:
         p = gpu_bake.plan(scene, cfg, gpu_bake.bake_gpu(gpu_bake.query_gpus()), in_session=True)
     except Exception as e:  # noqa: BLE001
         return "unknown", f"size check failed: {e}"
+    reason = p["reason"]
     if p["verdict"] in ("reduced", "cpu"):
-        cfg.update(p["overrides"])
-    unreal.log(f"WebShip Bake lighting: size preflight {p['verdict']}: {p['reason']}")
-    return p["verdict"], p["reason"]
+        # as ceilings (gpu_bake.apply_reduced): an owner pin above the reduction is lowered, and said
+        own = gpu_bake.project_layers(_menu._project_dir())[1]
+        notes = gpu_bake.apply_reduced(cfg, p["overrides"], own, quality)
+        if notes:
+            reason += "; " + "; ".join(notes)
+    unreal.log(f"WebShip Bake lighting: size preflight {p['verdict']}: {reason}")
+    return p["verdict"], reason
 
 
 def _gpu_fixed_loaded() -> bool:
@@ -847,6 +854,137 @@ def _gpu_fixed_loaded() -> bool:
     return re.search(r"InternalLoadLibrary: 'GPULightmass' \('[^']*Plugins/GPULightmass/Binaries", text) is not None
 
 
+# ---- the GPU Lightmass settings section (panel_gpu.py: the fields, the pin rules, the ranges)
+# The section edits a DRAFT of the owner's intake "lighting" "gpu" (_S["gpu"]["own"], read when the panel binds): the
+# fields show the effective values for the Quality combo's quality, and their edits go into the draft when the quality
+# changes (they belong to the quality they were typed for), on Save settings and on Bake lighting, which also write the
+# draft to the intake (gpu_bake.for_project reads it there: this editor's GPU bake and tm-step's). Reset writes at once.
+
+def _gpu_quality(q: str) -> str:
+    """The Quality combo's value, or Production for anything else (an older asset, a test stub)."""
+    from webship import gpu_bake
+    return q if q in gpu_bake.QUALITY else "Production"
+
+
+def _gpu_init() -> None:
+    """On bind: the draft from the intake, the fields for the chosen quality, enabled by the chosen Lightmass."""
+    from webship import gpu_bake
+    backend, q = _bake_choice()
+    try:
+        prof, own = gpu_bake.project_layers(_menu._project_dir())
+    except Exception as e:  # noqa: BLE001 - an unreadable intake: say it in the section, never break the bind
+        _S["gpu"] = None
+        _set_text("GpuText", f"Could not read the GPU settings: {e}", "warn")
+        return
+    _S["gpu"] = {"quality": _gpu_quality(q), "backend": None, "prof": prof, "own": own}
+    _gpu_load(_S["gpu"]["quality"])
+    _gpu_enable(backend)
+
+
+def _gpu_default_text(q: str) -> str:
+    return (f"The values the next GPU bake uses at {q}. Change one to pin it (sample counts for this quality only, the "
+            "rest for every quality); typing the quality's own value back unpins it. Saved on Bake lighting or Save "
+            "settings.")
+
+
+def _gpu_load(q: str, message: str | None = None) -> None:
+    """Fill the rows for quality q from the draft (panel_gpu.rows: the effective value + the pinned note)."""
+    g = _S["gpu"]
+    g["quality"] = q
+    try:
+        rows = _pg.rows(q, g["prof"], g["own"])
+    except ValueError as e:           # an unknown key in the intake (typed by hand): show it, change nothing
+        _set_text("GpuText", f'intake.json "lighting" "gpu": {e}', "warn")
+        return
+    for r in rows:
+        w = _w(f"Gpu{r['name']}")
+        if w is not None:
+            if r["kind"] == "choice":
+                w.set_selected_option(r["text"])
+            else:
+                w.set_text(unreal.Text(r["text"]))
+        _set_text(f"Gpu{r['name']}Note", r["note"])
+    _set_text("GpuText", message or _gpu_default_text(q), "warn" if message else _spec.MUTED)
+
+
+def _gpu_enable(backend: str) -> None:
+    """Greyed on CPU Lightmass, with the reason; Auto and GPU both may bake on GPU, so both edit."""
+    g = _S["gpu"]
+    g["backend"] = backend
+    box = _w("GpuBox")
+    if box is not None:
+        box.set_is_enabled(backend != "cpu")
+    if backend == "cpu":
+        _set_text("GpuText", "CPU Lightmass is chosen above: these settings are GPU Lightmass's (Auto or GPU "
+                  "Lightmass). CPU bakes use the lighting quality presets.", _spec.MUTED)
+    else:
+        _set_text("GpuText", _gpu_default_text(g["quality"]), _spec.MUTED)
+
+
+def _gpu_commit() -> str | None:
+    """The fields -> the draft (panel_gpu.edits, at the quality they show). Returns None, or the one message naming
+    every bad field (then the draft is unchanged). A panel asset without the rows (built before them) commits nothing."""
+    g = _S["gpu"]
+    if g is None or _w(f"Gpu{_pg.FIELDS[0].name}") is None:
+        return None
+    texts = {f.name: (_combo(f"Gpu{f.name}", "") if f.kind == "choice" else _text(f"Gpu{f.name}")) for f in _pg.FIELDS}
+    try:
+        g["own"] = _pg.edits(texts, g["quality"], g["prof"], g["own"])
+    except ValueError as e:
+        return str(e)
+    return None
+
+
+def _gpu_write(data: dict) -> dict:
+    """The draft into an intake dict ("lighting" "gpu", or no "gpu" when empty; the other keys kept). Returns data."""
+    data["lighting"] = _pg.store(data.get("lighting"), _S["gpu"]["own"])
+    return data
+
+
+def _gpu_watch() -> None:
+    """Every tick (two combo reads): the Lightmass combo enables / greys the section, the Quality combo reloads it
+    (after keeping the edits typed for the previous quality in the draft)."""
+    g = _S["gpu"]
+    if g is None or _w("GpuBox") is None:
+        return
+    backend, q = _bake_choice()
+    q = _gpu_quality(q)
+    if q != g["quality"]:
+        err = _gpu_commit()
+        _gpu_load(q, f"{err} (those edits were dropped; {q} shown)" if err else None)
+        if err:
+            return
+    if backend != g["backend"]:
+        _gpu_enable(backend)
+
+
+def gpu_save() -> None:
+    """Save settings: the fields -> intake "lighting" "gpu" (nothing written when a field is bad)."""
+    from webship import intake as _in
+    if _S["gpu"] is None:
+        return
+    err = _gpu_commit()
+    if err:
+        _set_text("GpuText", err, "warn")
+        _menu._say("warning", "GPU Lightmass settings", err)
+        return
+    _in.save_intake(_gpu_write(_in.load_intake()))
+    _gpu_load(_S["gpu"]["quality"])
+    _set_text("StatusText", "GPU Lightmass settings saved (intake.json lighting.gpu): the next GPU bake uses them, "
+              "here or from tm-step.")
+
+
+def gpu_reset() -> None:
+    """Reset to quality: every owner pin of these settings removed (all qualities); other intake keys kept."""
+    from webship import intake as _in
+    if _S["gpu"] is None:
+        return
+    _S["gpu"]["own"] = _pg.reset(_S["gpu"]["own"])
+    _in.save_intake(_gpu_write(_in.load_intake()))
+    _gpu_load(_S["gpu"]["quality"])
+    _set_text("StatusText", "GPU Lightmass settings reset: each quality bakes with its own values again.")
+
+
 def bake_run() -> None:
     """Bake lighting (the Bake card). CPU: Build Lighting here, with the editor's own progress. GPU: GPU Lightmass here
     when this session has it (WebShip's settings for the quality applied to the map's GPU Lightmass settings, then
@@ -858,10 +996,19 @@ def bake_run() -> None:
     the machine can but this session has no GPU Lightmass, the reopen is offered, and No bakes on CPU here instead."""
     from webship import intake as _in
     backend, quality = _bake_choice()
+    gpu_err = _gpu_commit() if backend != "cpu" else None
+    if gpu_err:                          # a bad GPU field: nothing written, nothing baked (one message)
+        _set_text("GpuText", gpu_err, "warn")
+        _menu._say("warning", "Bake lighting", gpu_err)
+        return
     data = _in.load_intake()
     lt = data.setdefault("lighting", {})
+    gpu_changed = False
+    if backend != "cpu" and _S["gpu"] is not None and (lt.get("gpu") or {}) != _S["gpu"]["own"]:
+        lt = _gpu_write(data)["lighting"]    # the card's GPU settings, read below by gpu_bake.for_project
+        gpu_changed = True
     stored = "auto" if backend == "auto" else backend
-    if (lt.get("backend") or "auto") != stored or lt.get("bake_quality") != quality:
+    if (lt.get("backend") or "auto") != stored or lt.get("bake_quality") != quality or gpu_changed:
         if backend == "auto":
             lt.pop("backend", None)          # absent = auto: the intake stays as tm-intake wrote it
         else:
@@ -941,7 +1088,10 @@ def bake_run() -> None:
             _lp_.bake_now(quality)
         _menu._say("success", "Bake lighting", f"CPU Lightmass {quality} done. Save the map to keep it.")
         return
-    gpu_bake.apply(settings, cfg, _menu._editor_world())
+    applied = gpu_bake.apply(settings, cfg, _menu._editor_world())
+    # what this bake really uses, read back from the settings object (the card's pins included), as the runner logs it
+    unreal.log("WebShip Bake lighting: GPU settings " + json.dumps({"quality": quality, **applied}, sort_keys=True,
+                                                                    default=str))
     sub.set_realtime(False)                  # the full-speed workload, as tm-step's runner does
     sub.launch()
     if not sub.is_running():
@@ -1029,6 +1179,8 @@ ACTIONS = {
     "BtnThreeSite": _menu.three_site,
     "BtnLightApply": light_apply,
     "BtnBakeRun": bake_run,
+    "BtnGpuSave": gpu_save,
+    "BtnGpuReset": gpu_reset,
     "BtnBakeAudit": _menu.bake_audit,
     "BtnBakeApply": _menu.bake_audit_apply,
     "BtnBakeReports": _open_reports,
@@ -1079,6 +1231,7 @@ def _bind(widget) -> None:
     _S["files"] = files
     _light_init(files)
     _bake_init()
+    _gpu_init()                              # after _bake_init: it reads the Lightmass and Quality combos
     _show_page(_S["tab"])                    # the tab the operator was on (the style pass has just reset the buttons)
     refresh_ui()
     unreal.log("WebShip: panel ready")
@@ -1122,6 +1275,7 @@ def _tick(_delta: float) -> None:
                     _bind(w)
         if _S["widget"] is None:
             return
+        _gpu_watch()
         if now - _S["last_files"] >= FILES_EVERY_S:
             _S["last_files"], _S["files"], _S["dirty"] = now, collect_files(_menu._project_dir()), True
         if now - _S["last_quest"] >= QUEST_EVERY_S:

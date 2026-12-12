@@ -122,6 +122,20 @@ report("Lighting card: the Backdrop combo's options are panel_lighting's",
        spec.node("LightBackdrop")["props"]["options"] == ["Auto", "Ground-projected", "Plain dome"])
 report("Lighting card: text boxes use a body text role (lint size)", all(
     spec.node(n)["role"] == "NormalText" and spec.node(n)["font_size"] == 10 for n in ("LightExposure", "LightRotation")))
+# ---- the Bake lighting card's GPU Lightmass settings (panel_gpu.FIELDS), between the combos and Bake lighting
+gpu = ["GpuBox", "GpuText", "BtnGpuSave", "BtnGpuReset"] + [f"Gpu{n}{p}" for n, *_r in panel_spec.GPU_FIELDS
+                                                           for p in ("", "Note")]
+report("GPU settings: in the contract, in the Bake lighting card", all(n in names and n in panel_spec.NAMES
+                                                                       and under(n, "BakeRun_Card") for n in gpu),
+       str([n for n in gpu if not (n in names and n in panel_spec.NAMES and under(n, "BakeRun_Card"))]))
+report("GPU settings: after the quality combo, before Bake lighting",
+       spec.children("BakeRunBox")[-2:] == ["GpuBox", "BakeRunButtons"], str(spec.children("BakeRunBox")))
+report("GPU settings: a combo per choice, a text box per number, a muted small note per row", all(
+    spec.node(f"Gpu{n}")["class"] == ("ComboBoxString" if k == "choice" else "EditableTextBox")
+    and spec.node(f"Gpu{n}Note")["role"] == "SmallText" and spec.node(f"Gpu{n}Note")["color"] == panel_spec.MUTED
+    for n, _l, k, *_r in panel_spec.GPU_FIELDS))
+report("GPU settings: plain buttons (Bake lighting stays the card's one primary)",
+       spec.node("BtnGpuSave")["role"] == spec.node("BtnGpuReset")["role"] == "Button")
 report("state colours are tokens", all(panel_spec.split_color(c)[0] in panel_spec.COLOR_TOKENS
                                        for c in panel_spec.STATE_COLORS.values()), str(panel_spec.STATE_COLORS))
 restyled = [n["name"] for n in panel_spec.restyle_nodes()]

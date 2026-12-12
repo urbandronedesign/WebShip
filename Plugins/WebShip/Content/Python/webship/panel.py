@@ -600,7 +600,7 @@ def refresh_ui() -> None:
     _set_button("BtnLightApply", True, "Set the sky, sun and exposure chosen above and re-run the lighting setup on the "
                 "open map (one undo step, map saved). Bake afterwards.")
     _set_button("BtnBakeRun", True, "Bake the open map with the Lightmass and quality chosen above (GPU: here when this editor has GPU Lightmass, else it offers to reopen with it).")
-    gpu_here = _combo("BakeRunBackend", "").startswith("GPU") and _gpu_subsystem() is not None
+    gpu_here = _combo("BakeRunBackend", "").startswith("GPU") and _gpu_subsystem() is not None and _gpu_fixed_loaded()
     _set_text("BakeRunText", ("GPU Lightmass is loaded in this editor: the bake runs here." if gpu_here else
               "GPU Lightmass is not loaded in this editor: Bake lighting offers to reopen it with GPU Lightmass."
               if _combo("BakeRunBackend", "").startswith("GPU") else "CPU Lightmass runs here, in this editor."))
@@ -665,6 +665,25 @@ def _bake_init() -> None:
             c.set_selected_option(value)
 
 
+def _gpu_fixed_loaded() -> bool:
+    """True when this session's GPU Lightmass is WebShip's FIXED copy (the project's Plugins/GPULightmass junction, with
+    its patch stamp), not the engine's own: a project that enables GPULightmass in its .uproject loads the engine's
+    plugin, whose VoxelizeScene crashes the editor in 5.9 (EXCEPTION_ACCESS_VIOLATION in UnrealEditor_GPULightmass;
+    seen on ArchvizInteriorvol3 from this card, 2026-12-12). Read from the session log, as tm-step.ps1 checks it."""
+    import re
+    proj = _menu._project_dir()
+    if not os.path.isfile(os.path.join(proj, "Plugins", "GPULightmass", "WEBSHIP_GPULIGHTMASS_PATCH.txt")):
+        return False
+    log = os.path.join(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_log_dir()),
+                       unreal.SystemLibrary.get_game_name() + ".log")
+    try:
+        with open(log, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except OSError:
+        return False
+    return re.search(r"InternalLoadLibrary: 'GPULightmass' \('[^']*Plugins/GPULightmass/Binaries", text) is not None
+
+
 def bake_run() -> None:
     """Bake lighting (the Bake card). CPU: Build Lighting here, with the editor's own progress. GPU: GPU Lightmass here
     when this session has it (WebShip's settings for the quality applied to the map's GPU Lightmass settings, then
@@ -689,9 +708,15 @@ def bake_run() -> None:
         _menu._say("success", "Bake lighting", f"CPU Lightmass {quality} done. Save the map to keep it.")
         return
     sub = _gpu_subsystem()
+    if sub is not None and not _gpu_fixed_loaded():
+        sub = None          # the engine's own GPU Lightmass: it crashes the editor in 5.9, never bake with it
+        _why = ("This editor session loaded the engine's own GPU Lightmass (the project enables it), which crashes the "
+                "editor in UE 5.9. WebShip bakes only with its fixed copy.\n\n")
+    else:
+        _why = "This editor session was opened without GPU Lightmass.\n\n"
     if sub is None:
         if not _menu._ask("Bake lighting: GPU Lightmass", (
-                "This editor session was opened without GPU Lightmass.\n\n"
+                _why +
                 "Save, close and reopen this editor with GPU Lightmass now? WebShip prepares it first (its fixed copy "
                 "of the plugin, about 2 minutes the first time; DX12 / SM6 / ray tracing in the project, which "
                 "recompiles the Windows shaders once). When the editor is back, press Bake lighting again.")):

@@ -165,7 +165,12 @@ Also:
   the final mesh nodes (an instanced node is one); Mpix = the colour maps' pixels after the cap. `compress.mjs` checks them
   after the write like the GitHub limits, but an item over its budget only prints a `WARN budgets over` line and records
   `scene_c.json` `budgets: {item: {limit, value, over}}`; the step still passes and `export-all.ps1` shows the verdicts. The
-  GitHub limits keep their exit 3. No profile in `intake.json` (or an unknown one): interior's numbers.
+  GitHub limits keep their exit 3. No profile in `intake.json` (or an unknown one): interior's numbers. Draw calls and Mpix
+  are **scene totals, not a frame**: every primitive of the scene (the viewer draws a fraction after culling; its grass
+  clusters split 5 instanced primitives into ~100 draws) and every non-normal, non-lightmap texel (colour, metal / roughness,
+  occlusion: memory, not screen pixels). `scene_c.json` `budgetsFoliage` (and a second console line) splits both into grass,
+  other plants and the rest (VEGETATION.md item 8: on Serre the foliage is 207 of the 910 draw calls and 64 of the 259 Mpix;
+  what is over is the rest). Overdraw needs a render: the viewer's `?overdraw=1`.
 - **Lightmap denoising** (`denoise_lightmaps.mjs`, before compression): each atlas's covered texels (every
   lightmapped node's lightmap UVs rasterised, as the audit does) are decoded to linear colour (`lightmap_codec.mjs`:
   UE's HQ decode with the directionality left out). Each lightmap entry's charts are put in a tile of their own and
@@ -371,6 +376,8 @@ Combine with `&`, e.g. `?xrscale=0.8&mirrors=0`.
 | `imp=0\|<k>` | on (1) | Foliage impostors (WebGL path; `scene_c/impostors.json`, absent = none): past a species' switch distance (`switch_m` of the contract x k) a plant is drawn as one camera-facing quad sampling its hemi-octahedral atlas (3-frame blend), lit like the plant (its own probe SH, sun + shadow, the light through the leaf, the per-plant ambient and colour jitter), with a dithered cross-fade over 20 % of the switch distance (at least 0.5 m). Grass is left out by default (`impgrass`). `0` = every plant as its mesh; `<k>` scales every switch distance (2 = twice as far). Needs `irr` on; see [VEGETATION.md](VEGETATION.md) item 7 |
 | `impgrass=0\|1` | off | The grass and ground-cover species' impostors (off by default: they read as dark blots instead of a blade field, VEGETATION.md); the trees, palms, ferns and shrubs keep theirs |
 | `impblend=1` | 3 | The impostor samples the nearest atlas frame only (one fetch per atlas instead of three; frame pops as the head moves) |
+| `grassthin=0\|<k>` | on on the Quest tier, off on a desktop GPU | Grass density by distance (WebGL path; [VEGETATION.md](VEGETATION.md) item 8): past 6 m the grass and clover clumps thin out (a stable per-clump hash of the pivot: the same clumps go at the same distance, nothing flickers) down to 55 % of them at 18 m, each shrinking away over a few metres instead of popping, and the clumps that stay scale up (at most 1.5x) so the field keeps its coverage. The tier is the DEVICE's (a headset, phone or software renderer = Quest; `?tier=quest\|hd` forces it, also on an export with one tier). `0` = off; `<k>` = on at any tier with every distance x k (2 = thinning starts twice as far). Saves grass vertices (a quarter to a third of the grass triangles drawn on Serre), not overdraw (the grass is 0-19 % of the foliage fragments); grass impostor species (`impgrass=1`) are not thinned |
+| `overdraw=1\|all` | off | Desktop debug view: foliage overdraw as a heat map (black 0, blue 1, cyan 2, green 3, yellow 4-5, red 6-9, white 10+ layers per pixel), the rest in grey. `1` counts the fragments drawn with the real alpha and depth test (a lower bound of the shading work), `all` every foliage fragment in front of the solid scene, alpha test and depth write off (an upper bound: a tiled GPU loses its early depth test on discarding draws); with `debug=1` the HUD shows the mean and p95 layers and the foliage share of the fragments ([VEGETATION.md](VEGETATION.md) item 8) |
 | `clusters=0` | on | Every foliage InstancedMesh drawn as exported (one bounding sphere: never culled). Default: those with more than 16 instances over more than 12 m are split into spatial clusters of at most 64 instances / 12 m, each culled on its own (`imp=0&clusters=0` = the viewer before item 7) |
 | `leafspec=<k>` | 1 (0.25 with `plantamb=0`) | Override: the probe reflection on foliage without a lightmap x k, on top of the capture mixing (`plantamb=0`: the old 0.25 stopgap is the default) |
 | `shadow=<px>` | 4096 | Shadow map size (baked sun for unlit meshes, unbaked lights) |
@@ -473,7 +480,9 @@ and the Lightmass bake already has the bounce and AO.
 | `pose.js` | Camera pose in the URL: the pure `?pos= ?yaw= ?pitch=` encode / decode and the photo share link (used by `main.js` and `photo.js`) |
 | `impostor_math.js` | Hemi-octahedral impostor maths shared by the bake and the viewer: direction <-> atlas cell, frame axes, blend weights, depth, the suggested switch distance; no imports |
 | `instance_clusters.js` | Splits one InstancedMesh's instances into spatial clusters (k-d or grid), carrying every per-instance attribute, with world bounds; no imports |
-| `impostors.js` | Foliage clusters (`?clusters=`) and impostors (`?imp=`): `installVegetation` (after the probes' irradiance), the cross-fade's mesh side (`patchMeshFade`) and the impostor material built on the plant's own lit material (`makeImpostorMaterial`), the per-frame instance lists (`update`, `hold`); pure `fadeBand` / `fadeFraction` / `ign` / `splitLists` / `checkSpecies` (`tests\impostors.test.mjs`) |
+| `impostors.js` | Foliage clusters (`?clusters=`) and impostors (`?imp=`): `installVegetation` (after the probes' irradiance), the cross-fade's mesh side (`patchMeshFade`) and the impostor material built on the plant's own lit material (`makeImpostorMaterial`), the per-frame instance lists (`update`, `hold`; also the grass units' thinned lists); pure `fadeBand` / `fadeFraction` / `ign` / `splitLists` / `checkSpecies` (`tests\impostors.test.mjs`) |
+| `grass_thin.js` | The foliage budget per device tier (`FOLIAGE_BUDGET`, `foliageTier`, `?grassthin=`): the grass density curve, the per-clump threshold hash, the coverage compensation, the conservative cluster lists and the vertex patch (`tests\quest_budget.test.mjs`) |
+| `overdraw.js` | `?overdraw=1\|all`: the foliage overdraw count pass, its heat view and statistics; `drawSplit` (draw calls / triangles of one render by class) |
 | `light_layers.js` + `light_layers_plan.js` | Light switches: loads `scene_c/layers.json`, binds the base + up to K layer lightmaps per material, the switches (shared uniforms), lamp shades and live lamps; lighting scenarios (`setScenario`: swaps the base under the same layers, `initialScenario` for `?scene=`); `light_layers_plan.js` is the pure part (`?lights=` / `?scene=` parsing, K-slot plan, per-node choice, sampler room, instance rows, a scenario's lights and base slot) |
 
 ### Tools (`Tools\three\`)
@@ -827,6 +836,10 @@ textures and geometries.
   scorer on a small fixture glb with known waste, black, noisy and blocky nodes. The bake audit rules have plain-Python tests on
   recorded facts (`Tests\test_bake_rules.py`, `test_bake_rules_scene.py`, `test_bake_budget.py`, `test_bake_uv.py`,
   `test_bake_log.py`, `test_testbake.py`): no Unreal needed.
+- **Quest foliage budget:** `tests\quest_budget.test.mjs` (the tier defaults, the threshold hash's stability and uniformity, the
+  density curve, the coverage compensation by numeric integration and over hashed clumps, the lists never missing a clump the
+  shader draws, the vertex patch's place, the grass clusters' lists on a real three scene, the overdraw statistics, the export's
+  foliage split).
 - **Impostors and clusters:** `tests\impostor_bake.test.mjs` (the hemi-octahedral mapping round trip and frame <-> cell, the
   frame axes against three's `lookAt`, the atlas layout, species grouping on an in-memory document, dilation, the
   `impostors.json` contract), `tests\instance_clusters.test.mjs` (a partition, bounds holding every member, attributes

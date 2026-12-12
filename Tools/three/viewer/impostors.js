@@ -45,6 +45,9 @@
 //    (lod.js shadowState) and whenever it is redrawn (a lighting scenario: hold()), and impostors cast no shadow.
 //    Stale files: a species whose meshes' names in scene.gltf are not the contract's (or whose nodes do not place them)
 //    is skipped, as the contract says.
+// 3. Grass thinning by distance (?grassthin, grass_thin.js, VEGETATION.md item 8): the grass units (clusters of a grass /
+//    clover InstancedMesh without impostors) get the thinning vertex patch, and in the 'cut' mode their lists are rebuilt
+//    without the clumps the shader surely shrinks away (on the same 0.5 m head moves as the impostor lists).
 // Not covered: the WebGPU path (?post=, lightmap_node.js), ?irr=0 (the impostors copy the plant's per-mesh SH material: no
 // impostors without it; clusters still work), merged plant meshes (no species), wind on the impostor (the quad sways as
 // one card from the template's wind code, the frames do not).
@@ -53,6 +56,7 @@ import { clusterInstancedMesh } from './instance_clusters.js';
 import { isLeafCard, CANOPY, canopyWeight } from './canopy.js';
 import { leafClass, A2C, useA2C } from './foliage.js';
 import { isFoliage } from './wind.js';
+import { isGrassMaterialName, thinHash, thinList, thinUntouched, thinUniformValues, patchThin, THIN_LIST } from './grass_thin.js';
 
 // ---- settings
 // minInstances / minExtentM: an InstancedMesh is clustered above both; maxInstances / maxExtentM: instance_clusters.js
@@ -486,13 +490,19 @@ function srcVersion(src) {
 
 // Installs both parts on the loaded scene (after the probes' irradiance: the plants' materials are their own then).
 //   scene, visual (the glTF scene root), parser (GLTFLoader's), entries (lightmap.js: the lit material slots), ktx2 (the
-//   KTX2Loader), sideUrl ('scene/scene_c/'), opts: { imp: impostorOptions(), clusters: clustersOptions(), irr }.
+//   KTX2Loader), sideUrl ('scene/scene_c/'), opts: { imp: impostorOptions(), clusters: clustersOptions(), irr,
+//   thin: grass_thin.js grassThinOptions() or null }.
 // The clusters are made at once; the impostors once impostors.json and the atlases are in (`ready`, a promise); until then
 // the plants draw as before. -> { update(eye, shadowState), hold(on), ready, stats, units, species, eye, summary() }
 export function installVegetation({ scene, visual, parser, entries, ktx2, sideUrl, opts, fetchJson = u => fetch(u).then(r => (r.ok ? r.json() : null)) }) {
   const t0 = performance.now();
   const eye = { value: new THREE.Vector3() };
-  const stats = { clusteredMeshes: 0, clusters: 0, species: 0, skipped: [], impostorMeshes: 0, placements: 0, msClusters: 0, msImpostors: 0, msLists: 0, rebuilds: 0 };
+  const stats = { clusteredMeshes: 0, clusters: 0, species: 0, skipped: [], impostorMeshes: 0, placements: 0, msClusters: 0, msImpostors: 0, msLists: 0, rebuilds: 0,
+    grassUnits: 0, grassInstances: 0, grassListed: 0 };
+  // grass thinning (grass_thin.js): one set of uniforms for every grass material; the eye is the impostors' (the head)
+  const thin = opts.thin && opts.thin.on ? opts.thin : null;
+  const thinU = thin ? (v => ({ uWsThinEye: eye, uWsThinA: { value: v.a }, uWsThinB: { value: v.b } }))(thinUniformValues(thin, THREE)) : null;
+  let thinReady = false;
   const units = [], bySrc = new Map(), species = [], impSrcs = [];
   // the plants: meshes whose slots are foliage without a lightmap
   const slots = new Map();
@@ -530,14 +540,15 @@ export function installVegetation({ scene, visual, parser, entries, ktx2, sideUr
         if (!set.length) continue;
         const lead = set[0];
         const split = opts.clusters.on && shouldCluster(lead.count, extentOf(lead));
-        if (!split && !set.some(p => impMeshes.has(p))) continue;
+        const grass = set.some(p => matsOf(p).some(m => isGrassMaterialName(m.name)));
+        if (!split && !set.some(p => impMeshes.has(p)) && !(thin && grass)) continue;
         if (!lead.geometry.boundingBox) lead.geometry.computeBoundingBox();
         const groups = split ? clusterInstancedMesh(lead, { maxInstances: CLUSTER.maxInstances, maxExtentM: CLUSTER.maxExtentM }).map(c => c.indices)
           : [Uint32Array.from(all(lead.count))];
         const list = [];
         groups.forEach((idx, k) => {
           const unit = { prims: [], idx, pivots: new Float32Array(idx.length * 3), center: new THREE.Vector3(), radius: 0, sp: null, plain: false,
-            impSrc: null, iSel: [], state: null };
+            impSrc: null, iSel: [], state: null, grass, hash: null, listed: idx.length };
           for (const src of set) {
             const cm = new THREE.InstancedMesh(clusterGeometry(src.geometry, idx.length), null, idx.length);
             Object.defineProperty(cm, 'material', { get: () => src.material, set() {}, configurable: true });
@@ -556,6 +567,10 @@ export function installVegetation({ scene, visual, parser, entries, ktx2, sideUr
             unit.prims.push({ src, cm, ver: srcVersion(src) });
           }
           for (let i = 0; i < idx.length; i++) pivot(lead, idx[i], unit.pivots.subarray(3 * i, 3 * i + 3));
+          if (grass) {
+            unit.hash = new Float32Array(idx.length);
+            for (let i = 0; i < idx.length; i++) unit.hash[i] = thinHash(unit.pivots.subarray(3 * i, 3 * i + 3));
+          }
           const s = unit.prims[0].cm.boundingSphere.clone().applyMatrix4(unit.prims[0].cm.matrixWorld);
           unit.center.copy(s.center); unit.radius = s.radius;
           unit.state = 'full';
@@ -697,6 +712,7 @@ export function installVegetation({ scene, visual, parser, entries, ktx2, sideUr
   // the meshes' side of the fade on every material of every species' primitive (again on a material swap), and a new
   // impostor material when its template was swapped (the P key, a variant)
   function patchAll() {
+    if (thinReady) for (const u of units) if (isThin(u)) for (const p of u.prims) for (const m of matsOf(p.src)) patchThin(m, thinU);
     for (const u of units) {
       if (!u.sp) continue;
       for (const p of u.prims) for (const m of matsOf(p.src)) patchMeshFade(m, u.sp.meshFade);
@@ -710,6 +726,8 @@ export function installVegetation({ scene, visual, parser, entries, ktx2, sideUr
       if (tpl && tpl !== r.tpl) { r.tpl = tpl; r.mesh.material = makeImpostorMaterial(tpl, r.sp.spec, { eye, fade: r.sp.fade, cutoff: r.sp.cutoff, nearest: r.sp.nearest }); }
     }
   }
+  // a grass unit thinned by distance: grass, no impostor species (?impgrass=1 leaves those alone), thinning on
+  const isThin = u => !!(thin && thinReady && u.grass && !u.sp && u.hash);
   // an impostor source's list: the union of its units' selections (source instance indices)
   function flush() {
     for (const r of impSrcs) {
@@ -739,7 +757,23 @@ export function installVegetation({ scene, visual, parser, entries, ktx2, sideUr
     const t = performance.now();
     let d = new Float32Array(256);
     for (const u of units) {
-      if (!u.sp) continue;
+      if (!u.sp) {
+        if (!isThin(u)) continue;
+        // grass: the members the shader can still draw from here (conservative by THIN_LIST.marginM)
+        const n = u.idx.length;
+        let keep = null;
+        if (!thinUntouched(e.distanceTo(u.center), u.radius, thin.curve, thin.k)) {
+          if (d.length < n) d = new Float32Array(n);
+          for (let i = 0; i < n; i++) d[i] = Math.hypot(u.pivots[3 * i] - e.x, u.pivots[3 * i + 1] - e.y, u.pivots[3 * i + 2] - e.z);
+          keep = thinList(d.subarray(0, n), u.hash, thin.curve, thin.k, THIN_LIST.marginM);
+        }
+        const key = keep && keep.length < n ? `t${keep.join(',')}` : 'full';
+        if (key === u.state) continue;
+        u.state = key;
+        setUnit(u, keep && keep.length < n ? keep : all(n), []);
+        u.listed = keep && keep.length < n ? keep.length : n;
+        continue;
+      }
       const { near, far } = u.sp.band, n = u.plain ? 1 : u.idx.length;
       const side = clusterSide(e.distanceTo(u.center), u.radius, near, far);
       let key = side, ml = null, il = null;
@@ -768,7 +802,7 @@ export function installVegetation({ scene, visual, parser, entries, ktx2, sideUr
   let mode = null, holding = false, last = null, frames = 0;
   function setAll(m) {
     for (const u of units) {
-      if (!u.sp) { if (u.state !== 'full') { setUnit(u, all(u.idx.length), []); u.state = 'full'; } continue; }
+      if (!u.sp) { if (u.state !== 'full') { setUnit(u, all(u.idx.length), []); u.state = 'full'; u.listed = u.idx.length; } continue; }
       if (u.state === m) continue;
       const n = u.plain ? 1 : u.idx.length;
       setUnit(u, all(n), m === 'shader' ? all(n) : []);
@@ -779,11 +813,12 @@ export function installVegetation({ scene, visual, parser, entries, ktx2, sideUr
   function update(eyePos, shadow) {
     eye.value.copy(eyePos);
     frames++;
-    const m = holding || !species.length ? 'hold' : shadow === 'frozen' || shadow === 'free' ? 'cut' : 'shader';
+    const m = holding || (!species.length && !thinReady) ? 'hold' : shadow === 'frozen' || shadow === 'free' ? 'cut' : 'shader';
     for (const sp of species) sp.fade.value.z = m === 'hold' ? 0 : 1;
     if (m !== mode) { mode = m; last = null; for (const u of units) if (u.sp) u.state = null; }
-    if (frames % 30 === 1 && species.length) patchAll();
+    if (frames % 30 === 1 && (species.length || thinReady)) patchAll();
     syncVersions();
+    if (thinReady && frames % 30 === 1) grassStats();
     if (m !== 'cut') { setAll(m); return; }
     if (last && last.distanceTo(eyePos) < IMPOSTOR.moveStepM && !units.some(u => u.state === null)) { flush(); return; }
     last = (last || new THREE.Vector3()).copy(eyePos);
@@ -806,6 +841,14 @@ export function installVegetation({ scene, visual, parser, entries, ktx2, sideUr
     if (camera && !holding) eye.value.setFromMatrixPosition(camera.matrixWorld);
     if (prevBR) return prevBR.call(this, renderer, sc, camera, ...rest);
   };
-  return { update, hold, ready, stats, units, species, eye,
-    summary: () => `${stats.clusters} clusters of ${stats.clusteredMeshes} instanced meshes; impostors: ${stats.species} species, ${stats.placements} placements` };
+  function grassStats() {
+    let n = 0, l = 0, k = 0;
+    for (const u of units) if (isThin(u)) { k++; n += u.idx.length; l += u.listed; }
+    stats.grassUnits = k; stats.grassInstances = n; stats.grassListed = l;
+  }
+  // the grass patch once the species are known (a grass species with impostors is not thinned)
+  ready.then(() => { if (thin) { thinReady = true; for (const u of units) if (u.sp === null) u.state = null; patchAll(); grassStats(); } }).catch(() => {});
+  return { update, hold, ready, stats, units, species, eye, thin,
+    summary: () => `${stats.clusters} clusters of ${stats.clusteredMeshes} instanced meshes; impostors: ${stats.species} species, ${stats.placements} placements` +
+      (thin ? `; grass thinned (x${thin.k}): ${stats.grassListed} of ${stats.grassInstances} clumps listed` : '') };
 }

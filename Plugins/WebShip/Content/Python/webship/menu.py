@@ -38,12 +38,10 @@ def _uproject() -> str:
 
 
 def webship_root() -> str:
-    """The WebShip folder (Tools/, Docs/). The plugin reaches projects through a junction: resolve it."""
-    here = os.path.realpath(__file__)                      # <WebShip>/Plugins/WebShip/Content/Python/webship/menu.py
-    root = os.path.normpath(os.path.join(os.path.dirname(here), *[".."] * 5))
-    if not os.path.isfile(os.path.join(root, "Tools", "webship.ps1")):
-        raise RuntimeError(f"Tools/webship.ps1 not found under {root} (is Plugins/WebShip a junction to WebShip?)")
-    return root
+    """The WebShip toolkit folder (Tools/, Docs/): machine.json's webship_root (an engine-installed plugin), else the
+    folder the plugin sits in (repo / toolkit layout, through a junction). See webship/machine.py."""
+    from webship import machine
+    return machine.webship_root(plugin_file=__file__)
 
 
 TITLE_PREFIX = "WebShip: "

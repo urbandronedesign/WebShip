@@ -1,7 +1,6 @@
 # Plan: WebShip production pipeline — WebXR project template, automated Twinmotion export, fleet install, headless batch
 
-Status: **proposal for the owner's decisions** (2026-12-12). Nothing here is built yet. The decisions are
-listed in section 9; everything else follows from them.
+Status: **decided 2026-12-12** (owner: "go with your recommendations for D1-D8 and start"). Decisions in section 9.
 
 ## 1. Goal
 
@@ -240,15 +239,15 @@ never on the owner's interactive session (tests use the build-node account or a 
 A Twinmotion plugin (no SDK), macOS / Linux build nodes, cloud render farms, the paused Unreal Quest APK
 (still built through the C++ path on request), automatic publishing to a public site without a person's OK.
 
-## 9. Decisions for the owner
+## 9. Decisions (taken 2026-12-12: the recommendations below)
 
-| # | Decision | Recommended |
+| # | Decision | Taken |
 | --- | --- | --- |
-| D1 | Pinned Twinmotion version for automation | **2026.2** (current, same cooked-editor build as tested above); 2025.2 kept for assisted mode |
+| D1 | Pinned Twinmotion version for automation | **2026.2**; the driver always opens a **copy** of the `.tm` (2026.2 upgrades a 2025.2 file when it saves); 2025.2 (the S1 version) kept as the second supported version |
 | D2 | Template kind | **Blueprint-only + WebShip as an engine plugin** (no Visual Studio on workstations) |
 | D3 | Build node(s) | One dedicated RTX machine with an auto-logon local account to start; add nodes later (same installer) |
 | D4 | GPU Lightmass patch | **Ship it prebuilt** in the toolkit (no VS anywhere); build-from-source stays as fallback |
 | D5 | Unreal install | Epic Launcher on each PC (simplest, licence-clean); a studio Installed Build from the NAS only if machines are many |
-| D6 | Shared storage | A NAS share `\\NAS\WebShip\{inbox,jobs,out,machines}` (name to give) |
-| D7 | Notifications | Teams / Slack webhook or none |
+| D6 | Shared storage | `machine.json` `data_root`: a local folder by default (`C:\WebShipData\{inbox,jobs,out,machines}`); point it at a NAS share when the team has one, nothing else changes |
+| D7 | Notifications | **None** for now (a webhook URL in `machine.json` can be added later) |
 | D8 | Batch outputs by default | Web site + Quest app (native) + report; publishing to GitHub Pages stays manual |

@@ -1,0 +1,121 @@
+"""This machine's WebShip settings: %ProgramData%\\WebShip\\machine.json (written by Tools\\install\\Install-WebShip.ps1).
+
+One file holds every machine-specific path, so no script carries a default that only fits one PC (Docs/PLAN_PIPELINE.md,
+section 3). Every key is optional: a missing file or key falls back to DEFAULTS, and a toolkit found next to the plugin
+(the repo / toolkit layout) still works without any machine.json.
+
+    {
+      "role": "workstation" | "buildnode",
+      "webship_root": "C:\\\\WebShip",                       # the toolkit: Tools\\, Docs\\, Plugins\\
+      "engine_dir": "C:\\\\Program Files\\\\Epic Games\\\\UE_5.9\\\\Engine",
+      "twinmotion_exe": "...\\\\TwinmotionCookedEditor-Win64-Shipping.exe",
+      "twinmotion_version": "2026.2",
+      "projects_root": "C:\\\\WebShipProjects",              # new projects go here
+      "data_root": "C:\\\\WebShipData",                      # inbox\\ jobs\\ out\\ machines\\ (a NAS share works too)
+      "max_editors": 2,                                   # headless editors at once (RAM)
+      "gpus": 1,                                          # bakes at once (one per GPU)
+      "webhook_url": null                                 # batch notifications (decision D7: none)
+    }
+
+WEBSHIP_MACHINE=<path> points at another file (tests, a second configuration). Pure Python: no unreal import.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+SCHEMA = 1
+ENGINE_DEFAULT = r"C:\Program Files\Epic Games\UE_5.9\Engine"
+DEFAULTS: dict = {
+    "schema": SCHEMA,
+    "role": "workstation",
+    "webship_root": None,             # None: found from the plugin's own location (see webship_root())
+    "engine_dir": ENGINE_DEFAULT,
+    "twinmotion_exe": None,           # None: the .tm file association (tmfile.twinmotion_command)
+    "twinmotion_version": "2026.2",
+    "projects_root": r"C:\WebShipProjects",
+    "data_root": r"C:\WebShipData",
+    "max_editors": 2,
+    "gpus": 1,
+    "webhook_url": None,
+}
+ROLES = ("workstation", "buildnode")
+DATA_DIRS = ("inbox", "jobs", "out", "machines")
+
+
+def path() -> Path:
+    """Where this machine's settings live."""
+    env = os.environ.get("WEBSHIP_MACHINE")
+    if env:
+        return Path(env)
+    return Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "WebShip" / "machine.json"
+
+
+def load(file: str | Path | None = None) -> dict:
+    """The settings, DEFAULTS filled in. A file that exists but does not parse raises (a broken machine.json must
+    not silently become the defaults: a batch would then write to the wrong disk)."""
+    p = Path(file) if file else path()
+    data = dict(DEFAULTS)
+    if p.is_file():
+        with open(p, encoding="utf-8-sig") as f:          # -sig: tolerate a BOM written by PowerShell
+            raw = json.load(f)
+        if not isinstance(raw, dict):
+            raise ValueError(f"{p}: expected a JSON object")
+        unknown = sorted(set(raw) - set(DEFAULTS))
+        if unknown:
+            raise ValueError(f"{p}: unknown keys {unknown} (known: {sorted(DEFAULTS)})")
+        data.update({k: v for k, v in raw.items() if v is not None})     # null = the default
+    validate(data)
+    return data
+
+
+def validate(data: dict) -> None:
+    if data["role"] not in ROLES:
+        raise ValueError(f"machine.json role must be one of {ROLES}, not {data['role']!r}")
+    for k in ("max_editors", "gpus"):
+        if not isinstance(data[k], int) or data[k] < 1:
+            raise ValueError(f"machine.json {k} must be a whole number >= 1, not {data[k]!r}")
+
+
+def save(data: dict, file: str | Path | None = None) -> Path:
+    """Write the settings (UTF-8, no BOM: Node and Python read it too)."""
+    full = dict(DEFAULTS)
+    full.update(data)
+    validate(full)
+    p = Path(file) if file else path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with open(p, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(full, f, indent=2)
+        f.write("\n")
+    return p
+
+
+def _is_toolkit(root: Path) -> bool:
+    return (root / "Tools" / "webship.ps1").is_file()
+
+
+def webship_root(settings: dict | None = None, plugin_file: str | None = None) -> str:
+    """The toolkit folder (Tools/, Docs/). machine.json wins; else the folder the plugin sits in (repo / toolkit
+    layout, through a junction: resolved). Raises with what to do when neither has Tools/webship.ps1."""
+    s = settings if settings is not None else load()
+    if s.get("webship_root"):
+        root = Path(s["webship_root"])
+        if _is_toolkit(root):
+            return str(root)
+        raise RuntimeError(f"machine.json webship_root {root} has no Tools\\webship.ps1: reinstall the toolkit or fix {path()}")
+    here = os.path.realpath(plugin_file or __file__)        # <root>/Plugins/WebShip/Content/Python/webship/<file>
+    root = Path(os.path.normpath(os.path.join(os.path.dirname(here), *[".."] * 5)))
+    if _is_toolkit(root):
+        return str(root)
+    raise RuntimeError("WebShip toolkit not found: run Tools\\install\\Install-WebShip.ps1 (it writes webship_root to "
+                       f"{path()}), or put the plugin in <toolkit>\\Plugins\\WebShip")
+
+
+def data_dir(name: str, settings: dict | None = None) -> Path:
+    """<data_root>/<name> for name in DATA_DIRS."""
+    if name not in DATA_DIRS:
+        raise ValueError(f"unknown data folder {name!r} (known: {DATA_DIRS})")
+    s = settings if settings is not None else load()
+    return Path(s["data_root"]) / name

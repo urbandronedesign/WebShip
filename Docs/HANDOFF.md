@@ -22,6 +22,14 @@ and the vegetation plan are what is left.
   `scale_check.mjs` in every compress, foliage colour (light through the leaf, sky reflection reduced), leaf cut-outs from
   the colour alpha (`UseColorAlpha` on M_WS_Foliage), Serre 283 -> 200 MB (texture ranking, normal sizing, packed collision,
   lazy light layers).
+- **Thin-wall glass (UE_TO_WEBXR.md section 9):** M_WS_Glass is now a clear dielectric. It uses Surface ForwardShading
+  and SSR, has no refraction, and its opacity rises with Fresnel in real time only. Lightmass sees
+  `OpacityAmount x (1 - lum(tint))`. The Materials step's glass rule (`webship/glass.py`) makes single-sheet panes
+  two-sided per instance and raises opacity 0 to 0.05. The export writes `extras.webship_glass` v1, `doubleSided` and
+  `KHR_materials_ior` (the viewer contract and the precedence rule are in that section). On a Serre scratch copy:
+  `plastic_serre6` became two-sided (89 % single-faced), the other 26 glass instances stayed one-sided, and opacity
+  0 -> 0.05 on 7 of them. The viewer does not read the marker yet. **Re-run Materials, then bake and export,** on
+  projects made before this change.
 
 **Waiting on the owner:**
 - Serre's lamp start state on the web: lamps on (as now; 200 MB at start) or as baked (`?lights=baked`; 165 MB at start,

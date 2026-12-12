@@ -20,6 +20,7 @@ import time
 import unreal
 
 from webship import foliage_alpha as _alpha
+from webship import glass as _glass
 from webship import intake as _intake
 from webship import materials_features as _features
 
@@ -32,7 +33,11 @@ MASTERS = {   # name: (blend, two_sided, domain, emissive, opacity)
     "M_WS_Emissive": ("BLEND_OPAQUE", False, "MD_SURFACE", True, None),
     "M_WS_Decal": ("BLEND_TRANSLUCENT", False, "MD_DEFERRED_DECAL", False, "opacity"),
     # Twinmotion glass (M_StdTranslucentNEW): Metallic 1, Roughness 0, TintColor, OpacityAmount 0.03-0.9 (SUITE_1's
-    # 20 glass instances, 2026-11-13). No refraction (mobile); forward-shaded surface for reflections.
+    # 20 glass instances, 2026-11-13). Thin-wall glass (Docs/UE_TO_WEBXR.md "Glass (thin walls)"): dielectric (metallic
+    # 0, black diffuse), Surface ForwardShading, no refraction, opacity raised toward 1 at grazing angles by a Fresnel
+    # term (realtime only: Lightmass sees OpacityAmount x (1 - luminance(tint)), the glTF bake the plain OpacityAmount).
+    # One-sided here; single panes are made two-sided per instance by glass_rule (a slab with its own back faces must
+    # stay one-sided).
     "M_WS_Glass": ("BLEND_TRANSLUCENT", False, "MD_SURFACE", False, "glass"),
     # same graph as M_WS_Opaque + a shading model: a Material Instance cannot change its parent's shading model, so a
     # glTF clearcoat / sheen material needs its own master (materials_features.py: what the exporter reads from where)
@@ -49,7 +54,10 @@ SCALARS = {"RoughnessAmount": 1.0, "RoughnessMin": 0.0, "MetallicAmount": 0.0, "
 # ClearCoatAmount 0.75 must not land on every opaque instance)
 FEATURE_DEFAULTS = {"ClearCoatAmount": 1.0, "ClearCoatRoughness": 0.05, "ClothAmount": 1.0,
                     # M_WS_Foliage: opacity mask from ColorMap.A instead of OpacityMap.R (color_alpha sets it)
-                    "UseColorAlpha": 0.0}
+                    "UseColorAlpha": 0.0,
+                    # M_WS_Glass: how far the opacity rises to 1 at grazing angles (0 = the old flat opacity), and the
+                    # share of the tint kept as diffuse colour (0 = clear dielectric glass; Lightmass always sees the tint)
+                    "FresnelOpacity": 1.0, "GlassDiffuse": 0.0}
 VECTORS = {"TintColor": (1, 1, 1, 1), "UVOffsetAndScale": (0, 0, 1, 1), "LuminanceFilter": (1, 1, 1, 1),
            "FuzzColor": (1, 1, 1, 1)}
 # Twinmotion master (root name) -> WebShip master; StdOpaque goes to Masked when it uses an opacity map
@@ -190,6 +198,15 @@ def _custom_input(name: str):
     return ci
 
 
+def _try_set(obj, prop: str, value) -> bool:
+    """set_editor_property when the engine has the property (names move between versions); False when it does not."""
+    try:
+        obj.set_editor_property(prop, value)
+        return True
+    except Exception:
+        return False
+
+
 def _build_master(name: str) -> unreal.Material:
     blend, two_sided, domain, emissive, opacity = MASTERS[name]
     path = f"{FOLDER}/{name}"
@@ -203,9 +220,14 @@ def _build_master(name: str) -> unreal.Material:
     mat.set_editor_property("two_sided", two_sided)
     mat.set_editor_property("material_domain", getattr(unreal.MaterialDomain, domain))
     if opacity == "glass":
-        mat.set_editor_property("translucency_lighting_mode", unreal.TranslucencyLightingMode.TLM_SURFACE)
-        # the exporter writes KHR_materials_ior from MP_Refraction only in this mode (else a fixed ior 1.0)
-        mat.set_editor_property("refraction_method", unreal.RefractionMode.RM_INDEX_OF_REFRACTION)
+        # Surface ForwardShading: per-pixel specular from every light + reflection captures (TLM_SURFACE, "Surface
+        # TranslucencyVolume", lit glass from the coarse translucency volume: no sharp highlight)
+        mat.set_editor_property("translucency_lighting_mode", unreal.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
+        # thin glass does not refract (a pane offsets the view by its thickness only; UE's screen-space refraction
+        # bent the whole view behind every pane, and mobile skips it). The glTF ior is written after the export
+        # (gltf_scene.tag_glass): the exporter writes 1.0 unless the material uses RM_IndexOfRefraction.
+        mat.set_editor_property("refraction_method", unreal.RefractionMode.RM_NONE)
+        _try_set(mat, "screen_space_reflections", True)    # SSR on forward-shaded translucency (desktop)
     if name in SHADING:
         mat.set_editor_property("shading_model", getattr(unreal.MaterialShadingModel, SHADING[name]))
     g = _Graph(mat)
@@ -240,7 +262,17 @@ def _build_master(name: str) -> unreal.Material:
     g.link(g.scalar("ColorMapSaturation"), "", sat, "")
     g.link(sat, "", frac, "")
     g.link(frac, "", desat, "Fraction")
-    g.out(desat, "", P.MP_BASE_COLOR)
+    if opacity == "glass":
+        # clear dielectric glass has no diffuse: realtime base colour = tint x GlassDiffuse (default 0, black). GPU
+        # Lightmass (simplified material: the Lightmass input) keeps the tint for the light bouncing off the glass. CPU
+        # Lightmass compiles BaseColor for its transmission WITHOUT its Lightmass compiler (LightmassRender.cpp, MP_Opacity:
+        # Compiler, not ProxyCompiler), so it sees the realtime black: the opacity below makes up for it
+        gd = g.mul(desat, g.scalar("GlassDiffuse"))
+        bc = g.node(unreal.MaterialExpressionLightmassReplace)
+        g.link(gd, "", bc, "Realtime"); g.link(desat, "", bc, "Lightmass")
+        g.out(bc, "", P.MP_BASE_COLOR)
+    else:
+        g.out(desat, "", P.MP_BASE_COLOR)
 
     if True:   # every master (decals included: DBuffer normal)
         # normal: linear map unpacked x2-1, green flipped by InvertNormal, flattened by NormalMapAmount
@@ -269,7 +301,12 @@ def _build_master(name: str) -> unreal.Material:
     g.link(g.scalar("RoughnessMin"), "", rmax, "B")
     g.link(rmax, "", rough, "")
     g.out(rough, "", P.MP_ROUGHNESS)
-    g.out(g.mul(g.tex("MetallicMap", uv, srgb=False), g.scalar("MetallicAmount"), "R"), "", P.MP_METALLIC)
+    if opacity == "glass":
+        # glass is a dielectric: Twinmotion's Metallic 1 turned panes into tinted mirrors (the base colour became the
+        # specular colour) and kills glTF transmission (it only applies to the non-metallic part)
+        g.out(g.node(unreal.MaterialExpressionConstant, r=0.0), "", P.MP_METALLIC)
+    else:
+        g.out(g.mul(g.tex("MetallicMap", uv, srgb=False), g.scalar("MetallicAmount"), "R"), "", P.MP_METALLIC)
     g.out(g.scalar("SpecularAmount"), "", P.MP_SPECULAR)
     if domain == "MD_SURFACE" and opacity != "glass":
         ao =g.node(unreal.MaterialExpressionLinearInterpolate)
@@ -311,7 +348,29 @@ def _build_master(name: str) -> unreal.Material:
         g.link(g.node(unreal.MaterialExpressionConstant, r=1.0), "", use, "A")
         g.link(omap, "", use, "B")
         g.link(g.scalar("UseOpacityMap"), "", use, "Alpha")
-        g.out(g.mul(use, g.scalar("OpacityAmount")), "", P.MP_OPACITY)
+        flat = g.mul(use, g.scalar("OpacityAmount"))
+        # realtime: lerp(opacity, 1, Fresnel x FresnelOpacity), the reflection of real glass rising toward grazing
+        # angles (a translucent surface's specular is scaled by its opacity). Base reflect fraction 0: head-on the
+        # opacity is exactly OpacityAmount, which is also what the glTF bake sees (ExportMaterialProxy.h: the camera
+        # vector is the vertex normal there). Lightmass: no Fresnel (its compiler fixes the camera vector to +Z, which
+        # would make every wall pane opaque to the bake).
+        fres = g.node(unreal.MaterialExpressionFresnel, exponent=5.0, base_reflect_fraction=0.0)
+        rise = g.node(unreal.MaterialExpressionLinearInterpolate)
+        g.link(flat, "", rise, "A"); g.link(g.node(unreal.MaterialExpressionConstant, r=1.0), "", rise, "B")
+        g.link(g.mul(fres, g.scalar("FresnelOpacity")), "", rise, "Alpha")
+        # Lightmass opacity = OpacityAmount x (1 - luminance(tint)). CPU Lightmass passes lerp(1, BaseColor, Opacity) and
+        # sees a black BaseColor (above), GPU Lightmass passes 1 - Opacity: both then let through 1 - op + op x lum(tint),
+        # the grey level of what the old white-diffuse master passed (white glass: everything; Serre's 0.42 film took
+        # 30 % of the floor's light in a Preview bake when it counted as 0.42 grey). The tint's colour is lost in the bake.
+        lum = g.node(unreal.MaterialExpressionDotProduct)
+        g.link(desat, "", lum, "A")
+        g.link(g.node(unreal.MaterialExpressionConstant3Vector, constant=unreal.LinearColor(0.2126, 0.7152, 0.0722, 1)), "", lum, "B")
+        clear = g.node(unreal.MaterialExpressionOneMinus)
+        g.link(lum, "", clear, "")
+        lm_op = g.mul(flat, clear)
+        op = g.node(unreal.MaterialExpressionLightmassReplace)
+        g.link(rise, "", op, "Realtime"); g.link(lm_op, "", op, "Lightmass")
+        g.out(op, "", P.MP_OPACITY)
     if opacity == "glass":
         g.out(g.scalar("IndexOfRefraction"), "", _mp("REFRACTION"))
     if name == "M_WS_ClearCoat":     # exporter: factor = CustomData0, roughness = CustomData1
@@ -585,6 +644,141 @@ def color_alpha(content_root: str = "/Game") -> dict:
     return out
 
 
+def _two_sided_override(mi):
+    """(override on, two-sided) of a material instance's base property overrides."""
+    o = mi.get_editor_property("base_property_overrides")
+    return bool(o.get_editor_property("override_two_sided")), bool(o.get_editor_property("two_sided"))
+
+
+def set_two_sided(mi, two_sided: bool) -> bool:
+    """Make a glass instance two-sided (override on) or put it back on the master's one-sided (override off). Returns
+    True when it changed. The glTF exporter (doubleSided) and Lightmass read the instance's IsTwoSided, overrides
+    included."""
+    on, two = _two_sided_override(mi)
+    if (on and two) == bool(two_sided) and (two_sided or not on):
+        return False
+    o = mi.get_editor_property("base_property_overrides")
+    o.set_editor_property("override_two_sided", bool(two_sided))
+    o.set_editor_property("two_sided", bool(two_sided))
+    mi.set_editor_property("base_property_overrides", o)
+    MEL.update_material_instance(mi)
+    return True
+
+
+def _glass_instances(content_root: str = "/Game") -> list:
+    reg = unreal.AssetRegistryHelpers.get_asset_registry()
+    out = []
+    for a in reg.get_assets_by_class(unreal.TopLevelAssetPath("/Script/Engine", "MaterialInstanceConstant")):
+        if not str(a.package_name).startswith(content_root):
+            continue
+        mi = a.get_asset()
+        root = _root(mi)
+        if root is not None and root.get_name() == _glass.GLASS_MASTER:
+            out.append(mi)
+    return out
+
+
+def glass_geometry(world) -> dict:
+    """{glass instance path: [single-faced cm2, total cm2]} over every static mesh component of the world (instances
+    counted once per instance): which glass is a single sheet of triangles (glass.single_faced). Read through
+    Geometry Script, LOD0 render data, one read per mesh."""
+    q, lists = unreal.GeometryScript_MeshQueries, unreal.GeometryScript_List
+    read = unreal.GeometryScriptMeshReadLOD()
+    read.set_editor_property("lod_type", unreal.GeometryScriptLODType.RENDER_DATA)
+    cache: dict = {}
+    stats: dict = {}
+    for actor in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.Actor):
+        for comp in actor.get_components_by_class(unreal.StaticMeshComponent):
+            mesh = comp.static_mesh
+            if mesh is None:
+                continue
+            slots = {}
+            for i in range(comp.get_num_materials()):
+                m = comp.get_material(i)
+                if isinstance(m, unreal.MaterialInstance) and (_root(m) or m).get_name() == _glass.GLASS_MASTER:
+                    slots[i] = m.get_path_name()
+            if not slots:
+                continue
+            key = (mesh.get_path_name(), tuple(sorted(slots)))
+            if key not in cache:
+                dm, outcome = unreal.GeometryScript_AssetUtils.copy_mesh_from_static_mesh(
+                    mesh, unreal.DynamicMesh(), unreal.GeometryScriptCopyMeshFromAssetOptions(), read)
+                if outcome != unreal.GeometryScriptOutcomePins.SUCCESS:
+                    cache[key] = {}
+                else:
+                    pos = [(v.x, v.y, v.z) for v in lists.convert_vector_list_to_array(q.get_all_vertex_positions(dm, False)[1])]
+                    tris = [(pos[t.x], pos[t.y], pos[t.z])
+                            for t in lists.convert_triangle_list_to_array(q.get_all_triangle_indices(dm, False)[1])]
+                    ids = lists.convert_index_list_to_array(unreal.GeometryScript_Materials.get_all_triangle_material_i_ds(dm)[1])
+                    cache[key] = _glass.section_stats(tris, list(ids), set(slots))
+            n = comp.get_instance_count() if isinstance(comp, unreal.InstancedStaticMeshComponent) else 1
+            for i, (single, total) in cache[key].items():
+                row = stats.setdefault(slots[i], [0.0, 0.0])
+                row[0] += single * n
+                row[1] += total * n
+    return stats
+
+
+def glass_rule(world, content_root: str = "/Game") -> dict:
+    """Thin-wall glass on every M_WS_Glass instance (Docs/UE_TO_WEBXR.md "Glass (thin walls)"): two-sided when the
+    glass is a single sheet of triangles (intake.json "materials": {"glass": {"two_sided": "auto" | "all" | "none"}}),
+    and OpacityAmount raised to the floor ("min_opacity", default 0.05: Twinmotion's opacity 0 glass rendered nothing).
+    Idempotent: an instance already right is not touched or saved; every value is read back after the change.
+    Returns {"decisions": {path: {...}}, "changed": [lines], "unused": n}."""
+    cfg = _glass.config(_intake.load_intake().get("materials"))
+    decisions = _glass.decide(glass_geometry(world), cfg["two_sided"])
+    out = {"decisions": decisions, "changed": [], "unused": 0, "config": cfg}
+    for mi in _glass_instances(content_root):
+        path = mi.get_path_name()
+        dirty = []
+        d = decisions.get(path)
+        if d is None:
+            out["unused"] += 1          # not placed in the map: not exported, leave its sidedness alone
+        elif set_two_sided(mi, d["two_sided"]):
+            on, two = _two_sided_override(mi)
+            if (on and two) != d["two_sided"]:
+                raise RuntimeError(f"{mi.get_name()}: the two-sided override did not stick")
+            dirty.append(("two-sided" if d["two_sided"] else "one-sided") +
+                         (f" ({d['share']:.0%} of {d['m2']} m2 single-faced)" if d["share"] is not None else ""))
+        if MEL.get_material_instance_scalar_parameter_value(mi, "UseOpacityMap") < 0.5:
+            v = MEL.get_material_instance_scalar_parameter_value(mi, "OpacityAmount")
+            floor = _glass.floored_opacity(v, cfg["min_opacity"])
+            if floor is not None:
+                MEL.set_material_instance_scalar_parameter_value(mi, "OpacityAmount", floor)
+                MEL.update_material_instance(mi)
+                got = MEL.get_material_instance_scalar_parameter_value(mi, "OpacityAmount")
+                if abs(got - floor) > 1e-4:
+                    raise RuntimeError(f"{mi.get_name()}: OpacityAmount {got}, wanted {floor}")
+                dirty.append(f"OpacityAmount {v:.3f} -> {floor:.3f}")
+        if dirty:
+            unreal.EditorAssetLibrary.save_loaded_asset(mi, False)
+            out["changed"].append(f"{mi.get_name()}: " + ", ".join(dirty))
+    two = sum(1 for d in decisions.values() if d["two_sided"])
+    unreal.log(f"WebShip materials: glass {len(decisions)} placed instances, {two} two-sided, "
+               f"{len(out['changed'])} changed, {out['unused']} unused")
+    return out
+
+
+def glass_markers(world) -> dict:
+    """{glTF material name (= the UE instance name): extras.webship_glass} for every M_WS_Glass instance placed in the
+    world, from the instance's own values (gltf_scene.tag_glass writes them after the export)."""
+    out = {}
+    for actor in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.Actor):
+        for comp in actor.get_components_by_class(unreal.StaticMeshComponent):
+            for m in comp.get_materials() or []:
+                if m is None or m.get_name() in out or not isinstance(m, unreal.MaterialInstance):
+                    continue
+                if (_root(m) or m).get_name() != _glass.GLASS_MASTER:
+                    continue
+                sc = lambda n: MEL.get_material_instance_scalar_parameter_value(m, n)  # noqa: E731
+                tint = MEL.get_material_instance_vector_parameter_value(m, "TintColor")
+                out[m.get_name()] = _glass.marker(
+                    m.is_two_sided() if hasattr(m, "is_two_sided") else all(_two_sided_override(m)),
+                    sc("IndexOfRefraction"), (tint.r, tint.g, tint.b), sc("OpacityAmount"),
+                    max(sc("RoughnessAmount"), sc("RoughnessMin")), sc("SpecularAmount"), sc("FresnelOpacity"))
+    return out
+
+
 def run(world=None) -> dict:
     """Step 5 for the intake: convert, then survey and report."""
     from webship import survey as _survey
@@ -595,6 +789,7 @@ def run(world=None) -> dict:
     result = convert()
     result["roughness_floor"] = roughness_floor()
     result["color_alpha"] = color_alpha()
+    result["glass"] = glass_rule(world)
     zones = _zones.get(world)
     after = _survey.survey(world, center=_zones.center(world, zones))
     seconds = round(time.time() - t0, 1)
@@ -611,6 +806,16 @@ def run(world=None) -> dict:
               f"without a cut-out: bark, branches); {len(ca['changed'])} changed by this run."]
     if ca["unread"]:
         lines.append("Colour maps whose pixels could not be read (left off): " + ", ".join(ca["unread"][:20]))
+    gl = result["glass"]
+    dec = gl["decisions"]
+    lines += ["", "## Glass (thin walls)", "",
+              f"{len(dec)} glass instances placed: {sum(1 for d in dec.values() if d['two_sided'])} two-sided (a single "
+              f"sheet of triangles), the rest one-sided (they have their own back faces); mode {gl['config']['two_sided']}, "
+              f"opacity floor {gl['config']['min_opacity']}; {len(gl['changed'])} changed by this run."]
+    for p, d in sorted(dec.items()):
+        share = "no geometry" if d["share"] is None else f"{d['share']:.0%} single-faced"
+        lines.append(f"- `{p.rsplit('.', 1)[-1]}`: {'two-sided' if d['two_sided'] else 'one-sided'}, {share} of {d['m2']} m2")
+    lines += [f"- changed: {c}" for c in gl["changed"]]
     text = "\n".join(lines) + "\n\n" + _survey.to_markdown(after, "Survey after materials").replace("# Survey", "## Survey", 1)
     report = _intake.write_report("materials", text)
     data = _intake.load_intake()

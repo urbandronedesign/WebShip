@@ -242,3 +242,109 @@ Several local servers look alike. Each runs until its window closes.
 To stop one left running in the background:
 `Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object CommandLine -like '*serve*' | Select ProcessId, CommandLine`,
 then `Stop-Process -Id <id>`.
+
+## 9. Glass (thin walls)
+
+Twinmotion (and most archviz exports through Datasmith) models glazing as **thin single-sided panes**: one quad per
+pane, no thickness. Serre_GRP01's greenhouse film is that, and its west and north walls face outward, so from inside
+the greenhouse they are back faces and the wall is not drawn at all. Other cases: opacity 0 glass (`MI_GlassSide`), which
+renders nothing, and glass shaded as a tinted mirror (Twinmotion's glass is Metallic 1).
+
+### Best practice (what the sources say)
+
+| Topic | Practice | Source |
+| --- | --- | --- |
+| Single plane or two panes | A single pane must be drawn **two-sided** (or it vanishes from behind); glass that has its own back faces (a slab, two back-to-back sheets) stays one-sided, or every pane draws twice | Epic, [Using colored translucent shadows](https://dev.epicgames.com/documentation/en-us/unreal-engine/using-colored-translucent-shadows-in-unreal-engine) ("enable Two Sided if viewers may see the back of the mesh"); [Twinmotion glass materials](https://dev.epicgames.com/documentation/twinmotion/glass-materials); Unreal forum, [Glass window material](https://forums.unrealengine.com/t/glass-window-material/672922) |
+| Lighting mode | **Surface ForwardShading** for glass: per-pixel lighting and specular from every light. The default translucency volume is coarse and blurry. Turn on the material's Screen Space Reflections for SSR on it | Epic, [Lit translucency](https://dev.epicgames.com/documentation/en-us/unreal-engine/lit-translucency-in-unreal-engine); [TranslucencyLightingMode](https://docs.unrealengine.com/PythonAPI/class/TranslucencyLightingMode.html) |
+| Shading model | UE's physically based thin glass is **Thin Translucent** (Surface ForwardShading, tint from the Thin Translucent output) | Epic, [Lit translucency](https://dev.epicgames.com/documentation/en-us/unreal-engine/lit-translucency-in-unreal-engine); [Improved shading models in 4.25](https://www.unrealengine.com/en-US/tech-blog/improved-shading-models-in-unreal-engine-4-25-and-beyond) |
+| Refraction | None for a thin pane: it shifts the view by its thickness only. glTF calls this "thin-walled": transmission without `KHR_materials_volume` ("infinitely thin, no refraction") | [KHR_materials_transmission](https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_materials_transmission/README.md), [KHR_materials_volume](https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_materials_volume/README.md) |
+| Metal | Glass is a dielectric. A metal transmits nothing: "for metallicFactor 1.0 the value of transmissionFactor doesn't matter" | [KHR_materials_transmission](https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_materials_transmission/README.md) |
+| Reflection vs opacity | A translucent surface's specular is scaled by its opacity, so the classic UE glass raises the opacity toward 1 at grazing angles (Fresnel). Thin Translucent does it physically | Epic, [Using transparency](https://dev.epicgames.com/documentation/en-us/unreal-engine/using-transparency-in-unreal-engine-materials) |
+| glTF alpha vs transmission | `alphaMode` is coverage, not physical transparency: a transmissive glass is `OPAQUE` unless it also has cut-outs | [KHR_materials_transmission](https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_materials_transmission/README.md) |
+| Baked shadows | Lightmass lets light through translucent materials, tinted by Base Color in proportion to Opacity (0 = no shadow, 1 = blocks all). **Cast Shadow as Masked** turns that into an on/off mask | Epic, [Using colored translucent shadows](https://dev.epicgames.com/documentation/en-us/unreal-engine/using-colored-translucent-shadows-in-unreal-engine); engine source `LightmassRender.cpp` |
+
+What the engine source (5.9) adds:
+- **CPU Lightmass** exports a translucent material's transmission as `lerp(1, saturate(BaseColor), Opacity)`
+  (`Editor/UnrealEd/Private/Lightmass/LightmassRender.cpp`, `MP_Opacity`). Its material compiler fixes the camera
+  vector to +Z, so a Fresnel term would read 1 on every vertical pane and make the wall opaque to the bake. The
+  Opacity there goes through the Lightmass compiler, so a **LightmassReplace** node gives its `Lightmass` input. The
+  BaseColor does **not** (it is compiled with the plain compiler), so it is the realtime base colour.
+- **GPU Lightmass** passes `1 - Opacity` through a translucent hit, and for Thin Translucent `Transmission^(1/cos)`
+  (`Shaders/Private/PathTracing/PathTracingGPULightmassMaterialHitShader.usf`). It ignores the base colour there, and
+  its simplified material takes the `Lightmass` input of a LightmassReplace node.
+- **The glTF exporter** writes `KHR_materials_transmission` only for Thin Translucent **and**
+  `bExportThinTranslucentMaterials` (off by default), and then as `transmissionFactor = 1 - Opacity`. That is the
+  opposite of Thin Translucent's own meaning (Opacity = coverage, 1 for a whole pane), so a correct Thin Translucent
+  pane would export as no transmission. It writes `KHR_materials_ior` from the Refraction input only when the material
+  uses Index Of Refraction refraction, otherwise ior 1.0. It writes `doubleSided` from the instance's
+  `IsTwoSided()`, so instance overrides count. Its material bake replaces the camera vector by the vertex normal
+  (`MaterialBaking/Private/ExportMaterialProxy.h`): a Fresnel term with base reflect fraction 0 bakes to 0, so the
+  exported opacity is the head-on opacity.
+
+### What WebShip does
+
+**Thin Translucent is not used.** CPU Lightmass ignores the shading model and blocks light by `Opacity`, so a
+Thin Translucent pane at opacity 1 would turn the glass opaque in the default bake. The exporter's mapping is also
+inverted (above), and Quest support would need its own test. The glass master is the default-lit equivalent instead.
+
+`M_WS_Glass` (built by the Materials step, `materials.py`):
+- Translucent, **Surface ForwardShading**, Screen Space Reflections on, **no refraction**.
+- **Dielectric:** Metallic 0, Specular 0.5 (F0 0.04, ior 1.5), base colour black. `GlassDiffuse` (default 0) keeps a
+  share of the tint as diffuse colour.
+- **Opacity** = `lerp(OpacityAmount, 1, Fresnel x FresnelOpacity)` in real time (`FresnelOpacity` 1, 0 = the old flat
+  opacity). Through a LightmassReplace, both bakes see `OpacityAmount x (1 - luminance(tint))` with no Fresnel. With
+  the black base colour, both bakes then let `1 - op + op x lum(tint)` through. That is the grey level the old
+  white-diffuse master let through in CPU Lightmass: white glass casts no baked shadow, and dark glass casts a grey one.
+  GPU Lightmass now agrees with CPU (it used to take `1 - OpacityAmount` whatever the tint). The tint's colour does not
+  reach the bake. Measured on Serre: with the plain opacity, the 0.42 greenhouse film took 30 % of the floor's light
+  (Preview bake, same settings). Do not turn on Cast Shadow as Masked.
+
+The **glass rule** (`materials.glass_rule`, run by the Materials step, idempotent, every change read back):
+- **Two-sided per instance**, from the geometry. A triangle counts as single-faced when its surface is open (it has a
+  boundary edge once the vertices are welded) and no triangle faces back at it within 5 cm. An instance whose
+  placed surface is at least half single-faced gets the instance override Two Sided. A slab or a back-to-back pair stays
+  one-sided. `intake.json` `"materials": {"glass": {"two_sided": "auto" | "all" | "none"}}`.
+- **Opacity floor:** `OpacityAmount` below 0.05 is raised to 0.05 (`"min_opacity"`). Real clear glass dims what is
+  behind it by a few percent, and at 0 it renders nothing in UE.
+- The report (`reports\materials.md`, section *Glass (thin walls)*) lists each placed glass instance: two-sided or
+  not, the single-faced share, and its area.
+
+Not done (doubts):
+- **Translucency sort priority** is per component, not per material. Glass behind glass sorts by distance. WebShip
+  sets no priorities.
+- **Lumen** High Quality Translucency Reflections does not apply: WebShip projects use lightmaps with SSR and captures.
+
+### The export contract (for the viewer)
+
+`gltf_scene.tag_glass` runs after the export and writes, for every glTF material whose UE instance is an `M_WS_Glass`
+instance (matched by name; a mesh-data bake's `<material>_<mesh>` names match too):
+
+- `doubleSided`: true exactly when the instance is two-sided (the exporter already wrote it from `IsTwoSided()`).
+- `extensions.KHR_materials_ior.ior`: the instance's `IndexOfRefraction` (the exporter alone writes 1.0).
+- `extras.webship_glass`, **version 1**:
+
+```json
+{"webship_glass": {"v": 1, "thin": true, "double_sided": true, "ior": 1.52, "tint": [0.8, 0.9, 1.0],
+                   "opacity": 0.05, "fresnel": 1.0, "roughness": 0.02, "specular": 0.5}}
+```
+
+| Key | Meaning |
+| --- | --- |
+| `v` | 1. A higher version adds keys and never changes these. A reader that does not know the version uses the keys it knows |
+| `thin` | Always true: a pane with no thickness, glTF thin-walled (no `KHR_materials_volume`), no refraction offset |
+| `double_sided` | true: the pane is **one sheet of triangles**. Draw it two-sided and **never** duplicate it or draw it twice. false: the glass has its own back faces, so draw it one-sided |
+| `ior` | For the Fresnel term only (same value as `KHR_materials_ior`) |
+| `tint` | Linear RGB 0..1, the transmission tint (`TintColor`). The exported `baseColorFactor` is black (clear dielectric) |
+| `opacity` | Head-on opacity, the same as the exported base colour alpha (measured on Serre: alpha 0.4196 for 0.42, 0.098 for 0.1, 0.051 for 0.05: 8-bit) |
+| `fresnel` | 0..1: how far UE raises the opacity toward 1 at grazing angles |
+| `roughness`, `specular` | The instance's roughness **scalar** (`max(RoughnessAmount, RoughnessMin)`, before the roughness map), so use the glTF `roughnessFactor` for the effective value: Serre's `MI_GlassSide` has 1.0 here and 0.498 there. `specular` is UE specular (0.5 = F0 0.04; Twinmotion glass carries 1.0) |
+
+No `KHR_materials_transmission` is written. The material stays `alphaMode` BLEND (the exporter's mapping of UE
+translucency), and a viewer that wants real transmission builds it from the marker.
+
+**Precedence rule for the viewer:** when `extras.webship_glass` is present, it is the **source of truth** for that
+material. Use its `double_sided`, `opacity`, `fresnel`, `tint` and `roughness`, and skip every heuristic: flatness or
+name tests for double-siding, the clear-glass recognition, opacity or roughness thresholds, Fresnel alpha added on
+top. When it is absent (an older export, a glTF from somewhere else, a material WebShip does not treat as glass), the
+viewer's heuristics apply as before. A material is therefore handled by **one** rule set, never both: in particular, a
+pane already exported `doubleSided` must not also be duplicated or flipped by the viewer.

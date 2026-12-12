@@ -57,6 +57,33 @@ and the vegetation plan are what is left.
 SUITE_1 copy the owner looks at), `results\`, `logs\`, `density_shots\`. Serre_GRP01's material backup from the cut-out
 fix is in the session scratchpad only.
 
+## 2026-12-12: HDRI backdrop for any sky + Poly Haven in the panel (branch `feat/hdri-backdrop`, not merged, no editor run)
+
+The owner: "I want a HDRI backdrop and I want to be able to select HDRI Haven (Poly Haven) files inside my plugin".
+- **Poly Haven gallery** (`webship/polyhaven.py` pure: list + 12 h disk cache with its time stamp, search / category
+  filter, download plan, `.part` download checked against the API's size + md5, CC0 credit in `credits.json`;
+  `webship/polyhaven_gallery.py`: a local page + `ThreadingHTTPServer` on 127.0.0.1 with a random token). Sky ▸
+  **Poly Haven...** + Apply lighting shows it in the panel's existing WebBrowser (the Guide tab's), else the system
+  browser. Chosen because a page cannot call editor Python, but it can fetch from localhost; the download, md5 and the
+  sun analysis (`hdri.ensure_sidecar`, pure Python) run in a worker thread, and only the intake + lighting run go to the
+  game thread (a Slate tick, `panel._polyhaven_tick`). No new widget for it. `credits.write` (tm_intake's Sketchfab
+  rewrite) now keeps entries with a `"source"`.
+- **Backdrop for any HDRI**: intake `"lighting" "backdrop_mode"` auto / on / off (`backdrop.decide`); auto = a photo
+  ground (Poly Haven not "pure skies", a custom file without `puresky`) projected as photographed (`hdri.PHOTO_GROUND`:
+  the same graph, desaturation 0, white tint, mip 0), sky-only / presets / the Twinmotion sky plain; the automatic
+  backdrop unchanged. Panel: a **Backdrop** combo row (`LightBackdrop`, in NAMES; three states, so not a check box):
+  **an existing panel needs Rebuild panel** (it warns about the missing name meanwhile; the intake key works without it).
+  `lighting.setup` now writes the `"backdrop"` record for any projected sky and `"backdrop_applied"`.
+- **Viewer**: `lights.json` `sky.backdrop` (`lights_export._backdrop_of` reads GroundZ / ProjectionCenter /
+  GroundDesaturation and the dome's scale) -> `viewer/backdrop.js` + three's `GroundedSkybox` (photo grounds only;
+  `?backdrop=0|1`); radius kept under 0.9 x the far plane (2 km). Headset resolution 64 (16 k triangles), not measured.
+- Tests: `Tests/test_polyhaven.py` (recorded API JSON), `test_backdrop.py`, `test_panel_lighting.py`, `test_ui_lint.py`
+  (fixture rewritten, still LayoutV6), viewer `tests/backdrop.test.mjs` (286 tests).
+- **Not verified (no editor run):** the gallery in the 5.9 WebBrowser widget (CEF fetch to 127.0.0.1, `load_url`),
+  `register_slate_post_tick_callback` applying from the tick, `MaterialEditingLibrary.get_scalar_parameter_names` in
+  lights_export, the photo-ground material compile, the look of a projected Poly Haven ground in UE and in the viewer, the
+  Quest cost of the mesh, a real 4k download + sun analysis time.
+
 ## 2026-12-12: GPU first (branch `feat/gpu-auto-backend`, not merged, not run in an editor)
 
 The owner: "GPU in priority; if the project is very big we need a solution". `"lighting" "backend"` absent / `"auto"` is

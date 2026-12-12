@@ -103,3 +103,18 @@ test('host.json: VR at launch, the browser\'s rate, no foveation override, canva
   assert.equal(hostJson({ name: 'a', pkg: 'b', query: 'tour=auto' }).web.query, '?tour=auto');
   assert.equal(hostJson({ name: 'a', pkg: 'b', rate: '90' }).xr.preferredRate, 90);
 });
+
+test('parity.mjs: a decision line keeps the choice and blanks the timings; the native side uses the host\'s UA', async () => {
+  const { decisionLine, parseArgs, HOST_UA: PARITY_UA } = await import('../native/parity.mjs');
+  assert.equal(PARITY_UA, HOST_UA);
+  assert.equal(decisionLine('[webship] tier quest: a headset'), '[webship] tier quest: a headset');
+  assert.equal(decisionLine('[webship] scenario lights: 120 ms, of which 3 probes re-captured in 40.5 ms'),
+    '[webship] scenario lights: #ms, of which 3 probes re-captured in #ms');
+  assert.equal(decisionLine('[webship] plant ambient: visibility {"open":0.495,"msRays":127.1,"ms":264.9}'),
+    '[webship] plant ambient: visibility {"open":0.495,"msRays":#,"ms":#}');
+  assert.equal(decisionLine('loading 3 MB'), null);
+  assert.equal(decisionLine('[webship] perf 13.9 ms med'), null);
+  const o = parseArgs(['E:/P', '--stops', '2', '--web-ua', 'desktop']);
+  assert.equal(o.project, 'E:/P'); assert.equal(o.stops, 2); assert.equal(o.webUa, null); assert.equal(o.threshold, 0.98);
+  assert.equal(parseArgs(['P']).webUa, QUEST_UA);
+});

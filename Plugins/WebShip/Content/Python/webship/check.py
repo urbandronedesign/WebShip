@@ -1,7 +1,7 @@
 """Pre-import scene check (AutoPrep, M7): reads a Datasmith export (.udatasmith XML + its asset files) in seconds,
 without Unreal, and lists what the preparation will face. Plain Python.
 
-    facts = check.check(r"E:\\UE5Projects\\TwinmotionExports\\Desert\\desert.udatasmith")
+    facts = check.check(r"<projects_root>\\TwinmotionExports\\Desert\\desert.udatasmith")
     check.to_markdown(facts)
 
 facts: inventory (meshes, placed copies, vegetation instances, cameras, lights, decals, materials by Twinmotion

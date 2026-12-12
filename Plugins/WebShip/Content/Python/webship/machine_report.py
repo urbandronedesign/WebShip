@@ -1,0 +1,363 @@
+"""The machine report: what this PC has installed, as one JSON + one HTML page, and the fleet page over all of them.
+
+    <data_root>\\machines\\<host>.json   facts + one PASS/WARN/FAIL line per check (machine-readable)
+    <data_root>\\machines\\<host>.html   the same, readable, no external resource
+    <data_root>\\machines\\index.html    one row per <host>.json in that folder: "is every PC on the same versions?"
+
+Pure Python, no unreal import: runs from the engine Python (`doctor.py --machine`, which Install-WebShip.ps1 calls at
+its last step), from a plain Python, and in the tests. Docs/PLAN_PIPELINE.md, W2 step 8 + "Fleet view".
+Every check is {"name", "status": "ok" | "warn" | "fail", "detail"}; one "fail" makes the report FAIL.
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+import html
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+from pathlib import Path
+
+from webship import machine as _machine
+
+MIN_NODE = 20
+MIN_VRAM_MB = 8000
+MIN_FREE_GB = 100
+SUPPORTED_TWINMOTION = ("2026.2", "2025.2")        # D1: 2026.2 pinned, 2025.2 the second supported version
+VERSION_FILE = ".webship-version"                  # written by Install-WebShip.ps1 next to the engine plugin
+_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
+
+
+def _check(name: str, status: str, detail: str) -> dict:
+    return {"name": name, "status": status, "detail": detail}
+
+
+def _run(argv: list[str], timeout: float = 20.0) -> str | None:
+    """stdout + stderr of a command, None when it cannot run. Never raises."""
+    try:
+        r = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, creationflags=_NO_WINDOW)
+        return (r.stdout or "") + (r.stderr or "")
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def _which(*names: str) -> str | None:
+    for n in names:
+        p = shutil.which(n)
+        if p:
+            return p
+    return None
+
+
+def _read_json(path: Path) -> dict | None:
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def uplugin_version(plugin_dir: Path) -> str | None:
+    d = _read_json(plugin_dir / "WebShip.uplugin")
+    return d.get("VersionName") if d else None
+
+
+def ue_version(engine_dir: Path) -> str | None:
+    d = _read_json(engine_dir / "Build" / "Build.version")
+    if not d:
+        return None
+    return f"{d.get('MajorVersion')}.{d.get('MinorVersion')}.{d.get('PatchVersion')}"
+
+
+def find_twinmotion(exe_hint: str | None = None, launcher_dat: str | None = None, roots: list[str] | None = None) -> dict | None:
+    """{exe, version, folder} of the best installed Twinmotion, or None. machine.json's twinmotion_exe first, then the
+    Epic launcher's list of installs (LauncherInstalled.dat), then the standard folders. The newest version wins."""
+    found: list[dict] = []
+
+    def add(folder: Path, version: str | None = None):
+        exe = next(iter(sorted(folder.glob("Twinmotion/Binaries/Win64/TwinmotionCookedEditor-Win64-Shipping.exe"))), None)
+        if exe is None:
+            exe = next(iter(sorted(folder.glob("**/TwinmotionCookedEditor-Win64-Shipping.exe"))), None) if folder.is_dir() else None
+        if exe is None:
+            return
+        if not version:
+            m = re.search(r"(\d{4}\.\d+)", folder.name)
+            version = m.group(1) if m else None
+        found.append({"exe": str(exe), "version": version, "folder": str(folder)})
+
+    if exe_hint and Path(exe_hint).is_file():
+        m = re.search(r"Twinmotion(\d{4}\.\d+)", exe_hint)
+        found.append({"exe": exe_hint, "version": m.group(1) if m else None, "folder": str(Path(exe_hint).parent)})
+    dat = Path(launcher_dat or os.path.join(os.environ.get("ProgramData", r"C:\ProgramData"), "Epic",
+                                            "UnrealEngineLauncher", "LauncherInstalled.dat"))
+    d = _read_json(dat) or {}
+    for item in d.get("InstallationList", []):
+        loc = item.get("InstallLocation") or ""
+        if "twinmotion" in Path(loc).name.lower():
+            m = re.search(r"(\d{4}\.\d+)", item.get("AppVersion") or "")
+            add(Path(loc), m.group(1) if m else None)
+    for root in roots if roots is not None else [os.environ.get("ProgramFiles", r"C:\Program Files")]:
+        for base in (Path(root) / "Epic Games", Path(root)):
+            if base.is_dir():
+                for f in sorted(base.glob("Twinmotion*")):
+                    add(f)
+    seen, unique = set(), []
+    for f in found:
+        if f["exe"].lower() not in seen:
+            seen.add(f["exe"].lower())
+            unique.append(f)
+    unique.sort(key=lambda f: [int(x) for x in re.findall(r"\d+", f["version"] or "0")], reverse=True)
+    return unique[0] if unique else None
+
+
+def _free_gb(path: str) -> float | None:
+    p = Path(path)
+    while not p.exists() and p != p.parent:
+        p = p.parent
+    try:
+        return shutil.disk_usage(p).free / 1024 ** 3
+    except OSError:
+        return None
+
+
+def collect(settings: dict | None = None, engine_dir: str | None = None, run=None, launcher_dat: str | None = None,
+            program_roots: list[str] | None = None) -> dict:
+    """Run every check. run: a test hook, (argv) -> stdout text or None, standing for nvidia-smi / node / docker /..."""
+    s = dict(settings if settings is not None else _machine.load())
+    if engine_dir:
+        s["engine_dir"] = engine_dir
+    runner = run or _run
+    engine = Path(s["engine_dir"])
+    engine_root = engine.parent                               # <...>\UE_5.9 (engine_dir is its Engine folder)
+    checks: list[dict] = []
+    versions: dict = {}
+
+    # toolkit + plugin
+    try:
+        root = _machine.webship_root(s)
+        tk = uplugin_version(Path(root) / "Plugins" / "WebShip")
+        versions["webship_toolkit"] = tk
+        checks.append(_check("WebShip toolkit", "ok", f"{root} (version {tk})"))
+    except RuntimeError as e:
+        root = None
+        checks.append(_check("WebShip toolkit", "fail", str(e)))
+    ep = engine / "Plugins" / "Marketplace" / "WebShip"
+    ev = None
+    if (ep / VERSION_FILE).is_file():
+        ev = (ep / VERSION_FILE).read_text(encoding="utf-8-sig").strip()
+    versions["webship_engine_plugin"] = ev
+    if ev:
+        stale = versions.get("webship_toolkit") and ev != versions["webship_toolkit"]
+        checks.append(_check("WebShip engine plugin", "warn" if stale else "ok",
+                             f"{ep} (version {ev})" + (f"; toolkit is {versions['webship_toolkit']}: run Install-WebShip.ps1 -Update" if stale else "")))
+    else:
+        checks.append(_check("WebShip engine plugin", "warn", f"not installed in {ep} (projects then link the plugin from the toolkit)"))
+
+    # Unreal
+    uv = ue_version(engine)
+    versions["unreal"] = uv
+    py = engine / "Binaries" / "ThirdParty" / "Python3" / "Win64" / "python.exe"
+    if uv is None:
+        checks.append(_check("Unreal Engine", "fail", f"no Engine\\Build\\Build.version in {engine}: install UE 5.9 from the Epic Games Launcher"))
+    elif not uv.startswith("5.9"):
+        checks.append(_check("Unreal Engine", "fail", f"{uv} in {engine}: WebShip is built for 5.9"))
+    else:
+        checks.append(_check("Unreal Engine", "ok", f"{uv} ({engine})"))
+    checks.append(_check("engine Python", "ok" if py.is_file() else "fail", str(py) if py.is_file() else f"missing {py}"))
+
+    # Twinmotion
+    tm = find_twinmotion(s.get("twinmotion_exe"), launcher_dat, program_roots)
+    versions["twinmotion"] = tm["version"] if tm else None
+    if tm is None:
+        checks.append(_check("Twinmotion", "warn", "not found: install Twinmotion %s from the Epic Games Launcher (needed to start from a .tm)" % s["twinmotion_version"]))
+    elif tm["version"] not in SUPPORTED_TWINMOTION:
+        checks.append(_check("Twinmotion", "warn", f"{tm['version']} ({tm['exe']}): supported versions are {', '.join(SUPPORTED_TWINMOTION)}"))
+    elif tm["version"] != s["twinmotion_version"]:
+        checks.append(_check("Twinmotion", "ok", f"{tm['version']} ({tm['folder']}); the pinned version for automation is {s['twinmotion_version']}"))
+    else:
+        checks.append(_check("Twinmotion", "ok", f"{tm['version']} ({tm['folder']})"))
+
+    # GPU
+    gpus = []
+    out = runner(["nvidia-smi", "--query-gpu=name,memory.total,driver_version", "--format=csv,noheader,nounits"])
+    for line in (out or "").splitlines():
+        f = [x.strip() for x in line.split(",")]
+        if len(f) >= 3:
+            try:
+                gpus.append({"name": f[0], "vram_mb": int(float(f[1])), "driver": f[2]})
+            except ValueError:
+                pass
+    versions["gpu"] = [f"{g['name']} {g['vram_mb']} MB, driver {g['driver']}" for g in gpus]
+    if not gpus:
+        checks.append(_check("NVIDIA GPU", "fail" if s["role"] == "buildnode" else "warn", "no NVIDIA card or no nvidia-smi: install the NVIDIA driver (RTX card, 8 GB or more)"))
+    for g in gpus:
+        ok = "RTX" in g["name"].upper() and g["vram_mb"] >= MIN_VRAM_MB
+        checks.append(_check("NVIDIA GPU", "ok" if ok else "warn",
+                             f"{g['name']}, {g['vram_mb']} MB, driver {g['driver']}" + ("" if ok else " (RTX with 8 GB or more recommended: the bake falls back to the CPU)")))
+
+    # tools
+    node_out = runner(["node", "-v"])
+    nv = (node_out or "").strip().lstrip("v")
+    versions["node"] = nv or None
+    try:
+        nmajor = int(nv.split(".")[0])
+    except ValueError:
+        nmajor = None
+    checks.append(_check("Node.js", "ok", nv) if nmajor and nmajor >= MIN_NODE else
+                  _check("Node.js", "fail", f"{nv or 'not found'}: install Node.js {MIN_NODE} or newer (LTS)"))
+    for label, argv, optional_note in (("Git", ["git", "--version"], ""), ("Docker", ["docker", "--version"], "build node only")):
+        o = runner(argv)
+        v = (o or "").strip().splitlines()[0] if o and o.strip() else ""
+        versions[label.lower()] = v or None
+        if label == "Docker" and s["role"] != "buildnode":
+            if v:
+                checks.append(_check(label, "ok", v))
+            continue
+        checks.append(_check(label, "ok", v) if v else _check(label, "warn" if label == "Git" else "fail", f"not found ({optional_note or 'install it'})"))
+    z = _which("7z") or next((p for p in (os.path.join(os.environ.get("ProgramFiles", ""), "7-Zip", "7z.exe"),) if os.path.isfile(p)), None)
+    checks.append(_check("7-Zip", "ok", z) if z else _check("7-Zip", "warn", "not found (setup-pc.ps1 needs it to unpack KTX-Software)"))
+    chrome = next((p for p in (os.path.join(os.environ.get("ProgramFiles", ""), "Google", "Chrome", "Application", "chrome.exe"),
+                               os.path.join(os.environ.get("ProgramFiles(x86)", ""), "Google", "Chrome", "Application", "chrome.exe"),
+                               os.path.join(os.environ.get("LOCALAPPDATA", ""), "Google", "Chrome", "Application", "chrome.exe")) if os.path.isfile(p)), None)
+    checks.append(_check("Google Chrome", "ok", chrome) if chrome else _check("Google Chrome", "warn", "not found (export screenshots, plant impostors)"))
+    adb = _which("adb")
+    checks.append(_check("adb (platform-tools)", "ok", adb) if adb else _check("adb (platform-tools)", "warn", "not found (Quest install; winget Google.PlatformTools)"))
+
+    # viewer tools (setup-pc.ps1)
+    if root:
+        nm = Path(root) / "Tools" / "three" / "node_modules" / "@gltf-transform"
+        checks.append(_check("three.js packages", "ok", "Tools\\three\\node_modules") if nm.is_dir() else
+                      _check("three.js packages", "warn", "missing: run Tools\\setup-pc.ps1"))
+        gb = None
+        try:
+            from webship import gpu_bake as gb
+        except Exception:                                   # noqa: BLE001 - optional check
+            pass
+        if gb and gpus:
+            try:
+                if gb.fixed_build_ready(root, str(engine)):
+                    checks.append(_check("GPU Lightmass patch", "ok", "fixed build ready for this engine"))
+                elif not gb.engine_plugin_present(str(engine)):
+                    checks.append(_check("GPU Lightmass patch", "warn", "the engine's GPU Lightmass plugin is not installed"))
+                else:
+                    checks.append(_check("GPU Lightmass patch", "warn", "not built yet: built once on the first GPU bake (needs Visual Studio C++ tools), or shipped prebuilt in the toolkit"))
+            except Exception as e:                           # noqa: BLE001
+                checks.append(_check("GPU Lightmass patch", "warn", f"check failed: {e!r}"))
+
+    # folders + space
+    for key in ("data_root", "projects_root"):
+        p = s[key]
+        free = _free_gb(p)
+        if Path(p).is_dir():
+            checks.append(_check(key, "ok", p))
+        else:
+            checks.append(_check(key, "warn", f"{p} does not exist yet"))
+        if free is not None:
+            checks.append(_check(f"free space ({key})", "ok" if free >= MIN_FREE_GB else "warn",
+                                 f"{free:.0f} GB free" + ("" if free >= MIN_FREE_GB else f" (under {MIN_FREE_GB} GB: a bake can fill it)")))
+    mdir = Path(s["data_root"]) / "machines"
+    checks.append(_check("fleet folder", "ok" if mdir.is_dir() else "warn", str(mdir) if mdir.is_dir() else f"{mdir} does not exist (Install-WebShip.ps1 creates it)"))
+
+    host = socket.gethostname()
+    return {
+        "schema": 1, "host": host, "role": s["role"],
+        "date": _dt.datetime.now().replace(microsecond=0).isoformat(),
+        "ok": all(c["status"] != "fail" for c in checks),
+        "versions": versions,
+        "paths": {k: s.get(k) for k in ("webship_root", "engine_dir", "twinmotion_exe", "projects_root", "data_root")},
+        "pinned_twinmotion": s["twinmotion_version"],
+        "checks": checks,
+    }
+
+
+_CSS = ("body{font:14px/1.45 Segoe UI,Arial,sans-serif;margin:24px;color:#1b1f23;background:#fafafa}"
+        "h1{font-size:20px;margin:0 0 4px}table{border-collapse:collapse;margin:12px 0;background:#fff}"
+        "th,td{border:1px solid #d0d7de;padding:5px 10px;text-align:left;vertical-align:top}th{background:#f0f2f4}"
+        ".ok{color:#116329;font-weight:600}.warn{color:#8a5a00;font-weight:600}.fail{color:#b3261e;font-weight:600}"
+        ".pass{background:#dafbe1}.failbg{background:#ffebe9}.muted{color:#57606a}code{font-family:Consolas,monospace}")
+_LABEL = {"ok": "PASS", "warn": "WARN", "fail": "FAIL"}
+
+
+def _page(title: str, body: str) -> str:
+    return (f"<!doctype html>\n<html><head><meta charset=\"utf-8\"><title>{html.escape(title)}</title>"
+            f"<style>{_CSS}</style></head><body>{body}</body></html>\n")
+
+
+def to_html(rep: dict) -> str:
+    e = html.escape
+    rows = "".join(f"<tr><td class=\"{c['status']}\">{_LABEL[c['status']]}</td><td>{e(c['name'])}</td><td>{e(c['detail'])}</td></tr>"
+                   for c in rep["checks"])
+    vers = "".join(f"<tr><td>{e(k)}</td><td>{e(', '.join(v) if isinstance(v, list) else str(v))}</td></tr>"
+                   for k, v in rep["versions"].items() if v)
+    paths = "".join(f"<tr><td>{e(k)}</td><td><code>{e(str(v))}</code></td></tr>" for k, v in rep["paths"].items() if v)
+    body = (f"<h1>{e(rep['host'])} <span class=\"{'ok' if rep['ok'] else 'fail'}\">{'PASS' if rep['ok'] else 'FAIL'}</span></h1>"
+            f"<div class=\"muted\">role {e(rep['role'])}, report of {e(rep['date'])}. <a href=\"index.html\">All machines</a></div>"
+            f"<h2>Checks</h2><table><tr><th>State</th><th>Check</th><th>Detail</th></tr>{rows}</table>"
+            f"<h2>Versions</h2><table>{vers}</table><h2>Paths</h2><table>{paths}</table>")
+    return _page(f"WebShip machine {rep['host']}", body)
+
+
+def index_html(reports: list[dict]) -> str:
+    e = html.escape
+    cols = ("webship_toolkit", "webship_engine_plugin", "unreal", "twinmotion", "node")
+    head = "".join(f"<th>{e(c.replace('_', ' '))}</th>" for c in cols)
+    # a column whose versions differ across the fleet is the thing to look at: highlight it
+    differs = {c: len({str(r["versions"].get(c)) for r in reports}) > 1 for c in cols}
+    rows = []
+    for r in sorted(reports, key=lambda r: r["host"].lower()):
+        cells = "".join("<td%s>%s</td>" % (' class="warn"' if differs[c] else "", e(str(r["versions"].get(c) or "-")))
+                        for c in cols)
+        gpu = e("; ".join(r["versions"].get("gpu") or []) or "-")
+        fails = sum(c["status"] == "fail" for c in r["checks"])
+        warns = sum(c["status"] == "warn" for c in r["checks"])
+        rows.append(f"<tr class=\"{'pass' if r['ok'] else 'failbg'}\"><td><a href=\"{e(r['host'])}.html\">{e(r['host'])}</a></td>"
+                    f"<td>{'PASS' if r['ok'] else 'FAIL'}</td><td>{e(r['role'])}</td>{cells}<td>{gpu}</td>"
+                    f"<td>{fails} fail, {warns} warn</td><td>{e(r['date'])}</td></tr>")
+    body = ("<h1>WebShip machines</h1><div class=\"muted\">One row per machine report in this folder. A highlighted version "
+            "means the machines do not agree.</div>"
+            f"<table><tr><th>Host</th><th>State</th><th>Role</th>{head}<th>GPU</th><th>Checks</th><th>Report of</th></tr>{''.join(rows)}</table>")
+    return _page("WebShip machines", body)
+
+
+def write(rep: dict, machines_dir: str | Path) -> dict:
+    """<host>.json + <host>.html, then the index over every <host>.json there. Returns the paths written."""
+    d = Path(machines_dir)
+    d.mkdir(parents=True, exist_ok=True)
+    jp, hp = d / f"{rep['host']}.json", d / f"{rep['host']}.html"
+    with open(jp, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(rep, f, indent=2)
+        f.write("\n")
+    hp.write_text(to_html(rep), encoding="utf-8", newline="\n")
+    return {"json": str(jp), "html": str(hp), "index": rebuild_index(d)}
+
+
+def rebuild_index(machines_dir: str | Path) -> str:
+    d = Path(machines_dir)
+    reports = []
+    for p in sorted(d.glob("*.json")):
+        r = _read_json(p)
+        if r and "host" in r and "checks" in r and "versions" in r:     # install logs / other json are ignored
+            reports.append(r)
+    ip = d / "index.html"
+    ip.write_text(index_html(reports), encoding="utf-8", newline="\n")
+    return str(ip)
+
+
+def format_text(rep: dict) -> str:
+    mark = {"ok": "[ OK ]", "warn": "[WARN]", "fail": "[FAIL]"}
+    lines = [f"{mark[c['status']]} {c['name']}: {c['detail']}" for c in rep["checks"]]
+    lines.append(f"WEBSHIP_MACHINE_REPORT {'PASS' if rep['ok'] else 'FAIL'} ({rep['host']})")
+    return "\n".join(lines)
+
+
+def run(settings: dict | None = None, engine_dir: str | None = None, data_root: str | None = None) -> tuple[dict, dict]:
+    """collect + write under <data_root>\\machines. Returns (report, paths)."""
+    s = dict(settings if settings is not None else _machine.load())
+    if data_root:
+        s["data_root"] = data_root
+    rep = collect(s, engine_dir)
+    return rep, write(rep, Path(s["data_root"]) / "machines")

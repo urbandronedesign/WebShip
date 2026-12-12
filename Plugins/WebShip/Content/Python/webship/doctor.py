@@ -2,6 +2,9 @@
 
 CLI (engine Python):
     python doctor.py [--project <dir|.uproject>] [--engine <Engine dir>] [--no-device] [--json]
+    python doctor.py --machine [--engine <Engine dir>] [--data-root <dir>] [--json]
+        the machine report (webship.machine_report): this PC's versions and paths -> <data_root>\\machines\\<host>.json/.html
+        + the fleet page index.html. Pure Python: no editor needed. Exit 0 = PASS, 1 = FAIL.
 
 Each check is {"name", "status": "ok" | "warn" | "fail", "detail"}. "fail" blocks a build; "warn" doesn't.
 """
@@ -249,7 +252,15 @@ def _main(argv: list[str] | None = None) -> int:
     ap.add_argument("--engine")
     ap.add_argument("--no-device", action="store_true", help="skip 'adb devices'")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--machine", action="store_true", help="machine report + fleet page (see machine_report.py)")
+    ap.add_argument("--data-root", help="with --machine: where machines\\ goes (default: machine.json data_root)")
     args = ap.parse_args(argv)
+    if args.machine:
+        from webship import machine_report
+        rep, paths = machine_report.run(engine_dir=args.engine, data_root=args.data_root)
+        print(json.dumps({**rep, "files": paths}, indent=2) if args.json else
+              machine_report.format_text(rep) + "\n" + "\n".join(f"  {k}: {v}" for k, v in paths.items()))
+        return 0 if rep["ok"] else 1
     result = doctor(args.project, args.engine, not args.no_device)
     print(json.dumps(result, indent=2) if args.json else format_report(result))
     return 0 if result["ok"] else 1

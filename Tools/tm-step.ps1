@@ -72,7 +72,7 @@
     vr         VR game mode, variant set, NavMesh bounds over the play zone                   (webship\vr.py)
     ship       <map>_Ship = optimized copy of the edit map (instancing, merging) for builds + bake (webship\ship.py);
                used when intake.json "prep_stage" is "edit" (the edit map keeps every object). Re-run after edits.
-  The Quest horizon (exteriors) needs the editor: py "E:/UE5Projects/WebShip/Tools/editor/tm_horizon.py".
+  The Quest horizon (exteriors) needs the editor: py "<toolkit>/Tools/editor/tm_horizon.py".
   Each step writes <Project>\WebShip\reports\<step>.md and records itself in <Project>\WebShip\intake.json.
 
     all        every step after the import, in the order that works: plan, optimize, materials, impostors, lighting, audit,
@@ -81,10 +81,10 @@
                dynamic, i.e. exteriors). Stops at the first step that fails; resume with -From <step>.
 
 .EXAMPLE
-  .\tm-step.ps1 -Project E:\UE5Projects\Desert -Step optimize
+  .\tm-step.ps1 -Project D:\Projects\Desert -Step optimize
 .EXAMPLE
-  .\tm-step.ps1 -Project E:\UE5Projects\Desert -Step all
-  .\tm-step.ps1 -Project E:\UE5Projects\Desert -Step all -From lighting    # resume after a failure
+  .\tm-step.ps1 -Project D:\Projects\Desert -Step all
+  .\tm-step.ps1 -Project D:\Projects\Desert -Step all -From lighting    # resume after a failure
 #>
 param(
     [Parameter(Mandatory = $true)] [string] $Project,
@@ -92,7 +92,7 @@ param(
     [ValidateSet("plan", "optimize", "materials", "impostors", "lighting", "audit", "effects", "start", "vr", "ship", "bake", "bakereport", "testbake", "testbake_gate")] [string] $From,
     [ValidateSet("Preview", "Medium", "High", "Production")] [string] $Quality,   # with -Step bake / testbake / bakelayers: overrides intake.json lighting (bake_quality / test_quality) and the mode's default
     [string[]] $Compare,                 # with -Step testbake: two run numbers, e.g. 1,2 (no bake, just the comparison)
-    [string] $EngineDir = "C:\Program Files\Epic Games\UE_5.9\Engine"
+    [string] $EngineDir                       # default: machine.json engine_dir
 )
 $ErrorActionPreference = "Stop"
 # UX audit F03: a failure prints one plain English line (and where), not a PowerShell stack trace
@@ -102,6 +102,8 @@ trap {
     Write-Host ("  (at {0} line {1})" -f (Split-Path -Leaf $_.InvocationInfo.ScriptName), $_.InvocationInfo.ScriptLineNumber) -ForegroundColor DarkGray
     exit 1
 }
+. (Join-Path $PSScriptRoot "install\machine.ps1")
+if (-not $EngineDir) { $EngineDir = (Get-WebShipMachine).engine_dir }
 if (-not (Test-Path -LiteralPath $Project)) { throw "Project not found: $Project. Pass the project folder or its .uproject file." }
 $uproject = if ($Project -like "*.uproject") { (Resolve-Path $Project).Path } else {
     (Get-ChildItem (Resolve-Path $Project).Path -Filter *.uproject | Select-Object -First 1).FullName }

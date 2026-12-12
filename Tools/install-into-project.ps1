@@ -3,18 +3,18 @@
   Install WebShip into a project via a directory junction, so every project shares this one copy.
 
 .DESCRIPTION
-  Creates <Project>\Plugins\WebShip -> E:\UE5Projects\WebShip\Plugins\WebShip and adds an editor-only plugin entry
+  Creates <Project>\Plugins\WebShip -> <toolkit>\Plugins\WebShip and adds an editor-only plugin entry
   ("TargetAllowList": ["Editor"]) to the .uproject. The allow list matters: ToolsetRegistry crashes a Wasm cook.
   Close the project's editor first; the .uproject is rewritten.
 
 .EXAMPLE
-  .\install-into-project.ps1 -Project E:\UE5Projects\ArchvizInteriorvol3
-  .\install-into-project.ps1 -Project E:\UE5Projects\ArchvizInteriorvol3 -Uninstall
+  .\install-into-project.ps1 -Project D:\Projects\MyProject
+  .\install-into-project.ps1 -Project D:\Projects\MyProject -Uninstall
 #>
 param(
     [Parameter(Mandatory = $true)] [string] $Project,
     [switch] $Uninstall,
-    [string] $EngineDir = "C:\Program Files\Epic Games\UE_5.9\Engine"
+    [string] $EngineDir                       # default: machine.json engine_dir
 )
 $ErrorActionPreference = "Stop"
 # UX audit F03: a failure prints one plain English line (and where), not a PowerShell stack trace
@@ -24,6 +24,8 @@ trap {
     Write-Host ("  (at {0} line {1})" -f (Split-Path -Leaf $_.InvocationInfo.ScriptName), $_.InvocationInfo.ScriptLineNumber) -ForegroundColor DarkGray
     exit 1
 }
+. (Join-Path $PSScriptRoot "install\machine.ps1")
+if (-not $EngineDir) { $EngineDir = (Get-WebShipMachine).engine_dir }
 if (-not (Test-Path -LiteralPath $Project)) { throw "Project not found: $Project. Pass the project folder or its .uproject file." }
 
 $PluginSource = (Resolve-Path (Join-Path $PSScriptRoot "..\Plugins\WebShip")).Path

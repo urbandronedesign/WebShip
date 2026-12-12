@@ -119,3 +119,34 @@ def data_dir(name: str, settings: dict | None = None) -> Path:
         raise ValueError(f"unknown data folder {name!r} (known: {DATA_DIRS})")
     s = settings if settings is not None else load()
     return Path(s["data_root"]) / name
+
+
+def _main(argv: list[str]) -> int:
+    """python machine.py set key=value ...   merge the keys into machine.json (what Install-WebShip.ps1 calls)
+    python machine.py show                print the settings as they load (the file + DEFAULTS)
+    "null" clears a key (back to its default); max_editors and gpus are numbers."""
+    if argv and argv[0] == "show":
+        print(json.dumps(load(), indent=2))
+        return 0
+    if argv and argv[0] == "set" and len(argv) > 1:
+        p = path()
+        cur: dict = {}
+        if p.is_file():
+            with open(p, encoding="utf-8-sig") as f:
+                cur = json.load(f)
+        for kv in argv[1:]:
+            k, sep, v = kv.partition("=")
+            if not sep or k not in DEFAULTS or k == "schema":
+                print(f"machine.py: not a setting: {kv!r} (known: {sorted(DEFAULTS)})")
+                return 2
+            cur[k] = None if v == "null" else (int(v) if k in ("max_editors", "gpus") else v)
+        out = save({k: v for k, v in cur.items() if v is not None})
+        print(f"WEBSHIP_MACHINE written {out}")
+        return 0
+    print(_main.__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    import sys
+    raise SystemExit(_main(sys.argv[1:]))

@@ -1,6 +1,6 @@
 """Twinmotion project (.tm) or SketchUp model (.skp) -> new WebShip project with the scene imported. Run with the engine Python:
 
-    python tm_intake.py [<file.tm>] [--name Name] [--projects E:\\UE5Projects] [--exports E:\\UE5Projects\\TwinmotionExports]
+    python tm_intake.py [<file.tm>] [--name Name] [--projects <dir>] [--exports <dir>]   (defaults: machine.json projects_root, <projects_root>\\TwinmotionExports)
 
 What happens:
   1. Reads the .tm (Twinmotion version, date). Without a .tm: the project open in the running Twinmotion.
@@ -31,7 +31,7 @@ from pathlib import Path
 WEBSHIP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(WEBSHIP / "Plugins" / "WebShip" / "Content" / "Python"))
 
-from webship import check, classify, config, credits, newproject, tm_hdri, tmfile  # noqa: E402
+from webship import check, classify, config, credits, machine, newproject, tm_hdri, tmfile  # noqa: E402
 
 ENGINE = Path(r"C:\Program Files\Epic Games\UE_5.9\Engine")
 EDITOR_CMD = ENGINE / "Binaries" / "Win64" / "UnrealEditor-Cmd.exe"
@@ -197,8 +197,9 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("tm", nargs="?", help="the Twinmotion project (.tm) or a SketchUp model (.skp)")
     ap.add_argument("--name")
-    ap.add_argument("--projects", default=r"E:\UE5Projects")
-    ap.add_argument("--exports", default=r"E:\UE5Projects\TwinmotionExports")
+    mach = machine.load()           # this PC's settings (webship.machine); no file = the defaults
+    ap.add_argument("--projects", default=mach["projects_root"])
+    ap.add_argument("--exports", default=str(Path(mach["projects_root"]) / "TwinmotionExports"))
     ap.add_argument("--udatasmith", help="use this export instead of opening Twinmotion")
     args = ap.parse_args(argv)
     if args.tm and args.tm.lower().endswith(".skp") and not args.udatasmith:

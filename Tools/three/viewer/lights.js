@@ -41,7 +41,14 @@ function candela(l) {
 }
 
 // bounds: Box3 of the scene (glTF frame), for the sun's shadow camera
-export function addUnbakedLights(scene, visual, data, bounds, { shadowSize = 4096 } = {}) {
+// A shadow-casting light costs one texture unit in EVERY lit material's fragment shader (its shadow map), on top of the
+// material's own maps (up to ~8: map, normal, roughness, metalness, ao, emissive, lightmap, env). WebGL guarantees 16
+// units, so a Twinmotion scene lit by many movable spots (Serre in its exterior / dynamic form: sun + 12 shadowed
+// spots) failed to compile ("texture image units count exceeds MAX_TEXTURE_IMAGE_UNITS(16)") and drew nothing.
+// The sun keeps its shadow; only the strongest MAX_LOCAL_SHADOWS spot / point lights keep theirs, the rest still light.
+export const MAX_LOCAL_SHADOWS = 3;
+
+export function addUnbakedLights(scene, visual, data, bounds, { shadowSize = 4096, maxLocalShadows = MAX_LOCAL_SHADOWS } = {}) {
   const group = new THREE.Group();
   group.name = 'WS_UnbakedLights';
   const report = { added: [], skipped: [] };
@@ -88,6 +95,13 @@ export function addUnbakedLights(scene, visual, data, bounds, { shadowSize = 409
     light.castShadow = !!l.cast_shadows;
     group.add(light);
     report.added.push(`${l.name} (${l.type}, ${l.mobility}, ${l.type === 'directional' ? l.intensity + ' lux' : light.intensity.toFixed(2) + ' cd'})`);
+  }
+  const local = group.children.filter(l => (l.isSpotLight || l.isPointLight) && l.castShadow)
+    .sort((a, b) => b.intensity - a.intensity);
+  report.shadowsOff = local.slice(Math.max(0, maxLocalShadows)).map(l => { l.castShadow = false; return l.name; });
+  if (report.shadowsOff.length) {
+    console.warn(`lights: ${report.shadowsOff.length} spot/point lights lit without shadows (only the ${maxLocalShadows} ` +
+      `strongest cast: WebGL's 16 texture units per shader; ?localshadows= to change)`, report.shadowsOff);
   }
   if (report.added.length) {
     visual.traverse(o => {

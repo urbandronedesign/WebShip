@@ -187,6 +187,11 @@ foreach ($s in $steps) {
         # earlier run denoised is put back to the export (scene_raw.glb, --restore). A FAIL marks the step; the next
         # steps still run on scene.glb as it is.
         if (-not (Test-Path (Join-Path $Out "scene.glb"))) { Write-Host "== denoise: no scene.glb, skipped"; continue }
+        if ($dynamicLit) {
+            Write-Host ""; Write-Host "== denoise: skipped (dynamic lighting: no lightmaps)"
+            $report.steps["denoise"] = [ordered]@{ ok = $true; seconds = 0; result = "skipped: dynamic lighting (no lightmaps)"; log = $null }
+            continue
+        }
         $intake = Join-Path $ProjectDir "WebShip\intake.json"
         $flags = ""
         if (Test-Path $intake) {
@@ -210,6 +215,11 @@ foreach ($s in $steps) {
         if (-not $ok) { $failed += "denoise" }
     }
     elseif ($s -eq "audit") {
+        if ($dynamicLit) {
+            Write-Host ""; Write-Host "== audit: skipped (dynamic lighting: no lightmaps)"
+            $report.steps["audit"] = [ordered]@{ ok = $true; seconds = 0; result = "skipped: dynamic lighting (no lightmaps)"; log = $null }
+            continue
+        }
         # a measurement of the bake as exported (compress.mjs re-encodes the lightmaps, so this reads scene.glb, not scene_c).
         # A FAIL marks the step failed but the next steps still run: the scene is exportable whatever the score says.
         if (-not (Test-Path (Join-Path $Out "scene.glb"))) { Write-Host "== audit: no scene.glb, skipped"; continue }

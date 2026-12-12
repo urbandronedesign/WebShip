@@ -398,6 +398,16 @@ class Runner:
             ps.data["scene"] = helpers.import_stats(pdir, ps.name)
             if ps.data["scene"].get("triangles"):
                 notes.append(f"{ps.data['scene']['triangles']:,} triangles placed")
+        elif s == "prepare":
+            # The profile decides the lighting (exterior = dynamic, nothing baked). A guess the job did not confirm is
+            # said loudly: the first end-to-end batch (Serre, 2026-12-12) was guessed "exterior" and silently not baked.
+            pdir = Path(ps.data.get("project_dir") or self.ctx.projects_root / ps.name)
+            intake = read_json(pdir / "WebShip" / "intake.json", {}) or {}
+            ps.data["profile"] = {"profile": intake.get("profile"), "source": intake.get("profile_source")}
+            kind = ((intake.get("steps") or {}).get("lighting_setup") or {}).get("kind")
+            if not ps.data["job"].get("profile") and str(intake.get("profile_source") or "").startswith("auto"):
+                notes.append(f"CHECK: profile guessed as '{intake.get('profile')}' (set \"profile\" in the job to choose)"
+                             + (": dynamic lighting, nothing will be baked" if kind == "exterior-dynamic" else ""))
         ps.save()
 
     def _collect(self, ps: ProjectState) -> None:

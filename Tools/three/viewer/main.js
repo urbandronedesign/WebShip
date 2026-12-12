@@ -805,7 +805,8 @@ async function main() {
       const b = info.bounds_gltf;
       unbaked = addUnbakedLights(scene, visual, lightData,
         new THREE.Box3(new THREE.Vector3(...b.min), new THREE.Vector3(...b.max)),
-        { shadowSize: Number(params.get('shadow') || 4096) });
+        { shadowSize: Number(params.get('shadow') || 4096),
+          ...(params.has('localshadows') ? { maxLocalShadows: Number(params.get('localshadows')) } : {}) });
       if (unbaked.added.length) {
         renderer.shadowMap.enabled = true;
         if (!WGPU) renderer.shadowMap.type = THREE.PCFShadowMap;

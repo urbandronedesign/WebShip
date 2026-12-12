@@ -27,6 +27,10 @@ commandlet or add nothing here (all lights static: no direct specular). Compare 
 reflection too (envMapIntensity 0) before reading a difference as light. Ambient occlusion IS applied (SSAO, ~8 % on
 the floor); WEBSHIP_REFSHOTS_FLAGS_OFF=AmbientOcclusion takes it out for a diagnosis.
 
+Diagnosis, opt-in (Tools/editor/tm_refshots.py environment): show flags on / off, normal.f32 (the shading normal, world,
+UE frame), and dump_textures (a texture as the GPU samples it: how the export's lightmap texels were found to be
+sRGB-encoded, Docs/VEGETATION.md "Floor brightness: viewer vs UE").
+
 The pure parts (frames, tone map, PNG, meter) run without Unreal: Tests/test_refshots.py.
 """
 
@@ -159,12 +163,12 @@ def load_views(path: str | None, project_dir: str) -> list:
 
 # ------------------------------------------------------------------------------------------------ Unreal
 
-def _show_flags(unreal, names_off):
+def _show_flags(unreal, names_off, names_on=()):
     out = []
-    for n in names_off:
+    for n, on in [(n, False) for n in names_off] + [(n, True) for n in names_on]:
         s = unreal.EngineShowFlagsSetting()
         s.set_editor_property("show_flag_name", n)
-        s.set_editor_property("enabled", False)
+        s.set_editor_property("enabled", on)
         out.append(s)
     return out
 
@@ -198,7 +202,8 @@ def _write_f32(path: str, floats) -> None:
         f.write(struct.pack(f"<{len(floats)}f", *floats))
 
 
-def run(world, views: list, out_dir: str, exposure: float | None, settle: int = 8, flags_off=(), log=print) -> dict:
+def run(world, views: list, out_dir: str, exposure: float | None, settle: int = 8, flags_off=(), log=print,
+        flags_on=(), extra_normal=False) -> dict:
     """Render every view; returns {views: [...], exposure}. Spawns one SceneCapture2D, destroys it; saves nothing."""
     import unreal
     eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
@@ -217,7 +222,7 @@ def run(world, views: list, out_dir: str, exposure: float | None, settle: int = 
         comp.set_editor_property("capture_every_frame", False)
         comp.set_editor_property("capture_on_movement", False)
         # one still, no history: temporal AA / motion blur would leave a jittered, unconverged frame
-        comp.set_editor_property("show_flag_settings", _show_flags(unreal, ["TemporalAA", "MotionBlur", *flags_off]))
+        comp.set_editor_property("show_flag_settings", _show_flags(unreal, ["TemporalAA", "MotionBlur", *flags_off], flags_on))
         rt_h = rl.create_render_target2d(world, W, H, unreal.TextureRenderTargetFormat.RTF_RGBA16F)
 
         def shoot(source, rt, bias):
@@ -270,6 +275,8 @@ def run(world, views: list, out_dir: str, exposure: float | None, settle: int = 
             _write_f32(os.path.join(folder, "basecolor.f32"), _floats(shoot(unreal.SceneCaptureSource.SCS_BASE_COLOR, rt_h, 0.0)))
             dep = _floats(shoot(unreal.SceneCaptureSource.SCS_SCENE_DEPTH, rt_h, 0.0))
             _write_f32(os.path.join(folder, "depth.f32"), dep[0::4])
+            if extra_normal:   # opt-in: the shading normal (normal maps applied), world, UE frame, RGBA float
+                _write_f32(os.path.join(folder, "normal.f32"), _floats(shoot(unreal.SceneCaptureSource.SCS_NORMAL, rt_h, 0.0)))
             e = exposure
             if e is None:
                 e = meter([0.2126 * hdr[i] + 0.7152 * hdr[i + 1] + 0.0722 * hdr[i + 2] for i in range(0, len(hdr), 4)])
@@ -291,3 +298,41 @@ def run(world, views: list, out_dir: str, exposure: float | None, settle: int = 
     finally:
         eas.destroy_actor(cap)
     return result
+
+
+def dump_textures(world, paths, out_dir: str, log=print) -> list:
+    """Diagnosis, opt-in (WEBSHIP_REFSHOTS_DUMP_TEX): each texture as the GPU samples it (its platform data, after
+    compression), drawn 1:1 into a float render target through a Canvas and written as tex_<name>.f32 (RGBA float32,
+    top row first) + tex_<name>.json (size). For comparing a lightmap atlas UE renders with the one the export wrote."""
+    import unreal
+    rl = unreal.RenderingLibrary
+    done = []
+    # a short name (HQ_Lightmap0_1, the glTF image's name) is looked up through the lightmapped components
+    known = {}
+    lib = getattr(unreal, "WebShipLightmapLibrary", None)
+    if lib is not None and any("." not in p for p in paths):
+        for actor in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.Actor):
+            for comp in actor.get_components_by_class(unreal.StaticMeshComponent):
+                c = lib.get_lightmap_coefficients(comp, 0)
+                if c is not None and c.texture_name:
+                    known.setdefault(c.texture_name.rsplit(".", 1)[-1].rsplit(":", 1)[-1], c.texture_name)
+    for p in paths:
+        p = known.get(p, p)
+        tex = unreal.load_object(None, p)
+        if tex is None:
+            log(f"dump_textures: {p} not found")
+            continue
+        w, h = tex.blueprint_get_size_x(), tex.blueprint_get_size_y()
+        rt = rl.create_render_target2d(world, w, h, unreal.TextureRenderTargetFormat.RTF_RGBA32F)
+        canvas, size, ctx = rl.begin_draw_canvas_to_render_target(world, rt)
+        canvas.draw_texture(tex, unreal.Vector2D(0, 0), unreal.Vector2D(w, h), unreal.Vector2D(0, 0), unreal.Vector2D(1, 1),
+                            unreal.LinearColor(1, 1, 1, 1), unreal.BlendMode.BLEND_OPAQUE)
+        rl.end_draw_canvas_to_render_target(world, ctx)
+        name = p.rsplit(".", 1)[-1].rsplit(":", 1)[-1]
+        _write_f32(os.path.join(out_dir, f"tex_{name}.f32"), _floats(rl.read_render_target_raw(world, rt, False)))
+        with open(os.path.join(out_dir, f"tex_{name}.json"), "w", encoding="utf-8") as f:
+            json.dump({"path": p, "w": w, "h": h, "srgb": bool(tex.get_editor_property("srgb")),
+                       "compression": str(tex.get_editor_property("compression_settings"))}, f)
+        log(f"dump_textures: {p} {w}x{h} srgb {tex.get_editor_property('srgb')}")
+        done.append(p)
+    return done

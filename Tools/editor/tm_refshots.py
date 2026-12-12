@@ -12,6 +12,11 @@ Environment:
   WEBSHIP_REFSHOTS_EXPOSURE  the viewer exposure for 00_start.png (e.g. 7.1295); default: the viewer's own meter on the
                              first view's UE render
   WEBSHIP_REFSHOTS_FLAGS_OFF show flags to turn off for a diagnosis, comma-separated (e.g. AmbientOcclusion)
+  WEBSHIP_REFSHOTS_FLAGS_ON  show flags to turn on, comma-separated (LightingOnlyOverride changes no pixel in a
+                             commandlet capture, 5.9: use hdr.f32 / basecolor.f32 for the light instead)
+  WEBSHIP_REFSHOTS_NORMAL    1: also normal.f32, the shading normal (normal maps applied; world, UE frame)
+  WEBSHIP_REFSHOTS_DUMP_TEX  texture object paths, comma-separated: each one as the GPU samples it -> tex_<name>.f32
+                             in the output folder (e.g. a lightmap atlas, to compare with the export's)
   WEBSHIP_REFSHOTS_SETTLE    captures of ue_map.png (the map's own exposure), so an eye adaptation can settle (default 8)
 """
 
@@ -22,6 +27,15 @@ import traceback
 import unreal
 
 from webship import intake, refshots, vr
+
+# refshots from THIS checkout (the project's plugin may be a junction to another one): the runner and its module agree
+_here = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+                     "Plugins", "WebShip", "Content", "Python", "webship", "refshots.py")
+if os.path.isfile(_here):
+    import importlib.util
+    _spec = importlib.util.spec_from_file_location("webship.refshots", _here)
+    refshots = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(refshots)
 
 
 def log(s):
@@ -57,7 +71,12 @@ try:
     e = os.environ.get("WEBSHIP_REFSHOTS_EXPOSURE")
     result = refshots.run(world, views, out, float(e) if e else None,
                           settle=int(os.environ.get("WEBSHIP_REFSHOTS_SETTLE") or 8),
-                          flags_off=[f for f in (os.environ.get("WEBSHIP_REFSHOTS_FLAGS_OFF") or "").split(",") if f], log=log)
+                          flags_off=[f for f in (os.environ.get("WEBSHIP_REFSHOTS_FLAGS_OFF") or "").split(",") if f], log=log,
+                          flags_on=[f for f in (os.environ.get("WEBSHIP_REFSHOTS_FLAGS_ON") or "").split(",") if f],
+                          extra_normal=os.environ.get("WEBSHIP_REFSHOTS_NORMAL") == "1")
+    dump = [t for t in (os.environ.get("WEBSHIP_REFSHOTS_DUMP_TEX") or "").split(",") if t]
+    if dump:
+        refshots.dump_textures(world, dump, out, log=log)
     log(f"PASS {len(result['views'])} view(s), exposure {result['exposure']:.4f}, in {out}")
 except Exception:
     unreal.log_error("WEBSHIP_REFSHOTS FAIL " + traceback.format_exc().replace("\n", " | "))

@@ -13,7 +13,7 @@ import { kelvinToRGB } from './lights.js';
 import { applyWind, noWindFor, isFoliage } from './wind.js';
 import { A2C, useA2C, A2C_ALPHATEST_GLSL, LEAF_THROUGH_GLSL, LEAF_SHADE, leafTransmittance, glslFloat, LEAF_VAR_OPTS, leafVarUniform, LEAF_VAR_VERT_DECL, LEAF_VAR_VERT_MAIN, LEAF_VAR_FRAG_DECL,
   LEAF_VAR_FRAG_COLOR, LEAF_VAR_FRAG_AO } from './foliage.js';
-import { DECODE_GLSL as DECODE, SPEC_OCC_GLSL, SPEC_OCC, specOccUniforms, setSpecOcclusion, hasDirectional, coef1, LM_OPTS,
+import { DECODE_GLSL as DECODE, LIGHTMAP_COLOR_SPACE, SPEC_OCC_GLSL, SPEC_OCC, specOccUniforms, setSpecOcclusion, hasDirectional, coef1, LM_OPTS,
   WS_LAYER_INST_GLSL, layerDeclGLSL, layerGLSL } from './lightmap_decode.js';
 import { layerRoom } from './light_layers_plan.js';
 import { PLANT_AMB_VERT_DECL, PLANT_AMB_VERT_MAIN, PLANT_AMB_FRAG_DECL, PLANT_AMB_MIX_GLSL, leafSpecFor } from './plant_ambient.js';
@@ -388,7 +388,7 @@ export async function applyEpicLightmaps(gltf, make = makeMaterial) {
     if (!textures.has(`${idx}/${channel}`)) {
       textures.set(`${idx}/${channel}`, parser.getDependency('texture', idx).then(t => {
         t = t.clone();                       // shared textures stay untouched (color space, channel)
-        t.colorSpace = THREE.NoColorSpace;
+        t.colorSpace = LIGHTMAP_COLOR_SPACE;     // the export's RGB is sRGB-encoded, its alpha not (lightmap_decode.js)
         t.channel = channel;
         t.needsUpdate = true;
         return t;

@@ -680,6 +680,12 @@ only coefficient 0's (`lightmapScale` / `lightmapAdd`); WebShip's export adds th
 them, and instanced lightmapped copies (whose per-instance attributes carry coefficient 0 only), keep the constant.
 The console says how many entries carry them. `?dirlm=0` forces the constant everywhere.
 
+**Lightmap texels are sRGB-encoded.** UE's glTF exporter writes the lightmap atlas with its RGB (both coefficients)
+sRGB-encoded and its alpha (LogL) linear; the viewer therefore loads every lightmap and lighting-layer texture as an sRGB
+texture (`lightmap_decode.js` `LIGHTMAP_COLOR_SPACE`), so the GPU hands the decode UE's own values. Read as linear, the
+lit floor came out 1.2-1.5x UE's and redder (measured against UE renders of the same cameras: Docs/VEGETATION.md,
+"Floor brightness: viewer vs UE").
+
 **Probe irradiance.** The meshes without a lightmap (foliage, small props) and grabbed objects once they drop their
 lightmap are lit, for their ambient part, by the reflection probes instead of one sun / sky fill measured at the start
 point. Each probe's HDR cube (the one the reflections use) gives a 9-coefficient SH (`LightProbeGenerator`). At a

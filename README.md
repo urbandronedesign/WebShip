@@ -5,14 +5,14 @@ project, then ships it as a **web build** (Wasm/WebGPU or a three.js/WebXR viewe
 
 | Folder | What it is |
 |---|---|
-| `Plugins/WebShip` | Editor-only plugin, written in Python (no compiled module): the scene check, planner, optimizer, material and lighting steps, the WebShip menu and panel. |
+| `Plugins/WebShip` | Editor-only plugin, mostly Python, plus one small editor-only C++ module (`WebShipEditor`: the editor's styles and toasts for the panel): the scene check, planner, optimizer, material and lighting steps, the bake audit, the WebShip menu and panel. |
 | `Plugins/WebShipXR` | Runtime C++ module for the native Quest build: hand-pinch teleport and select, a variant menu, floor spawn (Win64 + Android). |
-| `Tools/` | The headless pipeline: `tm-intake.ps1` (Twinmotion → new project), `tm-step.ps1` (one prep step, or all of them), `webship.ps1` (builds), `three/` (three.js/WebXR export and viewer). |
-| `Docs/` | `USER_GUIDE.md` (start here), the three.js viewer, Quest setup, plans and design notes. |
+| `Tools/` | The headless pipeline: `setup-pc.ps1` (once per PC), `install-into-project.ps1`, `tm-intake.ps1` (Twinmotion → new project), `tm-step.ps1` (one prep step, or all of them), `webship.ps1` (builds), `three/` (three.js/WebXR export and viewer). |
+| `Docs/` | `INSTALL.md` (install), `USER_GUIDE.md` (start here), the three.js viewer, Quest setup, plans and design notes. |
 | `Tests/` | Plain-Python tests for the parts that run without the editor. |
 | `WebShipHost.uproject`, `Source/`, `Config/` | A minimal host project the plugins compile in. |
 
-Status: experimental, version 0.1.0, Windows only.
+Status: experimental, version 0.2.0, Windows only, Unreal Engine 5.9.
 
 ## Twinmotion → baked Unreal project
 
@@ -30,13 +30,12 @@ be run on its own, with a report in `<Project>\WebShip\reports\`. Details: [Docs
 
 ## Install
 
-**Whole toolkit:** clone this repo. The scripts default to the engine at `C:\Program Files\Epic Games\UE_5.9`
-(override with `-EngineDir`) and create projects in `E:\UE5Projects` (override with `-Projects`). Projects created by
-`tm-intake.ps1` link the plugin from here. For the three.js tools, run `npm install` in `Tools/three`.
+Download **`WebShip-<version>-UE5.9.0-Toolkit.zip`** from [Releases](../../releases), unblock it, unzip it to a short
+path such as `C:\WebShip`, and run `Tools\setup-pc.ps1` once. Then link the plugin into a project with
+`Tools\install-into-project.ps1 -Project <your project>`, or start from Twinmotion with `Tools\tm-intake.ps1`.
+Requirements, the plugin-only zips, updating and uninstalling: **[Docs/INSTALL.md](Docs/INSTALL.md)**.
 
-**Plugins only:** download the zips from [Releases](../../releases) and unzip each into a project's `Plugins/`
-folder. WebShip needs the engine's **Python Editor Script Plugin** and **Editor Scripting Utilities**. The menu's
-pipeline actions need the `Tools/` folder of this repo.
+Cloning this repo works too: the same layout, but the plugins aren't compiled, so you need Visual Studio 2022 with C++.
 
 ## License
 

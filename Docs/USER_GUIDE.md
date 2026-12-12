@@ -141,6 +141,8 @@ WebXR** (or the panel's **WebXR (three.js)** tab):
 
 ## 1. Once per PC
 
+Installing WebShip itself (the download, `Tools\setup-pc.ps1`, linking it into a project): [INSTALL.md](INSTALL.md). The table below is what the **Quest app** and the **Unreal web build** need on top.
+
 | Needed for | What | How |
 | --- | --- | --- |
 | Quest | Android SDK, NDK, JDK 21 | [ANDROID_QUEST_SETUP.md](ANDROID_QUEST_SETUP.md) (about 1 hour) |

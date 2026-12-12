@@ -29,3 +29,6 @@ Thumbs.db
 
 # Claude Code agent worktrees (orchestrated runs)
 .claude/
+
+# built project template (Tools/template/build_template.py)
+Tools/template/out/

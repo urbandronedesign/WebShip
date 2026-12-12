@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="0 0 400 400">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2b4a6e"/><stop offset="0.62" stop-color="#9cc3e0"/><stop offset="0.62" stop-color="#5d6b50"/><stop offset="1" stop-color="#2f3a28"/>
+    </linearGradient>
+  </defs>
+  <rect width="400" height="400" fill="url(#sky)"/>
+  <!-- a glasshouse: the WebShip case study, drawn as lines -->
+  <g fill="none" stroke="#f2f2f2" stroke-width="5" stroke-linejoin="round">
+    <path d="M80 250 L80 170 L200 110 L320 170 L320 250 Z"/>
+    <path d="M140 250 L140 140 M200 250 L200 110 M260 250 L260 140 M80 205 L320 205"/>
+  </g>
+  <rect x="0" y="292" width="400" height="108" fill="#151515" fill-opacity="0.82"/>
+  <text x="200" y="345" text-anchor="middle" font-family="Segoe UI, Roboto, Arial, sans-serif" font-size="58" font-weight="700" fill="#ffffff">WebXR</text>
+  <text x="200" y="381" text-anchor="middle" font-family="Segoe UI, Roboto, Arial, sans-serif" font-size="24" fill="#8BC24A">WebShip</text>
+</svg>

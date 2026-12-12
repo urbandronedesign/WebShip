@@ -79,9 +79,15 @@ function Say([string] $State, [string] $What, [string] $Detail = "") {
 
 function Step([string] $Title) { Write-Host ""; Write-Host "== $Title" -ForegroundColor White }
 
-function Test-Admin {
-    $id = [Security.Principal.WindowsIdentity]::GetCurrent()
-    return (New-Object Security.Principal.WindowsPrincipal($id)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+function Test-Writable([string]$Dir) {
+    # A real write test, not an administrator test: a Launcher install often lets the user write into the engine
+    # folder, and an elevated shell is then not needed (nor wanted: files written as admin stay admin-owned).
+    try {
+        New-Item -ItemType Directory -Force $Dir -ErrorAction Stop | Out-Null
+        $probe = Join-Path $Dir (".webship-write-test-" + [guid]::NewGuid().ToString("N"))
+        [IO.File]::WriteAllText($probe, "x"); Remove-Item -LiteralPath $probe -Force
+        return $true
+    } catch { return $false }
 }
 
 function Update-SessionPath {
@@ -202,6 +208,17 @@ if (Test-Path -LiteralPath $bv) {
 } else {
     Say FAIL "Unreal Engine" "5.9 not found in $EngineDir. Install it: Epic Games Launcher > Unreal Engine > Library > Install Engine > 5.9.0 (then run this again, or pass -EngineDir)"
 }
+# The Launcher can update an engine plugin (Fab) separately from the engine. Its build id then differs from the engine's,
+# Unreal refuses to load it, and the editor stops before the Project Browser (seen 2026-12-12: Fab 61469031, engine 60351404).
+if ($ueOk) {
+    $engMods = Join-Path $EngineDir "Binaries\Win64\UnrealEditor.modules"
+    $fabMods = Join-Path $EngineDir "Plugins\Fab\Binaries\Win64\UnrealEditor.modules"
+    if ((Test-Path -LiteralPath $engMods) -and (Test-Path -LiteralPath $fabMods)) {
+        $eb = (Get-JsonFile $engMods).BuildId; $fb = (Get-JsonFile $fabMods).BuildId
+        if ($eb -eq $fb) { Say OK "Fab plugin" "same build as the engine ($eb)" }
+        else { Say WARN "Fab plugin" "build $fb, engine build ${eb}: Unreal stops on 'Plugin Fab failed to load' when started without a project. Fix: Epic Games Launcher > Unreal Engine > Library > 5.9 > (arrow) > Verify, then update. WebShip projects turn Fab off, so they open anyway" }
+    }
+}
 
 $tmFound = @()
 if (Test-Path -LiteralPath $launcherDat) {
@@ -306,8 +323,8 @@ if (-not (Test-Path -LiteralPath $dll)) {
     else { Say OK "Engine plugin" "version $installedVer in $pluginDst" }
 
     if ($needCopy) {
-        if ($CheckOnly) { Say WARN "Engine plugin" "$reason (a real run copies it to $pluginDst; needs an elevated PowerShell)" }
-        elseif (-not (Test-Admin)) { Say FAIL "Engine plugin" "$reason, but writing into $EngineDir needs an elevated PowerShell (Run as administrator)" }
+        if ($CheckOnly) { Say WARN "Engine plugin" "$reason (a real run copies it to $pluginDst)" }
+        elseif (-not (Test-Writable (Split-Path $pluginDst -Parent))) { Say FAIL "Engine plugin" "$reason, but this account cannot write into $EngineDir\Plugins: run this script in an elevated PowerShell (Run as administrator)" }
         else {
             New-Item -ItemType Directory -Force $pluginDst | Out-Null
             & robocopy $pluginSrc $pluginDst /MIR /XD Intermediate Saved .git /NFL /NDL /NJH /NJS /NP | Out-Null
@@ -319,9 +336,28 @@ if (-not (Test-Path -LiteralPath $dll)) {
         }
     }
 }
-$tpl = Join-Path $pluginSrc "Templates\TP_WebXR_BP"
-if (Test-Path -LiteralPath $tpl) { Say OK "WebXR template" "$tpl travels with the plugin copy" }
-else { Say WARN "WebXR template" "not in this toolkit yet (Plugins\WebShip\Templates\TP_WebXR_BP): nothing to install" }
+# The WebXR project template goes into the ENGINE's Templates folder, not the plugin's: a template that comes from a
+# plugin which is not enabled by default wears a warning on its tile in the Project Browser (SProjectDialog.cpp), and
+# WebShip must not be enabled in every project of the engine. Source: a release toolkit's Templates\TP_WebXR_BP, or the
+# one Tools\template\build_template.py builds in a git checkout.
+$tplSrc = @((Join-Path $Toolkit "Templates\TP_WebXR_BP"), (Join-Path $Toolkit "Tools\template\out\TP_WebXR_BP")) |
+    Where-Object { Test-Path -LiteralPath (Join-Path $_ "Content\Maps\Start.umap") } | Select-Object -First 1
+$tplDst = Join-Path (Split-Path $EngineDir -Parent) "Templates\TP_WebXR_BP"
+$tplVerFile = Join-Path $tplDst ".webship-version"
+$tplInstalled = if (Test-Path -LiteralPath $tplVerFile) { (Get-Content -LiteralPath $tplVerFile -Raw).Trim() } else { $null }
+if (-not $tplSrc) { Say WARN "WebXR template" "not in this toolkit (a git checkout: build it with python Tools\template\build_template.py, then run this again)" }
+elseif (-not $ueOk) { Say WARN "WebXR template" "skipped: no Unreal Engine 5.9 at $EngineDir" }
+elseif ($tplInstalled -eq $tkVersion -and -not $Update) { Say OK "WebXR template" "version $tplInstalled in $tplDst" }
+elseif ($CheckOnly) { Say WARN "WebXR template" "a real run copies $tplSrc to $tplDst" }
+elseif (-not (Test-Writable (Split-Path $tplDst -Parent))) { Say FAIL "WebXR template" "this account cannot write into $(Split-Path $tplDst -Parent): run this script in an elevated PowerShell" }
+else {
+    & robocopy $tplSrc $tplDst /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
+    if ($LASTEXITCODE -ge 8) { Say FAIL "WebXR template" "robocopy failed (exit $LASTEXITCODE) copying to $tplDst" }
+    else {
+        [IO.File]::WriteAllText($tplVerFile, "$tkVersion`n", (New-Object Text.UTF8Encoding($false)))
+        Say OK "WebXR template" "installed in ${tplDst}: Unreal's Project Browser > New Project > Architecture > WebXR (WebShip) (restart Unreal to see it)"
+    }
+}
 
 # ---------------------------------------------------------------- 5. viewer tools
 Step "5  Viewer tools (setup-pc.ps1)"

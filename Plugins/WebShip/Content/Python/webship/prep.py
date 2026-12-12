@@ -357,8 +357,16 @@ def _merge_geometry_script(actors: list, asset_path: str) -> tuple:
     mesh.set_editor_property("light_map_coordinate_index", 1)
     mesh.set_editor_property("light_map_resolution", MERGED_LIGHTMAP_RES)
     got = [s_.get_editor_property("material_interface") for s_ in mesh.get_editor_property("static_materials")]
-    if len(got) < len(cell_mats) or any(g is None or g.get_name() == "WorldGridMaterial" for g in got[:len(cell_mats)]):
+    # A slot the SOURCE left empty (no material on the mesh section nor on the component: it drew the default material
+    # in the edit map too) stays empty: that is kept, not lost. Lost = a slot that had a material and came back without
+    # one (or as WorldGridMaterial). The first end-to-end batch (Serre, 2026-12-13) failed on such a source slot.
+    lost = [i for i, want in enumerate(cell_mats)
+            if want is not None and (i >= len(got) or got[i] is None or got[i].get_name() == "WorldGridMaterial")]
+    if lost:
         raise RuntimeError(f"{asset_path}: materials not kept ({len(cell_mats)} expected, slots {[g.get_name() if g else None for g in got]})")
+    if any(m is None for m in cell_mats):
+        unreal.log_warning(f"WebShip prep: {asset_path}: {sum(m is None for m in cell_mats)} slot(s) had no material in the "
+                           "source scene (kept empty: the default material, as before the merge)")
     return mesh, tris_in
 
 

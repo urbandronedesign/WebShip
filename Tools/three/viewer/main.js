@@ -18,13 +18,14 @@ import { addMirrors } from './mirrors.js';
 import { addUnbakedLights, kelvinToRGB } from './lights.js';
 import { createGrab } from './grab.js';
 import { createContactShadows } from './contact_shadow.js';
-import { configureWind, updateWind, windOptions, windMaterialCount } from './wind.js';
+import { configureWind, updateWind, windOptions, windMaterialCount, isFoliage, isMergedMesh } from './wind.js';
 import { createVariants } from './variants.js';
 import { loadLightLayers, initialScenario, scenarioSuns } from './light_layers.js';
 import { bakeCollider } from './collision_load.js';
 import { shadowReserve, scenarioLights, lightsOn, exposureFactor, scenarioStart, refreshProbes } from './light_layers_plan.js';
 import { installLod, shadowState } from './lod.js';
 import { createXR } from './xr.js';
+import { A2C, a2cWanted, guardShadowPass, LEAF_VAR_OPTS, leafVarOptions, addLeafDepth } from './foliage.js';
 import { createTour } from './tour.js';
 import { loadCredits, creditsPage } from './credits.js';
 import { createQuality, chooseTier } from './quality.js';
@@ -671,8 +672,20 @@ async function main() {
     LM_OPTS.directional = params.get('dirlm') !== '0';   // ?dirlm=0: UE's constant Directionality 0.6 (A/B)
     LM_OPTS.leafLight = params.get('leaflight') !== '0';   // ?leaflight=0: no sun through leaves, three's shadow offset
     if (params.get('leafspec') !== null && Number(params.get('leafspec')) >= 0) LM_OPTS.leafSpec = Number(params.get('leafspec'));   // ?leafspec=1: three's full probe reflection on foliage
+    // ?a2c=0: foliage cut-outs alpha-tested only. On with MSAA (the canvas's antialias, which three's WebXR layer copies)
+    A2C.on = a2cWanted({ param: params.get('a2c'), webgpu: !!WGPU, antialias: !WGPU && (renderer.getContext().getContextAttributes() || {}).antialias });
+    if (A2C.on) guardShadowPass(renderer);
+    Object.assign(LEAF_VAR_OPTS, leafVarOptions(params.get('leafvar')));   // ?leafvar=0 off, ?leafvar=<k> scales the amplitudes
     const r = await applyEpicLightmaps(sg, makeMat);
     litEntries = r.entries;
+    // the plants' height fraction for the inner-canopy darkening (foliage.js): one attribute per foliage geometry
+    if (LEAF_VAR_OPTS.on && !WGPU) {                    // the WebGPU path (lightmap_node.js) does not read it
+      let n = 0;
+      sg.scene.traverse(o => {
+        if (o.isMesh && !isMergedMesh(o) && [].concat(o.material).some(m => m && isFoliage(m) && !m.lightMap)) n += addLeafDepth(o.geometry, THREE) ? 1 : 0;
+      });
+      console.log(`[webship] foliage variation: ${n} plant geometries`);
+    }
     applyMaterialFeatures(sg.scene, { params, headset: NATIVE || /OculusBrowser|Quest/i.test(navigator.userAgent) });   // clearcoat / sheen floors; transmission -> clear glass on a headset
     // light switches through baked lighting layers (light_layers.js; scene_c/layers.json, absent = none; ?lights=Name:0.5)
     // the layers' lightmaps load on the first switch when the switches start as the bake had its lamps (light_layers.js;

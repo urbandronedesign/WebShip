@@ -103,6 +103,7 @@ glTF exporter sees. The collision export and `compress.mjs` read the same block:
 | `normal_cap_min` | 128 | Smallest normal-map cap `normal_px_per_m` gives |
 | `mip_filter` | `lanczos4` | Filter that builds the mip chain of every KTX2 (`lanczos` = `lanczos4`; also `mitchell`, `kaiser`, `box`...) |
 | `alpha_uastc` | `true` | Colour maps with a cut-out (the PNG base colour of an alpha-tested material: foliage cards) are UASTC near or far, outside `near_colour_mb`; `false` = the near / far rules (ETC1S codes alpha as a second low-quality slice: leaf edges block) |
+| `alpha_coverage_mips` | `true` | (`--no-coverage-mips` turns it off) The cut-out colour maps get coverage-preserving alpha mips (`alpha_mips.mjs`): each level's alpha scaled so the alpha test keeps as much of the leaf as at full size (counted on bilinear samples), encoded by `ktx create --levels` from the prebuilt chain. Without it the far grass thins out to nothing; download about the same (Serre -0.33 MB). See [VEGETATION.md](VEGETATION.md) item 6 |
 | `merge_cell_m` | 8 | Draw-call merge cell (`compress.mjs`, `--merge-cell-m` wins; 0 or not a number = off), capped at the automatic probes' cell (2-6 m; without `collision.json`: 6 m) |
 | `merge_max_verts` | 65536 | Most vertices per merged mesh (above 65535: 32-bit indices) |
 | `merge_shared_max_verts` | 1000 | (`--merge-shared-max-verts` wins) Shared geometry (a mesh several nodes draw, or one model under several materials) is merged only up to this many vertices per primitive: merging copies it per use |
@@ -359,7 +360,9 @@ Combine with `&`, e.g. `?xrscale=0.8&mirrors=0`.
 | `irr=0` | on | The meshes without a lightmap keep the one sun / sky fill measured at the start point (default: each gets the reflection probes' irradiance at its own position, see 8) |
 | `dirlm=0` | on | UE's constant lightmap Directionality 0.6 instead of the directional term (A/B; the directional term needs coefficient 1's scale / add in the export, see 8) |
 | `sunshadow=0` | on | The baked sun lights the meshes without a lightmap unshadowed (default: a real light with a static shadow map, for those meshes only; lightmapped materials skip directional lights) |
-| `leaflight=0` | on | Foliage under the shadowed baked sun: no light through the leaf and three's own shadow offset (a double-sided leaf whose front faces away from the sun then shadows itself); see [VEGETATION.md](VEGETATION.md) |
+| `leaflight=0` | on | Foliage under the shadowed baked sun: no light through the leaf (UE's two-sided foliage shape: a wrapped back face, a scatter lobe toward the sun, a transmittance per material class) and three's own shadow offset (a double-sided leaf whose front faces away from the sun then shadows itself); see [VEGETATION.md](VEGETATION.md) |
+| `leafvar=0\|<k>` | on (1) | Foliage without a lightmap: no per-plant colour variation (hue +-5.7 degrees, value +-8 %, from a hash of the plant's position) and no darkening of the indirect light toward the plant's base; a number scales both (2 = twice as strong) |
+| `a2c=0` | on with MSAA | Foliage cut-outs alpha-tested only. Default: alpha-to-coverage when the renderer draws with MSAA (the desktop canvas, the WebXR layer), with the ramp centred on the cutoff; the shadow map keeps the alpha test |
 | `leafspec=<k>` | 0.25 | Strength of the probe reflection on foliage without a lightmap (1 = three's full reflection: a sky-white veil in a greenhouse); a stopgap for the missing canopy occlusion, see [VEGETATION.md](VEGETATION.md) |
 | `shadow=<px>` | 4096 | Shadow map size (baked sun for unlit meshes, unbaked lights) |
 | `sky=0` | on | No HDRI background (`sky.hdr` from lights.json `"sky"`) |

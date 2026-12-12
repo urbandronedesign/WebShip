@@ -15,12 +15,14 @@
 //   alpha_uastc     true   colour maps that carry a cut-out (PNG base colour of an alphaMode MASK material: foliage cards)
 //                          are UASTC near or far, outside near_colour_mb (counted apart: alphaUastcMB). ETC1S codes alpha
 //                          as a second low-quality slice: leaf edges block and crawl under the alpha test.
+//   alpha_coverage_mips true  those cut-out colour maps get coverage-preserving alpha mips (compress.mjs, alpha_mips.mjs;
+//                          --no-coverage-mips): without them the far grass thins out to nothing
 // A texture shared by a near and a far material is near. A lightmap is never near or far (UASTC, full size, no RDO).
 import { listTextureSlots } from '@gltf-transform/functions';
 
 export const POLICY_DEFAULTS = {
   uastc_near: true, uastc_materials: [], etc1s_quality: 255, uastc_rdo: 2,
-  normal_cap: 1024, near_colour_mb: 60, mip_filter: 'lanczos4', alpha_uastc: true,
+  normal_cap: 1024, near_colour_mb: 60, mip_filter: 'lanczos4', alpha_uastc: true, alpha_coverage_mips: true,
   normal_px_per_m: 256, normal_cap_min: 128,
 };
 // class id -> label, in the order of the report

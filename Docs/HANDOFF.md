@@ -28,8 +28,9 @@ and the vegetation plan are what is left.
   layers on the first switch). Either way Serre's light layers predate today's lightmaps: re-run `-Step bakelayers`.
 
 **Open (in order):**
-1. Vegetation plan (VEGETATION.md): coverage-preserving alpha mips (far grass thins), re-capture the 47 impostor cards
-   (`-Step impostors` then the export), occluded ambient for plants, then the shading items.
+1. Vegetation plan (VEGETATION.md): items 6, 5, 3 done 2026-12-12 (coverage-preserving alpha mips + A2C: far grass 36 ->
+   103 % of its coverage, -0.33 MB; per-plant variation `?leafvar`; UE-shaped light through the leaf); next: re-capture the
+   47 impostor cards (`-Step impostors` then the export), occluded ambient for plants (item 2). Nothing tested on a Quest.
 2. SUITE_1 furniture with collapsed lightmap UVs (sofa, bed, cushions: 0.1-0.5 % coverage): fix in the source model.
 3. GPU Lightmass: atlas packing (32 nodes per 1024 atlas, 65 % of texels empty), testbake / bakelayers on GPU not run.
 4. New web defaults (`near_colour_mb` 60, `normal_px_per_m` 256) apply to every project: look at an interior up close at

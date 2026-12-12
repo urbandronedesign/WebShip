@@ -20,6 +20,13 @@ for the rest. Everything below was measured; what was not is marked as such.
   `leaf_only`, `nospec`, `fix2` = shipped), plus the standard `shots.mjs` run of the fixed viewer in the same folder
   (`compare.md` against `20261211-2313`).
 
+- Plan items 6, 5 and 3 (2026-12-12, below): the same method, plus a far-grass view
+  (`pos=133.6,80.9,248.8&dir=-0.70,-0.10,-0.70`, the tall grass under the deck 10-20 m away), shots by `shots.mjs`
+  (`--stops 0 --params`) in `<Project>\WebShip\three\shots\20261212-vegplan\<stage>\<view>\00_start.png`, stages
+  `before`, `after6`, `after5`, `after3` (each includes the earlier items), views `start`, `palm`, `fargrass`. The ID mask now
+  keeps the cut-out (the colour map + alpha test), so its grass pixels measure coverage; a third render of the mask with
+  every map sampled at level 0 only (no mips: aliased but unbiased) is the reference coverage.
+
 ## Measurements (Serre_GRP01)
 
 ### Four foliage materials, export to screen
@@ -104,8 +111,8 @@ Hue toward UE's 42 and saturation toward 0.67 is the direction. The "leaf light 
    273.3 -> 282.9 MB. Draw calls and triangles unchanged (402 / 2.87 M at the start view). Shots:
    `<Project>\WebShip\three\shots\20261212-0035` (start view; before = `20261211-2313`); the palm view leaves are cut
    out (fronds, fig and fern silhouettes), and more sun reaches the floor through the canopy (the shadow map is
-   alpha-tested too). Open: the far grass thins out (alpha in the mips falls under the clip: plan 6, coverage-preserving
-   mips), and the impostor cards were captured with the old constant mask (re-run the impostors step, then export).
+   alpha-tested too). The far grass then thinned out (alpha in the mips fell under the clip: fixed by plan 6,
+   coverage-preserving mips), and open: the impostor cards were captured with the old constant mask (re-run the impostors step, then export).
 4. **Plant ambient is the open room's.** The probes sit 1.2 m above the floor in open cells; nothing darkens the inside
    of a canopy or the underside of a bush (no AO, no sky visibility). Some plants' SH is blue (boxwood b/r 1.5).
 5. **Grass is bright rather than off-hue** (hue 64-68, saturation equal to its texture's 0.27-0.31 at v 0.7): sunlit
@@ -117,13 +124,14 @@ on any foliage primitive); metalness (the packed B channel is 0); missing season
 `T_Foliage_SeasonColorNone` / `SeasonMaskNone`: no tint in this scene); impostors lit under another light (not in the
 web export at all).
 
-## What was fixed (viewer only, `lightmap.js`; no re-export)
+## What was fixed (viewer: `lightmap.js`, `foliage.js`; plan item 6a in the export)
 
 For foliage materials without a lightmap (`isFoliage`, `wind.js`: the `wsWind` tag of `M_WS_Foliage` descendants,
 merged copies included, or an `MI_Imp_*` card), under the shadowed baked sun:
 
 - **Light through the leaf** (`LEAF_GLSL`, define `WS_TRANSLUCENT`): in three's directional-light loop, after its own
-  `RE_Direct`, `light x 0.35 x saturate(-N.L) x albedo / PI`, shadowed like the lit side. `?leaflight=0` turns it off.
+  `RE_Direct`, `light x 0.35 x saturate(-N.L) x albedo / PI`, shadowed like the lit side (replaced by plan item 3 below:
+  UE's wrapped term and scatter lobe). `?leaflight=0` turns it off.
 - **Shadow lookup on the sun's side** (`LEAF_SHADOW_GLSL`): the shadow normal offset is turned toward the sun, so it
   lands in front of the leaf on both faces. Same switch.
 - **Probe reflection at 0.25 on foliage** (`LM_OPTS.leafSpec`, `?leafspec=<k>`, 1 = as before). A measured stopgap for
@@ -131,7 +139,84 @@ merged copies included, or an `MI_Imp_*` card), under the shadowed baked sun:
 - Tests: `tests/foliage_light.test.mjs` (the foliage predicate, the shader wiring, untouched non-foliage / lightmapped
   materials).
 
-Not covered: the WebGPU path (`?post=`, `lightmap_node.js`) keeps the old foliage look.
+### Plan items 6, 5 and 3 (2026-12-12; `viewer/foliage.js`, `alpha_mips.mjs`)
+
+Numbers: sRGB mean · hue · saturation · value of a mask region at the pinned exposure; "far grass" = the grass under the
+deck in the far-grass view (rect 370-900 x 320-400 px), coverage = the mask's grass pixels weighted by their resolved
+coverage. Draw calls and triangles unchanged in every stage (402 / 2.87 M at the start view).
+
+**6a. Coverage-preserving alpha mips** (`compress.mjs` + `alpha_mips.mjs`, re-export). Each cut-out colour map (the 50
+`alpha_uastc` textures) gets its mip chain built before the encoding (box filter in linear light, colour weighted by
+alpha), every level's alpha scaled so the alpha test keeps the top level's fraction (Castano's binary search), and
+`ktx create --levels N` encodes that chain as given. The fraction is counted on **bilinear samples** (2 x 2 per texel, as
+NVTT does): counting texels only, the far grass came back to 57 % of the reference, because the GPU tests bilinear blends
+and a one-texel blade blends with the transparent texels beside it.
+
+| | plain mips (before) | texel-counted | bilinear-counted (shipped) | level 0 only (reference) |
+|---|---|---|---|---|
+| far grass coverage, px | 2038 (36 %) | 3224 (57 %) | 5861 (103 %) | 5677 |
+| grass pixels in the far-grass / start view | 4085 / 6552 | | 5272 / 9118 | 5037 / |
+
+Per texture (compress log): the thinnest level of at least 16 x 16 keeps 91.5 % of the top's coverage on a plain chain
+(mean of 50; worst `MI_LongGrass04` 0 %, `MI_TallGrass04` 1 % at 64 px and 0 from 32 px), 99.9 % now (largest gap 0.1 %).
+Read back after UASTC transcode, `MI_TallGrass04` keeps 3.0 / 3.1 / 2.9 / 3.2 / 2.3 % at 1024 / 256 / 64 / 32 / 16 px. At
+Serre's 1/3 cutoff a plain chain first WIDENS the blades a little (palms 23 -> 32 % at 32 px) before dropping them, so the
+mid levels now lose a little coverage: the palm region in the far-grass view 40883 -> 38286 px (reference 37110).
+Download: 50 textures -0.33 MB (scene_c 200.2 -> 199.9 MB), compress 46 -> 47 s. `"web" alpha_coverage_mips false` or
+`--no-coverage-mips` restores toktx's own mips.
+
+**6b. Alpha-to-coverage** with MSAA (desktop canvas `antialias`, and the WebXR layer, which three creates with the same
+attribute: 4 samples), `?a2c=0` off. three's own A2C test, `smoothstep(cutoff, cutoff + fwidth(a), a)`, starts the ramp
+AT the cutoff: tried first, the far grass vanished (grass saturation 0.29 -> 0.22, the blades a faint haze). Replaced by
+Ben Golus's ramp centred on the cutoff, `(a - cutoff) / fwidth(a) + 0.5`, which keeps the alpha test's edge and only
+anti-aliases it. The shadow map keeps the alpha test at the material's cutoff (three substitutes a fixed 0.5 for an A2C
+material in its depth pass; the material reports `alphaToCoverage` false while the shadow map renders).
+
+| stage `after6` vs `before` | start, all foliage | palm view, all foliage | far grass |
+|---|---|---|---|
+| before | 131,126,79 · h54 s0.40 v0.51 | 115,117,72 · h62 s0.38 v0.46 | 167,173,121 · h67 s0.30 |
+| after 6 | 140,135,86 · h55 s0.39 v0.55 | 122,124,79 · h63 s0.36 v0.49 | 172,173,112 · h61 s0.35 |
+
+The far grass reads as a field instead of scattered specks (`fargrass`), leaf and frond edges are smooth. The foliage
+means rise a little: anti-aliased edges now mix with the bright sky / gravel behind them. The start view's auto exposure
+moved 7.33 -> 6.51 with all three items (A2C and the variation off: 6.54, so neither is the cause; the denser grass and
+foliage of 6a and the item 3 term are).
+
+**5. Per-plant variation + inner-canopy darkening** (`?leafvar=0` off, `?leafvar=<k>` scales). A hue rotation of up to
++-5.7 degrees and a value jitter of +-8 % per plant, from a pcg3d hash of the plant's pivot (instance x node origin, in
+centimetres: deterministic and stable under instance reordering), and the INDIRECT light darkened toward the plant's
+base, to 65 % at the base (1 - 0.35 x depth^2; depth = 1 - the height fraction within the mesh's bounds, a Uint8 vertex
+attribute). The sun is left alone: its shadow map already darkens the inner canopy. Merged meshes (many plants, one origin)
+are skipped. `foliage.js` `LEAF_VAR`.
+
+| value of all foliage | start | palm view | far-grass view |
+|---|---|---|---|
+| after 6 | 0.55 | 0.49 | 0.51 |
+| after 5 | 0.53 (-3.6 %) | 0.48 (-2 %) | 0.49 (-4 %) |
+
+Hue and saturation within 1 degree / 0.01. An AO of 0.45 measured -5.5 % at the start view: 0.35 shipped.
+
+**3. Light through the leaf** (`?leaflight=0` off, as before). UE's two-sided foliage shape (`TwoSidedBxDF`) instead of the
+constant 0.35 x saturate(-N.L): `T x saturate((-N.L + 0.5) / 1.5^2) x (1 + 3 pow(saturate(V . -L), 6))`, T the transmittance
+per class (grass 0.6, leaves 0.5, impostor cards 0.3; by material name). Seen from the side, a back-lit leaf gets 0.33 (the
+old 0.35); looking into the sun through it, 4x that; the grazing terminator gets some light (the wrap). Same place as
+before: three's directional loop, with the sun's shadow.
+
+| | palm view, palms | palm view, other foliage | start, all foliage | far-grass, all foliage |
+|---|---|---|---|---|
+| after 5 | 112,121,67 · h70 s0.44 v0.47 | 126,124,86 · h57 s0.32 v0.50 | v0.53 | v0.49 |
+| after 3 | 115,123,71 · h69 s0.42 v0.48 | 137,133,89 · h55 s0.35 v0.54 | v0.54 | v0.51 |
+
+The fig's back-lit leaves toward the sun turn warm and brighter; the palms in the palm view barely change (their fronds
+there face the sun or sit in shadow). Still short of the UE fronds (h42 s0.67 v0.54): cause 1 (the sky veil) is what holds
+the colour back, plan item 2.
+
+Tests: `tests/alpha_mips.test.mjs` (coverage within 1 % at every level, bilinear and texel counts, cutoffs 1/3 and 0.5,
+and a plain chain thinning on the same texture), `tests/foliage_light.test.mjs` (the through-light's shape, the jitter
+deterministic / bounded / zero-mean, the AO attribute, A2C on / off and the shadow pass).
+
+Not covered: the WebGPU path (`?post=`, `lightmap_node.js`) keeps the old foliage look (no A2C, variation or new term).
+Nothing of 6b / 5 / 3 was looked at on a Quest.
 
 ## Plan for the rest, ranked
 
@@ -141,10 +226,10 @@ Effort: S < 1 day, M 1-3 days, L a week or more. Quest cost: per-pixel cost on t
 |---|---|---|---|---|---|
 | 1 | **DONE 2026-12-12 (cause 3).** **Leaf opacity from the colour map's alpha**: `M_WS_Foliage` opacity = lerp(ColorMap.A, OpacityMap.R, UseOpacityMap) as the decal master already does; re-run the materials step and the export (the exporter then keeps PNG with alpha), check the cut-out in the editor first | very high: real leaf silhouettes instead of quads, in UE too | S (+ a re-export) | none (alpha test is already on) | export (materials.py) |
 | 2 | **Occluded plant ambient**: probe SH per instance (today `probes.js` gives one SH per *mesh* at its bounds centre: an InstancedMesh of grass spread over the greenhouse gets one value) times a sky-visibility factor from the ground lightmap sampled under the plant's base (shadow of the canopy and roof already baked there), then UE's capture mixing so the reflection follows it and `leafspec` goes away | high: dark inner canopies, no sky veil, plants sit in their light | M | one uniform per instance, nothing per pixel | viewer (+ the base positions from the export) |
-| 3 | **Foliage shading term**: wrap diffuse + a view-dependent transmission lobe toward the sun (`pow(saturate(dot(V, -L)), n)`), thickness from the alpha / a mask; replaces today's constant 0.35 through-light | high under a low sun (the UE reference's glowing fronds) | S-M | a few ALU per pixel | viewer |
+| 3 | **DONE 2026-12-12 (above).** **Foliage shading term**: wrap diffuse + a view-dependent transmission lobe toward the sun (`pow(saturate(dot(V, -L)), n)`), thickness from the alpha / a mask; replaces today's constant 0.35 through-light | high under a low sun (the UE reference's glowing fronds) | S-M | a few ALU per pixel | viewer |
 | 4 | **Canopy normals**: per-plant spherical / bent normals from the instance pivot blended with the card normal, so a tree reads as a volume and its shadowed side darkens | high on trees and bushes | M | none per pixel (vertex) | viewer |
-| 5 | **Per-instance colour variation + inner-canopy darkening**: a small hue / value jitter from the instance id, and a gradient from the pivot (height or distance) as cheap AO | medium-high: breaks the cloned look of 16,932 instances | S | negligible | viewer |
-| 6 | **Alpha quality**: alpha-to-coverage with MSAA in WebXR (the Quest supports it); coverage-preserving alpha mipmaps (scale each mip's alpha so the alpha-test coverage matches the top mip, in `compress.mjs`) so far leaves don't thin out; UASTC for foliage colour + alpha (done: `alpha_uastc`); coverage-preserving mips now matter most (far grass thins out since item 1) | high once item 1 brings the alpha back | M | A2C cheap with MSAA on; UASTC costs download (about 4x ETC1S) | viewer + compress |
+| 5 | **DONE 2026-12-12 (above).** **Per-instance colour variation + inner-canopy darkening**: a small hue / value jitter from the instance id, and a gradient from the pivot (height or distance) as cheap AO | medium-high: breaks the cloned look of 16,932 instances | S | negligible | viewer |
+| 6 | **DONE 2026-12-12 (above): far grass 36 -> 103 % of its coverage, -0.33 MB.** **Alpha quality**: alpha-to-coverage with MSAA in WebXR (the Quest supports it); coverage-preserving alpha mipmaps (scale each mip's alpha so the alpha-test coverage matches the top mip, in `compress.mjs`) so far leaves don't thin out; UASTC for foliage colour + alpha (done: `alpha_uastc`); coverage-preserving mips now matter most (far grass thins out since item 1) | high once item 1 brings the alpha back | M | A2C cheap with MSAA on; UASTC costs download (about 4x ETC1S) | viewer + compress |
 | 7 | **Impostors for the web**: the far plants are full meshes today (impostors are UE-only). Octahedral (hemi-octahedral) impostors with normal + depth atlases and a dithered cross-fade, rendered under the baked light; plus spatially clustered `InstancedMesh` so frustum culling works (one InstancedMesh's bounding sphere spans the whole greenhouse and never culls) | high for frame time; medium for the look | L | saves vertex work and overdraw at range | export + viewer |
 | 8 | **Quest budget**: overdraw / alpha test is the limiter on tile GPUs: budget foliage layers, grass density by distance, fixed foveation | needed before a Quest sign-off | M | the point of it | viewer (+ intake `grass_keep`) |
 | 9 | **Grass tone**: compare against a UE view of the same grass before changing anything (cause 5) | unknown | S | none | measure first |

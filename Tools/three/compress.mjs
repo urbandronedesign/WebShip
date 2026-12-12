@@ -10,10 +10,11 @@
 //   normal maps                         UASTC (+ RDO flag, ignored by ktx for normals), capped: normal_cap (normal_cap_near opts in)
 //   colour maps, near the play zone     UASTC + RDO (intake "web" uastc_near, uastc_materials), capped texture_cap
 //   colour maps, far                    ETC1S (default quality 255) or UASTC (--color), capped texture_cap
-//   colour maps with a cut-out          UASTC near or far (foliage cards: alpha-tested PNG base colour; "web" alpha_uastc)
+//   colour maps with a cut-out          UASTC near or far (foliage cards: alpha-tested PNG base colour; "web" alpha_uastc), with
+//                                       coverage-preserving alpha mips (alpha_mips.mjs; "web" alpha_coverage_mips, --no-coverage-mips)
 // near = used by a mesh whose bounds meet intake "zones".play; a texture shared with a far material is near.
 // The policy is texture_policy.mjs (keys documented there and in Docs/THREE_VIEWER.md). Every KTX2 carries its mip chain
-// (toktx --generate-mipmap, filter "web" mip_filter).
+// (toktx --generate-mipmap, filter "web" mip_filter; the cut-out colour maps: their own chain, see coverageMipsStep).
 // Meshes -> EXT_meshopt_compression, positions / texcoords quantized to 16 bits (lightmap UVs address 4096 atlases).
 // Draw calls: 4+ copies of a mesh -> GPU instancing; then static nodes per material + lightmap texture + grid cell ->
 // one merged mesh (merge_static.mjs; "web" merge_cell_m, --merge-cell-m, 0 = off). Small static props get extras.wsCullDistance
@@ -25,11 +26,13 @@
 // The Quest output is checked against the profile's web budgets (download MB, draw calls, Mpix): a WARN, never a failure.
 // Needs KTX-Software 4.3+ (ktx.exe): %LOCALAPPDATA%\WebShip\KTX-Software-4.4.2\bin, else on PATH.
 import fs from 'node:fs';
+import os from 'node:os';
+import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { NodeIO, Logger } from '@gltf-transform/core';
 import { ALL_EXTENSIONS, EXTMeshGPUInstancing } from '@gltf-transform/extensions';
-import { dedup, prune, meshopt, listTextureSlots } from '@gltf-transform/functions';
+import { dedup, prune, meshopt, listTextureSlots, fitWithin } from '@gltf-transform/functions';
 import { toktx, Mode } from '@gltf-transform/cli';
 import { MeshoptEncoder, MeshoptDecoder } from 'meshoptimizer';
 import sharp from 'sharp';
@@ -37,6 +40,7 @@ import { EpicLightmapTextures } from './epic_lightmaps.mjs';
 import { nearFirst } from './viewer/loading.js';
 import { nodeKeys } from './extract_layer.mjs';
 import { packCollisionFile } from './collision_pack.mjs';
+import { coverageMipChain, cutoffFor } from './alpha_mips.mjs';
 import { classifyTextures, materialExtents, mipFilter, ktx2Info, CLASSES, POLICY_DEFAULTS } from './texture_policy.mjs';
 import { planMerge, applyMerge, unsharePrimitives, variantsNamesOf, MERGE_DEFAULTS } from './merge_static.mjs';
 import { applyCull, CULL_DEFAULTS } from './cull_small.mjs';
@@ -323,13 +327,88 @@ const tagPolicy = pol => {
   });
   return tg;
 };
-const ktxSteps = (pol, colourCap) => {
+// Coverage-preserving alpha mips (alpha_mips.mjs; Docs/VEGETATION.md item 6): a cut-out colour map (p.alpha) gets its mip
+// chain built here, each level's alpha scaled so the alpha test keeps as many texels as at the top, and `ktx create` encodes
+// that chain as given (one input file per level, --levels) instead of --generate-mipmap, which averages a thin blade's
+// alpha under the cutoff a few levels down (the far grass thinned out). Same encoder settings as the colour UASTC steps
+// below (level 2, RDO lambda, zstd 18, sRGB, the colour cap); toktx then skips these textures (already KTX2).
+// "web" alpha_coverage_mips false or --no-coverage-mips: the old path (toktx's own mips). stats collects per-texture coverage.
+const coverageMips = webCfg.alpha_coverage_mips !== false && !args.includes('--no-coverage-mips');
+const runKtx = params => new Promise(res => {
+  const p = spawn('ktx', params); let err = '';
+  p.stderr.on('data', d => { err += d; });
+  p.on('close', code => res({ code, err })); p.on('error', e => res({ code: -1, err: e.message }));
+});
+const ceil4 = v => (v <= 4 ? 4 : 4 * Math.ceil(v / 4));
+const coverageMipsStep = (pol, colourCap, stats) => async doc => {
+  const jobs = [...pol].filter(([t, p]) => p.alpha && p.mode === 'uastc' && !p.reuse && t.getMimeType() === 'image/png');
+  if (!jobs.length) return;
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-alphamips-'));
+  const threads = Math.max(2, Math.round(os.cpus().length / 4));
+  try {
+    let next = 0;
+    const work = async () => {
+      for (let j = next++; j < jobs.length; j = next++) {
+        const [t] = jobs[j];
+        const mats = t.listParents().filter(m => m.propertyType === 'Material' && m.getBaseColorTexture() === t)
+          .map(m => ({ alphaMode: m.getAlphaMode(), alphaCutoff: m.getAlphaCutoff() }));
+        const { cutoff, mixed } = cutoffFor(mats);
+        if (cutoff === null) continue;                     // not tested after all: toktx's own path
+        const src = sharp(t.getImage(), { limitInputPixels: false });
+        const meta = await src.metadata();
+        // the size toktx would give it: fit within the colour cap, sides rounded up to a multiple of 4
+        const [fw, fh] = fitWithin([meta.width, meta.height], [colourCap, colourCap]);
+        const w = ceil4(fw), h = ceil4(fh);
+        let img = src.ensureAlpha();
+        if (w !== meta.width || h !== meta.height) img = img.resize(w, h, { fit: 'fill', kernel: 'lanczos3' });
+        const { data } = await img.raw().toBuffer({ resolveWithObject: true });
+        const { levels, target } = coverageMipChain({ data: new Uint8Array(data.buffer, data.byteOffset, data.length), width: w, height: h }, cutoff);
+        const files = [];
+        for (let i = 0; i < levels.length; i++) {
+          const f = path.join(tmp, `${j}_${i}.png`);
+          await sharp(Buffer.from(levels[i].data.buffer, levels[i].data.byteOffset, levels[i].data.length),
+            { raw: { width: levels[i].width, height: levels[i].height, channels: 4 } }).png({ compressionLevel: 1 }).toFile(f);
+          files.push(f);
+        }
+        const out = path.join(tmp, `${j}.ktx2`);
+        const params = ['create', '--levels', String(levels.length), '--encode', 'uastc', '--uastc-quality', '2', '--uastc-rdo',
+          ...(rdoLambda !== 1 ? ['--uastc-rdo-l', String(rdoLambda)] : []), '--zstd', '18',
+          '--assign-tf', 'srgb', '--assign-primaries', 'bt709', '--format', 'R8G8B8A8_SRGB', '--threads', String(threads), ...files, out];
+        const r = await runKtx(params);
+        if (r.code !== 0) { console.warn(`WARN coverage mips: ktx failed on ${t.getName() || t.getURI()} (toktx's own mips instead): ${r.err.trim().split('\n')[0]}`); continue; }
+        t.setImage(new Uint8Array(fs.readFileSync(out))).setMimeType('image/ktx2');
+        if (t.getURI()) t.setURI(path.basename(t.getURI()) + '.ktx2');
+        // the thinnest level of at least 16x16 texels, as a fraction of the top's coverage: where a plain chain lost the
+        // blades (at a 1/3 cutoff a plain chain first widens them a little, then drops them a few levels before 1x1)
+        const big = levels.filter(l => l.width * l.height >= 256), rel = v => (target > 0 ? v / target : 1);
+        stats.push({ name: t.getName() || t.getURI(), cutoff, mixed, target, levels: levels.length,
+          thinBefore: Math.min(...big.map(l => rel(l.coverageBefore))), thinAfter: Math.min(...big.map(l => rel(l.coverage))),
+          worst: Math.max(...big.map(l => Math.abs(l.coverage - target))) });
+        for (const f of files) fs.rmSync(f, { force: true });
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(4, jobs.length) }, work));
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+};
+const logCoverage = (stats, label = '') => {
+  if (!stats.length) return;
+  const avg = f => stats.reduce((n, s) => n + f(s), 0) / stats.length;
+  const pct = v => (100 * v).toFixed(1) + ' %';
+  const worstPlain = stats.reduce((a, b) => (b.thinBefore < a.thinBefore ? b : a));
+  console.log(`${label}coverage-preserving alpha mips: ${stats.length} cut-out colour maps (cutoff ${[...new Set(stats.map(s => s.cutoff.toFixed(3)))].join(', ')}); ` +
+    `thinnest level >= 16x16 keeps, of the top's coverage: ${pct(avg(s => s.thinBefore))} plain -> ${pct(avg(s => s.thinAfter))} (mean), ` +
+    `worst plain ${pct(worstPlain.thinBefore)} (${worstPlain.name}); ` +
+    `largest gap to the top on levels >= 16x16: ${pct(Math.max(...stats.map(s => s.worst)))}` +
+    (stats.some(s => s.mixed) ? `; ${stats.filter(s => s.mixed).length} shared by materials with different cutoffs (the most common used)` : ''));
+};
+const ktxSteps = (pol, colourCap, stats = []) => {
   const sizeCap = [colourCap, colourCap];
   const common = { encoder: sharp, mipmaps: true, filter };
   const uastc = (cls, extra) => toktx({ ...common, mode: Mode.UASTC, level: 2, zstd: 18, pattern: new RegExp(`^${TAG}${cls}_uastc_`), ...extra });
   // one toktx step per normal-map cap (toktx resizes a whole pattern to one size; the caps differ per texture)
   const normalCaps = [...new Set([...pol.values()].filter(p => /^normal/.test(p.cls)).map(p => p.cap || 0))];
   return [
+    ...(coverageMips ? [coverageMipsStep(pol, colourCap, stats)] : []),
     uastc('lightmap', { rdo: false }),
     ...normalCaps.map(c => uastc(`normal_(near|far)_uastc_c${c}`, { rdo: true, rdoLambda: 1, resize: c ? [c, c] : sizeCap,
       pattern: new RegExp(`^${TAG}normal_(near|far)_uastc_c${c}_`) })),
@@ -345,7 +424,8 @@ const questKeys = new Map();
 if (tiers) for (const [t, p] of policy) questKeys.set(t, encodingKey(p, originals.get(t).size, cap));
 const tagged = tagPolicy(policy);
 const steps = [];
-if (doKtx) steps.push(...ktxSteps(policy, cap));
+const covStats = [];
+if (doKtx) steps.push(...ktxSteps(policy, cap, covStats));
 // quantizeGeneric 16: the merged meshes' per-vertex lightmap entries (_LM_*, merge_static.mjs) inside [-1, 1] are
 // quantized as generic attributes (12 bits by default: coordinateScaleBias off by a texel of a 4096 atlas)
 // quantize() needs every primitive in one mesh (merge_static.mjs unsharePrimitives: a shared one is rescaled for its first
@@ -360,6 +440,7 @@ doc.setLogger(new (class extends Logger {
 })(docLogger.verbosity ?? Logger.Verbosity.INFO));
 await doc.transform(...steps);
 doc.setLogger(docLogger);
+logCoverage(covStats);
 if (quiet.n) console.log(`quantize: ${quiet.n} per-vertex lightmap attributes outside [-1, 1] kept as float (merged meshes)`);
 
 // per-class report: count and MB after compression, plus mips and codec read back from the KTX2 headers
@@ -515,7 +596,9 @@ if (tiers) {
   const taggedHd = tagPolicy(policyHd);
   console.log(`HD tier: colour cap ${hdCaps.colour}, normals ${hdCaps.normal}, UASTC colour ~${policyHd.nearUastcMB.toFixed(0)} MB estimated (near_colour_mb_hd ${hdCaps.nearColourMB}); ` +
     `${policyHd.demoted.length} textures demoted to ETC1S; ${reused} of ${policyHd.size} textures reuse the Quest encoding`);
-  if (doKtx) await doc.transform(...ktxSteps(policyHd, hdCaps.colour));
+  const covStatsHd = [];
+  if (doKtx) await doc.transform(...ktxSteps(policyHd, hdCaps.colour, covStatsHd));
+  logCoverage(covStatsHd, 'HD ');
   const { textureClasses: hdClasses } = classReport(policyHd, taggedHd, 'HD ');
   const isNearHd = t => { const p = policyHd.get(t); return !p || !/_far$/.test(p.cls); };
   [...doc.getRoot().listTextures()].sort((a, b) => Number(isNearHd(b)) - Number(isNearHd(a))).forEach((t, i) =>

@@ -39,6 +39,8 @@ import { createParticles } from './particles.js';
 import { applyMaterialFeatures } from './material_features.js';
 import { createGlass, presetsOrDefault, presetFromParam } from './glass.js';
 import { createPhoto, VR_SIZE } from './photo.js';
+import { SSR_OPTS, ssrOptions, createSSR } from './ssr.js';
+import { GLASS_OPTS, transparentSortFor } from './transparency.js';
 import { decodePose } from './pose.js';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 
@@ -77,6 +79,19 @@ if (post) {
 }
 renderer.setSize(innerWidth, innerHeight);
 renderer.localClippingEnabled = true;
+// screen-space reflections (ssr.js): ?ssr=0|1 (default: on for the desktop tier, off for the Quest tier = a headset,
+// phone or software renderer, ?tier= forces it), ?ssrq=half|full; decided before any material is made (lightmap.js).
+// ?glass=old: the glass as before (transparency.js). Both WebGL only (?post= has its own SSR).
+GLASS_OPTS.old = params.get('glass') === 'old';
+if (!WGPU) {
+  let gpu0 = '';
+  try { const x = renderer.getContext().getExtension('WEBGL_debug_renderer_info'); gpu0 = x ? renderer.getContext().getParameter(x.UNMASKED_RENDERER_WEBGL) : ''; } catch { /* optional */ }
+  const tier0 = foliageTier({ ua: navigator.userAgent, gpu: gpu0, query: params.get('tier'), native: NATIVE,
+    coarse: typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches });
+  const o = ssrOptions(params.get('ssr'), params.get('ssrq'), { tier: tier0 });
+  Object.assign(SSR_OPTS, { on: o.on, half: o.half });
+  console.log(`[webship] screen-space reflections ${o.on ? `on (${o.half ? 'half' : 'full'})` : 'off'}: ${o.why}`);
+}
 renderer.toneMapping = THREE.ACESFilmicToneMapping;   // UE's filmic tone curve is ACES-like
 renderer.toneMappingExposure = 1.0;
 document.body.appendChild(renderer.domElement);
@@ -84,6 +99,8 @@ document.body.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x15171a);
 const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.05, 2000);
+// blended draws far to near by world distance (transparency.js); ?glass=old keeps three's NDC-z order
+if (!WGPU && !GLASS_OPTS.old) renderer.setTransparentSort(transparentSortFor(camera, THREE));
 // the visitor: on the desktop the rig stays at the origin (camera = world); in WebXR it is the floor under the
 // visitor and the headset moves the camera inside it (xr.js)
 // adaptive quality + perf HUD (quality.js): ?hz= ?adapt=0 ?xrscale= ?foveation=; VR HUD sprite rides the camera
@@ -126,6 +143,7 @@ let makeMat = null, litEntries = [], probes = [], probesOn = false, mirrors = []
 let contact = null;                                    // contact_shadow.js: blob under a grabbed prop (?contactshadow=0 off)
 let grab = null, variants = null, xr = null, deskHeld = null, pickProbe = () => null;
 let glass = null, photo = null;                   // glass.js tint presets, photo.js (K: a still + share link)
+let ssr = null;                                   // ssr.js: the screen-space reflections pipeline (desktop WebGL)
 let tour = null;                                  // tour.js: the camera stops of tour.json (no file = null)
 let veg = null;                                   // impostors.js: foliage clusters + impostors (null: none / WebGPU)
 let vegSide = null, vegKtx2 = null, vegParser = null;   // what the install needs from the scene load
@@ -728,7 +746,7 @@ async function main() {
     // the layers' lightmaps load on the first switch when the switches start as the bake had its lamps (light_layers.js;
     // ?lights=baked asks for that); at start otherwise, and for ?scene= or ?layers=eager (A/B). probeFor: materials
     // remade after the probe capture keep their probe
-    const layers = await loadLightLayers({ url: sideUrl, gltf: sg, entries: litEntries, make: makeMat, ktx2, quest: NATIVE || /OculusBrowser|Quest/i.test(navigator.userAgent), param: params.get('lights'), maxTextures: WGPU ? 16 : renderer.capabilities.maxTextures, maxTextureSize: WGPU ? 8192 : renderer.capabilities.maxTextureSize, reserve: shadowReserve(lightData, { bakedSun: params.get('sunshadow') !== '0' }) + (scenarioSun && sunShadowed ? 1 : 0),
+    const layers = await loadLightLayers({ url: sideUrl, gltf: sg, entries: litEntries, make: makeMat, ktx2, quest: NATIVE || /OculusBrowser|Quest/i.test(navigator.userAgent), param: params.get('lights'), maxTextures: WGPU ? 16 : renderer.capabilities.maxTextures, maxTextureSize: WGPU ? 8192 : renderer.capabilities.maxTextureSize, reserve: shadowReserve(lightData, { bakedSun: params.get('sunshadow') !== '0' }) + (scenarioSun && sunShadowed ? 1 : 0) + (SSR_OPTS.on ? 1 : 0),
       probeFor: () => (probesOn ? pickProbe : () => null), eager: !!scen || params.get('layers') === 'eager', bakeLights: mainLights });
     start = scenarioStart(layers && scen ? scen.id : null);
     sg.scene.traverse(o => { if (o.isMesh) o.raycast = () => {}; });   // walking and teleport use the collision
@@ -886,7 +904,9 @@ async function main() {
   if (startPose && (startPose.yaw !== undefined || startPose.pitch !== undefined)) {
     camera.rotation.set((startPose.pitch || 0) * Math.PI / 180, (startPose.yaw || 0) * Math.PI / 180, 0, 'YXZ');
   }
-  photo = createPhoto({ THREE, renderer, scene, camera, flash, webgpu: !!WGPU, sceneName: () => String(info.map || '').split('/').pop().replace(/\.[^.]*$/, ''), pose: currentPose });
+  if (SSR_OPTS.on && visual) ssr = createSSR({ renderer, scene, camera, half: SSR_OPTS.half });
+  if (ssr && renderer.xr) renderer.xr.addEventListener('sessionend', () => ssr.invalidate());   // the history is the desktop view's
+  photo = createPhoto({ THREE, renderer, scene, camera, flash, webgpu: !!WGPU, around: (fn, vr) => (ssr && !vr ? ssr.withOn(fn) : fn()), sceneName: () => String(info.map || '').split('/').pop().replace(/\.[^.]*$/, ''), pose: currentPose });
   if (variants) variants.setPage('photo', { tab: 'Photo', title: `Photo: a still (${VR_SIZE[0]}x${VR_SIZE[1]} in VR) + share link`, cols: 1, max: 1,
     items: () => [{ id: 'shot', label: 'Take photo' }], press: () => photo.request(), status: () => photo.state.status || 'Desktop: K. The PNG is saved on the page',
     picture: { canvas: photo.qr, size: 0.26, has: () => photo.hasQr() }, onChange: cb => photo.onChange(cb) });
@@ -947,7 +967,7 @@ async function main() {
     irradianceAt: probes.some(p => p.sh) ? createIrradianceField(probes, { collider }).irradianceAt : null });
   // ?overdraw=1 (alpha-tested, kept fragments) | all (every foliage fragment): the foliage overdraw view (overdraw.js), desktop
   if (visual && !WGPU && overdrawMode(params.get('overdraw'))) overdraw = createOverdraw(renderer, scene, camera, { mode: overdrawMode(params.get('overdraw')) });
-  window.__app = { THREE, scene, rig, camera, renderer, walker, grab, variants, xr, collider, lightLayers, veg,
+  window.__app = { THREE, scene, rig, camera, renderer, walker, grab, variants, xr, collider, lightLayers, veg, ssr,
     foliage: { tier: fTier, thin: thinOpts, overdraw: mode => createOverdraw(renderer, scene, camera, { mode }), drawSplit: () => drawSplit(renderer, scene, camera) } };
   window.__ready = true;
   loading.ready();                                     // fade from black into the start view, help collapsed
@@ -996,7 +1016,7 @@ async function main() {
     if (overdraw) {
       overdraw.render();
       if (DEBUG && frames === 0) { const s = overdraw.measure(); overdrawText = `overdraw (${s.mode}): foliage ${s.meanFoliageCovered} layers / covered px, p95 ${s.p95Foliage}, ${Math.round(100 * s.foliageShare)} % of fragments`; }
-    } else if (fx) fx.render(); else renderer.render(scene, camera);
+    } else if (fx) fx.render(); else if (ssr) ssr.render(); else renderer.render(scene, camera);
     hud.style.display = DEBUG ? '' : 'none';           // visitors: no developer HUD (messages go to the toast)
     if (!DEBUG) return;
     const f = walker.feet();
@@ -1015,6 +1035,7 @@ async function main() {
       (visual ? `<br>reflections: ${probesOn ? probes.length + ' local probes' : 'generic environment'} (P)` +
         (mirrors.length ? `, ${mirrors.length} planar mirror${mirrors.length > 1 ? 's' : ''} (M)` : '') +
         (unbaked && unbaked.added.length ? `<br>live lights: ${unbaked.added.join(', ')} ${unbaked.group.visible ? 'on' : 'off'} (L)` : '') : '') +
+      (ssr ? `<br>screen-space reflections: ${ssr.stats.half ? 'half' : 'full'} (${ssr.stats.hw}x${ssr.stats.hh} history, ${ssr.stats.samples}x MSAA) (?ssr=0)` : '') +
       (fx ? `<br>${fx.kind.toUpperCase()} ${fxOn ? 'on' : 'off'} (G) · strength ${fxStrength.toFixed(1)} (, .) · buffer only (H)` : '') +
       (performance.now() < flashUntil ? `<br><span class="warn">${flashText}</span>` : '');
   });

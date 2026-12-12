@@ -394,6 +394,9 @@ Combine with `&`, e.g. `?xrscale=0.8&mirrors=0`.
 | `specocc=<k>` | 1 | Specular occlusion of the probe reflections in dim corners: 0 = off, k scales the effect |
 | `mirrors=0` | on | No planar mirrors (saves one scene render per frame, per eye in VR) |
 | `lights=0` | on | No unbaked lights |
+| `ssr=0\|1` | on for the desktop tier, off for the Quest tier | Screen-space reflections (WebGL path; section 8 "Screen-space reflections"): on smooth surfaces (roughness below 0.6, not foliage) the probe reflection is replaced by what the screen shows where a ray finds it, the probe kept where it doesn't. The tier is the DEVICE's (a headset, phone or software renderer = Quest; `?tier=quest\|hd` forces it). `1` forces it on (also on the Quest tier), `0` off. Never in a WebXR session (the march is skipped), never with `?post=` (its own SSR) |
+| `ssrq=half\|full` | `full` | SSR quality: `half` marches against a half-resolution history with at most 32 steps instead of 64 (see the cost table in section 8) |
+| `glass=old` | | The glass as before the transparency fixes of 2026-12-12 (section 8 "Transparency"): single-sided, the constant 0.08 dimming at every angle, the narrower glass rule, three's own transparent sort. `ssr=0&glass=old` is the viewer before SSR |
 | `glass=real\|clear` | `clear` in a headset, `real` on the desktop | Materials with `KHR_materials_transmission`: `real` keeps three's transmission pass, `clear` replaces it by the clear-glass look (opacity + Fresnel, no full-screen pass) |
 | `glass=<preset>` | none (the material's own look) | A glass tint preset from `Templates\Glass\presets.json`: `clear`, `light_grey`, `bronze`, `blue_green`, `dark` (or the label, `Blue-green`). Any value other than `real` / `clear` is read as a preset id; an unknown one is ignored. Chosen later in the menu's Glass tab; the choice survives a variant or lighting scenario switch (section 8) |
 | `lights=<group>:<w>,...` | every group 1 | Light switches (with `scene_c/layers.json`): initial weight 0..1 (or `50%`) per lamp group, by name or id; `all:<w>` sets every group. Entries without `:` are ignored, so `lights=0` keeps its meaning above |
@@ -441,7 +444,7 @@ switch holds every plant as its mesh until its shadow map and probes are redrawn
 
 | Path | When | What it does |
 | --- | --- | --- |
-| **WebGL** (default) | Desktop, and always in VR | `WebGLRenderer({ antialias: true, multiviewStereo: true })`: MSAA, one pass for both eyes on Quest (OCULUS_multiview). Lightmaps through `onBeforeCompile` patches. |
+| **WebGL** (default) | Desktop, and always in VR | `WebGLRenderer({ antialias: true, multiviewStereo: true })`: MSAA, one pass for both eyes on Quest (OCULUS_multiview). Lightmaps through `onBeforeCompile` patches. On the desktop tier, screen-space reflections (`ssr.js`): the scene into an offscreen 4x MSAA target, a history copy, a copy to the canvas (section 8). |
 | **WebGPU** | `?post=...` on desktop | `WebGPURenderer` + node materials (`lightmap_node.js`) + GTAO / SSR / SSGI + TRAA (`post.js`). No ENTER VR. |
 
 Why WebGL in VR: in three r186, WebXR with WebGPURenderer only works on its WebGL2 backend, and Quest Browser's
@@ -464,6 +467,8 @@ and the Lightmass bake already has the bounce and AO.
 | `mirrors.js` | Replaces the mirror-like surface at each planar reflection actor by a live planar reflection |
 | `lights.js` | Adds Stationary / Movable lights from `lights.json` (sun with shadows, spots, points; rect lights not yet) |
 | `post.js` | GTAO / SSR / SSGI pipelines (WebGPU only) |
+| `ssr.js` | Screen-space reflections on the WebGL path (`?ssr=`, `?ssrq=`): the switches per tier (`ssrOptions`), the march (GLSL, run inside the lit materials where the probe reflection is), the pipeline (`createSSR`: offscreen MSAA target, history, canvas copy), the ACES inverse of the history pass; pure weights and helpers for the tests (`tests\ssr.test.mjs`) |
+| `transparency.js` | Glass and blended materials (`?glass=old`): the clear-glass rule, the pane's Fresnel alpha, the world-distance transparent sort, the per-mesh single pass of flat double-sided panes (`tests\transparency.test.mjs`) |
 | `xr.js` | WebXR: rig on `local-floor`, controllers, hands, pinch, teleport arc, stick walking (capsule walker), snap / smooth turn, comfort vignette, grab and menu input |
 | `lod.js` | Distance culling: wraps the nodes carrying `extras.wsCullDistance` in a `THREE.LOD` once the frozen sun shadow map has been rendered; `shadowState`, `installLod` |
 | `grab.js` | Grabbables: matching, pick, drop with a ballistic fall against "solid", reset |
@@ -640,6 +645,112 @@ colour, attenuation colour and distance, roughness (and a 2 cm thickness when th
 clear look, always on a headset) only colour + opacity apply: the colour is the tint x opacity because the clear look blends
 premultiplied. The preset is applied to the scene's glass and to every glass material made afterwards, so a variant or
 lighting scenario switch keeps it. It applies to **all** glass at once (no per-material-group choice yet).
+
+**Screen-space reflections (desktop WebGL, `ssr.js`, `?ssr=0|1`, `?ssrq=half|full`).** The probes stay the base of
+every reflection (box-projected, specular-occluded, as above); SSR replaces them where the screen shows what the
+reflection would see. The probe reflection is 40-55 % of Serre's floor as shown and UE's capture shows none
+([VEGETATION.md](VEGETATION.md) "Floor brightness"), so reflections are a large part of the look; a probe is one point
+of view per room, though, and it cannot know that a step sits under a deck or that a steel counter faces a wooden
+wall. Owner decision 2026-12-12: SSR on the desktop, probes on the Quest.
+
+- *Forward, in the material.* The march runs inside each lit material's fragment shader, at the line where the
+  specular-occlusion chunk adds the probe's radiance (`lightmap_decode.js` `SPEC_OCC_GLSL`). There the shader has its
+  own shading normal (normal map included), roughness and the world position, and three's `RE_IndirectSpecular` then
+  applies the BRDF (F0, metalness, Fresnel, multi-scattering) to whatever is in `radiance`: the probe's specular-occluded
+  radiance becomes `mix(probe, ssr, confidence)`. A lightmapped material's baked diffuse is untouched, so nothing is
+  counted twice, and there is no G-buffer or MRT (every material would have had to write it). With `?ssr=0` the materials
+  compile to exactly the text they did before (a test holds the SSR text = the plain text + the march).
+- *The previous frame.* The march reads a **history**: last frame's lit colour (linear HDR, rgb) and linear depth
+  (alpha, metres), one RGBA16F texture with mipmaps (one sampler: the light layers' texture-unit budget reserves it).
+  The ray starts at the fragment's world position and is walked in the history camera's screen space (cut at its near
+  plane and the screen edge, depth interpolated as 1/w): one step per 6 pixels of the ray on screen, 12 to 64 steps
+  (`half`: 8 to 32), then 6 bisection steps (`half` 5), so a moving camera needs no motion vectors: a static scene
+  reprojects exactly, a moving object lags one frame. A step hits when the ray's depth over the step brackets the
+  scene's front within a thickness of 4 cm + 1 % of the depth (a pole does not smear a streak behind it). The first step
+  starts at a per-pixel fraction of a step (interleaved gradient noise of the pixel: stable, so no temporal noise without
+  TAA): with even steps from 0 for every pixel, whole bands of neighbouring rays sampled the same depths and found the
+  same blade or edge, the blocky bands and rectangular smears of the first glass-wall shot. The rough blur comes from the
+  history's mips (trilinear) along the reflection cone (roughness^2 wide), plus a foreshortening term
+  (`log2(1 / N.V) - 1.5` mips) so a glass wall seen at grazing blurs instead of aliasing.
+- *Confidence.* The product of: a hit at all; how well the bisection pinned it (the ray's remaining depth gap at the hit,
+  0.25 -> 1 thickness); a depth edge or blade around the hit (the second difference of 1 / depth over +-2 history pixels,
+  relative: 0 on any plane however slanted, so floors and counters keep their reflection while hits on leaves, grass
+  and silhouettes fade, 0.03 -> 0.25); a hit only 2 -> 10 pixels from where the ray left the surface (a frame bar beside
+  a pane); roughness (full below 0.3, gone at 0.6: above it the march is skipped and
+  the probe is alone; a deck at 0.55 gets 7 %); the screen edge (the last 8 %); rays turning toward the camera (view z
+  0.15 -> 0.6: what they would hit is behind the history's view); the march's far end (18 -> 30 m). Foliage never marches
+  (cards, the most fragments of a plant scene, roughness 0.37+). Planar mirrors (`mirrors.js`) are their own material
+  and keep their live reflection.
+- *Pipeline (`createSSR`, desktop only).* The scene is drawn into an offscreen target (half float, 4x MSAA, depth
+  texture) instead of the canvas, then one quad pass writes the history (full or half size) and one copies the target to
+  the canvas. The target is flagged as one of three's XR targets (`isXRRenderTarget`, the only kind of target three tone
+  maps into; r186 `WebGLPrograms`, guarded by a test), so it holds what the canvas would (ACES + sRGB) and the MSAA
+  resolve averages display values exactly as the canvas's did. Resolved in linear HDR, a palm frond against the bright
+  sky lost its anti-aliasing (the sky's HDR samples win every edge pixel: measured, 20 % of the start view's pixels
+  moved). The history pass undoes the sRGB curve, the ACES fit (per channel the positive root of a quadratic) and the
+  exposure; past the curve's white (about 6 stops over middle grey) it is clipped, which only dims the reflection of a
+  light. The uniform that turns the march on is 1 only during that one render: probe captures, the auto exposure, the
+  mirrors' own renders and every WebXR frame see 0 (and skip it). Photo mode marches too (desktop: the same pose as the
+  history; not the VR still).
+- *Cost (RTX 5090, headless Chrome, ANGLE D3D11; GPU = timer query around the frame, median of 300 frames; two runs).*
+  See the table below. `?ssrq=half` halves the history and takes at most 32 steps.
+- *Quest.* Off by default on the Quest tier (`?tier=quest`, a headset UA): no offscreen target, the canvas as before,
+  the materials compiled without the march. `?ssr=1` would build it, but a WebXR frame never marches (stereo would need
+  a history per eye); the probes are the reflections there.
+
+| Serre view, size | before (`ssr=0&glass=old`) | glass only (`ssr=0`) | SSR full (default) | SSR half (`ssrq=half`) |
+|---|---|---|---|---|
+| start, 1280x720 | GPU 1.99 / 2.01 ms, CPU 2.8 / 2.7, 452 draws | 2.86 / 2.21, CPU 4.0 / 3.1, 478 | 2.64 / 2.41, CPU 3.6 / 3.3 | 2.79 / 2.38, CPU 3.8 / 3.3 |
+| start, 1920x1080 | 2.60 / 1.92, CPU 3.7 / 2.6 | 2.23 / 2.13, CPU 3.1 / 3.0 | 2.47 / 2.53, CPU 3.3 / 3.3 | 2.38 / 2.46, CPU 3.1 / 3.3 |
+| glass wall, 1280x720 | 0.88 / 0.86, CPU 1.3 / 1.4, 244 | 0.99 / 0.92, CPU 1.6 / 1.5, 247 | 1.06 / 1.02, CPU 1.5 / 1.4 | 1.02 / 1.03, CPU 1.5 / 1.5 |
+| glass wall, 1920x1080 | 1.00 / 0.86, CPU 1.4 / 1.2 | 1.03 / 0.99, CPU 1.5 / 1.4 | 1.26 / 1.17, CPU 1.6 / 1.4 | 1.14 / 1.13, CPU 1.4 / 1.4 |
+| deck kitchen, 1280x720 | 2.33 / 2.17, CPU 3.3 / 3.0, 521 | 2.39 / 2.33, CPU 3.4 / 3.3, 525 | 2.55 / 2.47, CPU 3.5 / 3.5 | 2.62 / 2.45, CPU 3.6 / 3.4 |
+| deck kitchen, 1920x1080 | 2.26 / 2.13, CPU 3.2 / 3.0 | 2.45 / 2.38, CPU 3.5 / 3.4 | 2.49 / 2.46, CPU 3.4 / 3.2 | 2.50 / 2.41, CPU 3.4 / 3.2 |
+
+After the artefact fixes (adaptive steps up to 64, the per-pixel start, the softer confidence), one run, GPU median ms
+(p95), before (`ssr=0&glass=old`) -> now: start 1.95 (2.26) -> 2.46 (2.89) at 720p, 1.88 (2.46) -> 2.56 (3.47) at 1080p;
+glass wall 0.85 -> 1.07 / 0.94 -> 1.28; deck kitchen 2.35 -> 2.48 / 2.30 -> 2.54; palm 0.80 -> 1.13 / 0.78 -> 1.23. CPU
++0.1-0.7 ms (start: 2.6 -> 3.3). Shots of this state in `shots\20261212-ssr\fixed\<view>\` (pixels changed against
+`before`: start 17.4 %, glass wall 15.7 %, deck kitchen 10.2 %, palm 5.1 %) and a 2x crop of the glass wall's left pane,
+before / first SSR / fixed, in `shots\20261212-ssr\glasswall_crop_2x.png`.
+
+Run 1 / run 2 medians (GPU = timer query around one frame's render calls, CPU = the JS time of the same calls, vsync
+off, `adapt=0`). On this GPU the frame is not fill-bound (1080p costs what 720p does), so read it as: SSR adds about
+0.1-0.4 ms of GPU, the glass about 0.05-0.2 ms (26 more draws on the start view), and run-to-run noise is up to 0.7 ms
+(start view, before: 2.60 then 1.92). `half` saves nothing measurable here; it is kept for weaker desktop GPUs, where
+the march's texture reads matter, and not measured on one. Shots (`shots.mjs --stops 0`, exposure 7.1295, wind=0, fx=0):
+`<Serre>\WebShip\three\shots\20261212-ssr\{before,after}\{start,glasswall,deck,palm}\00_start.png`; pixels changed
+by more than 8 levels, before -> after: start 18.0 %, glass wall 23.8 %, deck kitchen 18.7 %, palm 7.0 % (Vol3 interior
+start view: 0.7 %, little smooth surface in view). Views: glass wall `pos=145.4,80.9,244.9&dir=0.5,0.02,0.86` (along the
+east wall), deck kitchen `pos=118.5,81.5,241.0&dir=0.55,-0.35,0.76` (the treehouse deck's steel counters), palm as in
+VEGETATION.md.
+
+**Transparency (glass and blended materials, `transparency.js`; desktop and Quest; `?glass=old` = before).** Audited
+on Serre_GRP01 (143 glass meshes: the greenhouse film `plastic_serre6`, bottles, wine glasses, a pond):
+- *Both sides.* The greenhouse film is one single-sided quad per pane, and the west and north walls' quads face out:
+  from inside, those walls had no glass at all (no reflection, no dimming) while the east and south walls had. The
+  clear-glass look is now double-sided; three draws a double-sided blended material back faces first, then front faces
+  (two draws). A mesh whose normals are all parallel cannot show both kinds at once, so it is drawn in one pass
+  (`forceSinglePass`, set per mesh just before its draw: one material is shared by flat panes and a bent roof mesh).
+  Serre: 113 of 143 glass meshes flat; start view 452 -> 478 draw calls. UE's material is single-sided too, but its
+  start view shows the west wall as milky glass, as the viewer does now.
+- *The pane's Fresnel.* The clear look blends premultiplied (src ONE, dst 1 - alpha): alpha is how much of the view
+  behind is lost. It was 0.08 at every angle while the reflection on top rose to the full probe at grazing, so along a
+  glass wall the pane added a mirror's light and still let 92 % through. Now alpha = max(opacity, 2F / (1 + F)), the
+  reflectance of a thin pane's two faces, F Schlick at ior 1.5 with the roughness: 0.077 head-on (the old 0.08 still
+  wins there), 1 at grazing. With SSR, a glass wall seen along its length now mirrors the room.
+- *The glass rule.* Besides see-through + untextured + roughness below 0.3, a material NAMED as glass (glass / glas /
+  verre / vitre / window) gets the clear look up to roughness 0.6: Serre's wine glasses (`MI_GlassSide`: opacity 0,
+  roughness 0.5) were drawn with three's plain blending at alpha 0, i.e. not at all.
+- *Sort.* three sorts blended draws by the NDC z of each bounding-sphere centre; a big pane whose centre is behind the
+  camera (a wall beside the visitor) projects with w < 0 and lands at the wrong end. Sorted now far to near by the world
+  distance to that centre (renderOrder and groups first, as three). With the constant 0.08 the order hardly showed; with
+  the Fresnel alpha it does at grazing.
+- *Kept, checked:* depthWrite off on every blended glTF material (GLTFLoader), on the clear look, the particles and the
+  contact shadow; the clear look already blends premultiplied (the tint presets scale the colour by the opacity); foliage
+  edges are alpha-to-coverage cut-outs (opaque pass, `foliage.js`), not blended, so the sort does not concern them.
+- *Cost:* the sort is CPU only (about 150 blended draws on Serre's start view); the Fresnel is a few ALU in the glass
+  fragment; the double-sided non-flat glass adds a draw each (26 on Serre's start view). All of it applies on the Quest.
 
 **Photo mode (K, or the menu's Photo tab).** One still of the current view: rendered into an offscreen half-float target
 (4x MSAA where the browser allows), with the live scene, pose, field of view and exposure; the pixels are read back and tone
@@ -854,6 +965,11 @@ textures and geometries.
   complementary screen door, the conservative lists, the stale-file rule, the impostor shader on the plant's own material,
   the mesh side's fade, and on a three scene the clusters carrying every per-instance attribute by index, the impostor rows,
   the lists by distance, `hold`): no browser.
+- **SSR and transparency:** `tests\ssr.test.mjs` (the switches per tier, the fade / blend weights, the screen clip and
+  hit test, the cone + grazing mip, the ACES inverse against three's own chunk, the three internals the pipeline relies on,
+  and the shader wiring: `?ssr=0` materials carry no trace of the march, an SSR material is exactly that text + the march)
+  and `tests\transparency.test.mjs` (the glass rule, the pane alpha, the sort order incl. a pane centred behind the camera
+  on a three scene, the flat-pane flags per mesh, the wiring with and without `?glass=old`): no browser.
 - **Glass presets, photo, pose:** `tests\glass_photo.test.mjs` (pose encode / decode / share link, preset application on a
   material-like object, the presets file against the built-in list, the photo file name + sizes + tone map): no browser.
 - **Quality tiers and budgets:** `tests\tiers.test.mjs` (the tier choice by user agent / GPU / `?tier=`, the budget check and the
@@ -899,3 +1015,6 @@ textures and geometries.
 | One-click export | Built: menu + panel (first) → `export-all.ps1`. Not in `webship.ps1 -Target` (separate script) |
 | Light switches | Built (D7): not yet baked and checked on a real scene; probes and unlit meshes don't follow the switches |
 | Publishing | Only scenes you own; see [PUBLISH_THREE_WEBXR.md](PUBLISH_THREE_WEBXR.md) |
+| SSR (desktop WebGL) | Built 2026-12-12. Screen-space only: what is off screen or behind an object falls back to the probe (the confidence fades it over a depth edge, but a mirror-smooth pane still shows the sharp outline of what it reflects:
+the white beam in Serre's curved roof, palm view). Foliage and grass are mostly left to the probe (their hits are all
+depth edges): along Serre's east glass wall the reflection is now faint, mostly the deck and the trunk. Rough surfaces (above 0.6, Serre's gravel and decks) keep the probe: SSR does not change the floor's 40-55 % probe share. Not compared against UE with reflections on (the refshots capture has no reflection term). Uses three's `isXRRenderTarget` flag on a plain target (test-guarded) |

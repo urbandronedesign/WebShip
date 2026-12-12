@@ -163,5 +163,5 @@ viewer's own decisions (every `[webship]` line that says what it chose, timings 
 missing. Exit 1 when a view is under the threshold or anything differs. `--web-ua desktop` is the negative control
 (the desktop tier on the web side): it must fail. A desktop Chrome is not the Quest's GLES: this checks the code and
 the files, the headset checks the rest. On Serre (2026-12-12): both views SSIM 1.0000 (identical pixels), 439 draw
-calls and 2.40 M triangles on both sides, exposure 8.228 on both, 17 decisions identical; the negative control: SSIM
+calls and 2.40 M triangles on both sides, exposure 8.228 on both, all 16-17 logged decisions identical; the negative control: SSIM
 0.934 and 10 differing decisions (SSR, foliage tier, grass thinning, exposure).

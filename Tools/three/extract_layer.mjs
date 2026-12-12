@@ -82,30 +82,23 @@ function imageBytes(json, buf, glbPath, idx) {
   return buf.subarray(binStart + (bv.byteOffset || 0), binStart + (bv.byteOffset || 0) + bv.byteLength);
 }
 
-// UASTC like compress.mjs's lightmaps (texture_policy.mjs: level 2, zstd 18, no RDO, mips with the intake's filter),
-// through glTF-Transform's toktx on the layer's own document (its lightmap slots declare RGBA linear)
-async function toKtx2(glbPath, imageIdx, project) {
-  const { NodeIO } = await import('@gltf-transform/core');
-  const { ALL_EXTENSIONS } = await import('@gltf-transform/extensions');
-  const { toktx, Mode } = await import('@gltf-transform/cli');
-  const sharp = (await import('sharp')).default;
-  const { EpicLightmapTextures } = await import('./epic_lightmaps.mjs');
+// UASTC like compress.mjs's lightmaps (lightmap_ktx.mjs: level 2, zstd 18, no RDO, mips with the intake's filter). The
+// exported RGB is sRGB-encoded (UE's glTF exporter), so the KTX2 is an sRGB format and its mips are filtered in linear light,
+// exactly as the main scene's lightmaps; the old toktx path tagged it linear and averaged the encoded codes.
+async function toKtx2(glbPath, imageIdx, project, json, buf) {
+  const { encodeLightmapKtx } = await import('./lightmap_ktx.mjs');
   const { mipFilter } = await import('./texture_policy.mjs');
   const ktxBin = path.join(process.env.LOCALAPPDATA || '', 'WebShip', 'KTX-Software-4.4.2', 'bin');
   if (fs.existsSync(path.join(ktxBin, 'ktx.exe'))) process.env.PATH = ktxBin + path.delimiter + process.env.PATH;
   let web = {};
   try { web = JSON.parse(fs.readFileSync(path.join(project, 'WebShip', 'intake.json'), 'utf8').replace(/^\uFEFF/, '')).web || {}; } catch { /* defaults */ }
-  const io = new NodeIO().registerExtensions([EpicLightmapTextures, ...ALL_EXTENSIONS]);
-  const doc = await io.read(glbPath);
-  const textures = doc.getRoot().listTextures();          // one per glTF image, in image order
-  const want = new Map(imageIdx.map((img, k) => [textures[img], k]));
-  for (const [t, k] of want) t.setURI(`__wslayer_${k}.png`);
-  await doc.transform(toktx({ encoder: sharp, mipmaps: true, filter: mipFilter(web.mip_filter), mode: Mode.UASTC, level: 2,
-                               zstd: 18, rdo: false, pattern: /^__wslayer_/ }));
-  return [...want].sort((x, y) => x[1] - y[1]).map(([t]) => {
-    if (t.getMimeType() !== 'image/ktx2') throw new Error(`${t.getName()} was not encoded to KTX2 (KTX-Software 4.3+ missing? --png keeps PNG)`);
-    return Buffer.from(t.getImage());
-  });
+  const filter = mipFilter(web.mip_filter);
+  const out = [];
+  for (const i of imageIdx) {
+    const png = imageBytes(json, buf, glbPath, i);
+    out.push(Buffer.from(await encodeLightmapKtx(new Uint8Array(png.buffer, png.byteOffset, png.byteLength), { filter })));
+  }
+  return out;
 }
 
 // one layer: returns the written JSON object
@@ -117,7 +110,7 @@ export async function extractLayer({ glbPath, outRoot, id, png = false, project 
   const dir = path.join(outRoot, id);
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
-  const bytes = png ? images.map(i => imageBytes(json, buf, glbPath, i)) : await toKtx2(glbPath, images, project);
+  const bytes = png ? images.map(i => imageBytes(json, buf, glbPath, i)) : await toKtx2(glbPath, images, project, json, buf);
   const textures = bytes.map((b, k) => {
     const f = `lm_${k}.${png ? (json.images[images[k]].mimeType === 'image/jpeg' ? 'jpg' : 'png') : 'ktx2'}`;
     fs.writeFileSync(path.join(dir, f), b);

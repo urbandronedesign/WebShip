@@ -10,7 +10,7 @@ import { createRequire } from 'node:module';
 import * as THREE from 'three';
 import { ssrOptions, SSR_OPTS, SSR_MARCH, SSR_ROUGH, roughFade, edgeFade, facingFade, distanceFade, hitConfidence, blendRadiance,
   coneLod, screenClip, crosses, thickness, linearDepth, acesForward, acesInverse, ACES_IN, ACES_OUT, ssrDefines, patchSsr,
-  SPEC_OCC_LINE, SSR_PARS_GLSL, ssrWanted } from '../viewer/ssr.js';
+  SPEC_OCC_LINE, SSR_PARS_GLSL, ssrWanted, marchSteps, ign, precisionFade, planarity, edgeDepthFade, nearFade } from '../viewer/ssr.js';
 import { SPEC_OCC_GLSL } from '../viewer/lightmap_decode.js';
 
 const near = (a, b, e = 1e-6) => assert.ok(Math.abs(a - b) < e, `${a} vs ${b}`);
@@ -63,7 +63,7 @@ test('march: the screen clip, the hit test with its thickness, the depth and the
   near(coneLod(0, 10, 10, 1.3, 720, 6, 0.9), 0);
   for (const m of [SSR_MARCH.full, SSR_MARCH.half]) assert.ok(m.steps > 0 && m.refine > 0 && m.len > 0);
   assert.ok(SSR_MARCH.half.steps < SSR_MARCH.full.steps);
-  assert.deepEqual(Object.keys(ssrDefines(false)).sort(), ['WS_SSR', 'WS_SSR_LEN', 'WS_SSR_REFINE', 'WS_SSR_STEPS']);
+  assert.deepEqual(Object.keys(ssrDefines(false)).sort(), ['WS_SSR', 'WS_SSR_LEN', 'WS_SSR_MIN_STEPS', 'WS_SSR_REFINE', 'WS_SSR_STEPS', 'WS_SSR_STRIDE']);
   assert.equal(ssrDefines(true).WS_SSR_STEPS, String(SSR_MARCH.half.steps));
 });
 
@@ -129,4 +129,31 @@ test('shader wiring: ?ssr=0 materials compile exactly as before; an SSR material
   assert.equal(ssrWanted({ on: true, foliage: true }), false, 'foliage never marches');
   assert.equal(ssrWanted({ on: true, foliage: false }), true);
   assert.equal(ssrWanted({ on: false, foliage: false }), false);
+});
+
+test('artefact guards: steps follow the ray on screen, a stable per-pixel start, soft confidence on depth gap / edges / contact', () => {
+  const m = SSR_MARCH.full;
+  assert.equal(marchSteps(10, m), m.minSteps, 'a short ray: the minimum');
+  assert.equal(marchSteps(m.stride * 30, m), 30, 'one step per stride');
+  assert.equal(marchSteps(1e5, m), m.steps, 'capped');
+  // interleaved gradient noise: in (0, 1), stable, neighbours differ, roughly uniform
+  const v = [];
+  for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) v.push(ign(x + 0.5, y + 0.5));
+  assert.ok(v.every(x => x >= 0 && x < 1));
+  assert.equal(ign(10.5, 20.5), ign(10.5, 20.5));
+  assert.notEqual(ign(10.5, 20.5), ign(11.5, 20.5));
+  const mean = v.reduce((a, b) => a + b, 0) / v.length;
+  near(mean, 0.5, 0.03);
+  const hist = [0, 0, 0, 0]; v.forEach(x => hist[Math.floor(x * 4)]++);
+  hist.forEach(h => assert.ok(Math.abs(h - v.length / 4) < v.length * 0.05, `bins ${hist}`));
+  // the depth gap the bisection left: none = sure, a thickness = gone, smooth between
+  near(precisionFade(0, 0.1), 1); near(precisionFade(0.1, 0.1), 0);
+  const p = precisionFade(0.05, 0.1); assert.ok(p > 0 && p < 1);
+  // 1 / depth is linear on screen for a plane: a slanted floor (depth 2, 4 = 1 / 0.5, 1 / 0.25 ...) is flat
+  near(planarity(1 / 0.6, 1 / 0.5, 1 / 0.4, 2, 2), 0, 1e-9);
+  near(edgeDepthFade(planarity(1 / 0.6, 1 / 0.5, 1 / 0.4, 2, 2)), 1);
+  // a blade at 2 m in front of a floor at 8 m: an edge, faded out
+  assert.ok(planarity(8, 2, 8, 2, 2) > 1); near(edgeDepthFade(planarity(8, 2, 8, 2, 2)), 0);
+  // a hit right beside where the ray left the surface: faded; far enough: kept
+  near(nearFade(0), 0); near(nearFade(50), 1); assert.ok(nearFade(5) > 0 && nearFade(5) < 1);
 });

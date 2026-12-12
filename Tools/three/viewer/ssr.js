@@ -42,10 +42,37 @@ export function ssrOptions(param, q, { tier = 'hd', webgpu = false } = {}) {
 // steps from the fragment to its end (depth interpolated perspective-correctly, as 1 / w), then refined by bisection.
 // A view-space march with growing steps left stair-step streaks on a glass wall seen at grazing incidence (each row of
 // rays reached the floor at the same coarse step).
+// The step count follows the ray's length on screen (one step per `stride` pixels, at least `minSteps`, at most `steps`),
+// and the first step starts at a per-pixel fraction of a step (interleaved gradient noise of the pixel: stable, no
+// temporal noise): with even steps from 0, neighbouring rays sampled the scene at the same depths, so a whole band of
+// them found the same blade or edge (the blocky bands and rectangular smears of the 2026-12-12 glass-wall shot).
 export const SSR_MARCH = {
-  full: { steps: 40, refine: 5, len: 30 },
-  half: { steps: 24, refine: 4, len: 30 },
+  full: { steps: 64, minSteps: 12, stride: 6, refine: 6, len: 30 },
+  half: { steps: 32, minSteps: 8, stride: 6, refine: 5, len: 30 },
 };
+// the step count of a ray `lengthPx` long on screen (the GLSL is the same arithmetic)
+export function marchSteps(lengthPx, m = SSR_MARCH.full) {
+  return Math.max(m.minSteps, Math.min(m.steps, Math.ceil(lengthPx / m.stride)));
+}
+// interleaved gradient noise (Jimenez 2014) of a pixel centre: (0, 1), stable per pixel
+export const ign = (x, y) => { const fr = v => v - Math.floor(v); return fr(52.9829189 * fr(0.06711056 * x + 0.00583715 * y)); };
+// confidence of what the bisection found, from how far the ray's depth still is from the scene's front at the hit
+// (relative to the thickness): a hit the bisection could not pin down (a ray grazing past a blade) fades out
+export const SSR_PRECISION = [0.25, 1];
+export const precisionFade = (gap, thick) => 1 - smoothstep(SSR_PRECISION[0], SSR_PRECISION[1], Math.abs(gap) / thick);
+// a depth edge or a blade at the hit: the second difference of 1 / depth (linear on screen for a plane: 0 on any flat
+// surface, however slanted) relative to 1 / depth, the larger of x and y. A hit next to a silhouette or in a grass field
+// fades instead of ending hard against the probe.
+export const SSR_EDGE_DEPTH = [0.03, 0.25];
+export function planarity(dl, d0, dr, dd, du) {
+  const i0 = 1 / d0, cx = Math.abs(1 / dl + 1 / dr - 2 * i0), cy = Math.abs(1 / dd + 1 / du - 2 * i0);
+  return Math.max(cx, cy) / i0;
+}
+export const edgeDepthFade = c => 1 - smoothstep(SSR_EDGE_DEPTH[0], SSR_EDGE_DEPTH[1], c);
+// a hit only a few pixels from where the ray left the surface: the history cannot tell the surface's own neighbour (a
+// frame bar beside a pane, a curved roof) from what it reflects, which drew thin hard arcs along Serre's roof bars
+export const SSR_NEAR_PX = [2, 10];
+export const nearFade = px => smoothstep(SSR_NEAR_PX[0], SSR_NEAR_PX[1], px);
 export const SSR_ROUGH = [0.3, 0.6];        // full below 0.3, faded out at 0.6 (above: the probe alone, the march skipped)
 export const SSR_EDGE = 0.08;               // fade over the last 8 % of the screen
 export const SSR_FACING = [0.15, 0.6];      // rays toward the camera (view z > 0): what they hit is behind the history's view
@@ -89,7 +116,8 @@ export const linearDepth = (d, near, far) => (near * far) / ((far - near) * d - 
 const f = x => { const s = String(x); return s.includes('.') || s.includes('e') ? s : s + '.0'; };
 export function ssrDefines(half) {
   const m = half ? SSR_MARCH.half : SSR_MARCH.full;
-  return { WS_SSR: '', WS_SSR_STEPS: String(m.steps), WS_SSR_REFINE: String(m.refine), WS_SSR_LEN: f(m.len) };
+  return { WS_SSR: '', WS_SSR_STEPS: String(m.steps), WS_SSR_MIN_STEPS: String(m.minSteps), WS_SSR_STRIDE: f(m.stride),
+    WS_SSR_REFINE: String(m.refine), WS_SSR_LEN: f(m.len) };
 }
 
 // the shared uniforms (every SSR material binds these objects: the pipeline updates them once per frame)
@@ -135,9 +163,12 @@ vec4 wsSsrTrace( vec3 wsP, vec3 wsR, float rough, float ndv ) {
 	float ey = dp.y > 0.0 ? ( uWsSsrSize.y - p0.y ) / dp.y : dp.y < 0.0 ? - p0.y / dp.y : 1e9;
 	float sEnd = clamp( min( ex, ey ), 0.0, 1.0 );
 	if ( sEnd <= 0.0 ) return vec4( 0.0 );
+	float n = clamp( ceil( sEnd * length( dp ) / WS_SSR_STRIDE ), float( WS_SSR_MIN_STEPS ), float( WS_SSR_STEPS ) );
+	float jit = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
 	float sPrev = 0.0, zPrev = - o.z, sHit = - 1.0;
 	for ( int i = 1; i <= WS_SSR_STEPS; i ++ ) {
-		float s = sEnd * float( i ) / float( WS_SSR_STEPS );
+		if ( float( i ) > n ) break;
+		float s = sEnd * ( float( i ) - 1.0 + max( jit, 0.05 ) ) / n;
 		vec2 p = mix( p0, p1, s );
 		float rz = - mix( z0, z1, s ) / mix( k0, k1, s );            // the ray's depth there (metres)
 		float sd = texelFetch( uWsSsrHist, ivec2( clamp( p, vec2( 0.0 ), uWsSsrSize - 1.0 ) ), 0 ).a;
@@ -158,8 +189,19 @@ vec4 wsSsrTrace( vec3 wsP, vec3 wsR, float rough, float ndv ) {
 	float rzh = - mix( z0, z1, hi ) / mix( k0, k1, hi );
 	float t = ( rzh + o.z ) / max( - d.z, 1e-4 );                    // metres along the ray (view z grows by -d.z per metre)
 	t = abs( d.z ) > 1e-3 ? t : len * hi;
+	// how sure the hit is: the depth gap the bisection left, and a depth edge / blade around it (the second difference of
+	// 1 / depth: 0 on any plane), so a hit ends softly against the probe instead of at one pixel
+	vec2 ph = clamp( mix( p0, p1, hi ), vec2( 2.0 ), uWsSsrSize - 3.0 );
+	float d0 = texelFetch( uWsSsrHist, ivec2( ph ), 0 ).a;
+	float thick = 0.04 + 0.01 * d0;
+	float prec = 1.0 - smoothstep( ${f(SSR_PRECISION[0])}, ${f(SSR_PRECISION[1])}, abs( rzh - d0 ) / thick );
+	float i0 = 1.0 / d0;
+	float cx = abs( 1.0 / texelFetch( uWsSsrHist, ivec2( ph ) - ivec2( 2, 0 ), 0 ).a + 1.0 / texelFetch( uWsSsrHist, ivec2( ph ) + ivec2( 2, 0 ), 0 ).a - 2.0 * i0 );
+	float cy = abs( 1.0 / texelFetch( uWsSsrHist, ivec2( ph ) - ivec2( 0, 2 ), 0 ).a + 1.0 / texelFetch( uWsSsrHist, ivec2( ph ) + ivec2( 0, 2 ), 0 ).a - 2.0 * i0 );
+	float flat_ = 1.0 - smoothstep( ${f(SSR_EDGE_DEPTH[0])}, ${f(SSR_EDGE_DEPTH[1])}, max( cx, cy ) / i0 );
 	vec2 e = min( uv, 1.0 - uv );
-	float conf = facing * smoothstep( 0.0, ${SSR_EDGE}, min( e.x, e.y ) ) * ( 1.0 - smoothstep( 0.6 * WS_SSR_LEN, WS_SSR_LEN, t ) )
+	float nearPx = smoothstep( ${f(SSR_NEAR_PX[0])}, ${f(SSR_NEAR_PX[1])}, hi * length( dp ) );
+	float conf = prec * flat_ * nearPx * facing * smoothstep( 0.0, ${SSR_EDGE}, min( e.x, e.y ) ) * ( 1.0 - smoothstep( 0.6 * WS_SSR_LEN, WS_SSR_LEN, t ) )
 		* ( 1.0 - smoothstep( ${SSR_ROUGH[0]}, ${SSR_ROUGH[1]}, rough ) );
 	float px = rough * rough * 2.0 * t / max( rzh, 1e-3 ) * uWsSsrProj[ 1 ][ 1 ] * 0.5 * uWsSsrSize.y;
 	// + the reflector's own foreshortening: at grazing one pixel of the surface spans a long strip of it, whose rays fan

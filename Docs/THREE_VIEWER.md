@@ -395,7 +395,7 @@ Combine with `&`, e.g. `?xrscale=0.8&mirrors=0`.
 | `mirrors=0` | on | No planar mirrors (saves one scene render per frame, per eye in VR) |
 | `lights=0` | on | No unbaked lights |
 | `ssr=0\|1` | on for the desktop tier, off for the Quest tier | Screen-space reflections (WebGL path; section 8 "Screen-space reflections"): on smooth surfaces (roughness below 0.6, not foliage) the probe reflection is replaced by what the screen shows where a ray finds it, the probe kept where it doesn't. The tier is the DEVICE's (a headset, phone or software renderer = Quest; `?tier=quest\|hd` forces it). `1` forces it on (also on the Quest tier), `0` off. Never in a WebXR session (the march is skipped), never with `?post=` (its own SSR) |
-| `ssrq=half\|full` | `full` | SSR quality: `half` marches against a half-resolution history with 24 steps instead of 40 (see the cost table in section 8) |
+| `ssrq=half\|full` | `full` | SSR quality: `half` marches against a half-resolution history with at most 32 steps instead of 64 (see the cost table in section 8) |
 | `glass=old` | | The glass as before the transparency fixes of 2026-12-12 (section 8 "Transparency"): single-sided, the constant 0.08 dimming at every angle, the narrower glass rule, three's own transparent sort. `ssr=0&glass=old` is the viewer before SSR |
 | `glass=real\|clear` | `clear` in a headset, `real` on the desktop | Materials with `KHR_materials_transmission`: `real` keeps three's transmission pass, `clear` replaces it by the clear-glass look (opacity + Fresnel, no full-screen pass) |
 | `glass=<preset>` | none (the material's own look) | A glass tint preset from `Templates\Glass\presets.json`: `clear`, `light_grey`, `bronze`, `blue_green`, `dark` (or the label, `Blue-green`). Any value other than `real` / `clear` is read as a preset id; an unknown one is ignored. Chosen later in the menu's Glass tab; the choice survives a variant or lighting scenario switch (section 8) |
@@ -662,14 +662,21 @@ wall. Owner decision 2026-12-12: SSR on the desktop, probes on the Quest.
   compile to exactly the text they did before (a test holds the SSR text = the plain text + the march).
 - *The previous frame.* The march reads a **history**: last frame's lit colour (linear HDR, rgb) and linear depth
   (alpha, metres), one RGBA16F texture with mipmaps (one sampler: the light layers' texture-unit budget reserves it).
-  The ray starts at the fragment's world position and is walked in the history camera's screen space (40 even steps,
-  cut at its near plane and the screen edge, depth interpolated as 1/w, then 5 bisection steps), so a moving camera
-  needs no motion vectors: a static scene reprojects exactly, a moving object lags one frame. A step hits when the
-  ray's depth over the step brackets the scene's front within a thickness of 4 cm + 1 % of the depth (a pole does not
-  smear a streak behind it). No jitter anywhere (no TAA on this path): the rough blur comes from the history's mips
-  along the reflection cone (roughness^2 wide), plus a foreshortening term (`log2(1 / N.V) - 1.5` mips) so a glass wall
-  seen at grazing blurs instead of aliasing into streaks.
-- *Confidence.* The product of: a hit at all; roughness (full below 0.3, gone at 0.6: above it the march is skipped and
+  The ray starts at the fragment's world position and is walked in the history camera's screen space (cut at its near
+  plane and the screen edge, depth interpolated as 1/w): one step per 6 pixels of the ray on screen, 12 to 64 steps
+  (`half`: 8 to 32), then 6 bisection steps (`half` 5), so a moving camera needs no motion vectors: a static scene
+  reprojects exactly, a moving object lags one frame. A step hits when the ray's depth over the step brackets the
+  scene's front within a thickness of 4 cm + 1 % of the depth (a pole does not smear a streak behind it). The first step
+  starts at a per-pixel fraction of a step (interleaved gradient noise of the pixel: stable, so no temporal noise without
+  TAA): with even steps from 0 for every pixel, whole bands of neighbouring rays sampled the same depths and found the
+  same blade or edge, the blocky bands and rectangular smears of the first glass-wall shot. The rough blur comes from the
+  history's mips (trilinear) along the reflection cone (roughness^2 wide), plus a foreshortening term
+  (`log2(1 / N.V) - 1.5` mips) so a glass wall seen at grazing blurs instead of aliasing.
+- *Confidence.* The product of: a hit at all; how well the bisection pinned it (the ray's remaining depth gap at the hit,
+  0.25 -> 1 thickness); a depth edge or blade around the hit (the second difference of 1 / depth over +-2 history pixels,
+  relative: 0 on any plane however slanted, so floors and counters keep their reflection while hits on leaves, grass
+  and silhouettes fade, 0.03 -> 0.25); a hit only 2 -> 10 pixels from where the ray left the surface (a frame bar beside
+  a pane); roughness (full below 0.3, gone at 0.6: above it the march is skipped and
   the probe is alone; a deck at 0.55 gets 7 %); the screen edge (the last 8 %); rays turning toward the camera (view z
   0.15 -> 0.6: what they would hit is behind the history's view); the march's far end (18 -> 30 m). Foliage never marches
   (cards, the most fragments of a plant scene, roughness 0.37+). Planar mirrors (`mirrors.js`) are their own material
@@ -686,7 +693,7 @@ wall. Owner decision 2026-12-12: SSR on the desktop, probes on the Quest.
   mirrors' own renders and every WebXR frame see 0 (and skip it). Photo mode marches too (desktop: the same pose as the
   history; not the VR still).
 - *Cost (RTX 5090, headless Chrome, ANGLE D3D11; GPU = timer query around the frame, median of 300 frames; two runs).*
-  See the table below. `?ssrq=half` halves the history and takes 24 steps.
+  See the table below. `?ssrq=half` halves the history and takes at most 32 steps.
 - *Quest.* Off by default on the Quest tier (`?tier=quest`, a headset UA): no offscreen target, the canvas as before,
   the materials compiled without the march. `?ssr=1` would build it, but a WebXR frame never marches (stereo would need
   a history per eye); the probes are the reflections there.
@@ -699,6 +706,13 @@ wall. Owner decision 2026-12-12: SSR on the desktop, probes on the Quest.
 | glass wall, 1920x1080 | 1.00 / 0.86, CPU 1.4 / 1.2 | 1.03 / 0.99, CPU 1.5 / 1.4 | 1.26 / 1.17, CPU 1.6 / 1.4 | 1.14 / 1.13, CPU 1.4 / 1.4 |
 | deck kitchen, 1280x720 | 2.33 / 2.17, CPU 3.3 / 3.0, 521 | 2.39 / 2.33, CPU 3.4 / 3.3, 525 | 2.55 / 2.47, CPU 3.5 / 3.5 | 2.62 / 2.45, CPU 3.6 / 3.4 |
 | deck kitchen, 1920x1080 | 2.26 / 2.13, CPU 3.2 / 3.0 | 2.45 / 2.38, CPU 3.5 / 3.4 | 2.49 / 2.46, CPU 3.4 / 3.2 | 2.50 / 2.41, CPU 3.4 / 3.2 |
+
+After the artefact fixes (adaptive steps up to 64, the per-pixel start, the softer confidence), one run, GPU median ms
+(p95), before (`ssr=0&glass=old`) -> now: start 1.95 (2.26) -> 2.46 (2.89) at 720p, 1.88 (2.46) -> 2.56 (3.47) at 1080p;
+glass wall 0.85 -> 1.07 / 0.94 -> 1.28; deck kitchen 2.35 -> 2.48 / 2.30 -> 2.54; palm 0.80 -> 1.13 / 0.78 -> 1.23. CPU
++0.1-0.7 ms (start: 2.6 -> 3.3). Shots of this state in `shots\20261212-ssr\fixed\<view>\` (pixels changed against
+`before`: start 17.4 %, glass wall 15.7 %, deck kitchen 10.2 %, palm 5.1 %) and a 2x crop of the glass wall's left pane,
+before / first SSR / fixed, in `shots\20261212-ssr\glasswall_crop_2x.png`.
 
 Run 1 / run 2 medians (GPU = timer query around one frame's render calls, CPU = the JS time of the same calls, vsync
 off, `adapt=0`). On this GPU the frame is not fill-bound (1080p costs what 720p does), so read it as: SSR adds about
@@ -1001,4 +1015,6 @@ textures and geometries.
 | One-click export | Built: menu + panel (first) → `export-all.ps1`. Not in `webship.ps1 -Target` (separate script) |
 | Light switches | Built (D7): not yet baked and checked on a real scene; probes and unlit meshes don't follow the switches |
 | Publishing | Only scenes you own; see [PUBLISH_THREE_WEBXR.md](PUBLISH_THREE_WEBXR.md) |
-| SSR (desktop WebGL) | Built 2026-12-12. Screen-space only: what is off screen or behind an object falls back to the probe (a hard edge where a hit ends next to a miss). A grass field reflected at grazing still shows streaks. Rough surfaces (above 0.6, Serre's gravel and decks) keep the probe: SSR does not change the floor's 40-55 % probe share. Not compared against UE with reflections on (the refshots capture has no reflection term). Uses three's `isXRRenderTarget` flag on a plain target (test-guarded) |
+| SSR (desktop WebGL) | Built 2026-12-12. Screen-space only: what is off screen or behind an object falls back to the probe (the confidence fades it over a depth edge, but a mirror-smooth pane still shows the sharp outline of what it reflects:
+the white beam in Serre's curved roof, palm view). Foliage and grass are mostly left to the probe (their hits are all
+depth edges): along Serre's east glass wall the reflection is now faint, mostly the deck and the trunk. Rough surfaces (above 0.6, Serre's gravel and decks) keep the probe: SSR does not change the floor's 40-55 % probe share. Not compared against UE with reflections on (the refshots capture has no reflection term). Uses three's `isXRRenderTarget` flag on a plain target (test-guarded) |

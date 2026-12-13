@@ -1,8 +1,7 @@
 # Plan: baking Blender scenes in Cycles, headless, triggered from WebShip
 
 Status: **proposed 2026-12-13**, decisions BC1–BC8 open (section 8). Spike SB2 (Cycles lightmaps + Unreal preview on
-the Classroom, `E:\UE5Projects\BlendCycles`) is running: its numbers fill section 2 and may change the sizes in
-section 6. Builds on [PLAN_BLENDER.md](PLAN_BLENDER.md) (USD intake, WebShip Export add-on, sidecar, material bake).
+the Classroom, `E:\UE5Projects\BlendCycles`) is done: section 2. Builds on [PLAN_BLENDER.md](PLAN_BLENDER.md) (USD intake, WebShip Export add-on, sidecar, material bake).
 
 ## 1. Goal
 
@@ -32,8 +31,29 @@ Two promises:
 - From spike SB1 and the Blender plan: the add-on already freezes rigs, adds missing UVs, bakes non-Principled
   materials, writes a sidecar, and runs on Blender 4.2 LTS to 5.3. The Classroom has 56 collection instances, 860
   placed meshes, 1.2 M triangles.
-- **Spike SB2 (running):** to be filled with bake time, texel counts, file sizes, the Unreal preview and the
-  side-by-side (Cycles render | Cycles lightmaps | Lightmass).
+- **Spike SB2 (2026-12-13): it works end to end, and the Cycles bake is the closest to the Cycles render.** Classroom,
+  Blender's own lights (sun, the window-portal emission, the exterior fill). Side-by-side:
+  `<data_root>\exports\ClassroomCycles_spike\side_by_side.png` (+ `.json`), all from `renderCam`, 1280x720.
+  - The 56 instancers were realised into 838 mesh objects (827 receive light); one shared lightmap UV, `WSLightmap`,
+    made in Blender and used by Unreal as its lightmap channel (238 meshes, no UV generation) and by the viewer.
+  - Bake times in Blender: lightmap UVs 90 s, Cycles bake **12 s** (OptiX, 256 spp, one 4096 atlas at 64 texels/m,
+    8.3 M texels used), denoise 5 s. GPU Lightmass on the same UVs: 1.4 min, 766 / 766 components lightmapped.
+  - Encoded into Unreal's HQ lightmap format and injected into `scene.glb`: **the viewer needed no change**. Site
+    35.7 MB with Cycles lightmaps against 27.5 MB with Lightmass (one 4096x8192 HQ atlas; 2k atlases needed for Quest).
+  - Median luminance: Cycles render 0.129; viewer with Cycles lightmaps 0.112 (-0.2 stop) and visually the closest,
+    sun patches and soft window light included; Unreal unlit preview 0.183 (+0.5 stop, diffuse only, chrome white);
+    Lightmass is harsher (blown windows, hard sun) because WebShip's lighting step adds the HDRI sky light and
+    re-aims every directional light to the HDRI sun even with `keep_blender_sun` (hdri.py), and Lightmass cannot see
+    the window-portal emission that is Cycles' sky: the two bakes did not see the same lights.
+  - Defects on every Unreal and viewer panel: pinned papers lose their alpha (black patches), thin alphabet letters;
+    black stripes on the window frames in the Unreal preview only (not investigated).
+  - Spike code (uncommitted, worktree `agent-a6290ddec08b19e76`, `Tools/blender/spike_cycles_bake/`): the Blender bake,
+    the Unreal import / preview / capture, the HQ encode and the glb inject. The Unreal preview map is
+    `/Game/Maps/Classroom_CyclesPreview` in `E:\UE5Projects\BlendCycles` (unlit: base x lightmap, per-component scale/bias).
+  - Needed for a real feature: keep instancing (bake per placement into atlas tiles), several 2k half-float atlases,
+    alpha-aware receivers, Cycles' diffuse-colour pass as the albedo, the lightmap channel from the USD behind an
+    intake key, a first-class inject step matched by object (1 of 766 actors did not match by label), HQ encode with
+    UVW scale 3 (2 clipped 1.9 % of texels), the directional term (lost today: constant 0.6).
 
 ## 3. Do we need a Blender plugin?
 

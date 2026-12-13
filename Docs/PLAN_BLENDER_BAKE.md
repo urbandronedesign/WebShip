@@ -441,6 +441,37 @@ dust, grading) is NOT run by its render (`render.use_compositing` false), so the
 the left wall), Unreal-captured reflections (L5), small-mesh blotches (L2). Open: a desktop bloom for scenes whose render
 runs a Glare node; non-sRGB display devices are shown on an sRGB canvas.
 
+## 6e. Research-driven revision of 6d (2026-12-13)
+
+A survey of production techniques (Call of Duty, Frostbite, Bakery, Unity 6, Enlighten, Meta's WebXR guidance), judged
+for this pipeline and for Quest Browser (WebGL2 + multiview). It revises 6d; the order below replaces 6d's.
+
+**Correction to L2(c).** `light_bake.py` denoises with OIDN's `RT` filter (camera images) over the whole atlas. OIDN has a
+dedicated **`RTLightmap`** filter for HDR and directional (SH) lightmaps, with **no albedo / normal auxiliaries**
+(openimagedenoise.org documentation). So L2(c) becomes: RTLightmap, per chart (gutter filled first, explicit
+`inputScale` so tiles do not seam); check that Blender's bundled OIDN has the RTLightmap weights, else the standalone
+`oidnDenoise`.
+
+| Order | Item | What | Quest | Effort | Workstream |
+| --- | --- | --- | --- | --- | --- |
+| 1 | RTLightmap per chart | above | no cost | 0.5 d | L2 |
+| 2 | Bicubic (B-spline) lightmap sampling | 4 bilinear taps instead of 1 (Unity 6 URP); margin 3 texels or taps clamped to the chart; `?bicubic=0` | yes, measure fill cost | 0.5 d | L2 |
+| 3 | Tiny props off the atlas | per-instance baked colours fetched by instance id from a data texture (Cycles bakes to colour attributes), or probe SH + the frozen sun shadow; replaces 32-64 px tiles | yes | 1 d | L2(b) |
+| 4 | Probe normalisation by lightmap irradiance | scale the probe's reflection by lightmap irradiance / probe SH irradiance at the normal, clamped 0.25-4, weaker on mirror-like surfaces (Black Ops II, Infinite Warfare); fixes bright reflections in dark corners and probe seams | yes, a few ALU | 0.5-1 d | L5, first |
+| 5 | L5 as widened (measure per region, Blender-authored probes, Cycles-baked probes RGBD in KTX2 + PMREM, nearest probe + normalisation within Quest's sampler budget) | | yes | 2-3 d | L5 |
+| 6 | C4 as MonoSH | Cycles DIFFUSE against the normal + 3 tilted normals, solve L0 colour + L1 luminance per texel (UE HQ coefficient 1 is already that layout); RTLightmap `directional`; non-linear L1 reconstruction in the viewer (Enlighten / Hazel); **SH specular** from the L1 dominant direction for roughness > ~0.35, fading into the probe below | yes | 1.5-2 d | C4 (+ L5) |
+| 7 | Specular anti-aliasing (IQ) | roughness widened by screen-space normal variance (Tokuyoshi-Kaplanyan, Filament) + Toksvig roughness mips at compress: the shimmer fix where TAA cannot run (WebXR) | yes | 0.5-1 d | new IQ |
+| 8 | Exterior sun as shadowmask | analytic sun x a baked sun-visibility channel at 2-4x density + an indirect-only lightmap at 0.5-2 texels/m on terrain; near the visitor the frozen sun shadow map can override (distance shadowmask); exact normal-map and specular response to the sun | yes | 2-3 d | new X1 |
+| 9 | Vegetation lighting | three's `LightProbeGridWebGL` (L2 SH in a 3D texture) filled from Cycles panoramas at 1-3 m, per-room volumes against leaks; sky occlusion baked to plants' vertex colours; impostors far | yes (3D textures) | 2 d | new X2 |
+| 10 | Sky and aerial perspective | Blender's world rendered by Cycles to the viewer's sky + probe captures (sun disc and horizon match); height-exponential fog in the material shaders from Blender's world/volume, colour from the sky SH (no pass, works in XR) | yes | 1 d | new X3 |
+| 11 | Quest pass, measured | 4x MSAA + multiview, no TAA in XR; spend headroom on `framebufferScaleFactor` 1.2-1.4 first; foveation 0.3-0.5; try 90 Hz; no bloom on Quest (glare sprites on lamps); budgets to measure (Meta's pages disagree: < 200 vs 400-600 draws) | - | 1 d | new Q |
+| 12 | L3 importance-driven density | after 1-3, which shrink the need | yes | as planned | L3 |
+| - | L4 detail AO | **parked** until 1-3 are measured (double-occlusion risk, nothing production-proven needs it on a path-traced bake) | | | L4 |
+
+Not now (evidence weak or unsupported on Quest Browser): UASTC HDR / ASTC HDR lightmaps (three passes ASTC HDR only if
+the 'hdr' profile is exposed; else RGBA16F at 8 B/texel; Quest unverified; the log-luminance HQ encoding covers the
+range); TAA in WebXR; WebGPU for VR; adaptive probe volumes; SSGI on Quest.
+
 ### Exterior validation scene (owner, 2026-12-13)
 After the 6d workstreams the whole pipeline is redone on an exterior and everything that breaks is fixed; the goal is the
 best quality in the web viewer AND on Quest, judged against a Cycles render of the original. Scene chosen by the owner:

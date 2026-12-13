@@ -746,6 +746,17 @@ partage d'une photo ne s'ouvre pas hors de l'application. Pour vérifier la pari
 calcule les mêmes vues avec la page web et avec le dossier de l'application et compare les images ; il échoue si elles
 diffèrent.
 
+### Sons d'ambiance
+
+Si votre scène Twinmotion place des sons d'ambiance (une fontaine, une forêt, une foule...), le viewer les joue,
+positionnés dans l'espace 3D : une fontaine s'entend de plus en plus fort quand on s'en approche, et elle s'éteint à
+environ 15 mètres (la portée propre du son). L'étape `audio` de l'export s'en charge (elle tourne avec les autres ; si
+ffmpeg est installé, les sons sont compressés en petits fichiers Ogg, sinon les fichiers WAV d'origine sont utilisés et
+l'export le signale). Les navigateurs interdisent le son avant une interaction avec la page : les sons démarrent au
+**premier clic ou à la première touche**, ou quand vous appuyez sur **ENTER VR**. Pour les couper, appuyez sur **X** sur
+l'ordinateur, ou ouvrez le menu (**V**) et utilisez l'onglet **Sound**, aussi dans le casque ; le choix est mémorisé.
+Ajoutez `?audio=0` au lien pour supprimer complètement le son. Une scène sans sons n'a pas d'onglet Sound.
+
 ## 11. Les commandes du viewer
 
 ### Sur l'ordinateur
@@ -762,6 +773,7 @@ Les visiteurs voient une page épurée avec un petit encadré **Controls (?)**. 
 | F | Prendre ou lâcher l'objet regardé |
 | T | Remettre en place tous les objets déplacés |
 | V | Ouvrir le menu : **Options** (variantes), **Tour** (visite), **Lights** (lampes), **Scenes** (ambiances), **Glass** (verre), **Photo**, **Credits** |
+| X | Son activé ou coupé (scènes avec sons d'ambiance) |
 | K | Photo : enregistre un PNG de la vue et affiche un lien et un QR code qui rouvrent la même vue |
 | 1 à 9, N, P | Visite guidée : aller à un arrêt, suivant, précédent |
 | `[` et `]` (`^` et `$` sur un clavier AZERTY) | Plus sombre, plus clair |
@@ -793,6 +805,7 @@ Ajoutez des options à l'adresse après `?`, reliées par `&`, par exemple `?tou
 | `tour=auto` | Joue la visite guidée en boucle (`dwell=8` secondes par arrêt) |
 | `glass=bronze` | Démarre avec une teinte de verre : `clear`, `light_grey`, `bronze`, `blue_green`, `dark` |
 | `scene=night` | Démarre dans une ambiance lumineuse |
+| `audio=0` | Pas de sons d'ambiance |
 | `lights=Kitchen:0` | Démarre avec un groupe de lampes éteint |
 | `exposure=1.5` | Luminosité fixe |
 | `turn=smooth` | Rotation continue en VR au lieu des pas de 45° |
@@ -930,7 +943,7 @@ C:\WebShip\Tools\three\export-all.ps1 -Project D:\Projects\MyScene -ServeOnly -L
 | Option | Rôle |
 | --- | --- |
 | `-Map /Game/...` | Une autre map. Par défaut : `ship_map` dans `intake.json`, sinon `map`, sinon la Game Default Map |
-| `-Only gltf,compress` | Seulement certaines étapes (`collision`, `gltf`, `denoise`, `audit`, `probes`, `lights`, `tour`, `compress`, `impostors`, `shots`) |
+| `-Only gltf,compress` | Seulement certaines étapes (`collision`, `gltf`, `denoise`, `audit`, `probes`, `lights`, `tour`, `audio`, `compress`, `impostors`, `shots`) |
 | `-Serve` | Après l'export, l'ouvrir dans le navigateur |
 | `-ServeOnly` | Sans export : servir le dernier |
 | `-Quest` | Avec `-ServeOnly` : servir vers le casque par adb (`http://localhost:8960/`) |

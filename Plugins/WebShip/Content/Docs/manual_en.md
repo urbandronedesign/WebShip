@@ -706,6 +706,16 @@ internet, there is no ENTER VR button, leaving VR closes the app, and the photo'
 app. To check parity, `node native\parity.mjs <Project>` renders the web page and the app folder from the same views
 and compares the pictures; it fails when they differ.
 
+### Ambient sounds
+
+If your Twinmotion scene places ambient sounds (a fountain, a forest, a crowd...), the viewer plays them, positioned in
+the 3D space: you hear a fountain louder as you walk up to it, and it fades out about 15 metres away (the sound's own
+range). Export them with the `audio` step (it runs with the others; with ffmpeg installed the sounds are compressed to a
+small Ogg file, without it the original WAV files are used and the export says so). Browsers do not allow sound before
+you interact with the page: the sounds start at your **first click or key press**, or when you press **ENTER VR**. To
+mute them press **X** on the desktop, or open the menu (**V**) and use the **Sound** tab, also in the headset; the choice
+is remembered. Add `?audio=0` to the link to turn sound off completely. A scene without sounds has no Sound tab.
+
 ## 11. Viewer controls
 
 ### On the desktop
@@ -722,6 +732,7 @@ Visitors see a clean page with a short **Controls (?)** box. Press **?** to open
 | F | Pick up or drop the object you look at |
 | T | Put every grabbed object back |
 | V | Open the menu: **Options** (variants), **Tour**, **Lights**, **Scenes**, **Glass**, **Photo**, **Credits** |
+| X | Sound on or off (scenes with ambient sounds) |
 | K | Photo: saves a PNG of the view and shows a link and QR code that reopens the same view |
 | 1 to 9, N, P | Guided tour: jump to a stop, next, previous |
 | `[` and `]` | Darker, brighter |
@@ -753,6 +764,7 @@ Add options to the address after `?`, joined with `&`, for example `?tour=auto&g
 | `tour=auto` | Plays the guided tour in a loop (`dwell=8` seconds per stop) |
 | `glass=bronze` | Starts with a glass tint: `clear`, `light_grey`, `bronze`, `blue_green`, `dark` |
 | `scene=night` | Starts in a lighting scenario |
+| `audio=0` | No ambient sounds |
 | `lights=Kitchen:0` | Starts with a lamp group off |
 | `exposure=1.5` | Fixed brightness |
 | `turn=smooth` | Smooth turning in VR instead of 45° steps |
@@ -887,7 +899,7 @@ C:\WebShip\Tools\three\export-all.ps1 -Project D:\Projects\MyScene -ServeOnly -L
 | Option | What it does |
 | --- | --- |
 | `-Map /Game/...` | Another map. Default: `ship_map` in `intake.json`, else `map`, else the Game Default Map |
-| `-Only gltf,compress` | Only some steps (`collision`, `gltf`, `denoise`, `audit`, `probes`, `lights`, `tour`, `compress`, `impostors`, `shots`) |
+| `-Only gltf,compress` | Only some steps (`collision`, `gltf`, `denoise`, `audit`, `probes`, `lights`, `tour`, `audio`, `compress`, `impostors`, `shots`) |
 | `-Serve` | After the export, open it in the browser |
 | `-ServeOnly` | No export: serve the last one |
 | `-Quest` | With `-ServeOnly`: serve to the headset over adb (`http://localhost:8960/`) |

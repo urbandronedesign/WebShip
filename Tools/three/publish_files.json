@@ -18,7 +18,8 @@
     ],
     "dirs": [
       { "name": "scene_c", "why": "compress.mjs: scene.gltf + .bin parts + tex/, manifest.json, layers.json + layers/ (lighting layers and scenario folders), impostors.json + impostors/" },
-      { "name": "scene_c_hd", "why": "the desktop tier (opt-in); a headset never loads it, but the site serves it to desktops" }
+      { "name": "scene_c_hd", "why": "the desktop tier (opt-in); a headset never loads it, but the site serves it to desktops" },
+      { "name": "audio", "marker": "audio.json", "why": "the ambient sounds (audio_export.mjs): audio.json + one Ogg Opus (or WAV) per sound file; the folder is copied only when its audio.json exists" }
     ],
     "never": ["scene.glb", "scene_raw.glb", "collision_raw.glb", "scene_before_coef1.glb"]
   },
@@ -55,6 +56,8 @@
       { "literal": "scene/effects.json", "served": "scene/effects.json" },
       { "literal": "scene/tour.json", "served": "scene/tour.json" },
       { "literal": "scene/credits.json", "served": "scene/credits.json" },
+      { "literal": "scene/audio/", "served": "scene/audio/", "why": "audio.js: scene/audio/audio.json and the sound files it names" },
+      { "literal": "audio.json", "served": "scene/audio/audio.json" },
       { "literal": "layers.json", "served": "scene/scene_c/layers.json" },
       { "literal": "layers/", "served": "scene/scene_c/layers/" },
       { "literal": ".ktx2", "served": "scene/scene_c/layers/", "not_a_load": "an extension test on a layer file name" },

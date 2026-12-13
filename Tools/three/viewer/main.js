@@ -38,6 +38,7 @@ import { backdropParams, makeBackdrop, syncBackdrop, BACKDROP_RES } from './back
 import { createQuality, chooseTier } from './quality.js';
 import { createLoading } from './loading.js';
 import { createParticles } from './particles.js';
+import { createAudio } from './audio.js';
 import { applyMaterialFeatures } from './material_features.js';
 import { createGlass, presetsOrDefault, presetFromParam } from './glass.js';
 import { createPhoto, VR_SIZE } from './photo.js';
@@ -153,6 +154,7 @@ let marker = null, visual = null, visualInfo = '', view = 'collision', fx = null
 let makeMat = null, litEntries = [], probes = [], probesOn = false, mirrors = [], unbaked = null;
 let contact = null;                                    // contact_shadow.js: blob under a grabbed prop (?contactshadow=0 off)
 let grab = null, variants = null, xr = null, deskHeld = null, pickProbe = () => null;
+let sound = null, soundPage = null;                // audio.js: ambient sounds (X mutes), its menu page
 let glass = null, photo = null;                   // glass.js tint presets, photo.js (K: a still + share link)
 let ssr = null;                                   // ssr.js: the screen-space reflections pipeline (desktop WebGL)
 let tour = null;                                  // tour.js: the camera stops of tour.json (no file = null)
@@ -230,6 +232,7 @@ addEventListener('keydown', e => {
   if (e.code === 'Digit4') clip.constant = clip.constant > 1e5 ? walker.feet().y + 2.2 : 1e6;
   if (e.code === 'KeyV' && variants) { variants.toggle(camera); if (variants.visible() && look.isLocked) look.unlock(); }
   if (e.code === 'KeyF') deskGrab();
+  if (e.code === 'KeyX' && sound) { const on = sound.toggle(); flash(on ? 'sound on' : 'sound off'); }
   if (e.code === 'KeyK' && photo) photo.request();   // photo mode: PNG + share link
   if (e.code === 'KeyT' && grab) { if (deskHeld) deskGrab(); grab.resetAll(); flash('objects back in place'); }
 });
@@ -1007,6 +1010,26 @@ async function main() {
     foliage: { tier: fTier, thin: thinOpts, overdraw: mode => createOverdraw(renderer, scene, camera, { mode }), drawSplit: () => drawSplit(renderer, scene, camera) } };
   window.__ready = true;
   loading.ready();                                     // fade from black into the start view, help collapsed
+
+  // ambient sounds (audio.js, scene/audio/audio.json): after the scene is visible, never awaited (decoding takes its time).
+  // The AudioContext starts when the page gets a gesture (click, key, ENTER VR, a controller's select); ?audio=0 off; X or
+  // the menu's Sound page mutes (remembered). No sounds in the scene = no entry anywhere.
+  createAudio({ THREE, camera, scene, param: params.get('audio'), fetchJson: async u => { const r = await fetch(u); return r.ok ? r.json() : null; },
+                onChange: () => soundPage && soundPage.refresh() })
+    .then(a => {
+      sound = a;
+      if (!a) return;
+      if (renderer.xr) renderer.xr.addEventListener('sessionstart', () => {
+        a.unlock();                                                 // the session start is itself a gesture
+        const ses = renderer.xr.getSession && renderer.xr.getSession();
+        if (ses) for (const ev of ['selectstart', 'squeezestart']) ses.addEventListener(ev, a.unlock, { once: true });
+      });
+      if (variants) soundPage = variants.setPage('sound', { tab: 'Sound', title: `Sound: ${a.count} ambient ${a.count === 1 ? 'source' : 'sources'}`, cols: 1, max: 1,
+        items: () => [{ id: 'mute', label: a.isMuted() ? 'Sound is off: turn on' : 'Sound is on: turn off' }],
+        press: () => { a.toggle(); return true; },
+        status: () => a.isMuted() ? 'Sound off (X on the desktop)' : (a.state() === 'running' ? 'Playing (X on the desktop mutes)' : 'Starts at your first click'),
+        onChange: () => {} });
+    }).catch(err => console.warn('[webship] sound setup failed', err));
 
   // distance culling of small props (lod.js): once the frozen Static sun shadow map has been rendered, never with live
   // shadow lights; ?cull=0 off. Grabbables stay out (a grab re-parents them; compress already leaves them alone).

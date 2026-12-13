@@ -24,7 +24,7 @@ export function sceneSource(threeDir, name, pf = loadPublishFiles()) {
 // -> a RegExp matching their URL path (site.json at the page's root, impostors.json inside scene_c/ too)
 export function optionalRegex(pf = loadPublishFiles()) {
   const names = pf.scene.files.filter(f => !f.required).map(f => f.name)
-    .concat(pf.page.files.map(f => f.name), ['impostors.json', 'layers.json']);
+    .concat(pf.page.files.map(f => f.name), ['impostors.json', 'layers.json', 'audio.json']);
   return new RegExp(`/(${names.map(n => n.replace(/[.]/g, '\\.')).join('|')})$`);
 }
 
@@ -39,7 +39,7 @@ export function copyScene(threeDir, dest, pf = loadPublishFiles()) {
     fs.copyFileSync(s, path.join(dest, f.name)); copied.push(f.name);
   }
   for (const d of pf.scene.dirs) {
-    if (!fs.existsSync(path.join(threeDir, d.name, 'scene.gltf'))) continue;
+    if (!fs.existsSync(path.join(threeDir, d.name, d.marker || 'scene.gltf'))) continue;
     fs.cpSync(path.join(threeDir, d.name), path.join(dest, d.name), { recursive: true }); copied.push(d.name + '/');
   }
   return copied;

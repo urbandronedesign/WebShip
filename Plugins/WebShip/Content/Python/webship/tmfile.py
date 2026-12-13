@@ -775,6 +775,42 @@ def inventory(tm_path: str | Path, oodle: "_Oodle | None | bool" = True) -> dict
     return out
 
 
+def sound_settings(tm_path: str | Path, oodle: "_Oodle | None | bool" = True) -> dict:
+    """{guid: {"volume": float, "radius_m": float}} of every sound emitter (class 1008) the .tm decodes. Block 1008 of the
+    object: field 3 = range (default 15.0), field 4 = volume (default 1.0); measured on two projects (see tmsounds.py).
+    {} when the blobs cannot be decompressed (no Oodle DLL): the caller uses its defaults. Read-only."""
+    if oodle is True:
+        oodle = _Oodle(oodle_dll())
+    elif oodle is False:
+        oodle = None
+    con = _connect_ro(Path(tm_path))
+    try:
+        rows = con.execute("select guid, part, data from ObjectBlobs order by guid, part").fetchall()
+    finally:
+        con.close()
+    joined: dict = {}
+    for guid, _part, data in rows:
+        key = (bytes(guid).hex() if isinstance(guid, (bytes, bytearray, memoryview)) and len(guid) == 16
+               else str(guid if not isinstance(guid, (bytes, bytearray, memoryview)) else bytes(guid).decode("ascii", "ignore")))
+        joined.setdefault(key.replace("-", "").lower(), bytearray()).extend(bytes(data or b""))
+    out = {}
+    for g, data in joined.items():
+        try:
+            kind, body = blob_body(bytes(data), oodle)
+            if body is None or kind in ("compressed", "binary"):
+                continue
+            cid, block = _class(pb_parse(body))
+            if CLASSES.get(cid) != "sound":
+                continue
+            own = _own(block, cid)
+            rad, vol = _one(own, 3), _one(own, 4)
+        except (ValueError, IndexError, struct.error, MemoryError, RecursionError):
+            continue
+        if isinstance(rad, (int, float)) and isinstance(vol, (int, float)):
+            out[g] = {"volume": round(float(vol), 4), "radius_m": round(float(rad), 3)}
+    return out
+
+
 def inventory_summary(inv: dict) -> dict:
     """The part of inventory() kept in intake.json "twinmotion"."inventory": counts and the decoded settings, without
     the per-property dump (that stays in reports/tm_survey.json)."""

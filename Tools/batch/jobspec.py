@@ -16,6 +16,9 @@ batch.csv: a header row with the columns tm,name,profile,quality,outputs (only t
 
 Keys (defaults block and per project; a project key wins, "intake" and "timeout_min" are merged key by key):
     tm             the Twinmotion project (.tm) or a Datasmith export (.udatasmith: the export stage is skipped)
+    source_tm      optional, with a .udatasmith "tm": the .tm that export came from. It is recorded in intake.json
+                   ("source_tm") so the Twinmotion sounds (and the inventory) can be read; without it the sound emitters
+                   are found by label only and carry no audio file
     name           the Unreal project name (newproject.NAME_RE: a letter, then letters / digits / _, 20 at most);
                    default: from the file name, as tm-intake does
     profile        scene profile (Plugins/WebShip/Templates/Profiles: exterior, interior, ...) written to intake.json
@@ -48,8 +51,8 @@ NAME_RE = newproject.NAME_RE
 QUALITIES = ("Preview", "Medium", "High", "Production")
 OUTPUTS = ("web", "quest_app")
 PUBLISH = (False, "site")
-CSV_COLUMNS = ("tm", "name", "profile", "quality", "outputs")
-PROJECT_ONLY = ("tm", "name")
+CSV_COLUMNS = ("tm", "name", "profile", "quality", "outputs", "source_tm")
+PROJECT_ONLY = ("tm", "name", "source_tm")
 SHARED_KEYS = ("profile", "quality", "outputs", "publish", "publish_command", "intake", "timeout_min", "reuse_project")
 BUILTIN_DEFAULTS: dict = {
     "profile": None,
@@ -166,6 +169,14 @@ def normalise(raw: dict, source: str = "job", defaults: dict | None = None, chec
         if check_files and not Path(tm).is_file():
             raise JobSpecError(f"{where}: file not found: {tm}")
         _check_shared(where, p, STAGES)
+        stm = p.get("source_tm")
+        if stm is not None:
+            if kind != ".udatasmith":
+                raise JobSpecError(f"{where}: source_tm is for a .udatasmith job (a .tm job already is the .tm)")
+            if not isinstance(stm, str) or Path(stm.replace("\\", "/")).suffix.lower() != ".tm":
+                raise JobSpecError(f"{where}: source_tm {stm!r} is not a .tm file")
+            if check_files and not Path(stm).is_file():
+                raise JobSpecError(f"{where}: file not found: {stm}")
         name = p.get("name") or name_from_path(tm)
         if not isinstance(name, str) or not NAME_RE.fullmatch(name):
             raise JobSpecError(f"{where}: name {name!r} must be a letter then letters, digits or _, 20 characters at "
@@ -177,6 +188,8 @@ def normalise(raw: dict, source: str = "job", defaults: dict | None = None, chec
         job = deep_merge(base, {k: v for k, v in p.items() if k not in PROJECT_ONLY})
         job["publish"] = job.get("publish") or False
         job.update({"tm": str(tm), "name": name, "source": "udatasmith" if kind == ".udatasmith" else "tm", "row": i})
+        if stm:
+            job["source_tm"] = str(stm)
         out.append(job)
     return {"batch": str(batch), "defaults": base, "projects": out}
 

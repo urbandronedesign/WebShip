@@ -151,6 +151,8 @@ def build_import(ctx: Context, ps) -> StagePlan:
     argv = [ctx.python, "-I", "-B", str(ctx.webship_root / "Tools" / "tm_intake.py")]
     if job["source"] == "tm":
         argv.append(job["tm"])           # with --udatasmith: no Twinmotion, but the .tm feeds the fidelity inventory
+    elif job.get("source_tm"):
+        argv.append(job["source_tm"])    # a .udatasmith job that names the .tm it came from: same, and the sounds
     argv += ["--udatasmith", udatasmith_for(ps), "--name", ps.name, "--projects", str(ctx.projects_root),
              "--engine", ctx.engine_dir, "--no-open"]      # the batch machine's engine; no report window on a build node
     plan.cmds.append(Cmd("intake", "check + new project + headless import (tm_intake.py)", argv))

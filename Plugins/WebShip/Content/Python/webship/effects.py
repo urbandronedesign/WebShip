@@ -8,6 +8,8 @@ is comes from the .tm (tmfile.anchors: GUID -> UE asset path; verified), else fr
 
     anchors = effects.find_anchors(world, intake.load_intake())
     report = effects.place(world, anchors)              # Niagara actors FX_<type>_<n>, tag "webship-fx"
+    effects.attach_sounds(anchors, intake.load_intake(), project_dir)   # WAVs -> <Project>/WebShip/audio, settings from the .tm
+    effects.place_sounds(world, anchors)                # AmbientSound actors WS_Sound_<name> (waves under /Game/WebShip/Audio)
     effects.write_json(project_dir, anchors)            # <Project>/WebShip/effects.json, glTF frame
 
 `unreal` is imported inside the functions that need it, so classification, the label fallback and the JSON writer run
@@ -27,7 +29,7 @@ import json
 import os
 from pathlib import Path
 
-from webship import tmfile
+from webship import tmfile, tmsounds
 
 TAG_PREFIX = "Twinmotion.ResourceID."
 FX_TAG = "webship-fx"
@@ -101,10 +103,19 @@ def resource_guid(tags) -> str | None:
     return None
 
 
+def tm_path(intake: dict) -> str | None:
+    """The project's .tm: intake "source_tm" (a batch job that gave a .udatasmith AND its .tm, or an import that was
+    made from one), else "twinmotion"."path". None when neither names a readable file."""
+    for p in (intake.get("source_tm"), (intake.get("twinmotion") or {}).get("path")):
+        if p and os.path.isfile(p):
+            return str(p)
+    return None
+
+
 def tm_map(intake: dict) -> dict:
-    """tmfile.anchors of the project's .tm when intake "twinmotion"."path" is a readable file, else {}."""
-    p = (intake.get("twinmotion") or {}).get("path")
-    if not p or not os.path.isfile(p):
+    """tmfile.anchors of the project's .tm (tm_path) when it is a readable file, else {}."""
+    p = tm_path(intake)
+    if not p:
         return {}
     try:
         return tmfile.anchors(p)
@@ -381,7 +392,7 @@ def write_json(project_dir: str, anchors: list, catalog: dict | None = None) -> 
                             "rotation_yaw": round(-a["rot"][1], 3), "scale": round(a["scale"], 4),
                             "params": _params(catalog, a), "niagara_present": bool(a.get("niagara_present"))})
         elif a["kind"] == "audio":
-            audio.append({"name": a["name"], "position": to_gltf(*a["loc"]), "asset": a.get("asset")})
+            audio.append(tmsounds.audio_row(a, a.get("sound_row"), to_gltf(*a["loc"]), round(-a["rot"][1], 3)))
     data = {"frame": "gltf-metres", "effects": effects, "audio": audio}
     path = os.path.join(project_dir, "WebShip", "effects.json")
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -389,6 +400,141 @@ def write_json(project_dir: str, anchors: list, catalog: dict | None = None) -> 
         json.dump(data, f, indent=2)
         f.write("\n")
     return path
+
+
+def attach_sounds(anchors: list, intake: dict, project_dir: str, roots: list | None = None) -> dict:
+    """For every audio anchor: copy its WAV out of Twinmotion's local library cache into <project>/WebShip/audio (once
+    per distinct sound), read its volume and range from the .tm, and set a["sound_row"] (tmsounds.collect row) and
+    a["sound_settings"]. Pure Python. Never raises for a sound that is not cached: it stays in effects.json with
+    "file": null and is listed in the returned {"sounds": rows, "missing": [asset...], "no_asset": [labels],
+    "settings": "tm"|"defaults"}. Anchors classified by label (no .tm) have no asset: "no_asset"."""
+    audio = [a for a in anchors if a["kind"] == "audio"]
+    tm = tm_path(intake)
+    by_guid = {a["guid"] or f"label:{i}": {"asset": a.get("asset"), "name": a["name"]}
+               for i, a in enumerate(audio) if a.get("asset")}
+    rows = tmsounds.collect(tm, by_guid, os.path.join(project_dir, "WebShip", tmsounds.AUDIO_DIR), roots) if by_guid else []
+    by_asset = {r["asset"]: r for r in rows}
+    settings: dict = {}
+    if tm and by_guid:
+        try:
+            settings = tmfile.sound_settings(tm)
+        except Exception as e:  # noqa: BLE001 - settings are a bonus: defaults
+            _log(f"the sound settings of the .tm could not be read ({e}): volume 1.0 and the default range", True)
+    for a in audio:
+        a["sound_row"] = by_asset.get(a.get("asset"))
+        a["sound_settings"] = settings.get(a.get("guid"))
+    missing = [r["asset"] for r in rows if r["missing"]]
+    for r in rows:
+        if r["missing"]:
+            _log(f"sound {r['sound']}: {r['reason']}: no WAV, the emitter stays in effects.json without a file", True)
+    no_asset = [a["name"] for a in audio if not a.get("asset")]
+    for n in no_asset:
+        _log(f"sound emitter {n}: no .tm names its sound (label fallback): no WAV", True)
+    return {"sounds": rows, "missing": missing, "no_asset": no_asset, "settings": "tm" if settings else "defaults"}
+
+
+AUDIO_TAG = "webship-audio"
+AUDIO_PREFIX = "WS_Sound_"
+AUDIO_ASSETS = "/Game/WebShip/Audio"
+
+
+def _import_wave(wav_path: str, asset_name: str):
+    """Import a WAV as /Game/WebShip/Audio/<asset_name> (automated, replace existing) and return the loaded SoundWave."""
+    import unreal
+    task = unreal.AssetImportTask()
+    task.set_editor_property("filename", wav_path)
+    task.set_editor_property("destination_path", AUDIO_ASSETS)
+    task.set_editor_property("destination_name", asset_name)
+    task.set_editor_property("automated", True)
+    task.set_editor_property("replace_existing", True)
+    task.set_editor_property("replace_existing_settings", True)
+    task.set_editor_property("save", True)
+    unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks([task])
+    wave = unreal.EditorAssetLibrary.load_asset(f"{AUDIO_ASSETS}/{asset_name}")
+    if wave is None or not isinstance(wave, unreal.SoundWave):
+        raise RuntimeError(f"importing {wav_path} did not produce a SoundWave at {AUDIO_ASSETS}/{asset_name}")
+    wave.set_editor_property("looping", True)
+    if wave.get_editor_property("looping") is not True:
+        raise RuntimeError(f"{asset_name}: looping did not stick")
+    unreal.EditorAssetLibrary.save_loaded_asset(wave)
+    return wave
+
+
+def place_sounds(world, anchors: list, project_dir: str | None = None) -> dict:
+    """Import each collected WAV as a SoundWave under /Game/WebShip/Audio and place one AmbientSound per audio anchor
+    with a file: sound = the wave, volume_multiplier = volume, an attenuation override that fades out at radius_m
+    (an inner 1 m, then a linear falloff to radius_m), label WS_Sound_<name>, tag webship-audio. Idempotent (previous
+    tagged actors are removed first; the import replaces the wave). Reads every property back and RAISES when one is
+    not what was set. Headless-safe. Needs attach_sounds first. Returns {"imported": n, "placed": n, "removed": n,
+    "skipped": [names without a file]}."""
+    import unreal
+    from webship import intake as _intake
+    project_dir = project_dir or _intake._project_dir()
+    eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
+    removed = 0
+    for actor in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.Actor):
+        if AUDIO_TAG in [str(t) for t in actor.tags]:
+            eas.destroy_actor(actor)
+            removed += 1
+    waves: dict = {}
+    skipped: list = []
+    placed = 0
+    counts: dict = {}
+    for a in anchors:
+        if a["kind"] != "audio":
+            continue
+        row = a.get("sound_row")
+        if not row or not row.get("file"):
+            skipped.append(a["name"])
+            continue
+        if row["id"] not in waves:
+            waves[row["id"]] = _import_wave(os.path.join(project_dir, "WebShip", row["file"].replace("/", os.sep)),
+                                            row["id"])
+        wave = waves[row["id"]]
+        j = tmsounds.audio_row(a, row, [0, 0, 0], 0)
+        loc, rot = unreal.Vector(*a["loc"]), unreal.Rotator(roll=a["rot"][2], pitch=a["rot"][0], yaw=a["rot"][1])
+        actor = eas.spawn_actor_from_class(unreal.AmbientSound, loc, rot)
+        if actor is None:
+            raise RuntimeError(f"could not spawn an AmbientSound for {a['name']}")
+        comp = actor.get_editor_property("audio_component")
+        comp.set_editor_property("sound", wave)
+        comp.set_editor_property("volume_multiplier", float(j["volume"]))
+        att = comp.get_editor_property("attenuation_overrides")
+        radius_cm = float(j["radius_m"]) * 100.0
+        inner = min(100.0, radius_cm * 0.5)
+        att.set_editor_property("attenuate", True)
+        att.set_editor_property("attenuation_shape", unreal.AttenuationShape.SPHERE)
+        att.set_editor_property("attenuation_shape_extents", unreal.Vector(inner, 0.0, 0.0))
+        att.set_editor_property("falloff_distance", radius_cm - inner)
+        comp.set_editor_property("attenuation_overrides", att)
+        comp.set_editor_property("override_attenuation", True)
+        n = counts[a["name"]] = counts.get(a["name"], 0) + 1
+        actor.set_actor_label(f"{AUDIO_PREFIX}{tmsounds.safe_id(a['name'])}" + (f"_{n}" if n > 1 else ""))
+        actor.set_editor_property("tags", [unreal.Name(AUDIO_TAG)])
+        try:
+            actor.set_folder_path("WebShip/Audio")
+        except Exception:  # noqa: BLE001 - cosmetic
+            pass
+        # the effect, not the call: read it all back
+        back = actor.get_editor_property("audio_component")
+        bad = []
+        if back.get_editor_property("sound") != wave:
+            bad.append("sound")
+        if abs(back.get_editor_property("volume_multiplier") - float(j["volume"])) > 1e-3:
+            bad.append("volume_multiplier")
+        if back.get_editor_property("override_attenuation") is not True:
+            bad.append("override_attenuation")
+        bat = back.get_editor_property("attenuation_overrides")
+        if abs(bat.get_editor_property("falloff_distance") - (radius_cm - inner)) > 1.0:
+            bad.append("falloff_distance")
+        if wave.get_editor_property("looping") is not True:
+            bad.append("looping")
+        if bad:
+            raise RuntimeError(f"{actor.get_actor_label()}: {bad} did not take")
+        placed += 1
+    for n in skipped:
+        _log(f"sound {n}: no WAV: no AmbientSound placed", True)
+    return {"imported": len(waves), "placed": placed, "removed": removed, "skipped": skipped}
 
 
 def summary(anchors: list) -> dict:

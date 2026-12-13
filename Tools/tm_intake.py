@@ -260,7 +260,10 @@ def main(argv: list[str] | None = None) -> int:
         say("=" * 78)
         udatasmith = wait_for_export(export_dir, started)
 
-    return finish(args, name, udatasmith, info and Path(args.tm).stem or name, {"twinmotion": info} if info else {})
+    # "source_tm": the .tm this project came from, for the steps after the import that read it again (effects: the sound
+    # emitters' assets and settings). "twinmotion"."path" is the same file; the dedicated key survives a hand edit of it.
+    src = {"twinmotion": info, "source_tm": info["path"]} if info else {}
+    return finish(args, name, udatasmith, info and Path(args.tm).stem or name, src)
 
 
 def export_with_driver(tm: str, export_dir: Path, unattended: bool = False) -> Path:
@@ -283,8 +286,8 @@ def import_into_project(uproject: str | Path, udatasmith: str | Path, tm: str | 
     info = tmfile.tm_info(tm) if tm else None
     name = name or tmfile.project_name_for(tm or str(udatasmith))
     args = argparse.Namespace(no_open=True)
-    return finish(args, name, Path(udatasmith), info and Path(tm).stem or name, {"twinmotion": info} if info else {},
-                  uproject=uproject, importer=importer)
+    return finish(args, name, Path(udatasmith), info and Path(tm).stem or name,
+                  {"twinmotion": info, "source_tm": info["path"]} if info else {}, uproject=uproject, importer=importer)
 
 
 def main_skp(args) -> int:

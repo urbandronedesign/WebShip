@@ -558,6 +558,26 @@ votre projet (**Content ▸ WebShip ▸ FX**) : versionnez-les avec le projet.
 
 Ces effets sont un point de départ (de simples sprites ronds) : créez les vôtres quand un effet compte pour le projet.
 
+### Les sons
+
+Les émetteurs de son de Twinmotion passent aussi. L'export Datasmith les perd (ils arrivent comme des repères vides) :
+WebShip lit donc le **.tm** du projet pour savoir quel son est chaque repère, ainsi que son volume et sa portée. Chaque
+son distinct devient un WAV dans le projet (`WebShip/audio/`), un asset son en boucle sous **Content ▸ WebShip ▸ Audio**,
+et un acteur de son d'ambiance par émetteur (`WS_Sound_<nom>`) qui s'éteint à la portée de l'émetteur. L'export web joue
+les mêmes fichiers depuis `effects.json`.
+
+- **D'où vient l'audio :** du cache de bibliothèque de Twinmotion sur ce PC (`%LOCALAPPDATA%\Twinmotion\Library`). Un son n'y
+  est que si vous l'avez utilisé ou téléchargé dans Twinmotion sur cette machine.
+- **Un son absent de ce PC** est signalé comme manquant par l'étape Effects ; l'émetteur reste dans `effects.json` sans
+  fichier et rien n'est placé pour lui. Ouvrez le projet dans Twinmotion sur ce PC, ajoutez ou écoutez le son une fois
+  pour qu'il se télécharge, puis relancez l'étape Effects.
+- **Sans le .tm** (un export importé depuis un `.udatasmith` seul), les émetteurs ne sont reconnus que par leur nom et
+  n'ont pas d'audio. Dans un job batch, donnez le `.tm` en `source_tm` à côté du `.udatasmith`.
+- Le volume et la portée sont ceux réglés dans Twinmotion ; s'ils ne peuvent pas être lus, WebShip prend un volume de 1
+  et une portée de 15 à 20 m.
+- Ces sons viennent de la bibliothèque de Twinmotion (Epic) : ils restent dans le dossier de votre projet et ne font pas
+  partie de WebShip.
+
 ### Saisie et variantes
 
 Les visiteurs peuvent prendre de petits objets en main et changer de matériau depuis un menu. Le viewer web et l'APK

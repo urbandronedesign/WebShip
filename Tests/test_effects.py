@@ -158,7 +158,8 @@ with tempfile.TemporaryDirectory() as tmp:
     check("json: params are the catalog defaults and niagara_present kept", w["params"]["rate"] == 900 and w["niagara_present"] is True, w)
     f = d["effects"][1]
     check("json: card fire takes the fire_card defaults", f["params"]["size_m"] == 0.22 and f["niagara_present"] is False, f)
-    check("json: audio entry", d["audio"][0] == {"name": "Fountain A", "position": [0.0, 1.0, 5.0], "asset": SOUND}, d["audio"][0])
+    check("json: audio entry", (lambda a: a["name"] == "Fountain A" and a["position"] == [0.0, 1.0, 5.0] and a["asset"] == SOUND
+          and a["file"] is None and a["loop"] is True)(d["audio"][0]), d["audio"][0])   # the old keys kept; tmsounds' are in Tests/test_tmsounds.py
     s = effects.summary(anchors)
     check("summary", s == {"anchors": 3, "by_type": {"waterfall": 1, "fire": 1}, "audio": 1}, s)
 

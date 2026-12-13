@@ -530,6 +530,25 @@ them with the project.
 
 The effects are a starting point (plain round sprites): make your own when an effect matters for a project.
 
+### Sounds
+
+Twinmotion's sound emitters come through too. The Datasmith export drops them (they arrive as empty markers), so WebShip
+reads the project's **.tm** to learn which sound each marker is, and its volume and range. Each distinct sound becomes a
+WAV in the project (`WebShip/audio/`), a looping sound asset under **Content ▸ WebShip ▸ Audio**, and one ambient
+sound actor per emitter (`WS_Sound_<name>`) that fades out at the emitter's range. The web export plays the same
+files from `effects.json`.
+
+- **Where the audio comes from:** Twinmotion's own library cache on this PC (`%LOCALAPPDATA%\Twinmotion\Library`). A sound is
+  there only if you have used or downloaded it in Twinmotion on this machine.
+- **A sound that is not on this PC** is reported as missing by the Effects step; the emitter stays in `effects.json`
+  without a file and nothing is placed for it. Open the project in Twinmotion here, add or preview the sound once so it
+  downloads, then run the Effects step again.
+- **Without the .tm** (an export imported from a `.udatasmith` alone) the emitters are only recognised by their name and
+  carry no audio. In a batch job give the `.tm` as `source_tm` next to the `.udatasmith`.
+- Volume and range are the ones set in Twinmotion; when they cannot be read, WebShip uses volume 1 and a range of 15 to
+  20 m.
+- The sounds are Epic's Twinmotion library sounds: they stay in your project folder and are not part of WebShip.
+
 ### Grab and variants
 
 Visitors can pick up small objects and switch materials from a menu. Both the web viewer and the Unreal Quest APK read

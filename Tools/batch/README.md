@@ -50,6 +50,7 @@ A CSV has no `defaults` block: put one in a file and pass `--defaults defaults.j
 | Key | Meaning | Default |
 | --- | --- | --- |
 | `tm` | the `.tm`, or a `.udatasmith` (then there is no export stage). Keep the export's `_Assets` and `Content` folders next to it | required |
+| `source_tm` | with a `.udatasmith` `tm`: the `.tm` it was exported from, recorded in `intake.json` so the Twinmotion sounds (WAV, volume, range) come through. Without it the sound emitters carry no audio. Also a CSV column | none |
 | `name` | the Unreal project's name: a letter, then letters, digits or `_`, 20 characters at most. Names must be unique in the batch | from the file name |
 | `profile` | `exterior`, `interior`, `large_site`, `product`: saved as your choice in `intake.json`; `null` lets the plan step decide | `null` |
 | `quality` | bake quality: `Preview`, `Medium`, `High`, `Production` | the project's own |

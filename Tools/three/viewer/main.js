@@ -42,6 +42,7 @@ import { createAudio } from './audio.js';
 import { applyMaterialFeatures } from './material_features.js';
 import { createGlass, presetsOrDefault, presetFromParam } from './glass.js';
 import { createPhoto, VR_SIZE } from './photo.js';
+import { loadLook, installLook, lookMode } from './look.js';
 import { SSR_OPTS, ssrOptions, createSSR } from './ssr.js';
 import { GLASS_OPTS, transparentSortFor } from './transparency.js';
 import { decodePose } from './pose.js';
@@ -103,8 +104,19 @@ if (!WGPU) {
   Object.assign(SSR_OPTS, { on: o.on, half: o.half });
   console.log(`[webship] screen-space reflections ${o.on ? `on (${o.half ? 'half' : 'full'})` : 'off'}: ${o.why}`);
 }
-renderer.toneMapping = THREE.ACESFilmicToneMapping;   // UE's filmic tone curve is ACES-like
-renderer.toneMappingExposure = 1.0;
+// the tone curve of the lit view (LIT_TM): ACES (UE's filmic tone curve is ACES-like) for Twinmotion / Unreal scenes; a
+// Blender scene's export carries look.json + look_lut.png (look.js, Docs/PLAN_BLENDER_BAKE.md L1): Blender's own display
+// chain as three's CustomToneMapping, at Blender's fixed exposure (look.json exposure_scale = 2^exposure / per_watt).
+// ?look=aces keeps ACES on a Blender scene. The WebGPU path (?post=) applies the look in post.js (NoToneMapping here).
+let LOOK = null;
+if (lookMode(params.get('look'), true) === 'blender') {
+  try { LOOK = await loadLook(THREE); } catch (err) { console.warn('[webship] Blender look not loaded: ACES', err); LOOK = null; }
+}
+const LIT_TM = !LOOK ? THREE.ACESFilmicToneMapping : WGPU ? THREE.NoToneMapping : installLook(THREE, LOOK);
+if (LOOK) console.log(`[webship] Blender look: ${LOOK.json.view_transform} / ${LOOK.json.look}, exposure ${LOOK.json.exposure} stops, x${LOOK.json.exposure_scale.toFixed(4)} (1/per_watt ${LOOK.json.per_watt}), LUT ${LOOK.n}^3` +
+  (LOOK.json.not_reproduced && LOOK.json.not_reproduced.length ? `; not reproduced: ${LOOK.json.not_reproduced.map(x => x.what).join(', ')}` : ''));
+renderer.toneMapping = LIT_TM;
+renderer.toneMappingExposure = LOOK ? LOOK.json.exposure_scale : 1.0;
 document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
@@ -198,7 +210,8 @@ function setView(v) {
   // a ground-projected sky covers the whole view: the plain clear colour behind it, not a second full-screen sky pass
   scene.background = lit && skyTex && !backdrop ? skyTex : darkBackground;
   if (backdrop) backdrop.visible = lit;
-  renderer.toneMapping = lit ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
+  renderer.toneMapping = lit ? LIT_TM : THREE.NoToneMapping;
+  if (fx && fx.lookOn) fx.lookOn.value = lit && LOOK ? 1 : 0;
   if (fx) fx.pipeline.needsUpdate = true;
 }
 
@@ -716,7 +729,8 @@ async function main() {
     loading.finish('scene'); loading.finish('textures');
     // sharp textures at grazing angles: anisotropic filtering on the colour and normal maps (the lightmaps are smooth; skip);
     // the KTX2 files carry their mip chain (compress.mjs), so the minification filter is the mipmapped one
-    const maxAniso = renderer.capabilities.getMaxAnisotropy();
+    // WebGPURenderer (?post=) has no .capabilities: its own getMaxAnisotropy()
+    const maxAniso = renderer.capabilities ? renderer.capabilities.getMaxAnisotropy() : renderer.getMaxAnisotropy ? renderer.getMaxAnisotropy() : 1;
     const lmTex = new Set(((sg.parser.json.extensions || {}).EPIC_lightmap_textures || { lightmaps: [] }).lightmaps.map(l => l.texture.index));
     try {
       (await sg.parser.getDependencies('texture')).forEach((t, i) => {
@@ -917,7 +931,7 @@ async function main() {
   loading.begin('effects');
   if (post) {
     if (params.get('strength')) fxStrength = Number(params.get('strength'));
-    fx = (await import('./post.js')).createPost(postKinds, renderer, scene, camera, { strength: fxStrength });
+    fx = (await import('./post.js')).createPost(postKinds, renderer, scene, camera, { strength: fxStrength, look: LOOK });
   }
   setView(params.get('view') || (visual ? 'scene' : 'collision'));
 
@@ -945,9 +959,9 @@ async function main() {
   if (startPose && (startPose.yaw !== undefined || startPose.pitch !== undefined)) {
     camera.rotation.set((startPose.pitch || 0) * Math.PI / 180, (startPose.yaw || 0) * Math.PI / 180, 0, 'YXZ');
   }
-  if (SSR_OPTS.on && visual) ssr = createSSR({ renderer, scene, camera, half: SSR_OPTS.half });
+  if (SSR_OPTS.on && visual) ssr = createSSR({ renderer, scene, camera, half: SSR_OPTS.half, look: LOOK });
   if (ssr && renderer.xr) renderer.xr.addEventListener('sessionend', () => ssr.invalidate());   // the history is the desktop view's
-  photo = createPhoto({ THREE, renderer, scene, camera, flash, webgpu: !!WGPU, around: (fn, vr) => (ssr && !vr ? ssr.withOn(fn) : fn()), sceneName: () => String(info.map || '').split('/').pop().replace(/\.[^.]*$/, ''), pose: currentPose });
+  photo = createPhoto({ THREE, renderer, scene, camera, flash, webgpu: !!WGPU, look: LOOK, around: (fn, vr) => (ssr && !vr ? ssr.withOn(fn) : fn()), sceneName: () => String(info.map || '').split('/').pop().replace(/\.[^.]*$/, ''), pose: currentPose });
   if (variants) variants.setPage('photo', { tab: 'Photo', title: `Photo: a still (${VR_SIZE[0]}x${VR_SIZE[1]} in VR) + share link`, cols: 1, max: 1,
     items: () => [{ id: 'shot', label: 'Take photo' }], press: () => photo.request(), status: () => photo.state.status || 'Desktop: K. The PNG is saved on the page',
     picture: { canvas: photo.qr, size: 0.26, has: () => photo.hasQr() }, onChange: cb => photo.onChange(cb) });
@@ -957,8 +971,11 @@ async function main() {
     if (credits.length) variants.setPage('credits', creditsPage(credits));
   }
   // auto exposure, once, from the start view: UE's eye adaptation brightens a dim (sun + sky only) interior bake,
-  // a fixed exposure 1.0 here leaves it near black. ?exposure= wins; [ ] still adjust it.
-  if (visual && !WGPU && !params.get('exposure') && params.get('autoexposure') !== '0') {
+  // a fixed exposure 1.0 here leaves it near black. ?exposure= wins; [ ] still adjust it. With the Blender look the
+  // exposure is Blender's own (fixed, as the Cycles render): auto exposure only on request, ?autoexp=1 (or ?autoexposure=1)
+  const autoAsked = params.get('autoexp') === '1' || params.get('autoexposure') === '1';
+  const autoOff = params.get('autoexp') === '0' || params.get('autoexposure') === '0';
+  if (visual && !WGPU && !params.get('exposure') && !autoOff && (!LOOK || autoAsked)) {
     const e = measureExposure();
     if (e) { renderer.toneMappingExposure = e; console.log(`[webship] auto exposure ${e.toFixed(2)}`); }
   }

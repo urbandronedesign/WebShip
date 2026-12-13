@@ -200,6 +200,9 @@ check(os.path.exists(os.path.join(out, "audio", "beep.wav")), "speaker wav copie
 
 sd = json.load(open(os.path.join(out, "webship_blender.json")))
 check(sidecar.validate_sidecar(sd) == [], "sidecar validates: %s" % sidecar.validate_sidecar(sd))
+lk = sd.get("look") or {}
+check(lk.get("view_transform") == bpy.context.scene.view_settings.view_transform and (lk.get("lut") or {}).get("size") == 65
+      and os.path.isfile(os.path.join(out, "look_lut.png")), "look row + its 65^3 LUT written (L1): %s" % {k: lk.get(k) for k in ("view_transform", "lut")})
 objs = sd["objects"]
 check("/root/PrincipledCube" in objs and objs["/root/PrincipledCube"]["role"] == "vegetation",
       "collection 'Vegetation' gives role vegetation")

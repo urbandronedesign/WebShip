@@ -9,7 +9,11 @@
 //        furniture). The probes' reflections stay underneath (they fill what SSR can't see), so SSR is added at
 //        0.6 by default to limit doubling.
 // TRAA (temporal AA) resolves the per-frame noise of GTAO / SSGI and anti-aliases everything (renderer AA is off).
+// options.look (look.js, a Blender scene): the Blender look on the output (exposure x the LUT; the renderer's own tone
+// mapping is then NoToneMapping, as this path has no CustomToneMapping); lookOn = 0 in the collision view.
 import { RenderPipeline, UnsignedByteType } from 'three/webgpu';
+import * as TSL from 'three/tsl';
+import { lookNode } from './look.js';
 import { pass, mrt, output, normalView, diffuseColor, velocity, metalness, roughness, vec2, vec3, vec4, float,
   uniform, mix, screenUV, packNormalToRGB, unpackRGBToNormal, sample, builtinAOContext } from 'three/tsl';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
@@ -84,12 +88,15 @@ export function createPost(kinds, renderer, scene, camera, options = {}) {
 
   const t = traa(vec4(result, color.a), depth, vel, camera);
   t.useSubpixelCorrection = false;
-  const effectOut = t;
+  const lookOn = uniform(options.look ? 1 : 0);
+  const effectOut = options.look
+    ? vec4(mix(t.rgb, lookNode(TSL, options.look, TSL.toneMappingExposure)(t.rgb), lookOn), t.a)
+    : t;
   pipeline.outputNode = effectOut;
   const debugKinds = Object.keys(debug);
   let debugIndex = -1;
   return {
-    kind: [...kinds].join('+'), nodes, strength, pipeline,
+    kind: [...kinds].join('+'), nodes, strength, pipeline, lookOn,
     render: () => pipeline.render(),
     toggleDebug() {                                   // cycles: each effect's buffer alone, then the result
       debugIndex = debugIndex + 1 < debugKinds.length ? debugIndex + 1 : -1;

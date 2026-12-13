@@ -178,5 +178,35 @@ check(sc.validate_lightmaps({"uv_set": "wsLightmap", "meshes": []}), "lightmaps:
 check(sc.build_sidecar(blender="5.3", scene="S", units={}, exported_at="t", usd="S.usdc", objects={}, lights={},
                        materials={}, cameras=[], sounds=[], lightmaps=lmb)["lightmaps"] is lmb, "build_sidecar carries it")
 
+# --- look (optional, Docs/PLAN_BLENDER_BAKE.md L1): how Blender displays the scene + the display LUT (look.py)
+lut = {"file": "look_lut.png", "size": 65, "shaper": {"kind": "log2", "lo": -15.0, "hi": 9.0}, "encoding": "srgb8",
+       "layout": "x = r + N b, y = g (top row g = 0)", "includes_exposure": False}
+lookrow = {"view_transform": "Standard", "look": "None", "exposure": 0.0, "gamma": 1.0, "display_device": "sRGB",
+           "use_curve_mapping": False, "curve": None, "white_balance": None, "film_transparent": True,
+           "compositor": {"used": False, "tree": "Compositing Nodetree", "glare": [{"name": "Glare", "type": "Fog Glow"}],
+                          "not_reproduced": ["CompositorNodeBlur"]}, "lut": lut}
+check(sc.validate_sidecar(dict(good, look=lookrow)) == [], "a sidecar with a look validates: %s"
+      % sc.validate_sidecar(dict(good, look=lookrow)))
+check(sc.validate_look(dict(lookrow, lut=None)) == [], "a look without its LUT (bake failed) validates")
+curve = {"black_level": [0, 0, 0], "white_level": [1, 1, 1], "curves": [[[0, 0], [1, 1]]] * 4}
+check(sc.validate_look(dict(lookrow, use_curve_mapping=True, curve=curve)) == [], "a look with curves validates")
+check(sc.validate_look(dict(lookrow, white_balance={"temperature": 5000, "tint": 3})) == [], "white balance validates")
+for label, bad_look in (("no view transform", dict(lookrow, view_transform="")),
+                        ("gamma 0", dict(lookrow, gamma=0)),
+                        ("exposure a string", dict(lookrow, exposure="1")),
+                        ("curves on without points", dict(lookrow, use_curve_mapping=True, curve=None)),
+                        ("three curves", dict(lookrow, use_curve_mapping=True, curve=dict(curve, curves=curve["curves"][:3]))),
+                        ("white balance without tint", dict(lookrow, white_balance={"temperature": 5000})),
+                        ("compositor missing", dict(lookrow, compositor=None)),
+                        ("absolute LUT path", dict(lookrow, lut=dict(lut, file="C:/x.png"))),
+                        ("shaper upside down", dict(lookrow, lut=dict(lut, shaper={"kind": "log2", "lo": 9, "hi": -15}))),
+                        ("LUT size 1", dict(lookrow, lut=dict(lut, size=1))),
+                        ("unknown encoding", dict(lookrow, lut=dict(lut, encoding="f16")))):
+    check(sc.validate_look(bad_look), "look: %s is caught" % label)
+check(sc.validate_sidecar(dict(good, look=dict(lookrow, gamma=-1))), "validate_sidecar checks the look")
+check(sc.build_sidecar(blender="5.3", scene="S", units={}, exported_at="t", usd="S.usdc", objects={}, lights={},
+                       materials={}, cameras=[], sounds=[], look=lookrow)["look"] is lookrow, "build_sidecar carries the look")
+check("look" not in good, "no look unless given (schema 1 readers)")
+
 print("WEBSHIP_SIDECAR_TEST", "FAIL %d" % len(fails) if fails else "PASS")
 sys.exit(1 if fails else 0)

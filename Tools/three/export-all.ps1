@@ -10,7 +10,8 @@
   lightmap denoiser (denoise: denoise_lightmaps.mjs, Open Image Denoise + chart dilation on scene.glb, which keeps the
   export as scene_raw.glb; dilation only without oidnDenoise.exe; intake.json "web" denoise false restores the export), the
   lightmap scorer (audit: lightmap_audit.mjs, a measurement of the lit scene: WebShip\three\lightmap_audit.json and
-  reports\bake_quality.md; a FAIL there does not stop the steps after it), then the GPU compression (compress.mjs), then
+  reports\bake_quality.md; a FAIL there does not stop the steps after it), the Blender look (look: look_export.py, a Blender
+  scene's display transform as look.json + look_lut.png, Docs/PLAN_BLENDER_BAKE.md L1; SKIP otherwise), then the GPU compression (compress.mjs), then
   (opt-in: -Only impostors, or intake.json "web" impostors true; needs Chrome + puppeteer-core) the foliage impostor atlases
   (impostors: impostor_bake.mjs -> scene_c\impostors\ + scene_c\impostors.json), then (optional, needs Chrome + puppeteer-core) screenshots of the export in headless
   Chrome (shots: tests\visual\shots.mjs -> <Project>\WebShip\three\shots\<date>\, compare two runs with compare.mjs). Files go to <Project>\WebShip\three\; a summary to export.json + ExportReport.txt
@@ -30,7 +31,7 @@
 param(
     [Parameter(Mandatory = $true)] [string] $Project,
     [string] $Map,
-    [string[]] $Only,                    # collision, gltf, cyclesmaps, denoise, audit, probes, lights, tour, audio, compress, impostors, shots
+    [string[]] $Only,                    # collision, gltf, cyclesmaps, denoise, audit, probes, lights, tour, look, audio, compress, impostors, shots
                                          # (default: all but impostors, which runs by default only with intake.json "web" impostors true,
                                          # and cyclesmaps, only with intake.json "lighting" baker "cycles")
     [switch] $Serve,                     # after the export: serve and open the browser
@@ -142,7 +143,7 @@ function Start-Viewer {
 if ($ServeOnly) { Start-Viewer; exit 0 }
 
 # ---------------------------------------------------------------------------------------------- export
-$AllSteps = @("collision", "gltf", "cyclesmaps", "denoise", "audit", "probes", "lights", "tour", "audio", "compress", "impostors", "shots")
+$AllSteps = @("collision", "gltf", "cyclesmaps", "denoise", "audit", "probes", "lights", "tour", "look", "audio", "compress", "impostors", "shots")
 # impostors (Docs/VEGETATION.md plan item 7) is opt-in until the viewer draws them: it adds ~19 MB to Serre_GRP01's scene_c
 # cyclesmaps (Docs/PLAN_BLENDER_BAKE.md C3) runs by default only when intake.json "lighting" "baker" is "cycles" (the
 # default baker stays "lightmass" until the owner flips it after C8)
@@ -321,6 +322,25 @@ foreach ($s in $steps) {
         $report.steps["audit"] = [ordered]@{ ok = [bool]$ok; seconds = $secs; result = $text; log = $log }
         if (-not $ok) { $failed += "audit" }
     }
+    elseif ($s -eq "look") {
+        # the Blender look (look_export.py, Docs/PLAN_BLENDER_BAKE.md L1): a Blender scene's sidecar look row + its display LUT
+        # (made by the Blender export) -> three\look.json + look_lut.png; the viewer then tone maps as Blender displays,
+        # not with ACES. Not a Blender scene, or a sidecar without a look: SKIP (a stale look.json is removed).
+        $log = Join-Path $LogDir ("three-look-{0:yyyyMMdd-HHmmss}.log" -f (Get-Date))
+        Write-Host ""
+        Write-Host "== look  (log: $log)"
+        $t0 = Get-Date
+        & $Python (Join-Path $ThreeTools "look_export.py") "$ProjectDir" *> $log
+        $code = $LASTEXITCODE
+        $secs = [int]((Get-Date) - $t0).TotalSeconds
+        $line = Select-String -Path $log -Pattern "WEBSHIP_LOOK (PASS|SKIP|FAIL)" | Select-Object -Last 1
+        $ok = ($code -eq 0) -and $line -and ($line.Line -match "WEBSHIP_LOOK (PASS|SKIP)")
+        $skip = $line -and ($line.Line -match "WEBSHIP_LOOK SKIP")
+        $text = if ($line) { ($line.Line -replace "^.*?WEBSHIP_LOOK (PASS|SKIP|FAIL) ", '') } else { "exit code ${code}: " + ((Get-Content $log -Tail 3) -join " | ") }
+        Write-Host ("   {0} in {1} s: {2}" -f $(if (-not $ok) { "FAIL" } elseif ($skip) { "SKIP" } else { "PASS" }), $secs, $text)
+        $report.steps["look"] = [ordered]@{ ok = [bool]$ok; seconds = $secs; result = $text; log = $log }
+        if (-not $ok) { $failed += "look" }
+    }
     elseif ($s -eq "audio") {
         # the ambient sounds of effects.json (Twinmotion sound anchors): each referenced WAV encoded once to mono Ogg Opus through
         # ffmpeg (PATH, $env:FFMPEG or a known install; without it the WAVs ship as they are, with a WARN) into three\audio\ +
@@ -450,7 +470,7 @@ if ((($steps -contains "lights") -or ($steps -contains "tour")) -and (Test-Path 
 $report.finished = (Get-Date).ToString("s")
 $report.ok = ($failed.Count -eq 0) -and -not ($report.steps.Values | Where-Object { -not $_.ok })
 $report.files = [ordered]@{}
-foreach ($f in "collision.glb", "scene.glb", "scene_raw.glb", "scene_lightmass.glb", "scene_c.glb", "probes.json", "lights.json", "effects.json", "tour.json", "credits.json") {
+foreach ($f in "collision.glb", "scene.glb", "scene_raw.glb", "scene_lightmass.glb", "scene_c.glb", "probes.json", "lights.json", "effects.json", "tour.json", "look.json", "credits.json") {
     $p = Join-Path $Out $f
     if (Test-Path $p) { $report.files[$f] = [ordered]@{ mb = [math]::Round((Get-Item $p).Length / 1MB, 1); time = (Get-Item $p).LastWriteTime.ToString("s") } }
 }

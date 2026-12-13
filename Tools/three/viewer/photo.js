@@ -3,13 +3,14 @@
 //
 // How the still is made (WebGLRenderer): the scene is rendered into an offscreen half-float render target (4x MSAA when
 // the browser can) with the SAME scene, camera pose, FOV and exposure; the pixels are read back and tone mapped on the
-// CPU with three's ACES filmic curve x the live exposure + the sRGB transfer (a render target skips three's own tone
+// CPU with three's ACES filmic curve (or the Blender look's LUT, look.js) x the live exposure + the sRGB transfer (a render target skips three's own tone
 // mapping, so this is what the screen does). The live canvas is never resized and the live frame is not disturbed:
 // the target and the renderer's own state (render target, xr, tone mapping) are put back.
 // In a headset the still is a mono image from the head pose (the eye cameras are bypassed), 2048 x 2048.
 // With ?post= (WebGPURenderer, desktop only) photo mode is off: it needs the standard renderer (the toast says so).
 import { drawQr } from './loading.js';
 import { shareUrl } from './pose.js';
+import { lookupCPU } from './look.js';
 
 export const DESKTOP_SIZE = [3840, 2160];
 export const VR_SIZE = [2048, 2048];
@@ -39,10 +40,16 @@ export function fitSize([w, h], maxTexture = 8192, maxPixels = 3840 * 2160 * 1.0
   return [Math.max(16, Math.floor(w * k)), Math.max(16, Math.floor(h * k))];
 }
 
-// three's ACESFilmicToneMapping (x exposure) on one linear pixel, then the sRGB transfer; 0..255 bytes. tone: 'aces' | 'none'
+// three's ACESFilmicToneMapping (x exposure) on one linear pixel, then the sRGB transfer; 0..255 bytes. tone: 'aces' |
+// 'none' | 'look' (the Blender look, look.js: the LUT's own display values; look = the loaded look)
 const srgb = c => (c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055);
 const fit = v => (v * (v + 0.0245786) - 0.000090537) / (v * (0.983729 * v + 0.432951) + 0.238081);
-export function toneMapPixel(r, g, b, exposure = 1, tone = 'aces', out = [0, 0, 0]) {
+export function toneMapPixel(r, g, b, exposure = 1, tone = 'aces', out = [0, 0, 0], look = null) {
+  if (tone === 'look' && look) {
+    lookupCPU(look.data, look.n, r * exposure, g * exposure, b * exposure, look.shaper, out);
+    out[0] = Math.round(255 * out[0]); out[1] = Math.round(255 * out[1]); out[2] = Math.round(255 * out[2]);
+    return out;
+  }
   if (tone === 'aces') {
     const k = exposure / 0.6;
     r *= k; g *= k; b *= k;
@@ -106,7 +113,8 @@ export function createPhoto(ctx) {
 
   // render + read back + tone map -> canvas
   function capture(w, h, vr) {
-    const tone = renderer.toneMapping === THREE.ACESFilmicToneMapping ? 'aces' : 'none';
+    const tone = renderer.toneMapping === THREE.ACESFilmicToneMapping ? 'aces'
+      : renderer.toneMapping === THREE.CustomToneMapping && ctx.look ? 'look' : 'none';
     const exposure = renderer.toneMappingExposure;
     const cam = new THREE.PerspectiveCamera(vr ? VR_FOV : camera.fov, w / h, camera.near, camera.far);
     camera.updateWorldMatrix(true, false);
@@ -135,7 +143,7 @@ export function createPhoto(ctx) {
     for (let y = 0; y < h; y++) {
       let s = (h - 1 - y) * w * 4, d = y * w * 4;          // GL rows run bottom-up
       for (let x = 0; x < w; x++, s += 4, d += 4) {
-        toneMapPixel(L[px[s]], L[px[s + 1]], L[px[s + 2]], exposure, tone, o);
+        toneMapPixel(L[px[s]], L[px[s + 1]], L[px[s + 2]], exposure, tone, o, ctx.look);
         img.data[d] = o[0]; img.data[d + 1] = o[1]; img.data[d + 2] = o[2]; img.data[d + 3] = 255;
       }
     }

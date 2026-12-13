@@ -334,6 +334,21 @@ Options after `--`: `--scene <name>`, `--no-bake` (skip the material bake), `--b
 `--no-lightmap-uvs` (see Lightmap UVs below). The last line it prints is `WEBSHIP_BLENDER_EXPORT PASS` or `FAIL` with the
 reason.
 
+### How the scene looks on the web
+
+The web page shows a Blender scene **the way Blender displays it**: the export records the scene's colour management
+(**Render Properties ▸ Color Management**: view transform such as Standard, Filmic or AgX, look, exposure, gamma, curves,
+white balance) and Blender itself turns it into a small colour table, `look_lut.png`, that the viewer applies to every
+pixel, on the desktop and in the headset alike. The brightness is Blender's exposure, fixed, as in your render: the
+viewer's automatic exposure is off for these scenes. Twinmotion and Unreal scenes keep their usual filmic look.
+
+- Set the look you want in Blender before exporting; there is nothing to set in WebShip.
+- The **compositor is not reproduced** (glare, vignette, colour grading nodes): the export report lists what it found.
+  Grade with the view transform, look and curves instead if the web page must show it.
+- To compare with the old look, add `?look=aces` to the page's address; `?autoexp=1` brings automatic exposure back.
+- An export made before this existed has no look: export again, or run `Tools\blender\look_blend.py` on the `.blend`
+  (Tools/blender/README.md).
+
 ### What to do in Blender
 
 - **Metric units.** Set the scene's unit system to Metric with unit scale 1 (**Scene Properties ▸ Units**) and model at

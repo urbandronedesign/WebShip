@@ -27,6 +27,7 @@ import shutil
 import bpy
 
 from . import lightmap_uv as lmu
+from . import look as lk
 from . import material_bake as mb
 from . import sidecar as sc
 
@@ -565,6 +566,19 @@ def _export_inner(out_dir, scene, report, undo, bake_opts=None, lm_opts=None):
     mb.apply_to_sidecar(sidecar_dict, report.get("material_bake"), ROOT_PRIM)
     if lm_res is not None:
         sidecar_dict["lightmaps"] = _lightmap_section(lm_res, lm_cfg, usd_path, report)
+    # how Blender displays the scene + its display chain as a 3D LUT (look.py, Docs/PLAN_BLENDER_BAKE.md L1): the
+    # viewer tone maps with it instead of ACES. A failed LUT bake leaves look.lut null (the viewer keeps ACES).
+    lut = None
+    try:
+        lut = lk.bake_lut(scene, out_dir)
+    except Exception as e:  # noqa: BLE001 - the export goes on, the viewer falls back to ACES
+        report["warnings"].append("look: the display LUT was not baked (%s): the viewer keeps ACES" % e)
+    sidecar_dict["look"] = lk.look_row(scene, lut)
+    comp = sidecar_dict["look"]["compositor"]
+    if comp["used"] and comp["not_reproduced"]:
+        report["warnings"].append("look: the compositor's %s are not reproduced in the viewer"
+                                  % ", ".join(comp["not_reproduced"]))
+    report["look"] = {k: sidecar_dict["look"][k] for k in ("view_transform", "look", "exposure", "gamma")}
     for name, row in sidecar_dict["materials"].items():      # the bake leaves untouched materials without an opacity
         if row.get("kind") == "principled" and bpy.data.materials.get(name):
             if "opacity" not in row:

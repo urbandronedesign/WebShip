@@ -83,6 +83,14 @@ def opacity_value(op, constants=None):
         return 1.0
 
 
+def transmission_entry(value, linked=False):
+    """A material row's `transmission` (optional, added after schema 1 shipped): how much of the surface lets light
+    through like glass, 0..1.  A Principled BSDF's Transmission Weight (a linked one counts as 1: a map is not read
+    here, and the bake already treats it as glass); a baked Glass / Refraction BSDF is 1.  None for 0 (not written)."""
+    v = 1.0 if linked else max(0.0, min(1.0, float(value or 0.0)))
+    return round(v, 4) if v > 0.0 else None
+
+
 def safe_prim_name(name, mode="replace"):
     """Blender's USD prim naming (TfMakeValidIdentifier): anything outside [A-Za-z0-9_]
     becomes '_'.  A leading digit is replaced ('replace', what 5.3 does) or prefixed ('prefix')."""
@@ -238,6 +246,8 @@ def validate_material(name, m):
     if kind not in MATERIAL_KINDS:
         return ["material %s: kind must be one of %s, got %r" % (name, "|".join(MATERIAL_KINDS), kind)]
     errs.extend(_validate_opacity(name, m.get("opacity")))
+    if "transmission" in m and not (_is_num(m["transmission"]) and 0.0 <= m["transmission"] <= 1.0):
+        errs.append("material %s: transmission must be a number in 0..1" % name)
     for v in m.get("variants") or []:
         errs.extend(_validate_opacity(name, v.get("opacity")))
     if kind == "fallback" and not m.get("reason"):

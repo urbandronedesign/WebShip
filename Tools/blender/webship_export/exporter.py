@@ -178,6 +178,16 @@ def _principled_alpha(mat):
     return None
 
 
+def _principled_transmission(mat):
+    """sidecar.transmission_entry of the material's Principled BSDF (Transmission Weight, 'Transmission' before 4.0),
+    or None when it has none (0, or no Principled)."""
+    for n in mat.node_tree.nodes if mat.use_nodes and mat.node_tree else ():
+        if n.type == "BSDF_PRINCIPLED":
+            t = n.inputs.get("Transmission Weight") or n.inputs.get("Transmission")
+            return None if t is None else sc.transmission_entry(t.default_value, t.is_linked)
+    return None
+
+
 def _eval_mesh_stats(ob, dg):
     """(has_uv, n_polygons) of the evaluated object, without keeping the temp mesh."""
     ev = ob.evaluated_get(dg)
@@ -447,10 +457,14 @@ def _export_inner(out_dir, scene, report, undo, bake_opts=None):
                                   out_dir, report)
     mb.apply_to_sidecar(sidecar_dict, report.get("material_bake"), ROOT_PRIM)
     for name, row in sidecar_dict["materials"].items():      # the bake leaves untouched materials without an opacity
-        if row.get("kind") == "principled" and "opacity" not in row and bpy.data.materials.get(name):
-            alpha = _principled_alpha(bpy.data.materials[name])
-            if alpha is not None:
-                row["opacity"] = sc.opacity_entry(constant=alpha)
+        if row.get("kind") == "principled" and bpy.data.materials.get(name):
+            if "opacity" not in row:
+                alpha = _principled_alpha(bpy.data.materials[name])
+                if alpha is not None:
+                    row["opacity"] = sc.opacity_entry(constant=alpha)
+            tr = _principled_transmission(bpy.data.materials[name])
+            if tr is not None:          # the intake makes it glass (webship/usd_glass.py: transmission > 0.5)
+                row["transmission"] = tr
     problems = sc.validate_sidecar(sidecar_dict)
     if problems:
         report["errors"].extend("sidecar: " + p for p in problems)
@@ -820,6 +834,9 @@ def _build_sidecar(scene, vl, in_layer, parents, mapping, frozen, usd_name, stag
         alpha = _principled_alpha(m) if row["kind"] == "principled" else None
         if alpha is not None:
             row["opacity"] = sc.opacity_entry(constant=alpha)
+        tr = _principled_transmission(m) if row["kind"] == "principled" else None
+        if tr is not None:
+            row["transmission"] = tr
         materials[m.name] = row
 
     mpu = stage.get("meters_per_unit") or 1.0

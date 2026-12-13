@@ -14,6 +14,12 @@ try:
     result = materials.run(world)
     for k, v in sorted(result["converted"].items()):
         unreal.log(f"WEBSHIP_MATERIALS {k}: {v}")
+    for k, v in sorted(result.get("usd", {}).get("converted", {}).items()):
+        unreal.log(f"WEBSHIP_MATERIALS usd {k}: {v}")
+    for a in result.get("usd", {}).get("removed", []):
+        unreal.log(f"WEBSHIP_MATERIALS usd removed {a}")
+    for p in result.get("usd", {}).get("problems", []):
+        unreal.log_warning(f"WEBSHIP_MATERIALS usd problem {p}")
     for s in result["skipped"]:
         unreal.log(f"WEBSHIP_MATERIALS skipped {s}")
     unreal.log("WEBSHIP_MATERIALS report " + result["report"])

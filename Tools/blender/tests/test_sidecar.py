@@ -128,6 +128,11 @@ rich = sc.build_sidecar(
     cameras=[{"name": "c", "active": True, "prim": None, "position_m": [0, -8, 2], "rotation_deg": [80, 0, 15]}], sounds=[],
     stats={"meshes_unique": 1, "triangles_unique": 12, "triangles_placed": 12, "placed_copies": 1,
            "blocks": {"Cube": {"kind": "mesh", "triangles": 12, "copies": 1}}})
+# --- transmission (optional): a Principled's Transmission Weight, a baked Glass BSDF = 1
+check(sc.transmission_entry(0.0) is None and sc.transmission_entry(None) is None, "no transmission -> not written")
+check(sc.transmission_entry(0.75) == 0.75 and sc.transmission_entry(3) == 1.0, "transmission clamped to 0..1")
+check(sc.transmission_entry(0.0, linked=True) == 1.0, "a linked transmission counts as glass")
+rich["materials"]["glass"]["transmission"] = 1.0
 check(sc.validate_sidecar(rich) == [], "a sidecar with every new optional field validates: %s" % sc.validate_sidecar(rich))
 check(sc.validate_sidecar(good) == [] and "stats" not in good, "an old sidecar (none of them) still validates")
 import copy
@@ -138,6 +143,7 @@ for label, edit in (("mirrored not a bool", lambda d: d["objects"]["/root/Cube"]
                     ("opacity out of range", lambda d: d["materials"]["glass"].update(opacity={"constant": 2})),
                     ("opacity map with an absolute path", lambda d: d["materials"]["leaf"].update(
                         opacity={"texture": "/abs.png", "min": 0, "mean": 0})),
+                    ("transmission out of range", lambda d: d["materials"]["glass"].update(transmission=1.5)),
                     ("stats without a count", lambda d: d["stats"].pop("triangles_placed"))):
     d = copy.deepcopy(rich)
     edit(d)

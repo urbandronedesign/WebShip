@@ -2312,6 +2312,8 @@ def apply_to_sidecar(sidecar, result, root_prim="/root"):
         op = _material_opacity(e, result.get("atlases", []))
         if op is not None:
             row["opacity"] = op
+        if e.get("glass"):              # a Glass / Refraction BSDF, or a Principled with transmission: glass for the intake
+            row["transmission"] = 1.0
         if e.get("variants"):
             row["variants"] = [dict({k: x for k, x in v.items() if k != "suffix"},
                                     prim=_prim(root_prim, v.get("material", ""))) for v in e["variants"]]

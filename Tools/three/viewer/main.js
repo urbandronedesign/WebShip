@@ -431,7 +431,6 @@ const SKY_KEY = 0.6;
 function skyKey() {
   const { width: w, height: h, data: px } = skyTex.image;
   const val = skyTex.type === THREE.HalfFloatType ? i => THREE.DataUtils.fromHalfFloat(px[i]) : i => px[i];
-  const ls = [];
   // rows run top to bottom in the file, but the loader may flip: take the rows whose luminance is the sky's (the
   // brighter half of the image)
   const half = [[0, h / 2], [h / 2, h]].map(([a, b]) => {
@@ -443,7 +442,9 @@ function skyKey() {
     return l.sort((p, q) => p - q);
   });
   const up = half[0][half[0].length >> 1] > half[1][half[1].length >> 1] ? half[0] : half[1];
-  ls.push(...up);
+  // no `ls.push(...up)`: a 4K HDRI samples 262 k values, past the call-stack limit of a spread argument list
+  // ("Maximum call stack size exceeded": BlendClassroom's suburban_garden_4k, 2026-12-13, the scene never loaded)
+  const ls = up;
   const median = ls[ls.length >> 1] * (scene.backgroundIntensity || 1);
   const k = Math.min(1, SKY_KEY / Math.max(median * renderer.toneMappingExposure, 1e-6));
   scene.backgroundIntensity *= k;

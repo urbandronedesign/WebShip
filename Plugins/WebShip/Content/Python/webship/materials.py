@@ -23,6 +23,7 @@ from webship import foliage_alpha as _alpha
 from webship import glass as _glass
 from webship import intake as _intake
 from webship import materials_features as _features
+from webship import usd_glass as _usd_glass
 
 FOLDER = "/Game/WebShip/Materials"
 MEL = unreal.MaterialEditingLibrary
@@ -402,6 +403,7 @@ def build_masters() -> dict[str, unreal.Material]:
     log = _log_path()
     start = os.path.getsize(log) if os.path.exists(log) else 0
     masters = {name: _build_master(name) for name in MASTERS}
+    _MASTERS.update(masters)
     if os.path.exists(log):
         with open(log, encoding="utf-8", errors="replace") as f:
             f.seek(start)
@@ -411,6 +413,9 @@ def build_masters() -> dict[str, unreal.Material]:
             detail = [l.strip() for l in new.splitlines() if l.startswith("\t(Node")][:5]
             raise RuntimeError("WebShip masters failed to compile: " + " | ".join(bad[:3] + detail))
     return masters
+
+
+_MASTERS: dict = {}     # the masters built by this run (build_masters), for usd_convert
 
 
 def _root(mat):
@@ -805,6 +810,172 @@ def glass_markers(world) -> dict:
     return out
 
 
+# ---------------------------------------------------------------- Blender (USD) glass, cut-outs, hidden helpers
+
+USD_MASTER_PREFIX = "UsdPreviewSurface"   # /USDCore/Materials/UsdPreviewSurface[Translucent][TwoSided]
+USD_TEXTURE_SLOTS = {"ColorMap": True, "NormalMap": False, "RoughnessMap": False, "MetallicMap": False,
+                     "OpacityMap": False}   # parameter -> sRGB (the masters' samplers: Color vs Linear Color)
+
+
+def _intake_sidecar():
+    """(sidecar dict, its folder) of a Blender intake, or (None, None)."""
+    import os
+    from webship import usd_intake as _ui
+    data = _intake.load_intake()
+    usd = data.get("source_usd") or data.get("source") or ""
+    if data.get("host") != "Blender" or not usd:
+        return None, None
+    path, side = _ui.load_sidecar(usd)
+    return side, (os.path.dirname(path) if path else None)
+
+
+def _textures_by_name(content_root: str) -> dict:
+    reg = unreal.AssetRegistryHelpers.get_asset_registry()
+    out = {}
+    for a in reg.get_assets_by_class(unreal.TopLevelAssetPath("/Script/Engine", "Texture2D")):
+        if str(a.package_name).startswith(content_root + "/"):
+            out.setdefault(str(a.asset_name), str(a.package_name))
+    return out
+
+
+def _fit_texture(tex, srgb: bool, owners: set) -> str | None:
+    """Make a USD-imported texture readable by a WebShip master's sampler (Color: sRGB; Linear Color: TC_Default
+    linear). The USD importer makes normal maps TC_Normalmap (BC5: no blue; the masters unpack a linear colour x2-1).
+    Changed only when every package referencing it is in `owners` (the instances converted here). Returns None when it
+    fits (or was fitted), else why not."""
+    cs = tex.get_editor_property("compression_settings")
+    ok_cs = cs == unreal.TextureCompressionSettings.TC_DEFAULT
+    if ok_cs and bool(tex.get_editor_property("srgb")) == srgb:
+        return None
+    reg = unreal.AssetRegistryHelpers.get_asset_registry()
+    pkg = tex.get_outermost().get_name()
+    refs = {str(r) for r in reg.get_referencers(pkg, unreal.AssetRegistryDependencyOptions()) or []}
+    others = sorted(refs - owners)
+    if others:
+        return f"{tex.get_name()} is also used by {others[0]}: left as it is ({cs}, sRGB {tex.get_editor_property('srgb')})"
+    tex.set_editor_property("compression_settings", unreal.TextureCompressionSettings.TC_DEFAULT)
+    tex.set_editor_property("srgb", srgb)
+    unreal.EditorAssetLibrary.save_loaded_asset(tex, False)
+    return None
+
+
+def usd_convert(world, content_root: str | None = None) -> dict:
+    """A Blender intake's non-opaque materials, judged from the sidecar (usd_glass.decide, the check's own rule):
+    glass -> the USD instance re-parented to M_WS_Glass with the row's tint / opacity / roughness / normal, exactly as a
+    Twinmotion glass (then glass_rule makes single panes two-sided); a cut-out -> M_WS_Masked; a hidden helper (a
+    Cycles light portal: opacity 0, not glass) -> its actors deleted. Re-parented IN PLACE: the instance is shared by
+    every component and mesh slot that uses it, so all of them follow with no slot edit. Idempotent: a re-run finds
+    the instances on the WebShip masters and sets the same values.
+    Returns {"decisions": {material: decision}, "converted": {instance: line}, "removed": [actors], "problems": [...]}."""
+    out = {"decisions": {}, "converted": {}, "removed": [], "problems": [], "host": None}
+    side, folder = _intake_sidecar()
+    if side is None:
+        return out
+    import os
+    out["host"] = "Blender"
+    content_root = content_root or _intake.load_intake().get("content") or "/Game/Blender"
+    mats, atlases = side.get("materials") or {}, side.get("material_atlases") or []
+    stats = (lambda rel: _usd_glass.png_opacity_stats(os.path.join(folder, rel))) if folder else None
+    decisions = _usd_glass.decide_all(mats, stats, atlases)
+    out["decisions"] = decisions
+    index = _usd_glass.prim_index(mats, atlases)
+    masters = _MASTERS or build_masters()
+    textures = _textures_by_name(content_root)
+    reg = unreal.AssetRegistryHelpers.get_asset_registry()
+
+    todo = []      # (mi, decision kind, material name, sub-row, two-sided in the source)
+    hidden_mis = set()
+    for a in reg.get_assets_by_class(unreal.TopLevelAssetPath("/Script/Engine", "MaterialInstanceConstant")):
+        if not str(a.package_name).startswith(content_root + "/"):
+            continue
+        hit = index.get(_usd_glass.mi_leaf(str(a.asset_name)))
+        if hit is None or decisions.get(hit[0], {}).get("kind", "opaque") == "opaque":
+            continue
+        mi = a.get_asset()
+        root = _root(mi)
+        rname = root.get_name() if root else ""
+        if not (rname.startswith(USD_MASTER_PREFIX) or rname in ("M_WS_Glass", "M_WS_Masked")):
+            continue        # someone else's material (matassign, a hand edit): not ours to re-parent
+        kind = decisions[hit[0]]["kind"]
+        if kind == "hidden":
+            hidden_mis.add(mi.get_path_name())
+            continue
+        # Blender's double-sided: the importer's "<name>_<n>_TwoSided" instance of a ...TwoSided master (the master
+        # itself may be an instance of the one-sided one, so its ROOT name says nothing); a re-run reads the override
+        parent = mi.get_editor_property("parent")
+        two = (str(a.asset_name).endswith("_TwoSided") or (parent is not None and parent.get_name().endswith("TwoSided"))
+               or (rname == "M_WS_Masked" and all(_two_sided_override(mi))))
+        todo.append((mi, kind, hit[0], hit[1], two))
+
+    owners = {mi.get_outermost().get_name() for mi, *_ in todo}
+    for mi, kind, name, sub, two in todo:
+        row = mats.get(name) or {}
+        params = (_usd_glass.glass_params if kind == "glass" else _usd_glass.mask_params)(sub, row)
+        target = "M_WS_Glass" if kind == "glass" else "M_WS_Masked"
+        MEL.set_material_instance_parent(mi, masters[target])
+        MEL.clear_all_material_instance_parameters(mi)     # the USD preview-surface parameters
+        o = mi.get_editor_property("base_property_overrides")
+        for prop, value in (("override_blend_mode", False), ("override_two_sided", kind == "mask" and two),
+                            ("two_sided", kind == "mask" and two)):
+            _try_set(o, prop, value)
+        mi.set_editor_property("base_property_overrides", o)
+        MEL.update_material_instance(mi)
+        if kind == "mask" and two and not all(_two_sided_override(mi)):
+            raise RuntimeError(f"{mi.get_name()}: the two-sided override did not stick")
+        notes = []
+        for param, rel in params["textures"].items():
+            tname = _usd_glass.texture_asset_name(rel)
+            pkg = textures.get(tname)
+            tex = unreal.load_asset(pkg) if pkg else None
+            if tex is None:
+                out["problems"].append(f"{mi.get_name()}: {param} {rel} has no texture asset {tname} under {content_root}")
+                if param == "OpacityMap":       # without its map the instance would be fully opaque / uncut
+                    params["scalars"]["UseOpacityMap"] = 0.0
+                continue
+            why = _fit_texture(tex, USD_TEXTURE_SLOTS[param], owners)
+            if why:
+                out["problems"].append(f"{mi.get_name()}: {param} skipped, {why}")
+                continue
+            MEL.set_material_instance_texture_parameter_value(mi, param, tex)
+            notes.append(f"{param} {tname}")
+        for param, v in params["scalars"].items():
+            MEL.set_material_instance_scalar_parameter_value(mi, param, float(v))
+        for param, v in params["vectors"].items():
+            MEL.set_material_instance_vector_parameter_value(mi, param, unreal.LinearColor(*(list(v)[:3] + [1.0])))
+        MEL.update_material_instance(mi)
+        if _root(mi).get_name() != target:
+            raise RuntimeError(f"{mi.get_name()}: the parent did not change to {target}")
+        unreal.EditorAssetLibrary.save_loaded_asset(mi, False)
+        sc = params["scalars"]
+        tint = params["vectors"].get("TintColor")
+        out["converted"][mi.get_name()] = (
+            f"{name} -> {target}" + (f", tint {tuple(round(c, 3) for c in tint)}" if tint else "")
+            + (f", opacity {sc['OpacityAmount']:g}" if "OpacityAmount" in sc and not sc.get("UseOpacityMap") else "")
+            + (", opacity map" if sc.get("UseOpacityMap") else "")
+            + (f", roughness {sc['RoughnessAmount']:g}" if "RoughnessAmount" in sc else "")
+            + (", two-sided (Blender)" if kind == "mask" and two else "")
+            + (" (" + ", ".join(notes) + ")" if notes else ""))
+
+    if hidden_mis:
+        eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
+        doomed = []
+        for actor in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.StaticMeshActor):
+            comps = actor.get_components_by_class(unreal.StaticMeshComponent)
+            slots = [c.get_material(i) for c in comps for i in range(c.get_num_materials())]
+            if slots and all(m is not None and m.get_path_name() in hidden_mis for m in slots):
+                doomed.append(actor)
+            elif any(m is not None and m.get_path_name() in hidden_mis for m in slots):
+                out["problems"].append(f"{actor.get_actor_label()}: a hidden material shares the mesh with others: kept")
+        for actor in doomed:
+            out["removed"].append(actor.get_actor_label())
+            eas.destroy_actor(actor)
+        if doomed:
+            unreal.EditorLoadingAndSavingUtils.save_map(world, world.get_path_name().split(".")[0])
+    unreal.log(f"WebShip materials (Blender): {len(out['converted'])} instances converted, "
+               f"{len(out['removed'])} hidden actors removed, {len(out['problems'])} problems")
+    return out
+
+
 def run(world=None) -> dict:
     """Step 5 for the intake: convert, then survey and report."""
     from webship import survey as _survey
@@ -813,6 +984,9 @@ def run(world=None) -> dict:
     world = world or unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
     before = _survey.survey(world)
     result = convert()
+    # a Blender intake: glass / cut-outs / hidden helpers from the sidecar, before glass_rule (which then treats the
+    # new M_WS_Glass instances exactly as Twinmotion's)
+    result["usd"] = usd_convert(world)
     result["roughness_floor"] = roughness_floor()
     result["color_alpha"] = color_alpha()
     result["glass"] = glass_rule(world)
@@ -830,6 +1004,19 @@ def run(world=None) -> dict:
     lines += [f"- {k}: {v}" for k, v in sorted(result["converted"].items())]
     if result["skipped"]:
         lines += ["", "## Not converted (unknown Twinmotion master)", ""] + [f"- {s}" for s in result["skipped"]]
+    us = result["usd"]
+    if us["host"]:
+        dec = us["decisions"]
+        lines += ["", "## Blender materials: glass, cut-outs, hidden helpers (usd_glass.decide, the check's rule)", ""]
+        for kind in ("glass", "mask", "hidden"):
+            for n in _usd_glass.names_of(dec, kind):
+                lines.append(f"- `{n}`: {kind} ({dec[n]['why']})")
+        if not any(d["kind"] != "opaque" for d in dec.values()):
+            lines.append("No glass, cut-out or hidden material in the sidecar.")
+        lines += [f"- instance `{k}`: {v}" for k, v in sorted(us["converted"].items())]
+        if us["removed"]:
+            lines.append(f"Removed (hidden helper materials only): {', '.join(us['removed'])}")
+        lines += [f"- problem: {p}" for p in us["problems"]]
     ca = result["color_alpha"]
     lines += ["", "## Foliage cut-out from the colour map's alpha (UseColorAlpha)", "",
               f"On for {ca['on']} M_WS_Foliage instances, off for {ca['off']} (a real OpacityMap, or a colour map "

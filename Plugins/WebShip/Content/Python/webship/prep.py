@@ -282,6 +282,11 @@ def uv_overlap(dmesh, uv_set: int, n_tris: int, grid: int = 256) -> float:
     return sum(1 for v in cover.values() if v > 1) / max(1, len(cover))
 
 
+class MergeRefused(RuntimeError):
+    """A cell whose merged mesh would bake badly (lightmap UVs that still overlap, a material lost): merge_cells keeps
+    that cell's objects as they are and goes on; the other cells are merged."""
+
+
 def _merge_geometry_script(actors: list, asset_path: str) -> tuple:
     """Combine the actors' meshes (world space) into a new static mesh with Geometry Script, keeping every material.
     UE 5.9's MergeStaticMeshActors dropped all materials on SUITE_1 (23 materials in, 1 WorldGridMaterial slot out,
@@ -333,7 +338,7 @@ def _merge_geometry_script(actors: list, asset_path: str) -> tuple:
     unreal.GeometryScript_UVs.repack_mesh_u_vs(target, 1, repack)
     overlap = uv_overlap(target, 1, tris_in)
     if overlap > MAX_LIGHTMAP_OVERLAP:
-        raise RuntimeError(f"{asset_path}: lightmap UVs still overlap by {overlap:.0%} after the repack")
+        raise MergeRefused(f"{asset_path}: lightmap UVs still overlap by {overlap:.0%} after the repack")
     if unreal.EditorAssetLibrary.does_asset_exist(asset_path):
         # left over by an interrupted run (its map wasn't saved, so nothing uses it): replace it
         unreal.EditorAssetLibrary.delete_asset(asset_path)
@@ -363,7 +368,8 @@ def _merge_geometry_script(actors: list, asset_path: str) -> tuple:
     lost = [i for i, want in enumerate(cell_mats)
             if want is not None and (i >= len(got) or got[i] is None or got[i].get_name() == "WorldGridMaterial")]
     if lost:
-        raise RuntimeError(f"{asset_path}: materials not kept ({len(cell_mats)} expected, slots {[g.get_name() if g else None for g in got]})")
+        unreal.EditorAssetLibrary.delete_asset(asset_path)     # nothing uses it yet: the cell stays unmerged
+        raise MergeRefused(f"{asset_path}: materials not kept ({len(cell_mats)} expected, slots {[g.get_name() if g else None for g in got]})")
     if any(m is None for m in cell_mats):
         unreal.log_warning(f"WebShip prep: {asset_path}: {sum(m is None for m in cell_mats)} slot(s) had no material in the "
                            "source scene (kept empty: the default material, as before the merge)")
@@ -394,14 +400,22 @@ def merge_cells(world, zones: dict, cfg: dict) -> tuple[list[str], list]:
             continue
         p = comps[0].get_world_location()
         cells.setdefault((int(p.x // (cell_m * 100)), int(p.y // (cell_m * 100))), []).append(actor)
-    changes, merged = [], []
+    changes, merged, refused = [], [], []
     n_before = 0
     for (ix, iy), actors in sorted(cells.items()):
         if len(actors) < 2:
             continue
         n_before += len(actors)
         name = f"WS_Merged_{ix}_{iy}".replace("-", "m")
-        mesh, tris_in = _merge_geometry_script(actors, f"{content}/Merged/SM_{name}")
+        try:
+            mesh, tris_in = _merge_geometry_script(actors, f"{content}/Merged/SM_{name}")
+        except MergeRefused as e:
+            # one cell that would bake badly must not stop the whole step (Serre as an interior, 2026-12-13: one cell
+            # of plants kept 12% lightmap overlap after the repack): its objects stay as they are
+            n_before -= len(actors)
+            refused.append(f"{name} ({len(actors)} objects) kept unmerged: {e}")
+            unreal.log_warning(f"WebShip prep: {refused[-1]}")
+            continue
         eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
         # spawn_actor_from_object returns None in a commandlet: spawn the class, then set the mesh
         merged_actor = eas.spawn_actor_from_class(unreal.StaticMeshActor, unreal.Vector(0, 0, 0))
@@ -425,6 +439,7 @@ def merge_cells(world, zones: dict, cfg: dict) -> tuple[list[str], list]:
     if merged:
         changes.append(f"merged {n_before} small objects into {len(merged)} meshes ({cell_m} m cells, objects up to "
                        f"{cfg['merge_max_m']} m)")
+    changes += [f"cell {r}" for r in refused]
     return changes, merged
 
 

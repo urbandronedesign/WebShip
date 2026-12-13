@@ -111,6 +111,45 @@ batch stage "cyclesbake" (slot gpu)    ─┘        (the same runner pattern as
 About 12 days after the spike, one opus agent per hard step (C1, C2, C4, C6), sonnet for wiring and docs, orchestrated
 as before; Blender runs can go in parallel, Unreal runs are serialised per project.
 
+## 6b. CPU Lightmass reference bake (owner, 2026-12-13)
+
+A third bake for the comparison: **Unreal's CPU Lightmass at the highest quality this machine can afford** (Ryzen 9
+9950X, 32 threads, 126 GB), on the same copy (`BlendCycles`), the same lights (Blender's own: `keep_blender_sun`, no
+light dropped) and the same lightmap UVs as the Cycles bake. Result: a four-way side-by-side from the same camera:
+Cycles render | Cycles lightmaps | CPU Lightmass reference | GPU Lightmass (today's default), with bake times.
+
+Settings, from Epic's CPU Lightmass documentation and the long-running community tests (sources below); the
+starting point is WebShip's `final_lightmass` preset, pushed further:
+
+| Where | Setting | `final_lightmass` today | Reference | Why |
+| --- | --- | --- | --- | --- |
+| World Settings | Static Lighting Level Scale | 0.5 | **0.25** | finer photon / irradiance-cache detail; Epic's rule of thumb keeps level scale × indirect quality ≈ 1 |
+| | Indirect Lighting Quality | 4 | **4** (8 if the noise test still shows blotches) | more final-gather rays; with a lower level scale it costs more per point |
+| | Indirect Lighting Smoothness | 0.75 | **0.7** | Epic: lower it a little when raising quality; 0.7–1.0 is the recommended range, lower keeps contact detail |
+| | Indirect bounces | 4 | **10** | cheap after the first (photon mapping), interiors need them |
+| | Sky lighting bounces | 3 | **5** | |
+| | Ambient occlusion | on | **off** | Cycles has none: the comparison must not add darkening Cycles does not have |
+| | Compress lightmaps | off | off | the web export reads raw lightmaps |
+| | Volumetric lightmap cell | 50 | 50 | |
+| Build | Quality | Production | **Production** | the preset the Production-quality ini section scales |
+| `Config/DefaultLightmass.ini` (project) | `[DevOptions.StaticLightingProductionQuality] NumHemisphereSamplesScale` | 8 (engine) | **16** | the final-gather ray count: the main blotch killer (forum: raise this or NumHemisphereSamples, not both) |
+| | `NumShadowRaysScale` / `NumPenumbraShadowRaysScale` | 8 / 32 | **16 / 64** | soft area-light shadows without grain |
+| | `[DevOptions.PhotonMapping] IndirectPhotonDensity` / `IndirectIrradiancePhotonDensity` | 600 / 300 | **2400 / 1200** | denser photon map: fewer leaks and splotches in corners (community values go up to 24000 / 8000; measured, not guessed) |
+| Lightmaps | resolution | profile bands | **×2** for this bake | resolution is half the look; the Cycles bake uses the same texel density |
+| Scene | Lightmass portals | off | **on, from the window openings** (`hdri.py` already finds them) | Epic: concentrate sky photons through windows, the main interior quality lever |
+
+The step: a `reference_lightmass` preset next to `final_lightmass` in `lighting.py`, the ini override written into the
+copy's `Config/` by the step (and removed after), backend forced to CPU, run through `tm-step -Step testbake` on the
+copy (so the real map is never touched), then the lightmap audit and the side-by-side. The values above are a
+starting point: the first run measures time and noise, then one pass raises whichever term the noise test blames.
+Expected time: one to a few hours on the Classroom; it runs after spike SB2 (one Unreal process per project).
+
+Sources: [CPU Lightmass Global Illumination (Epic)](https://dev.epicgames.com/documentation/en-us/unreal-engine/cpu-lightmass-global-illumination-in-unreal-engine),
+[Lightmass World Settings (techarthub)](https://techarthub.com/lighting-companion-lightmass-world-settings-in-unreal/),
+[Lighting masterclass summary](https://unrealarchviztvdm.wordpress.com/2018/11/30/lighting-masterclass-summary/),
+[Lets make Lightmass EPIC (forum)](https://forums.unrealengine.com/t/lets-make-lightmass-epic-and-understandable/45505/444),
+[Archviz lighting (forum)](https://forums.unrealengine.com/t/archviz-lighting/217901).
+
 ## 7. Risks
 
 - **Bake time.** Per-object Cycles bakes with high samples on hundreds of placements: mitigated by density bands,

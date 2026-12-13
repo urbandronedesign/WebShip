@@ -7,6 +7,8 @@ and puts back what it changed in `finally`):
   2. freezes rigged / deformed meshes (armature, hook, lattice, shape keys, ...) at the
      current frame into static meshes, and turns curves / text with a surface into meshes;
   3. gives every mesh that has no UV map one (smart UV project);
+  3b. bakes every non-Principled material to plain PBR textures and swaps Principled
+     duplicates in (material_bake.py; the swaps are undone with the rest);
   4. wm.usd_export, every argument checked against the operator's own properties;
   5. checks the written stage (no SkelRoot, UVs, instancing, lights, cameras);
   6. writes webship_blender.json, export_report.json and export_report.md.
@@ -19,6 +21,7 @@ import shutil
 
 import bpy
 
+from . import material_bake as mb
 from . import sidecar as sc
 
 ROOT_PRIM = "/root"
@@ -159,9 +162,11 @@ def _eval_mesh_stats(ob, dg):
 
 # --------------------------------------------------------------------------- the export
 
-def export(out_dir, scene=None, restore=True):
+def export(out_dir, scene=None, restore=True, bake=None):
     """Export `scene` (default: the current one) to `out_dir`.  Returns the report dict;
-    `report["ok"]` is False (and `report["errors"]` says why) when it stopped."""
+    `report["ok"]` is False (and `report["errors"]` says why) when it stopped.
+    `bake`: None = bake non-Principled materials with the defaults, False = do not,
+    a dict = options for material_bake (density_uv, max_res, cache_dir, device, ...)."""
     scene = scene or bpy.context.scene
     out_dir = os.path.abspath(out_dir)
     os.makedirs(out_dir, exist_ok=True)
@@ -202,7 +207,8 @@ def export(out_dir, scene=None, restore=True):
 
     undo = []          # callables, run in reverse by `finally` when restore=True
     try:
-        _export_inner(out_dir, scene, report, undo)
+        bake_opts = {"enabled": False} if bake is False else dict(bake or {})
+        _export_inner(out_dir, scene, report, undo, bake_opts)
     except ExportError as e:
         report["errors"].append(str(e))
     except Exception as e:  # keep the report even when something unexpected breaks
@@ -222,7 +228,7 @@ def export(out_dir, scene=None, restore=True):
     return report
 
 
-def _export_inner(out_dir, scene, report, undo):
+def _export_inner(out_dir, scene, report, undo, bake_opts=None):
     vl = scene.view_layers[0]
     vl.update()              # objects just created in code are not in the layer until it syncs
     ctx_override = dict(scene=scene, view_layer=vl)
@@ -370,6 +376,9 @@ def _export_inner(out_dir, scene, report, undo):
         if me.name not in uv_done and _try_add_uv(scene, vl, ctx_override, me, undo, report):
             uv_done.add(me.name)
 
+    # --- (3b) material bake: Principled duplicates swapped in, undone in `finally` ----------
+    mb.bake_materials(scene, vl, out_dir, report, undo, bake_opts)
+
     # --- (4) the USD export -------------------------------------------------------------
     usd_name = sc.safe_prim_name(scene.name) + ".usdc"
     usd_path = os.path.join(out_dir, usd_name)
@@ -402,6 +411,7 @@ def _export_inner(out_dir, scene, report, undo):
     stage = _inspect_stage(usd_path, report)
     sidecar_dict = _build_sidecar(scene, vl, in_layer, parents, mapping, frozen, usd_name, stage,
                                   out_dir, report)
+    mb.apply_to_sidecar(sidecar_dict, report.get("material_bake"), ROOT_PRIM)
     problems = sc.validate_sidecar(sidecar_dict)
     if problems:
         report["errors"].extend("sidecar: " + p for p in problems)
@@ -791,6 +801,7 @@ def _write_reports(out_dir, report):
     L += ["- %s (%s)" % (u["mesh"], u["method"]) for u in report["uv_maps_added"]] + [""]
     if report["uv_skipped"]:
         L += ["## UV maps NOT added"] + ["- %s: %s" % (u["mesh"], u["reason"]) for u in report["uv_skipped"]] + [""]
+    L += mb.report_lines(report.get("material_bake"))
     L += ["## USD arguments the operator does not have (%d)" % len(report["unknown_usd_args"])]
     L += ["- `%s` = %r: %s" % (u["arg"], u["wanted"], u["why"]) for u in report["unknown_usd_args"]] + [""]
     with open(os.path.join(out_dir, "export_report.md"), "w", encoding="utf-8") as f:

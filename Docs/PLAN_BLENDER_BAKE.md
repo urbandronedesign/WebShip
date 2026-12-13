@@ -441,6 +441,14 @@ dust, grading) is NOT run by its render (`render.use_compositing` false), so the
 the left wall), Unreal-captured reflections (L5), small-mesh blotches (L2). Open: a desktop bloom for scenes whose render
 runs a Glare node; non-sRGB display devices are shown on an sRGB canvas.
 
+### Exterior validation scene (owner, 2026-12-13)
+After the 6d workstreams the whole pipeline is redone on an exterior and everything that breaks is fixed; the goal is the
+best quality in the web viewer AND on Quest, judged against a Cycles render of the original. Scene chosen by the owner:
+**Barcelona Pavilion + garden** - Blender's CC-BY Barcelona Pavilion demo (eMirage; already downloaded under the data
+folder's `sources/blender/pavilion`), extended by WebShip into a garden exterior with Poly Haven CC0 assets (trees, shrubs,
+grass, ground materials) and a Poly Haven HDRI sky with a sun. The extension is built by a script (reproducible, credited
+in the scene's credits) so the test covers vegetation, water, glass, marble and a large sunlit site.
+
 ## 7. Risks
 
 - **Bake time.** Per-object Cycles bakes with high samples on hundreds of placements: mitigated by density bands,

@@ -59,6 +59,44 @@ c = np.array([[[0.3, 0.2, 0.1]]], np.float32)
 h = float(B.hq_luminance(c)[0, 0])
 check(abs(h / float(B.luminance(c)[0, 0]) - 1) < 0.03, "HQ round trip within 3 %%: %s" % h)
 
+# --- L2: charts, their own extension, the tiny props' fit
+mask = np.zeros((8, 8), bool)
+mask[1:3, 1:3] = True          # chart A in tile 0
+mask[3, 3] = True              # touches A diagonally: the same chart
+mask[1, 5:7] = True            # chart B in tile 1
+mask[1:3, 3] = False
+lab, n_c, boxes = B.label_charts(mask, tid)
+check(n_c == 2 and lab[1, 1] == lab[3, 3] and lab[1, 5] != lab[1, 1] and lab[0, 0] == -1,
+      "label_charts: 8-connected, one per tile: %d %s" % (n_c, lab))
+mask2 = np.zeros((8, 8), bool)
+mask2[2, 2:6] = True           # one row crossing the tile border: two charts
+lab2, n2, _ = B.label_charts(mask2, tid)
+check(n2 == 2 and lab2[2, 3] != lab2[2, 4], "label_charts: a chart never crosses a tile border: %s" % lab2[2])
+kn = np.zeros((6, 6), bool)
+kn[2, 2] = True
+pp = B.push_pull(np.where(kn[..., None], np.float32(2.0), np.float32(0.0)).astype(np.float32), kn)
+check(np.allclose(pp, 2.0), "push_pull fills everything from the one known texel: %s" % pp[..., 0])
+big = np.zeros((8, 8, 3), np.float32)
+big[mask] = 1.0
+big[1, 5:7] = 5.0              # chart B much brighter
+crops = B.chart_crops(big, mask, lab, boxes, guard=3)
+ca = next(c for c in crops if c[0] == lab[1, 1])
+check(np.allclose(ca[3], 1.0), "a chart's crop is its own extension only (no 5 from chart B): %s" % ca[3][..., 0])
+rng = np.random.default_rng(3)
+Nn = rng.normal(size=(400, 3))
+Nn /= np.linalg.norm(Nn, axis=1, keepdims=True)
+dtrue = np.array([0.0, 0.0, 0.8])
+Et = (0.5 * (1 + Nn @ dtrue))[:, None] * np.array([1.0, 0.8, 0.6])
+cf, df, err = B.fit_tiny(Et, Nn)
+lum = 0.5 * (B.LUMA[0] + 0.8 * B.LUMA[1] + 0.6 * B.LUMA[2])
+check(np.allclose(df, dtrue, atol=0.05) and abs(cf[0] / cf[1] - 1.25) < 0.01 and err < 0.05,
+      "fit_tiny recovers colour + direction: %s %s %s" % (cf, df, err))
+one = np.tile([0.0, 0.0, 1.0], (50, 1))
+cf, df, err = B.fit_tiny(np.full((50, 3), 0.3), one)
+check(np.linalg.norm(df) < 0.3 and abs(cf[0] * (1 + df[2]) - 0.3) < 0.02, "fit_tiny: one side only keeps the mean: %s %s" % (cf, df))
+check(B.input_scale_of(np.full((4, 4, 3), 0.18, np.float32), np.ones((4, 4), bool)) > 0.99,
+      "inputScale = 0.18 / geometric mean")
+
 # --- the scene
 tmp = tempfile.mkdtemp(prefix="webship_lightbake_test_")
 scene = bpy.context.scene
@@ -109,6 +147,7 @@ for name, loc, s in (("BoxA", (-2, 0, 0), 1.0), ("BoxB", (2, 1, 0), 0.5)):
 chrome = mesh_obj("Chrome", bpy.ops.mesh.primitive_cube_add, size=0.6, location=(0, -2, 0.3))
 chrome.data.materials.append(mat("Chrome", "metal"))
 glass = mesh_obj("Glass", bpy.ops.mesh.primitive_uv_sphere_add, radius=0.4, location=(1, -1, 0.4))
+tack = mesh_obj("Tack", bpy.ops.mesh.primitive_uv_sphere_add, radius=0.03, location=(-1, -1, 0.03))
 glass.data.materials.append(mat("Glass", "glass"))
 bpy.ops.object.light_add(type="SUN", rotation=(0.6, 0.2, 0.3))
 bpy.context.object.data.energy = 3.0
@@ -131,7 +170,16 @@ if os.path.isfile(os.path.join(out, B.BAKE_JSON)):
     d = json.load(open(os.path.join(out, B.BAKE_JSON), encoding="utf-8"))
     check(B.validate_bake(d, out) == [], "bake.json valid: %s" % B.validate_bake(d, out))
     objs = sorted(p["object"] for p in d["placements"])
-    check(objs == ["Box", "Box", "Chrome", "Floor", "Wall"], "placements: two boxes, chrome, floor, wall: %s" % objs)
+    check(objs == ["Box", "Box", "Chrome", "Floor", "Tack", "Wall"], "placements: two boxes, chrome, floor, tack, wall: %s"
+          % objs)
+    tk = next(p for p in d["placements"] if p["object"] == "Tack")
+    check(tk["tiny"] and tk["atlas"] is None and tk["tile"] is None and tk["res"] == 0 and tk["tiny"]["texels"] > 0
+          and sum(tk["tiny"]["rgb"]) > 0.05 and tk["tiny"]["dir"][2] > 0.1,
+          "the 6 cm tack is tiny: no tile, a lit colour, lit from above: %s" % tk["tiny"])
+    check(d["counts"]["tiny"] == 1 and d["texels"]["tiny_scratch"] > 0 and len(d["atlases"]) == 1,
+          "the tiny scratch atlas is not written: %s %s" % (d["counts"], d["texels"]))
+    check(d["settings"]["denoise_filter"] in ("RTLightmap", "RT") and d["counts"]["charts"] >= 5,
+          "denoised per chart: %s, %s charts" % (d["denoiser"], d["counts"]["charts"]))
     check(any(s["object"] == "Glass" for s in d["skipped"]), "glass is not a receiver: %s" % d["skipped"])
     boxes = [p for p in d["placements"] if p["object"] == "Box"]
     check(len({p["mesh"] for p in boxes}) == 1 and len({tuple(p["tile"]) for p in boxes}) == 2,
@@ -139,7 +187,7 @@ if os.path.isfile(os.path.join(out, B.BAKE_JSON)):
     check({p["instancer"] for p in boxes} == {"BoxA", "BoxB"} and all(p["instancer_prim"].startswith("/root/Box")
                                                                        for p in boxes), "instancers recorded")
     check(boxes[0]["res"] >= boxes[1]["res"] or boxes[1]["res"] >= boxes[0]["res"], "res recorded")
-    check(all(p["covered"] > 0 for p in d["placements"]), "every placement has covered texels")
+    check(all(p["covered"] > 0 for p in d["placements"] if not p["tiny"]), "every placement has covered texels")
     fl = next(p for p in d["placements"] if p["object"] == "Floor")
     check(fl["lum_p50"] and fl["lum_p50"] > 0.1 and fl["black_share"] < 0.2, "the floor is lit: %s" % fl)
     ch = next(p for p in d["placements"] if p["object"] == "Chrome")

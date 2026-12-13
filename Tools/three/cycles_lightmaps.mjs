@@ -28,8 +28,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { encodeTexel, LUMA709 } from './lightmap_codec.mjs';
-import { DIRECTIONALITY_OFF, LOG_BLACK_POINT } from './viewer/lightmap_decode.js';
+import { encodeTexel, LUMA709, linearToSrgb } from './lightmap_codec.mjs';
+import { DIRECTIONALITY_OFF, LOG_BLACK_POINT, SH_DC } from './viewer/lightmap_decode.js';
 import { parseGlb, rebuildGlb } from './denoise_lightmaps.mjs';
 
 export const MARKER = 'webship_cycles';            // asset.extras key of a scene.glb carrying Cycles lightmaps
@@ -66,15 +66,25 @@ const quantile = (vals, q) => {
 
 // Scale / Add of one atlas for colours c (already x gain / 0.6): UVW = c / luma709(c) per channel in [0, s_c],
 // LogL from log2(black point) to log2(max L + black point).
-export function atlasRange(rgb, { uvwQuantile = 0.999 } = {}) {
+// The hue range ignores texels darker than 2 % of the median luminance (L2): the hue of a near-black texel is noise (OIDN's
+// RTLightmap leaves a few with UVW 14 in blue on the Classroom), and the range is shared by every texel's 8-bit sqrt UVW;
+// those few clip their hue, which nobody sees at that level.
+export function atlasRange(rgb, { uvwQuantile = 0.999, darkShare = 0.02 } = {}) {
   const per = [[], [], []];
   let Lmax = 0;
   const step = Math.max(1, Math.floor(rgb.length / 3 / 400000));   // a sample is enough for the percentile
+  const Ls = [];
+  for (let i = 0, t = 0; i < rgb.length; i += 3, t++) {
+    if (t % step) continue;
+    const L = LUMA709[0] * Math.max(0, rgb[i]) + LUMA709[1] * Math.max(0, rgb[i + 1]) + LUMA709[2] * Math.max(0, rgb[i + 2]);
+    if (L > 1e-6) Ls.push(L);
+  }
+  const floor = Math.max(1e-6, darkShare * quantile(Ls, 0.5));
   for (let i = 0, t = 0; i < rgb.length; i += 3, t++) {
     const r = Math.max(0, rgb[i]), g = Math.max(0, rgb[i + 1]), b = Math.max(0, rgb[i + 2]);
     const L = LUMA709[0] * r + LUMA709[1] * g + LUMA709[2] * b;
     if (L > Lmax) Lmax = L;
-    if (L > 1e-6 && t % step === 0) { per[0].push(r / L); per[1].push(g / L); per[2].push(b / L); }
+    if (L > floor && t % step === 0) { per[0].push(r / L); per[1].push(g / L); per[2].push(b / L); }
   }
   const s = per.map(v => Math.max(1, Math.ceil(quantile(v, uvwQuantile) * 64) / 64));
   const addW = Math.log2(LOG_BLACK_POINT);
@@ -105,6 +115,58 @@ export function encodeAtlas(rgb, W, H, gain = 1, opts = {}) {
     clip: { uvw: clipUvw / (W * H), logL: clipL / (W * H) } };
 }
 
+// ------------------------------------------------------------------------------------------------ tiny props (L2)
+// Placements under the bake's tiny_m (thumbtacks, chair feet, paper balls: Docs/PLAN_BLENDER_BAKE.md 6e item 3) have no
+// tile: bake.json gives each one colour and an L1 direction, E(n) = rgb x (1 + d . n) (d in Blender's world frame). They
+// go into ONE small atlas of constant TINY_TILE x TINY_TILE tiles (a UASTC / BC block each: block compression keeps
+// them exact), addressed with coordinateScaleBias [0, 0, u, v] = the tile's centre: every UV of the mesh reads that
+// one point (zero derivatives, so always mip 0; bilinear and the viewer's bicubic taps stay inside the tile).
+// The direction rides on coefficient 1, the format's own directional term, which the viewer already decodes:
+//   dir = max(0, dot(SH, (n.zyx, 1))) with SH.w = SH_DC (lightmap_decode.js), so
+//   colour c = rgb x gain / SH_DC (instead of / 0.6) and SH.xyz = SH_DC x d_gltf.zyx  =>  irradiance = rgb x gain x (1 + d . n)
+// SH.xyz is stored like Lightmass' (coefficient 1 rgb, sRGB-encoded as the exporter writes both halves) through this
+// atlas' lightmapScale1 / lightmapAdd1 = [2k] / [-k] (k = the largest |SH| component).
+export const TINY_TILE = 4;                         // light_bake.py TINY_TILE
+export const TINY_ATLAS_NAME = 'Lightmap_Cycles_tiny';
+const blenderToGltf = d => [d[0], d[2], -d[1]];
+
+// rows: [{ rgb, dir }] (bake.json tiny) -> { px (W x 2H RGBA), width W, height 2H, entry (+ lightmapScale1 / Add1),
+// sb: [coordinateScaleBias per row] }
+export function encodeTiny(rows, gain = 1) {
+  const n = rows.length, per = Math.max(1, Math.ceil(Math.sqrt(n)));
+  let W = TINY_TILE; while (W < per * TINY_TILE) W *= 2;
+  const cols = W / TINY_TILE;
+  let H = TINY_TILE; while (H < Math.ceil(n / cols) * TINY_TILE) H *= 2;
+  const c = new Float32Array(W * H * 3), sh = new Float32Array(W * H * 3), sb = [];
+  let k = 1e-3;
+  rows.forEach((r, i) => {
+    const x = (i % cols) * TINY_TILE, y = Math.floor(i / cols) * TINY_TILE;
+    const col = r.rgb.map(v => Math.max(0, v) * gain / SH_DC);
+    const d = blenderToGltf(r.dir || [0, 0, 0]);
+    const s = [SH_DC * d[2], SH_DC * d[1], SH_DC * d[0]];
+    k = Math.max(k, ...s.map(Math.abs));
+    for (let yy = y; yy < y + TINY_TILE; yy++) for (let xx = x; xx < x + TINY_TILE; xx++) {
+      c.set(col, 3 * (yy * W + xx)); sh.set(s, 3 * (yy * W + xx));
+    }
+    sb.push([0, 0, (x + TINY_TILE / 2) / W, (y + TINY_TILE / 2) / H]);
+  });
+  const range = atlasRange(c);
+  const entry = { lightmapScale: range.lightmapScale, lightmapAdd: range.lightmapAdd,
+    lightmapScale1: [2 * k, 2 * k, 2 * k], lightmapAdd1: [-k, -k, -k] };
+  const px = new Uint8Array(W * 2 * H * 4), off = W * H * 4, v3 = [0, 0, 0];
+  for (let t = 0; t < W * H; t++) {
+    v3[0] = c[3 * t]; v3[1] = c[3 * t + 1]; v3[2] = c[3 * t + 2];
+    const a1 = encodeTexel(v3, 1, entry, px, 4 * t);
+    const o1 = off + 4 * t;
+    for (let ch = 0; ch < 3; ch++) {
+      const lin = Math.min(1, Math.max(0, (sh[3 * t + ch] + k) / (2 * k)));
+      px[o1 + ch] = Math.round(255 * linearToSrgb(lin));
+    }
+    px[o1 + 3] = a1;
+  }
+  return { px, width: W, height: 2 * H, entry, sb, maxLuminance: range.maxLuminance, tiles: n };
+}
+
 // ------------------------------------------------------------------------------------------------ the swap
 // json / bin = the source GLB (parseGlb), match = cyclesmaps.py's output, atlases = [{ png (bytes), entry }] by index.
 // Adds one image + texture per atlas (at the end of the binary chunk) and one lightmap entry per matched node.
@@ -126,8 +188,9 @@ export function injectCycles(json, bin, match, atlases, { name = 'Lightmap_Cycle
     if (pad) { parts.push(Buffer.alloc(pad)); at += pad; }
     json.bufferViews.push({ buffer: 0, byteOffset: at, byteLength: a.png.length });
     parts.push(Buffer.from(a.png)); at += a.png.length;
-    json.images.push({ name: `${name}_${i}`, mimeType: 'image/png', bufferView: json.bufferViews.length - 1 });
-    json.textures.push({ name: `${name}_${i}`, source: json.images.length - 1, sampler });
+    const nm = a.name || `${name}_${i}`;
+    json.images.push({ name: nm, mimeType: 'image/png', bufferView: json.bufferViews.length - 1 });
+    json.textures.push({ name: nm, source: json.images.length - 1, sampler });
     texOf.push(json.textures.length - 1);
   });
   let swapped = 0;
@@ -137,7 +200,8 @@ export function injectCycles(json, bin, match, atlases, { name = 'Lightmap_Cycle
     const a = atlases[m.atlas];
     if (!e || !a) throw new Error(`match names node ${m.node} / atlas ${m.atlas}, which the scene / bake do not have`);
     root.lightmaps.push({ name: `cycles_${m.key}`, texture: { index: texOf[m.atlas], texCoord: m.texCoord },
-      lightmapScale: a.entry.lightmapScale, lightmapAdd: a.entry.lightmapAdd, coordinateScaleBias: m.scale_bias });
+      lightmapScale: a.entry.lightmapScale, lightmapAdd: a.entry.lightmapAdd, coordinateScaleBias: m.scale_bias,
+      ...(a.entry.lightmapScale1 ? { lightmapScale1: a.entry.lightmapScale1, lightmapAdd1: a.entry.lightmapAdd1 } : {}) });
     e.lightmap = root.lightmaps.length - 1;
     swapped++;
   }
@@ -245,6 +309,17 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
         `scale ${enc.entry.lightmapScale.map(v => +v.toFixed(3)).join('/')}, add w ${enc.entry.lightmapAdd[3].toFixed(3)}, ` +
         `clipped hue ${(100 * enc.clip.uvw).toFixed(2)} %, level ${(100 * enc.clip.logL).toFixed(2)} %`);
     }
+    // 2b. tiny props (L2): one constant tile each in a small directional atlas, after the real ones
+    const tinyRows = match.matched.filter(m => m.tiny);
+    if (tinyRows.length) {
+      const enc = encodeTiny(tinyRows.map(m => m.tiny), match.gain);
+      const ti = atlases.length;
+      tinyRows.forEach((m, i) => { m.atlas = ti; m.scale_bias = enc.sb[i]; });
+      const png = await pngOf(enc.px, enc.width, enc.height);
+      atlases[ti] = { png, entry: enc.entry, name: TINY_ATLAS_NAME, W: enc.width, H: enc.height / 2, tiny: true };
+      console.log(`tiny props: ${tinyRows.length} placements off the atlas -> ${TINY_ATLAS_NAME} ${enc.width}x${enc.height} ` +
+        `(${TINY_TILE}x${TINY_TILE} constant tiles, colour + L1 direction on coefficient 1), PNG ${(png.length / 1024).toFixed(1)} KB`);
+    }
     // 3. the swap
     const { json, bin } = parseGlb(fs.readFileSync(src));
     const lmBefore = lightmapTextures(json).length;
@@ -258,10 +333,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
     const mb = atlases.reduce((s, a) => s + a.png.length, 0) / 1048576;
     console.log(`scene.glb: ${out.swapped} nodes on ${atlases.length} Cycles atlas${atlases.length > 1 ? 'es' : ''} (${mb.toFixed(1)} MB PNG), ` +
       `${lmBefore} Lightmass atlases before, ${left.length} still used by fallback nodes (${left.map(t => t.name).join(', ') || '-'})`);
+    const tinyNote = c.tiny ? ` (${c.tiny} tiny props as one colour + direction)` : '';
     const warn = c.unmatched ? `; ${c.fallback_lightmass} nodes keep Lightmass, ${c.fallback_unlit} unlit fill, ${c.refused_uv} refused on their UVs, ` +
       `${out.unlit} non-receivers without a lightmap, ${out.hidden} camera-invisible not drawn (cyclesmaps.json)` : '';
     console.log(`WEBSHIP_CYCLESMAPS PASS ${c.matched} of ${c.lightmapped_nodes} lightmapped nodes on Cycles lightmaps x ${match.gain} ` +
-      `(Unreal units)${warn}; ${c.unused_placements} of ${c.placements} placements unused; ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+      `(Unreal units)${tinyNote}${warn}; ${c.unused_placements} of ${c.placements} placements unused; ${((Date.now() - t0) / 1000).toFixed(1)} s`);
   } catch (e) {
     console.error(e.stack || e);
     console.log(`WEBSHIP_CYCLESMAPS FAIL ${e.message}`);

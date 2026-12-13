@@ -194,6 +194,20 @@ r2 = C.match(js, blob, old)
 check(r2["counts"]["matched"] >= 2, "uv_area only: still pairs what it can: %s" % r2["counts"])
 
 
+# L2: a tiny placement (bake.json tiny, no tile) pairs on its matrix + box even when its UVs are not the bake's (it
+# reads one texel), carries its colour + direction, and is counted as matched (never "unmatched")
+tb = json.loads(json.dumps(bake))
+tp = next(p for p in tb["placements"] if p["key"] == "|paper|")
+tp.update(atlas=None, scale_bias=None, res=0, tiny={"rgb": [0.1, 0.2, 0.3], "dir": [0, 0, 0.5], "texels": 20})
+rt = C.match(js, blob, tb)
+mt = {m["name"]: m for m in rt["matched"]}
+check(mt.get("paper_0", {}).get("tiny") == {"rgb": [0.1, 0.2, 0.3], "dir": [0, 0, 0.5]} and mt["paper_0"]["atlas"] is None
+      and "tiny" in mt["paper_0"]["by"], "a tiny placement matches by its box despite other UVs: %s" % mt.get("paper_0"))
+check(rt["counts"]["tiny"] == 1 and rt["counts"]["refused_uv"] == 0 and rt["counts"]["matched"] == 4,
+      "tiny counted as matched: %s" % rt["counts"])
+check(C.engine_oidn_dir(os.path.join(tempfile.gettempdir(), "python.exe")) is None, "no engine: no OIDN dir")
+
+
 # ------------------------------------------------------------------------------------------------- the plan
 tmp = tempfile.mkdtemp(prefix="ws_cyclesmaps_")
 try:

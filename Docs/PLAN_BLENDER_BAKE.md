@@ -580,6 +580,63 @@ content (in-viewer captures without lamps: L5(c)). Item 4 is in place for L5 (Cy
 calibration nearly 1 and the brightening side usable); item 7 removes the tubes' speckle. Open: a scenario switch
 calibrates against the base bake's lightmap; the desktop cost (+0.2 ms) is more than the Quest tier's and not explained.
 
+### L2 progress (2026-12-13): 6e items 1-3, measured one by one
+
+**Built.** (1) `light_bake.py` denoises **per chart** (`denoise_scope` "chart"): the 8-connected charts of covered texels
+(`label_charts`, never across a tile), each in its own crop = its box + 8 texels, filled with the chart's OWN extension
+(4 dilation rings, then a pull-push pyramid: no other chart, no tile mean), one `inputScale` for the whole bake (0.18 /
+the geometric mean, OIDN's own auto-exposure, so no seam between charts); `denoiser` "RT" | "RTLightmap". **RTLightmap
+check:** Blender 5.3's OIDN (2.5) has NO RTLightmap weights (commit: "unsupported combination of input features"); Unreal
+5.9's (`Engine/Binaries/Win64`, OIDN 2.3.1) has them; both cannot share a process, so `webship_export/oidn_worker.py` runs
+it in a child Blender Python (`oidn_dir`, `WEBSHIP_OIDN_DIR`, else the UE installs; `cyclesmaps.py plan` passes its own
+engine's). No standalone `oidnDenoise` on the machine. (2) `viewer/lightmap_bicubic.js` (+ `_node.js` for the WebGPU path):
+cubic B-spline from 4 bilinear taps, **each tap decoded and the taps weighted in linear light** (weighting the encoded
+sqrt UVW / LogL blurred in the log domain: -0.05 stop over the frame, -0.19 on the alphabet strip), taps clamped to the
+tile (decided over 3-texel margins: no layout change; at most 1/48 weight two texels past a chart), `textureGrad` with
+the UV's derivatives, `?bicubic=0`. The decode chunk is rewritten by `bicubicChunk`, lightmap_decode.js is untouched.
+(3) Placements under `tiny_m` (0.1 m: 351 of 827 on the Classroom: thumbtacks, chair feet and rubber caps, paper balls,
+small hardware) bake into scratch atlases (same Cycles bake, not written) + a NORMAL bake; `fit_tiny` keeps E(n) = rgb
+(1 + d . n) in bake.json (`tiny`). `cyclesmaps.py match` pairs them on matrix + box even with other UVs (they read one
+texel) and counts them as matched; `cycles_lightmaps.mjs` writes `Lightmap_Cycles_tiny` (4 x 4 constant tiles,
+scale 0 / bias = tile centre, the direction on coefficient 1 with this atlas' `lightmapScale1/Add1`): the viewer's own
+directional decode, no new path; `compress.mjs` keeps coefficient 1 per instance, the audit reads constant entries.
+Also: `atlasRange` ignores texels under 2 % of the median luminance for the shared UVW range (noisy hue of near-black
+texels had pushed blue to 3.75, 13.9 with RTLightmap; now 1.36-1.38 for every variant: more 8-bit precision for all).
+Decided by the measurements below: **Production default = RT per chart + tiny props + bicubic**; RTLightmap stays opt-in.
+
+**Classroom, BlendC1 / ClassroomC3b, Production, renderCam, the viewer's default path (Blender look)**, vs the Cycles
+render; crops at native resolution (2x sheets in `<data_root>\exports\ClassroomL2\L2_*_crops2x.png`):
+
+| desktop | stops | SSIM | chair legs front | legs left | chair frames | right board | left board | coat rack | teacher desk | radiator | crops mean |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| C3b (bilinear) | -0.216 | 0.7508 | 0.474 | 0.588 | 0.642 | 0.823 | 0.785 | 0.796 | 0.736 | 0.824 | 0.7085 |
+| item 1: RT per chart | -0.217 | 0.7512 | 0.474 | 0.583 | 0.644 | 0.822 | 0.783 | 0.793 | 0.736 | 0.824 | 0.7074 |
+| item 1: RTLightmap per chart | -0.232 | 0.7501 | 0.478 | 0.583 | 0.639 | 0.811 | 0.789 | 0.792 | 0.735 | 0.821 | 0.7059 |
+| item 2: bicubic | -0.207 | 0.7673 | 0.481 | 0.589 | 0.652 | 0.843 | 0.830 | 0.811 | 0.742 | 0.839 | 0.7233 |
+| item 3: tiny props | -0.218 | 0.7502 | 0.475 | 0.582 | 0.642 | 0.826 | 0.783 | 0.797 | 0.738 | 0.822 | 0.7082 |
+| **L2 (1 RT + 2 + 3)** | -0.211 | **0.7668** | 0.482 | 0.587 | 0.654 | 0.844 | 0.824 | 0.811 | 0.745 | 0.838 | **0.7232** |
+| `?tier=quest`: C3b / L2 | -0.232 / -0.224 | 0.7500 / 0.7662 | | | | | | | | | 0.7074 / 0.7223 |
+
+Regions (stops vs Cycles, L2 desktop): ceiling +0.01, windows -0.00 (C3b -0.10), front wall -0.27, left wall -0.12,
+desks + floor -0.15 (-0.17), alphabet strip -0.23 (-0.15). **Bicubic is the whole gain** (+0.016 SSIM, +0.015 on the
+crops, desktop and Quest tier alike); items 1 and 3 are neutral on this view (within +-0.001). **RTLightmap rejected for
+now**: smoother in the audit (noise 0.0019 vs 0.0047 whole-atlas, 0.0054 per chart) but dark / tinted blotches on the
+front wall above the number boxes at any inputScale (auto, x1, x4) and per chart or whole atlas (alphabet strip region
+-0.42 stop per chart, -0.25 whole atlas). In a 2x crop review of L2, no blotch on the chairs, boards, coat rack, desk or
+radiator; the chair backs' dark streaks of C3b are softer. **Atlas:** 4.26 M allocated texels in 2048^2 + 256^2 (EXR 13.1
+MB, HQ PNG 9.3 + 0.2 MB) -> 3.65 M in one 2048^2 (EXR 11.0 MB, HQ PNG 8.0 MB) + the tiny atlas 128 x 256 (3.5 KB); scene_c
+23.2 -> 22.2 MB, download 27.6 -> 26.7 MB; draw calls 218 -> 221. **Bake** 17 s -> 28 s (charts 6.6 s + denoise 4.2 s; the
+tiny normals 0.7 s); RTLightmap through the worker 31 s. **Bicubic fragment cost** (RTX 5090, WebGL2 / D3D11, a
+full-screen decode at a Quest 3 eye's 2064 x 2208): 0.016 ms bilinear, 0.061-0.065 ms bicubic: about 4x the decode;
+on the headset it is 6 more fetches and 3 more `exp2` per lightmapped pixel, not measured on a Quest yet.
+
+Open: measure bicubic on the Quest itself (Q workstream); the buried-texel classification of thin charts is unstable
+between bakes (a ceiling-lamp disc's median 0.26-0.44 for the same light: 16-sample pass, threshold 0.4), a likely source
+of the remaining dark patches; the chairs' frames still read dark brown where Cycles shows chrome (reflections, L5), which
+caps the crop scores; C4 can reuse the tiny atlas' coefficient 1 path for every tile. **C3b's Loft01 item**: not a
+resolution mismatch (headless check: SM_Loft01 is lit at 128, its layout floor, no component override); the 3.1 %
+overlap is Lightmass reading Blender's 128 layout itself, and Cycles bakes Loft01 fine, so left as is.
+
 ### Exterior validation scene (owner, 2026-12-13)
 After the 6d workstreams the whole pipeline is redone on an exterior and everything that breaks is fixed; the goal is the
 best quality in the web viewer AND on Quest, judged against a Cycles render of the original. Scene chosen by the owner:

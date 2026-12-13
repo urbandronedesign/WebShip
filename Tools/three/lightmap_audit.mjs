@@ -127,6 +127,18 @@ function auditNode(node, lm, atlas) {
   const rec = { node: node.getName(), mesh: mesh ? mesh.getName() : null, texture: atlas.name, atlas: `${W}x${H}`,
     texCoord: tc, coordinateScaleBias: sb, triangles: 0 };
   if (!mesh) return { ...rec, error: 'no mesh' };
+  // a constant entry (Cycles tiny props, Docs/PLAN_BLENDER_BAKE.md 6e item 3: scale 0, bias = a 4 x 4 tile's centre): one
+  // value, no coverage / noise / edges to measure (its direction rides on coefficient 1)
+  if (sb[0] === 0 && sb[1] === 0) {
+    const x = Math.min(W - 1, Math.max(0, Math.floor(sb[2] * W))), y = Math.min(Hh - 1, Math.max(0, Math.floor(sb[3] * Hh)));
+    const o = (y * W + x) * 4, o1 = ((y + Hh) * W + x) * 4;
+    const logL = (px[o + 3] / 255 + px[o1 + 3] / 255 / 255 - LOGL_BIAS) * sc[3] + ad[3];
+    const l = Math.max(2 ** logL - LOGL_FLOOR, 0) * DIRECTIONALITY;
+    let lum = 0;
+    for (let ch = 0; ch < 3; ch++) { const v = SRGB_LUT[px[o + ch]]; lum += LUMA[ch] * l * (v * v * sc[ch] + ad[ch]); }
+    return { ...rec, constant: true, allocated: 16, covered: 1, luminance: { mean: lum, p5: lum, p50: lum, p95: lum, max: lum },
+      blackShare: lum < BLACK_ABS ? 1 : 0, clipShare: 0, noise: null, noiseSamples: 0 };
+  }
   const uvc = lightmapCoverage(mesh, sb, attr, W, Hh);
   rec.triangles = uvc.triangles;
   if (uvc.skippedPrimitives) rec.skippedPrimitives = uvc.skippedPrimitives;
@@ -250,7 +262,8 @@ export async function audit({ glbPath, log = console.log } = {}) {
     const a = atlases.get(l.getTexture());
     const r = auditNode(node, l, a);
     a.nodes++;
-    if (!r.error) {
+    if (!r.error && r.constant) a.allocated += r.allocated;      // a constant tile (tiny prop): no coverage to merge
+    else if (!r.error) {
       a.allocated += r.allocated;
       const { mask, mx0, my0, mw, mh } = r._mask;
       for (let j = 0; j < mh; j++) for (let i = 0; i < mw; i++) if (mask[j * mw + i]) a.union[(my0 + j) * a.W + mx0 + i] = 1;

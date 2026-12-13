@@ -167,6 +167,20 @@ await doc.transform(dedup());
       batch.setAttribute('_LM_SB', doc.createAccessor().setType('VEC4').setArray(SB).setBuffer(buf))
         .setAttribute('_LM_SCALE', doc.createAccessor().setType('VEC4').setArray(SC).setBuffer(buf))
         .setAttribute('_LM_ADD', doc.createAccessor().setType('VEC4').setArray(AD).setBuffer(buf));
+      // coefficient 1 per instance too when every copy has it (Cycles tiny props, L2: their direction is there), padded to
+      // vec4 as lightmap_decode.js coef1() reads a 3-component entry (scale w 0, add w SH_DC); the viewer then decodes
+      // them directional (lightmap.js lmEntryAttributes: wsLmScale1 / wsLmAdd1)
+      const s1 = nodes.map(nd => nd.getExtension('EPIC_lightmap_textures').get('lightmapScale1'));
+      const a1 = nodes.map(nd => nd.getExtension('EPIC_lightmap_textures').get('lightmapAdd1'));
+      if (s1.every(v => Array.isArray(v) && v.length >= 3) && a1.every(v => Array.isArray(v) && v.length >= 3)) {
+        const S1 = new Float32Array(n * 4), A1 = new Float32Array(n * 4);
+        nodes.forEach((nd, i) => {
+          S1.set([...s1[i].slice(0, 3), s1[i].length > 3 ? s1[i][3] : 0], i * 4);
+          A1.set([...a1[i].slice(0, 3), a1[i].length > 3 ? a1[i][3] : 0.282095], i * 4);
+        });
+        batch.setAttribute('_LM_SCALE1', doc.createAccessor().setType('VEC4').setArray(S1).setBuffer(buf))
+          .setAttribute('_LM_ADD1', doc.createAccessor().setType('VEC4').setArray(A1).setBuffer(buf));
+      }
       inst.setExtension('EPIC_lightmap_textures', nodes[0].getExtension('EPIC_lightmap_textures'));
       inst.setExtras({ wsInstanceOf: nodes.map(nd => nd.getExtras().wsKey) });
       lmInstanced++; lmInstanceNodes += n;

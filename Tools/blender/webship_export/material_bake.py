@@ -15,7 +15,8 @@ coat of 10 % gloss darkens the base colour by 10 %): the closure tree from the M
 Output is rewritten, on a copy, into one plain value per channel and each channel is baked
 through an Emission shader (bake type EMIT: exact, one sample, no lighting):
   - Diffuse / Translucent / SSS / Sheen / Toon: base = Color, roughness 1, metallic 0;
-  - Glossy (Anisotropic): base = Color, roughness = Roughness, metallic 1;
+  - Glossy (Anisotropic): base = Color, roughness = Roughness, metallic by the colour's
+    brightness (see "Metallic" below); Metallic BSDF (4.3+): base = Base Color, metallic 1;
   - Glass / Refraction: base = Color, roughness, metallic 0, opacity GLASS_OPACITY (a
     see-through tint: the preview surface has no transmission; listed as glass);
   - Principled: its own inputs; Emission: emission = Color x Strength (base black);
@@ -27,8 +28,18 @@ through an Emission shader (bake type EMIT: exact, one sample, no lighting):
       * a side that is only Transparent -> it only lowers the opacity;
       * a side that is only Emission -> it only adds emission;
   - node groups: copied, and rewritten inside the copy (nested groups too).
-So a material made only of Glossy closures reads as a metal (metallic 1, base = the glossy
-colour): Cycles has no metallic pass, this is the documented rule.  Normals are baked with
+Metallic: Cycles has no metallic pass, so a Glossy closure is judged by its colour, which is
+its reflectance at normal incidence (F0).  Dielectrics reflect 2-8 % (water 0.02, glass and
+plastics 0.04-0.05, the densest paints and plastics 0.06-0.08; diamond's 0.17 is the lone
+outlier), real metals 50 % and more.  Artists' metals go darker than physics: the Classroom's
+dirty steels (dustbin bottom, coat stand, teacher's desk) are a texture of mean luminance
+0.24 whose darkest texels reach 0.11, while its glossy black plastics are 0.003-0.023.  So
+metallic = smoothstep(METAL_LUM_LO, METAL_LUM_HI, linear Rec.709 luminance of the colour),
+0.08 -> 0.12, per texel when the colour is a texture: everything up to the densest real
+dielectric stays one (metallic 0, base = the glossy colour, its roughness), everything an
+artist paints as a metal, even a dark dirty one, is one, and the soft step keeps a textured
+colour from aliasing at the boundary.  (A 0.25-0.35 step, the first candidate, cut those
+dark steels into 68 % plastic speckles.)  Normals are baked with
 Cycles' NORMAL bake (tangent space) on the untouched copy: bump nodes and bump-mode
 displacement are in it.
 
@@ -46,11 +57,28 @@ Where a material is baked (per MATERIAL when possible, so instances share one se
     its material slots are baked into one texture atlas; the copy keeps only that UV map,
     so it is the one exported as `st`.  Meshes shared by many objects / instances are
     baked once.
-Object Info Random and per-object attributes are taken from one representative object.
+Per-object variation (Object Info Random / Location / Color / Alpha, Attribute of type Object
+or Instancer): every exported use of the material is sampled (Random exactly as Cycles computes
+it: the depsgraph's random_id for an instance, the hash of the object name otherwise), and the
+uses are grouped into at most `variants` (default 4) groups per POOL, by k-means on the values
+(each group takes the values of its most central member, so every variant is a real one).  A
+pool is either one instanced collection (its instance empties are grouped together, and each
+group gets its own local copy of the collection: at most `variants` prototypes in the USD) or
+the directly placed objects using the same varying materials (each object gets object-level
+slot overrides).  Each distinct set of values is baked once (uv or atlas mode alike), with the
+variation outputs replaced by constants on the bake copy.  `variants` 1 = one set from the
+most central use.
 
 Resolution: texels per metre (uv mode 512, atlas 256 by default) times the world size,
 capped by the largest source image of the material (uv mode), power of two in 256..2048.
-A channel that comes out uniform is written as a constant, not as a texture.
+A channel that comes out uniform is written as a constant, not as a texture.  An atlas
+whose channels are ALL uniform is not used: the mesh keeps its own UVs, with a constant
+material.  An atlas copy drops its colour attributes (baked in, no need for them in the USD).
+
+Files: the baked PNGs are written straight into `textures/`, the folder the USD exporter
+copies textures to, so it finds each one already in place and references it there: every
+baked image exists once.  Two bakes that come out byte-identical (a variant's normal map,
+two materials sharing one texture) are folded into one file.
 
 Cache: every texture set is keyed on a hash of the material node tree (groups, images,
 ramps, curves), the resolution, the mode and, for atlases, the mesh; the PNGs carry the
@@ -72,9 +100,9 @@ try:
 except Exception:  # Blender always ships numpy; the guard keeps the import error readable
     np = None
 
-BAKE_VERSION = 2                        # part of every cache key: bump it when the rewrite rules change
+BAKE_VERSION = 3                        # part of every cache key: bump it when the rewrite rules change
 GLASS_OPACITY = 0.2                     # glass has no preview-surface equivalent: a see-through tint
-BAKED_DIR = "textures/baked"            # relative to the USD, forward slashes in the sidecar
+BAKED_DIR = "textures"                  # relative to the USD (= the exporter's own textures folder)
 UV_ATLAS = "WSBake"
 DEFAULTS = {
     "enabled": True,
@@ -86,7 +114,10 @@ DEFAULTS = {
     "samples": 1,
     "cache_dir": None,          # extra cache folder (the output folder is always one)
     "device": "AUTO",           # AUTO (GPU when there is one) | GPU | CPU
+    "variants": 4,              # most variants per pool for per-object variation (1 = one set)
 }
+METAL_LUM_LO, METAL_LUM_HI = 0.08, 0.12  # glossy colour luminance -> metallic 0 .. 1 (smoothstep)
+LUMA = (0.2126, 0.7152, 0.0722)          # linear Rec.709
 
 CHANNELS = ("base_color", "roughness", "metallic", "emission", "opacity")
 COLOR_CHANNELS = ("base_color", "emission")
@@ -95,9 +126,12 @@ CHANNEL_DEFAULTS = {"base_color": (0.0, 0.0, 0.0), "roughness": 1.0, "metallic":
 
 DIFFUSE_LIKE = {"BSDF_DIFFUSE", "BSDF_TRANSLUCENT", "SUBSURFACE_SCATTERING", "BSDF_TOON", "BSDF_SHEEN",
                 "BSDF_VELVET", "BSDF_HAIR", "BSDF_HAIR_PRINCIPLED", "BSDF_RAY_PORTAL"}
-GLOSSY_LIKE = {"BSDF_GLOSSY", "BSDF_ANISOTROPIC", "BSDF_METALLIC"}
+GLOSSY_LIKE = {"BSDF_GLOSSY", "BSDF_ANISOTROPIC"}
 GLASS_LIKE = {"BSDF_GLASS", "BSDF_REFRACTION"}
-SURFACE_KINDS = {"diffuse", "glossy", "glass"}
+SURFACE_KINDS = {"diffuse", "glossy", "metal", "glass"}
+
+# Object Info outputs that differ per object / instance -> the `vary` key of classify().
+OBJECT_INFO_VARY = {"Random": "random", "Location": "location", "Color": "color", "Alpha": "alpha"}
 
 # Nodes whose output depends on the mesh / object, not only on the UV coordinates.
 MESH_DEP_NODES = {"NEW_GEOMETRY": "geometry", "VERTEX_COLOR": "vertex colour", "AMBIENT_OCCLUSION": "AO",
@@ -214,10 +248,13 @@ def _vector_chain_periodic(nt, sock, reasons):
 
 def classify(mat):
     """{'kind': principled|bake|fallback, 'mesh_dep': [...], 'periodic': bool,
-       'index_variants': bool, 'random': bool, 'uv_names': [...], 'reason': str,
-       'max_image': int, 'has_normal': bool}"""
+       'index_variants': bool, 'random': bool, 'vary': [...], 'uv_names': [...], 'reason': str,
+       'max_image': int, 'has_normal': bool}
+    `vary`: the per-object inputs the material reads (random, location, color, alpha,
+    attr:OBJECT:<name>, attr:INSTANCER:<name>): its uses are sampled and grouped into variants."""
     out = {"kind": "bake", "mesh_dep": [], "periodic": True, "index_variants": False, "random": False,
-           "uv_names": [], "reason": "", "max_image": 0, "has_normal": False, "notes": []}
+           "vary": [], "uv_names": [], "reason": "", "max_image": 0, "has_normal": False, "notes": []}
+    vary = set()
     if mat is None or not mat.use_nodes or mat.node_tree is None:
         out.update(kind="fallback", reason="no node tree")
         return out
@@ -254,10 +291,13 @@ def classify(mat):
         elif t == "ATTRIBUTE":
             if n.attribute_type == "GEOMETRY":
                 reasons.append("attribute %s" % n.attribute_name)
-            else:
-                out["random"] = True
-                out["notes"].append("%s attribute %s taken from one object" % (n.attribute_type.lower(),
-                                                                                n.attribute_name))
+            elif n.attribute_type in ("OBJECT", "INSTANCER"):
+                if any(o.is_linked for o in n.outputs):
+                    out["random"] = True
+                    vary.add("attr:%s:%s" % (n.attribute_type, n.attribute_name))
+            else:                               # VIEW_LAYER: one value for the whole render
+                out["notes"].append("%s attribute %s read in the bake scene" % (n.attribute_type.lower(),
+                                                                                 n.attribute_name))
         elif t == "TEX_COORD":
             for o in n.outputs:
                 if o.is_linked and o.name != "UV":
@@ -268,11 +308,11 @@ def classify(mat):
                     continue
                 if o.name == "Object Index":
                     out["index_variants"] = True
-                elif o.name == "Random":
+                elif o.name in OBJECT_INFO_VARY:
                     out["random"] = True
-                    out["notes"].append("Object Info Random taken from one object")
-                elif o.name in ("Location", "Alpha", "Color", "Material Index"):
-                    out["notes"].append("Object Info %s taken from one object" % o.name)
+                    vary.add(OBJECT_INFO_VARY[o.name])
+                elif o.name == "Material Index":
+                    out["notes"].append("Object Info Material Index read on the bake object")
         elif t in PROCEDURAL_TEX:
             vec = n.inputs.get("Vector")
             if vec is None or _src(vec) is None:
@@ -306,10 +346,23 @@ def classify(mat):
         if getattr(mat, "displacement_method", "BUMP") != "BUMP":
             out["notes"].append("true displacement baked as a normal map")
     out["mesh_dep"] = sorted(set(reasons))
+    out["vary"] = sorted(vary)
     return out
 
 
 # =========================================================================== the closure rewrite
+
+def luminance(rgb):
+    return sum(float(rgb[i]) * LUMA[i] for i in range(3))
+
+
+def metallic_from_color(rgb):
+    """A Glossy closure's metallic from its colour: smoothstep over the linear luminance,
+    0 up to METAL_LUM_LO (dielectrics: F0 0.02-0.08), 1 from METAL_LUM_HI (metals, dark dirty ones included)."""
+    t = (luminance(rgb) - METAL_LUM_LO) / (METAL_LUM_HI - METAL_LUM_LO)
+    t = max(0.0, min(1.0, t))
+    return round(t * t * (3.0 - 2.0 * t), 6)
+
 
 class _Rewriter:
     """Rewrites a closure tree, in a COPY of the material, into per-channel values.
@@ -409,6 +462,28 @@ class _Rewriter:
         else:
             sock.default_value = (sum(v) / 3.0) if isinstance(v, tuple) else v
 
+    def metallic_of(self, nt, col):
+        """Metallic of a Glossy closure from its colour (F0): see METAL_LUM_LO / _HI."""
+        if col[0] == "c":
+            return ("c", metallic_from_color(col[1]))
+        bw = nt.nodes.new("ShaderNodeRGBToBW")
+        nt.links.new(col[1], bw.inputs[0])
+        mr = nt.nodes.new("ShaderNodeMapRange")
+        mr.data_type = "FLOAT"
+        mr.interpolation_type = "SMOOTHSTEP"
+        mr.clamp = True
+        ins = {}
+        for x in mr.inputs:                     # the FLOAT sockets come first (names repeat for VECTOR)
+            if x.type == "VALUE" and x.name not in ins:
+                ins[x.name] = x
+        nt.links.new(bw.outputs[0], ins["Value"])
+        ins["From Min"].default_value = METAL_LUM_LO
+        ins["From Max"].default_value = METAL_LUM_HI
+        ins["To Min"].default_value = 0.0
+        ins["To Max"].default_value = 1.0
+        out = [x for x in mr.outputs if x.type == "VALUE"][0]
+        return ("s", out)
+
     # ---- closures
     def empty(self):
         return {"kinds": set(), "base_color": ("c", (0.0, 0.0, 0.0)), "roughness": ("c", 1.0),
@@ -441,6 +516,12 @@ class _Rewriter:
         if t in GLOSSY_LIKE:
             c["kinds"] = {"glossy"}
             c["base_color"] = self.read(nt, n, "Color", True)
+            c["roughness"] = self.read(nt, n, "Roughness", False)
+            c["metallic"] = self.metallic_of(nt, c["base_color"])
+            return c
+        if t == "BSDF_METALLIC":                 # Blender 4.3+: a metal by definition
+            c["kinds"] = {"metal"}
+            c["base_color"] = self.read(nt, n, "Base Color", True)
             c["roughness"] = self.read(nt, n, "Roughness", False)
             c["metallic"] = ("c", 1.0)
             return c
@@ -658,6 +739,238 @@ def _key(obj):
     return hashlib.sha1(json.dumps(obj, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
 
+# =========================================================================== per-object variation
+
+_M32 = 0xFFFFFFFF
+
+
+def _rot(x, k):
+    return ((x << k) | (x >> (32 - k))) & _M32
+
+
+def _hash_uint2(kx, ky):
+    """Cycles' hash_uint2 (Bob Jenkins' lookup3 final mix), 32-bit."""
+    a = b = c = (0xDEADBEEF + (2 << 2) + 13) & _M32
+    b = (b + ky) & _M32
+    a = (a + kx) & _M32
+    c ^= b; c = (c - _rot(b, 14)) & _M32
+    a ^= c; a = (a - _rot(c, 11)) & _M32
+    b ^= a; b = (b - _rot(a, 25)) & _M32
+    c ^= b; c = (c - _rot(b, 16)) & _M32
+    a ^= c; a = (a - _rot(c, 4)) & _M32
+    b ^= a; b = (b - _rot(a, 14)) & _M32
+    c ^= b; c = (c - _rot(b, 24)) & _M32
+    return c
+
+
+def _hash_string(s):
+    i = 0
+    for ch in s.encode("utf-8"):
+        i = (i * 37 + ch) & _M32
+    return i
+
+
+def cycles_random(name=None, random_id=None):
+    """Object Info Random as Cycles renders it: an instance's depsgraph random_id, else
+    hash_uint2(hash_string(object name), 0); scaled by 1 / 0xFFFFFFFF."""
+    rid = (random_id & _M32) if random_id is not None else _hash_uint2(_hash_string(name or ""), 0)
+    return rid * (1.0 / _M32)
+
+
+def _obj_attr(ob, name):
+    """An Object / Instancer attribute as Cycles looks it up: an RNA path or a custom
+    property of the object, then of its data.  None when it is not found."""
+    for src in (ob, getattr(ob, "data", None)):
+        if src is None:
+            continue
+        v = None
+        for get in (lambda: src.path_resolve(name), lambda: src[name]):
+            try:
+                v = get()
+                break
+            except Exception:
+                continue
+        if v is None:
+            continue
+        try:
+            return tuple(float(x) for x in v)[:4]
+        except TypeError:
+            try:
+                return float(v)
+            except (TypeError, ValueError):
+                continue
+    return None
+
+
+def _sample(keys, ob, instancer, random_id, location):
+    """{vary key: value} of one use: `ob` the mesh object, `instancer` the collection
+    instance empty (None for a directly placed object)."""
+    out = {}
+    for k in keys:
+        if k == "random":
+            out[k] = round(cycles_random(ob.name, random_id), 7)
+        elif k == "location":
+            out[k] = tuple(round(float(x), 5) for x in location)
+        elif k == "color":
+            out[k] = tuple(round(float(x), 5) for x in ob.color)
+        elif k == "alpha":
+            out[k] = round(float(ob.color[3]), 5)
+        elif k.startswith("attr:"):
+            _, typ, name = k.split(":", 2)
+            src = instancer if (typ == "INSTANCER" and instancer is not None) else ob
+            v = _obj_attr(src, name)
+            out[k] = tuple(round(x, 5) for x in v) if isinstance(v, tuple) else (
+                round(v, 5) if v is not None else None)
+    return out
+
+
+def _flat(values, keys):
+    f = []
+    for k in keys:
+        v = values.get(k)
+        if v is None:
+            f.append(0.0)
+        elif isinstance(v, tuple):
+            f.extend(v)
+        else:
+            f.append(float(v))
+    return f
+
+
+def cluster(vectors, k):
+    """Group `vectors` (lists of floats, same length) into at most `k` groups: identical
+    vectors always together; k-means (farthest-first start from the most central one,
+    dimensions scaled to their range) when there are more distinct ones than `k`.
+    Returns (labels, medoids): medoids[g] = index of the member nearest group g's centre."""
+    n = len(vectors)
+    if n == 0:
+        return [], []
+    k = max(1, int(k))
+    X = np.asarray(vectors, np.float64).reshape(n, -1)
+    uniq, inv = np.unique(X.round(6), axis=0, return_inverse=True)
+    inv = np.asarray(inv).reshape(-1)
+    if len(uniq) <= k:
+        labels = inv
+    else:
+        lo, span = X.min(0), X.max(0) - X.min(0)
+        span[span < 1e-9] = 1.0
+        Z = (X - lo) / span
+        U = (uniq - lo) / span
+        first = int(np.argmin(((U - Z.mean(0)) ** 2).sum(1)))
+        chosen = [first]
+        d = ((U - U[first]) ** 2).sum(1)
+        while len(chosen) < k:
+            nxt = int(np.argmax(d))
+            chosen.append(nxt)
+            d = np.minimum(d, ((U - U[nxt]) ** 2).sum(1))
+        C = U[chosen].copy()
+        labels = None
+        for _ in range(50):
+            new = np.argmin(((Z[:, None, :] - C[None, :, :]) ** 2).sum(2), 1)
+            if labels is not None and (new == labels).all():
+                break
+            labels = new
+            for g in range(len(C)):
+                if (labels == g).any():
+                    C[g] = Z[labels == g].mean(0)
+    # dense labels in order of first appearance, medoid per group
+    order, dense = {}, []
+    for l in labels:
+        dense.append(order.setdefault(int(l), len(order)))
+    dense = np.asarray(dense)
+    lo, span = X.min(0), X.max(0) - X.min(0)
+    span[span < 1e-9] = 1.0
+    Z = (X - lo) / span
+    medoids = []
+    for g in range(len(order)):
+        idx = np.nonzero(dense == g)[0]
+        c = Z[idx].mean(0)
+        medoids.append(int(idx[np.argmin(((Z[idx] - c) ** 2).sum(1))]))
+    return [int(x) for x in dense], medoids
+
+
+_VARY_OUT = {"Random": "random", "Location": "location", "Color": "color", "Alpha": "alpha"}
+
+
+def _const_node(nt, value, want):
+    """A node whose first output is the constant `value` shaped for `want` (FLOAT/VECTOR/RGBA)."""
+    if want == "RGBA":
+        n = nt.nodes.new("ShaderNodeRGB")
+        v = list(value) if isinstance(value, tuple) else [value] * 3
+        n.outputs[0].default_value = (v + [1.0] * 4)[:4]
+    elif want == "VECTOR":
+        n = nt.nodes.new("ShaderNodeCombineXYZ")
+        v = list(value) if isinstance(value, tuple) else [value] * 3
+        for i in range(3):
+            n.inputs[i].default_value = (v + [0.0] * 3)[i]
+    else:
+        n = nt.nodes.new("ShaderNodeValue")
+        if isinstance(value, tuple):
+            value = sum(value[:3]) / max(1, len(value[:3]))
+        n.outputs[0].default_value = float(value)
+    return n.outputs[0]
+
+
+def _relink(nt, out_sock, value, want):
+    links = list(out_sock.links)
+    if not links:
+        return
+    src = _const_node(nt, value, want)
+    for l in links:
+        nt.links.new(src, l.to_socket)
+
+
+def _tree_varies(nt, seen=None):
+    seen = seen if seen is not None else set()
+    if nt is None or nt.as_pointer() in seen:
+        return False
+    seen.add(nt.as_pointer())
+    for n in nt.nodes:
+        if n.type == "OBJECT_INFO" or (n.type == "ATTRIBUTE" and n.attribute_type in ("OBJECT", "INSTANCER")):
+            return True
+        if n.type == "GROUP" and _tree_varies(n.node_tree, seen):
+            return True
+    return False
+
+
+def substitute(nt, values, made_trees):
+    """Replace, in tree `nt` (a bake copy), every per-object input named in `values` by a
+    constant.  Node groups that read one are copied first (the originals stay untouched)."""
+    for n in list(nt.nodes):
+        if n.type == "OBJECT_INFO":
+            for o in n.outputs:
+                k = _VARY_OUT.get(o.name)
+                if k in values and values[k] is not None and o.is_linked:
+                    v = values[k]
+                    if k == "alpha" or k == "random":
+                        _relink(nt, o, float(v), "FLOAT")
+                    else:
+                        _relink(nt, o, v, "VECTOR" if k == "location" else "RGBA")
+        elif n.type == "ATTRIBUTE" and n.attribute_type in ("OBJECT", "INSTANCER"):
+            k = "attr:%s:%s" % (n.attribute_type, n.attribute_name)
+            v = values.get(k)
+            if v is None:
+                continue
+            t = v if isinstance(v, tuple) else (v, v, v)
+            for o in n.outputs:
+                if not o.is_linked:
+                    continue
+                if o.name == "Color":
+                    _relink(nt, o, tuple(t[:3]), "RGBA")
+                elif o.name == "Vector":
+                    _relink(nt, o, tuple(t[:3]), "VECTOR")
+                elif o.name == "Fac":
+                    _relink(nt, o, float(v) if not isinstance(v, tuple) else sum(t[:3]) / 3.0, "FLOAT")
+                elif o.name == "Alpha":
+                    _relink(nt, o, float(t[3]) if len(t) > 3 else 1.0, "FLOAT")
+        elif n.type == "GROUP" and n.node_tree is not None and _tree_varies(n.node_tree):
+            g2 = n.node_tree.copy()
+            g2.name = n.node_tree.name + "__ws_var"
+            made_trees.append(g2)
+            n.node_tree = g2
+            substitute(g2, values, made_trees)
+
+
 # =========================================================================== geometry stats
 
 def _uv_layer_render(me):
@@ -762,6 +1075,29 @@ class _Session:
         self.prefs_saved = None
         self.cache_hits = 0
         self.bakes = 0
+        self.by_hash = {}           # sha1 of a PNG's bytes -> the rel path that holds it
+        self.deduped = 0
+
+    def dedupe(self, rel):
+        """`rel` if its content is new in this export, else the rel path already holding the
+        same bytes (the new file is removed): two bakes that come out identical (a variant's
+        normal map, two materials sharing a texture) are stored once."""
+        path = os.path.join(self.out_dir, *rel.split("/"))
+        try:
+            with open(path, "rb") as f:
+                h = hashlib.sha1(f.read()).hexdigest()
+        except OSError:
+            return rel
+        have = self.by_hash.get(h)
+        if have is None or have == rel or not os.path.exists(os.path.join(self.out_dir, *have.split("/"))):
+            self.by_hash[h] = rel
+            return rel
+        try:
+            os.remove(path)
+        except OSError:
+            return rel
+        self.deduped += 1
+        return have
 
     # ---- temporary bake scene
     def open(self):
@@ -945,7 +1281,8 @@ class _Session:
             # flip to file order is not needed: Blender images are bottom-up like the PNG writer expects
             rel = "%s/%s_%s.png" % (BAKED_DIR, stem, ch)
             _write_png(os.path.join(self.out_dir, *rel.split("/")), enc.astype(np.float32), res)
-            textures[ch] = rel
+            textures[ch] = self.dedupe(rel)
+        uniform = not textures                # every channel constant (before the opacity tile)
         # Blender's USD exporter writes opacity 1 for an UNLINKED Alpha (5.1-5.3), so a
         # constant partial opacity (glass) goes out as a tiny texture it does follow.
         op = consts.get("opacity")
@@ -953,16 +1290,17 @@ class _Session:
             rel = "%s/%s_opacity.png" % (BAKED_DIR, stem)
             _write_png(os.path.join(self.out_dir, *rel.split("/")),
                        np.full((8 * 8, 3), float(op), np.float32), 8)
-            textures["opacity"] = rel
+            textures["opacity"] = self.dedupe(rel)
             del consts["opacity"]
-        return {"textures": textures, "constants": consts,
+        return {"textures": textures, "constants": consts, "uniform": uniform,
                 "emission_strength": round(strength, 6) if "emission" in textures else None}
 
 
 # =========================================================================== building blocks
 
-def _make_bake_copy(mat, session):
+def _make_bake_copy(mat, session, values=None):
     """A copy of `mat` for baking, its closures rewritten: returns (copy, channels).
+    `values`: per-object inputs to freeze to constants first (a variant, see substitute()).
     A closure tree the rewrite cannot read gives a constant base colour (channels['_unsupported'])."""
     mc = session.temp(bpy.data.materials, mat.copy())
     mc.name = "_ws_bake_" + mat.name
@@ -970,6 +1308,8 @@ def _make_bake_copy(mat, session):
     outn = _active_output(nt) if nt is not None else None
     if nt is None or outn is None:
         raise Unsupported("no node tree / material output")
+    if values:
+        substitute(nt, values, session.made_trees)
     rw = _Rewriter(nt, session.made_trees)
     try:
         cl = rw.closure_of_input(nt, outn.inputs["Surface"])
@@ -1167,6 +1507,114 @@ def _atlas_key(o):
     return (o.data.as_pointer(), tuple(m.as_pointer() if m else 0 for m in _slot_mats(o)))
 
 
+def _instancers(scene, vl):
+    in_layer = set(vl.objects.keys())
+    return [e for e in scene.objects if e.name in in_layer and not e.hide_render
+            and e.instance_type == "COLLECTION" and e.instance_collection is not None]
+
+
+class _Variation:
+    """Per-object variation, grouped (see the module docstring).  A group id `g` names one
+    variant group of one pool; lookups are by the ORIGINAL object (copies made later for
+    the export are mapped back by the caller)."""
+
+    def __init__(self):
+        self.values = {}           # material ptr -> {vkey: values}
+        self.map = {}              # (object ptr, g) -> {material ptr: vkey}
+        self.direct_gid = {}       # directly placed object ptr -> g
+        self.empty_gid = {}        # collection instance empty ptr -> g
+        self.pool_gids = {}        # collection name_full -> [g, ...]
+        self.pools = []            # report rows
+
+    def groups_of(self, o, col):
+        if col is None:
+            return [self.direct_gid.get(o.as_pointer())]
+        return self.pool_gids.get(col.name_full) or [None]
+
+    def vk(self, o, g, m):
+        if m is None:
+            return None
+        return self.map.get((o.as_pointer(), g), {}).get(m.as_pointer())
+
+    def vt(self, o, g, mats):
+        return tuple(self.vk(o, g, m) for m in mats)
+
+
+def _variation(scene, vl, users, info, n_max):
+    V = _Variation()
+    vm = {m for m, inf in info.items() if inf["kind"] == "bake" and inf.get("vary")}
+    if not vm:
+        return V
+    with bpy.context.temp_override(scene=scene, view_layer=vl):
+        dg = bpy.context.evaluated_depsgraph_get()
+        dg.update()
+    inst = {}                      # (instancer ptr, object ptr) -> (random_id, location)
+    for i in dg.object_instances:
+        if i.is_instance and i.parent is not None and i.object is not None:
+            inst[(i.parent.original.as_pointer(), i.object.original.as_pointer())] = (
+                i.random_id, tuple(i.matrix_world.translation))
+
+    pools = {}                     # key -> {"label", "col", "units": [(unit ptr, [(ob, instancer)])]}
+    for o, col in users:
+        if col is not None:
+            continue
+        ms = sorted({m.name_full for m in _slot_mats(o) if m in vm})
+        if ms:
+            pools.setdefault(("d",) + tuple(ms), {"label": "objects using " + ", ".join(ms), "col": None,
+                                                  "units": []})["units"].append((o.as_pointer(), [(o, None)]))
+    for e in _instancers(scene, vl):
+        c = e.instance_collection
+        objs = sorted((x for x in c.all_objects if x.type == "MESH" and not x.hide_render
+                       and any(m in vm for m in _slot_mats(x))), key=lambda x: x.name_full)
+        if objs:
+            pools.setdefault(("c", c.name_full), {"label": "collection " + c.name_full, "col": c,
+                                                  "units": []})["units"].append((e.as_pointer(),
+                                                                                 [(x, e) for x in objs]))
+    for key, pool in pools.items():
+        samples, vectors = [], []
+        for _, uses in pool["units"]:
+            per_use, vec = [], []
+            for x, e in uses:
+                rid, loc = inst.get((e.as_pointer(), x.as_pointer()), (None, None)) if e is not None else (None, None)
+                if loc is None:
+                    loc = tuple(x.matrix_world.translation)
+                vals = {}
+                for m in sorted({m for m in _slot_mats(x) if m in vm}, key=lambda m: m.name_full):
+                    keys = info[m]["vary"]
+                    v = _sample(keys, x, e, rid, loc)
+                    vals[m.as_pointer()] = v
+                    vec.extend(_flat(v, keys))
+                per_use.append(vals)
+            samples.append(per_use)
+            vectors.append(vec)
+        labels, medoids = cluster(vectors, n_max)
+        gids = []
+        for gi, med in enumerate(medoids):
+            g = len(V.pools) * 1000 + gi           # unique across pools
+            gids.append(g)
+            for j, (x, _) in enumerate(pool["units"][med][1]):
+                for mptr, v in samples[med][j].items():
+                    vkey = _key(v)
+                    V.values.setdefault(mptr, {})[vkey] = v
+        for ui, (uptr, uses) in enumerate(pool["units"]):
+            g = gids[labels[ui]]
+            med = medoids[labels[ui]]
+            for j, (x, _) in enumerate(uses):
+                d = V.map.setdefault((x.as_pointer(), g), {})
+                for mptr, v in samples[med][j].items():
+                    d[mptr] = _key(v)
+            if pool["col"] is None:
+                V.direct_gid[uptr] = g
+            else:
+                V.empty_gid[uptr] = g
+        if pool["col"] is not None:
+            V.pool_gids[pool["col"].name_full] = gids
+        V.pools.append({"pool": pool["label"], "units": len(pool["units"]),
+                        "distinct": len({tuple(np.round(v, 6)) for v in vectors}) if vectors and vectors[0] else 1,
+                        "variants": len(gids)})
+    return V
+
+
 # =========================================================================== the entry point
 
 def bake_materials(scene, view_layer, out_dir, report, undo, options=None):
@@ -1177,7 +1625,7 @@ def bake_materials(scene, view_layer, out_dir, report, undo, options=None):
     opts.update({k: v for k, v in (options or {}).items() if v is not None})
     t_all = time.time()
     result = {"enabled": bool(opts["enabled"]), "materials": {}, "atlases": [], "counts": {},
-              "seconds": 0.0, "device": None, "bakes": 0, "cache_hits": 0, "warnings": []}
+              "seconds": 0.0, "device": None, "bakes": 0, "cache_hits": 0, "warnings": [], "variation": []}
     report["material_bake"] = result
     if not opts["enabled"]:
         return result
@@ -1233,12 +1681,21 @@ def bake_materials(scene, view_layer, out_dir, report, undo, options=None):
         if no_uv:
             inf["notes"].append("users without a UV map: %s" % no_uv[:5])
 
-    atlas_meshes = {}                    # atlas key -> {'mesh', 'mats', 'objects'}
+    var = _variation(scene, view_layer, users, info, int(opts["variants"] or 1))
+    result["variation"] = var.pools
+
+    atlas_meshes = {}                    # atlas key -> {'mesh', 'mats', 'objects', 'vts'}
     for o, col in users:
         mats = _slot_mats(o)
         if any(m is not None and info[m]["kind"] == "bake" and info[m]["mode"] == "mesh" for m in mats):
-            atlas_meshes.setdefault(_atlas_key(o), {"objects": [], "mesh": o.data, "mats": mats}
-                                    )["objects"].append((o, col))
+            am = atlas_meshes.setdefault(_atlas_key(o), {"objects": [], "mesh": o.data, "mats": mats, "vts": []})
+            am["objects"].append((o, col))
+            for g in var.groups_of(o, col):
+                vt = var.vt(o, g, mats)
+                if vt not in am["vts"]:
+                    am["vts"].append(vt)
+    for am in atlas_meshes.values():
+        am["vts"].sort(key=lambda vt: tuple(x or "" for x in vt))
 
     # One cleanup, registered FIRST so it runs LAST: the swaps (object data, slots,
     # instanced collections) are undone before the duplicates they point at are removed,
@@ -1264,13 +1721,14 @@ def bake_materials(scene, view_layer, out_dir, report, undo, options=None):
     try:
         sess.open()
         result["device"] = sess.device
-        swaps = _bake_all(sess, info, keyname, mat_users, atlas_meshes, result, opts, made)
+        swaps = _bake_all(sess, info, keyname, mat_users, atlas_meshes, result, opts, made, var)
     finally:
         sess.close()
         result["bakes"] = sess.bakes
         result["cache_hits"] = sess.cache_hits
+        result["deduplicated"] = sess.deduped
 
-    _apply_swaps(scene, view_layer, swaps, info, keyname, atlas_meshes, undo, out_dir, result, made)
+    _apply_swaps(scene, view_layer, swaps, info, keyname, atlas_meshes, undo, out_dir, result, made, var)
     result["seconds"] = round(time.time() - t_all, 2)
     c = {"principled": 0, "baked": 0, "fallback": 0}
     for e in result["materials"].values():
@@ -1280,6 +1738,10 @@ def bake_materials(scene, view_layer, out_dir, report, undo, options=None):
     c["atlases"] = len(result["atlases"])
     c["atlases_failed"] = sum(1 for a in result["atlases"] if a.get("error") and a["error"] != "no faces")
     c["atlases_empty"] = sum(1 for a in result["atlases"] if a.get("error") == "no faces")
+    c["atlases_constant"] = sum(1 for a in result["atlases"] if a.get("constant"))
+    c["materials_with_variants"] = sum(1 for e in result["materials"].values() if (e.get("variant_count") or 0) > 1)
+    c["variant_sets"] = sum(e.get("variant_count") or 0 for e in result["materials"].values()
+                            if (e.get("variant_count") or 0) > 1)
     result["counts"] = c
     return result
 
@@ -1310,7 +1772,12 @@ def _cache_get(sess, key, stem):
         if os.path.normcase(os.path.abspath(d)) != os.path.normcase(os.path.abspath(sess.tex_dir)):
             for fn in files + [meta_name]:
                 shutil.copyfile(os.path.join(d, fn), os.path.join(sess.tex_dir, fn))
-        return meta["chans"]
+        chans = meta["chans"]
+        # register (or fold) the cached files like fresh ones; a cached set may name another
+        # set's file (deduped when it was baked): the meta is left as it is, only this run's
+        # references move
+        chans["textures"] = {ch: sess.dedupe(rel) for ch, rel in chans["textures"].items()}
+        return chans
     return None
 
 
@@ -1325,13 +1792,18 @@ def _cache_put(sess, key, stem, chans):
             shutil.copyfile(os.path.join(sess.out_dir, *rel.split("/")), os.path.join(cd, os.path.basename(rel)))
 
 
-def _bake_all(sess, info, keyname, mat_users, atlas_meshes, result, opts, made):
-    """Bakes; returns {'uv': {(material ptr, pass index or None): (chans, entry)},
-    'mesh': {atlas key: (chans or None, record, mesh copy)}}."""
+def _jsonable(values):
+    return {k: (list(v) if isinstance(v, tuple) else v) for k, v in (values or {}).items()}
+
+
+def _bake_all(sess, info, keyname, mat_users, atlas_meshes, result, opts, made, var):
+    """Bakes; returns {'uv': {(material ptr, pass index or None, vkey or None): (chans, entry, suffix)},
+    'mesh': {(atlas key, variant tuple): (chans or None, record, mesh to export or None)}}."""
     swaps = {"uv": {}, "mesh": {}}
     lo, hi = int(opts["min_res"]), int(opts["max_res"])
     for m in sorted(info, key=lambda x: x.name_full):
         inf = info[m]
+        mptr = m.as_pointer()
         entry = {"kind": "principled"}
         result["materials"][keyname[m]] = entry
         if m.library is not None:
@@ -1340,11 +1812,14 @@ def _bake_all(sess, info, keyname, mat_users, atlas_meshes, result, opts, made):
             continue
         if inf["kind"] == "fallback":
             entry.update(kind="fallback", reason=inf["reason"], constants={"base_color": _guess_base(m)})
-            swaps["uv"][(m.as_pointer(), None)] = ({"textures": {}, "constants": entry["constants"]}, entry)
+            swaps["uv"][(mptr, None, None)] = ({"textures": {}, "constants": entry["constants"]}, entry, "")
             continue
         entry.update(kind="baked", mode=inf["mode"], seconds=0.0)
         if inf["notes"]:
             entry["notes"] = list(inf["notes"])
+        if inf.get("vary"):
+            entry["vary"] = list(inf["vary"])
+            entry["variant_count"] = len(var.values.get(mptr, {})) or 1
         if inf["mode"] == "mesh":
             entry["why"] = inf["why_mesh"]
             continue
@@ -1354,26 +1829,38 @@ def _bake_all(sess, info, keyname, mat_users, atlas_meshes, result, opts, made):
             res_w = min(res_w, max(lo, inf["max_image"]))
         res = _pow2(res_w, lo, hi)
         entry["resolution"] = res
-        idxs = sorted({o.pass_index for o, _, _ in mat_users[m]}) if inf["index_variants"] else [None]
-        multi = len(idxs) > 1
+        pairs = []                       # (pass index or None, vkey or None) actually used
+        for o, _, col in mat_users[m]:
+            for g in var.groups_of(o, col):
+                p = (o.pass_index if inf["index_variants"] else None, var.vk(o, g, m))
+                if p not in pairs:
+                    pairs.append(p)
+        pairs.sort(key=lambda p: (-1 if p[0] is None else p[0], p[1] or ""))
+        vkeys = sorted({p[1] for p in pairs if p[1]})
+        multi_i = len({p[0] for p in pairs}) > 1
+        multi_v = len(vkeys) > 1
+        multi = multi_i or multi_v
         if multi:
             entry["variants"] = []
         sig = _material_sig(m)
-        for idx in idxs:
-            key = _key([BAKE_VERSION, "uv", sig, res, round(inf["mpu"], 3), idx, inf["uv_names"]])
-            stem = "%s%s_%s" % (_safe(m.name), "_i%d" % idx if multi else "", key[:10])
+        for idx, vk in pairs:
+            values = var.values.get(mptr, {}).get(vk) if vk else None
+            suffix = ("_i%d" % idx if multi_i else "") + ("_v%d" % vkeys.index(vk) if multi_v else "")
+            key = _key([BAKE_VERSION, "uv", sig, res, round(inf["mpu"], 3), idx, inf["uv_names"],
+                        _jsonable(values)])
+            stem = "%s%s_%s" % (_safe(m.name), suffix, key[:10])
             chans = _cache_get(sess, key, stem)
             if chans is not None:
                 sess.cache_hits += 1
             else:
-                mc, rw = _make_bake_copy(m, sess)
+                mc, rw = _make_bake_copy(m, sess, values)
                 if rw.get("_unsupported"):
                     entry.update(kind="fallback", reason=rw["_unsupported"],
                                  constants={"base_color": list(rw["base_color"][1])})
-                    for k in ("mode", "resolution", "variants"):
+                    for k in ("mode", "resolution", "variants", "variant_count"):
                         entry.pop(k, None)
-                    swaps["uv"] = {k: v for k, v in swaps["uv"].items() if k[0] != m.as_pointer()}
-                    swaps["uv"][(m.as_pointer(), None)] = ({"textures": {}, "constants": entry["constants"]}, entry)
+                    swaps["uv"] = {k: v for k, v in swaps["uv"].items() if k[0] != mptr}
+                    swaps["uv"][(mptr, None, None)] = ({"textures": {}, "constants": entry["constants"]}, entry, "")
                     break
                 uvn = (inf["render_uv"][:1] or ["UVMap"]) + [u for u in inf["uv_names"]
                                                            if u not in inf["render_uv"][:1]]
@@ -1390,36 +1877,50 @@ def _bake_all(sess, info, keyname, mat_users, atlas_meshes, result, opts, made):
             v = {"textures": chans["textures"], "constants": chans["constants"]}
             if chans.get("emission_strength"):
                 v["emission_strength"] = chans["emission_strength"]
-            if multi:
+            if multi_i:
                 v["pass_index"] = idx
+            if values:
+                v["values"] = _jsonable(values)
+            if multi_v:
+                v["variant"] = vkeys.index(vk)
+            if multi:
+                v["suffix"] = suffix
                 entry["variants"].append(v)
             else:
                 entry.update(v)
-            swaps["uv"][(m.as_pointer(), idx)] = (chans, entry)
+            swaps["uv"][(mptr, idx, vk)] = (chans, entry, suffix)
         entry["seconds"] = round(time.time() - t0, 3)
 
-    # ---- atlases: one per mesh (and slot set), shared by every object / instance using it
+    # ---- atlases: one per mesh (and slot set) and variant, shared by every object / instance using it
     for k, am in atlas_meshes.items():
-        t0 = time.time()
         o0, _ = am["objects"][0]
-        me, mats = am["mesh"], am["mats"]
+        me, mats, vts = am["mesh"], am["mats"], am["vts"]
         st, _ = _mesh_stats(me)
         area = sum(v[0] for v in st.values()) * _area_scale(o0)
         res = _pow2(math.sqrt(max(area, 1e-6)) * float(opts["density_atlas"]) * 1.25, lo, hi)
-        key = _key([BAKE_VERSION, "mesh", [_material_sig(x) if x else None for x in mats], res,
-                    _mesh_sig(o0, me)])
-        stem = "%s_%s" % (_safe(me.name), key[:10])
-        rec = {"mesh": me.name, "resolution": res, "objects": len(am["objects"]),
-               "materials": [x.name if x else None for x in mats]}
+        recs = []
+        for j, vt in enumerate(vts):
+            rec = {"mesh": me.name, "resolution": res, "objects": len(am["objects"]),
+                   "materials": [x.name if x else None for x in mats]}
+            if len(vts) > 1:
+                rec["variant"] = j
+            vals = [var.values.get(x.as_pointer(), {}).get(vk) if (x is not None and vk) else None
+                    for x, vk in zip(mats, vt)]
+            if any(vals):
+                rec["values"] = {x.name: _jsonable(v) for x, v in zip(mats, vals) if v}
+            recs.append((vt, vals, rec))
         if not len(me.polygons) and not any(md.type == "NODES" for md in o0.modifiers):
-            rec["error"] = "no faces"          # nothing to bake (nor to see): a constant colour
-            rec["seconds"] = 0.0
-            swaps["mesh"][k] = (None, rec, None)
-            result["atlases"].append(rec)
+            for vt, _, rec in recs:
+                rec["error"] = "no faces"          # nothing to bake (nor to see): a constant colour
+                rec["seconds"] = 0.0
+                swaps["mesh"][(k, vt)] = (None, rec, None)
+                result["atlases"].append(rec)
             continue
+        t0 = time.time()
         mcopy = me.copy()                  # the mesh the export will use: it gets the atlas UV
         made["meshes"].append(mcopy)
-        chans = None
+        uv_error = None
+        ob = None
         try:
             ob = sess.temp(bpy.data.objects, o0.copy())
             ob.data = mcopy
@@ -1428,54 +1929,81 @@ def _bake_all(sess, info, keyname, mat_users, atlas_meshes, result, opts, made):
             ob.animation_data_clear()
             sess.bs.collection.objects.link(ob)
             _smart_uv(ob, mcopy, sess.bs, min(0.03, 2.0 * float(opts["margin"]) / res))
-            chans = _cache_get(sess, key, stem)
-            if chans is not None:
-                sess.cache_hits += 1
-            else:
-                bake_mats = []
-                for i, x in enumerate(mats):
-                    bm = _make_bake_copy(x, sess) if x is not None else None
-                    if bm is not None and bm[1].get("_unsupported"):
-                        rec.setdefault("notes", []).append("%s: %s (constant colour)" % (x.name, bm[1]["_unsupported"]))
-                    bake_mats.append(bm)
-                    if i < len(ob.material_slots):
-                        ob.material_slots[i].link = "OBJECT"
-                        ob.material_slots[i].material = bm[0] if bm else None
-                has_normal = any(info[x]["has_normal"] for x in mats if x is not None)
-                results = sess.bake_job(ob, [bm for bm in bake_mats if bm], res, UV_ATLAS, has_normal)
-                chans = sess.finish_channels(results, res, stem)
-                chans["glass"] = any(bool(bm[1].get("glass")) for bm in bake_mats if bm)
-                _cache_put(sess, key, stem, chans)
-            # the copy keeps only the atlas: it is the one exported (as `st`)
-            for l in [x for x in mcopy.uv_layers if x.name != UV_ATLAS]:
-                mcopy.uv_layers.remove(l)
-            mcopy.uv_layers[UV_ATLAS].active_render = True
-        except Exception as e:     # one mesh failing must not stop the export
-            rec["error"] = "%s: %s" % (type(e).__name__, e)
-            result["warnings"].append("atlas %s not baked: %s" % (me.name, rec["error"]))
+        except Exception as e:
+            uv_error = "%s: %s" % (type(e).__name__, e)
+        t_uv = time.time() - t0
+        for j, (vt, vals, rec) in enumerate(recs):
+            t1 = time.time()
+            key = _key([BAKE_VERSION, "mesh", [_material_sig(x) if x else None for x in mats], res,
+                        _mesh_sig(o0, me), [_jsonable(v) for v in vals]])
+            stem = "%s%s_%s" % (_safe(me.name), "_v%d" % j if len(vts) > 1 else "", key[:10])
             chans = None
-        rec["seconds"] = round(time.time() - t0, 3)
-        if chans is not None:
-            rec["textures"] = chans["textures"]
-            rec["constants"] = chans["constants"]
-            if chans.get("emission_strength"):
-                rec["emission_strength"] = chans["emission_strength"]
-            if chans.get("glass"):
-                rec["glass"] = True
-        swaps["mesh"][k] = (chans, rec, mcopy)
-        result["atlases"].append(rec)
-        n_baked = max(1, len([x for x in mats if x is not None]))
-        for x in mats:
-            e = result["materials"].get(keyname.get(x)) if x is not None else None
-            if e is None:
-                continue
-            e.setdefault("atlases", [])
-            if me.name not in e["atlases"]:
-                e["atlases"].append(me.name)
-            if e.get("mode") == "mesh":
-                e["seconds"] = round(e.get("seconds", 0.0) + rec["seconds"] / n_baked, 3)
-                if rec.get("glass"):
-                    e["glass"] = True
+            try:
+                if uv_error:
+                    raise Unsupported(uv_error)
+                chans = _cache_get(sess, key, stem)
+                if chans is not None:
+                    sess.cache_hits += 1
+                else:
+                    bake_mats = []
+                    for i, x in enumerate(mats):
+                        bm = _make_bake_copy(x, sess, vals[i]) if x is not None else None
+                        if bm is not None and bm[1].get("_unsupported"):
+                            rec.setdefault("notes", []).append("%s: %s (constant colour)"
+                                                               % (x.name, bm[1]["_unsupported"]))
+                        bake_mats.append(bm)
+                        if i < len(ob.material_slots):
+                            ob.material_slots[i].link = "OBJECT"
+                            ob.material_slots[i].material = bm[0] if bm else None
+                    has_normal = any(info[x]["has_normal"] for x in mats if x is not None)
+                    results = sess.bake_job(ob, [bm for bm in bake_mats if bm], res, UV_ATLAS, has_normal)
+                    chans = sess.finish_channels(results, res, stem)
+                    chans["glass"] = any(bool(bm[1].get("glass")) for bm in bake_mats if bm)
+                    _cache_put(sess, key, stem, chans)
+            except Exception as e:     # one mesh failing must not stop the export
+                rec["error"] = "%s: %s" % (type(e).__name__, e)
+                result["warnings"].append("atlas %s not baked: %s" % (me.name, rec["error"]))
+                chans = None
+            rec["seconds"] = round(time.time() - t1 + (t_uv if j == 0 else 0.0), 3)
+            use_mesh = mcopy
+            if chans is not None:
+                rec["textures"] = chans["textures"]
+                rec["constants"] = chans["constants"]
+                if chans.get("emission_strength"):
+                    rec["emission_strength"] = chans["emission_strength"]
+                if chans.get("glass"):
+                    rec["glass"] = True
+                if chans.get("uniform") or not chans["textures"]:
+                    # every channel uniform: the atlas UVs buy nothing; the mesh keeps its own
+                    # (a constant partial opacity is still an 8x8 tile: any UVs read it the same)
+                    rec["constant"] = True
+                    use_mesh = None
+            swaps["mesh"][(k, vt)] = (chans, rec, use_mesh)
+            result["atlases"].append(rec)
+            n_baked = max(1, len([x for x in mats if x is not None]))
+            for x in mats:
+                e = result["materials"].get(keyname.get(x)) if x is not None else None
+                if e is None:
+                    continue
+                e.setdefault("atlases", [])
+                if me.name not in e["atlases"]:
+                    e["atlases"].append(me.name)
+                if e.get("mode") == "mesh":
+                    e["seconds"] = round(e.get("seconds", 0.0) + rec["seconds"] / n_baked, 3)
+                    if rec.get("glass"):
+                        e["glass"] = True
+        if not uv_error:
+            # the copy keeps only the atlas (exported as `st`), and no colour attributes:
+            # they are baked in, the USD has no use for them
+            # by NAME, fetched again each time: on 4.2 removing a layer leaves the other
+            # Python references pointing at shifted layers (a held list removes the wrong ones)
+            for name in [x.name for x in mcopy.uv_layers if x.name != UV_ATLAS]:
+                l = mcopy.uv_layers.get(name)
+                if l is not None:
+                    mcopy.uv_layers.remove(l)
+            mcopy.uv_layers[UV_ATLAS].active_render = True
+            mcopy.uv_layers.active = mcopy.uv_layers[UV_ATLAS]
+            _drop_color_attributes(mcopy)
     # a mesh-mode material none of whose atlases baked is a fallback
     for m, inf in info.items():
         e = result["materials"][keyname[m]]
@@ -1487,15 +2015,33 @@ def _bake_all(sess, info, keyname, mat_users, atlas_meshes, result, opts, made):
                 r.get("error", "?") for r in result["atlases"] if r["mesh"] in (e.get("atlases") or []))[:300],
                 constants={"base_color": _guess_base(m)})
             e.pop("mode", None)
-            swaps["uv"][(m.as_pointer(), None)] = ({"textures": {}, "constants": e["constants"]}, e)
+            swaps["uv"][(m.as_pointer(), None, None)] = ({"textures": {}, "constants": e["constants"]}, e, "")
             inf["mode"] = "fallback"
     return swaps
 
 
+def _drop_color_attributes(me):
+    """Remove every colour attribute, by name, one lookup per removal: on 4.2 a held list
+    of attribute references goes stale after the first removal and the next one hits the
+    neighbouring CORNER layer, which is the atlas UV map (found on the Classroom's vents)."""
+    for coll_name in ("color_attributes", "vertex_colors"):    # vertex_colors: older API
+        coll = getattr(me, coll_name, None)
+        if coll is None:
+            continue
+        for name in [a.name for a in coll]:
+            a = coll.get(name)
+            if a is None:
+                continue
+            try:
+                coll.remove(a)
+            except Exception:
+                pass
+
+
 # =========================================================================== swapping in (undoable)
 
-def _apply_swaps(scene, vl, swaps, info, keyname, atlas_meshes, undo, out_dir, result, made):
-    created = {}               # (material ptr, pass index or None) -> Principled duplicate
+def _apply_swaps(scene, vl, swaps, info, keyname, atlas_meshes, undo, out_dir, result, made, var):
+    created = {}               # (material ptr, pass index or None, vkey or None) -> Principled duplicate
 
     def new_mat(name, chans, uv_map=None):
         m, imgs = _build_principled(name, out_dir, chans, uv_map)
@@ -1512,45 +2058,51 @@ def _apply_swaps(scene, vl, swaps, info, keyname, atlas_meshes, undo, out_dir, r
 
     by_ptr = {m.as_pointer(): m for m in info}
     orig_names = {m.as_pointer(): m.name for m in info}
-    for (mptr, idx), (chans, entry) in swaps["uv"].items():
+    for (mptr, idx, vk), (chans, entry, suffix) in swaps["uv"].items():
         m = by_ptr[mptr]
-        multi = bool(entry.get("variants"))
-        name = "%s_i%d" % (m.name, idx) if multi else m.name
-        if not multi:
+        name = m.name + suffix
+        if not suffix:
             take_name(m, name)
         uvmap = None
         un, ru = info[m].get("uv_names") or [], (info[m].get("render_uv") or [])[:1]
         if len(un) == 1 and un[0] not in ru:
             uvmap = un[0]
         nm = new_mat(name, chans, uvmap)
-        created[(mptr, idx)] = nm
-        if multi:
-            for v in entry["variants"]:
-                if v.get("pass_index") == idx:
+        created[(mptr, idx, vk)] = nm
+        if suffix:
+            for v in entry.get("variants") or []:
+                if v.get("suffix") == suffix:
                     v["material"] = nm.name
         else:
             entry["material"] = nm.name
 
-    atlas = {}                 # atlas key -> (mesh copy, [Principled per slot])
-    for k, (chans, rec, mcopy) in swaps["mesh"].items():
+    atlas = {}                 # (atlas key, variant tuple) -> (mesh copy or None, [Principled per slot])
+    renamed = {}
+    data_done = set()
+    for (k, vt), (chans, rec, mcopy) in swaps["mesh"].items():
         if chans is None:
             continue
         me = atlas_meshes[k]["mesh"]
-        orig = me.name
-        take_name(me, orig)
-        mcopy.name = orig
+        orig = renamed.get(k, me.name)
+        if mcopy is not None and k not in renamed:
+            renamed[k] = orig
+            take_name(me, orig)
+            mcopy.name = orig
+        vsuf = "_v%d" % rec["variant"] if "variant" in rec else ""
         per_slot = []
         for i, x in enumerate(atlas_meshes[k]["mats"]):
             if x is None:
                 per_slot.append(None)
                 continue
-            pm = new_mat("%s__%s" % (orig_names.get(x.as_pointer(), x.name), orig), chans)
+            pm = new_mat("%s__%s%s" % (orig_names.get(x.as_pointer(), x.name), orig, vsuf), chans)
             per_slot.append(pm)
-            if i < len(mcopy.materials):
-                mcopy.materials[i] = pm
+            if mcopy is not None and k not in data_done and i < len(mcopy.materials):
+                mcopy.materials[i] = pm          # the data slots: the first variant (objects override)
+        if mcopy is not None:
+            data_done.add(k)
         rec["material_names"] = [p.name for p in per_slot if p is not None]
-        rec["mesh_exported"] = mcopy.name
-        atlas[k] = (mcopy, per_slot)
+        rec["mesh_exported"] = mcopy.name if mcopy is not None else None
+        atlas[(k, vt)] = (mcopy, per_slot)
 
     fallbacks = {}
 
@@ -1561,21 +2113,23 @@ def _apply_swaps(scene, vl, swaps, info, keyname, atlas_meshes, undo, out_dir, r
                                                 {"textures": {}, "constants": {"base_color": _guess_base(m)}})
         return fallbacks[m.as_pointer()]
 
-    def target_for(m, o):
+    def target_for(m, src, g):
         inf = info.get(m)
         if m is None or inf is None or inf["kind"] == "principled":
             return m
         if inf.get("mode") == "mesh":
             # the atlas handles it; where no atlas could be baked, a constant colour
-            return m if _atlas_key(o) in atlas else fallback_for(m)
-        return created.get((m.as_pointer(), o.pass_index)) or created.get((m.as_pointer(), None)) or m
+            return m if (_atlas_key(src), var.vt(src, g, _slot_mats(src))) in atlas else fallback_for(m)
+        idx = src.pass_index if inf.get("index_variants") else None
+        mp = m.as_pointer()
+        return created.get((mp, idx, var.vk(src, g, m))) or created.get((mp, None, None)) or m
 
-    def obj_needs(o):
-        if o.type != "MESH" or o.data is None:
+    def obj_needs(src, g):
+        if src.type != "MESH" or src.data is None:
             return False
-        if _atlas_key(o) in atlas:
+        if (_atlas_key(src), var.vt(src, g, _slot_mats(src))) in atlas:
             return True
-        return any(target_for(m, o) is not m for m in _slot_mats(o) if m is not None)
+        return any(target_for(m, src, g) is not m for m in _slot_mats(src) if m is not None)
 
     def set_slot(o, i, mat):
         s = o.material_slots[i]
@@ -1595,51 +2149,63 @@ def _apply_swaps(scene, vl, swaps, info, keyname, atlas_meshes, undo, out_dir, r
                 pass
         undo.append(_back)
 
-    def edit_object(o):
-        """Swap on a LOCAL object: the atlas mesh, or object-level material slots."""
-        k = _atlas_key(o)
-        if k in atlas:
-            mcopy, per_slot = atlas[k]
-            old = o.data
-            o.data = mcopy
-            undo.append(lambda o=o, old=old: setattr(o, "data", old))
+    def edit_object(o, src, g):
+        """Swap on a LOCAL object `o` (the original `src` or a copy of it): the atlas mesh,
+        or object-level material slots."""
+        key = (_atlas_key(src), var.vt(src, g, _slot_mats(src)))
+        if key in atlas:
+            mcopy, per_slot = atlas[key]
+            if mcopy is not None:
+                old = o.data
+                o.data = mcopy
+                undo.append(lambda o=o, old=old: setattr(o, "data", old))
             for i, pm in enumerate(per_slot):
-                if i < len(o.material_slots) and o.material_slots[i].link == "OBJECT":
+                if pm is not None and i < len(o.material_slots):
                     set_slot(o, i, pm)
             return
-        for i, m in enumerate(_slot_mats(o)):
-            t = target_for(m, o)
+        mats = _slot_mats(src)
+        for i, m in enumerate(mats):
+            t = target_for(m, src, g)
             if m is not None and t is not m:
                 set_slot(o, i, t)
 
     done = set()
     for o, col in _users(scene, vl):
-        if col is not None or o.as_pointer() in done or not obj_needs(o):
+        if col is not None or o.as_pointer() in done:
+            continue
+        g = var.direct_gid.get(o.as_pointer())
+        if not obj_needs(o, g):
             continue
         done.add(o.as_pointer())
         if o.library is not None:
             result["warnings"].append("linked object %s in the scene: materials not swapped" % o.name)
             continue
-        edit_object(o)
+        edit_object(o, o, g)
 
     loc = {}
-    for e in [x for x in scene.objects if x.instance_type == "COLLECTION" and x.instance_collection
-              and not x.hide_render]:
+    copies = 0
+    for e in _instancers(scene, vl):
         c = e.instance_collection
-        if c.name_full not in loc:
-            if not any(obj_needs(x) for x in c.all_objects):
-                loc[c.name_full] = None
-            elif c.library is None and all(x.library is None for x in c.all_objects):
+        gids = var.pool_gids.get(c.name_full) or [None]
+        g = var.empty_gid.get(e.as_pointer(), gids[0])
+        key = (c.name_full, g)
+        if key not in loc:
+            if not any(obj_needs(x, g) for x in c.all_objects):
+                loc[key] = None
+            elif len(gids) == 1 and c.library is None and all(x.library is None for x in c.all_objects):
                 for x in c.all_objects:
-                    if x.as_pointer() not in done and obj_needs(x):
-                        done.add(x.as_pointer())
-                        edit_object(x)
-                loc[c.name_full] = None
+                    if (x.as_pointer(), g) not in done and obj_needs(x, g):
+                        done.add((x.as_pointer(), g))
+                        edit_object(x, x, g)
+                loc[key] = None
             else:
-                loc[c.name_full] = _localize(c, obj_needs, edit_object, undo)
-        if loc[c.name_full] is not None:
-            e.instance_collection = loc[c.name_full]
+                loc[key] = _localize(c, lambda x, g=g: obj_needs(x, g),
+                                     lambda no, src, g=g: edit_object(no, src, g), undo)
+                copies += 1
+        if loc[key] is not None:
+            e.instance_collection = loc[key]
             undo.append(lambda e=e, c=c: setattr(e, "instance_collection", c))
+    result["collection_copies"] = copies
     nested = [x.name for c in {e.instance_collection for e in scene.objects if e.instance_collection}
               for x in c.all_objects if x.instance_collection is not None]
     if nested:
@@ -1647,9 +2213,9 @@ def _apply_swaps(scene, vl, swaps, info, keyname, atlas_meshes, undo, out_dir, r
 
 
 def _localize(col, obj_needs, edit_object, undo):
-    """Local copy of a (linked) collection tree: every object copied (local, so its slots
-    can be overridden), parents kept, then edited.  The instancing stays: every instance of
-    the collection points at the one copy."""
+    """Local copy of a collection tree: every object copied (local, so its slots can be
+    overridden), parents kept, then edited.  The instancing stays: every instance of the
+    collection (or of one variant group of it) points at the one copy."""
     obj_copy = {}
     cols = []
 
@@ -1685,7 +2251,7 @@ def _localize(col, obj_needs, edit_object, undo):
     undo.append(_drop)             # before the edits: undo runs in reverse, the edits go first
     for no, o in obj_copy.values():
         if obj_needs(o):
-            edit_object(no)
+            edit_object(no, o)
     return newcol
 
 
@@ -1708,26 +2274,29 @@ def apply_to_sidecar(sidecar, result, root_prim="/root"):
         else:
             row["prim"] = _prim(root_prim, e.get("material") or name)
         for k in ("mode", "textures", "constants", "emission_strength", "reason", "why", "glass", "notes",
-                  "seconds", "resolution", "linked", "atlases"):
+                  "seconds", "resolution", "linked", "atlases", "vary", "variant_count", "values"):
             if k in e and e[k] not in (None, {}, []):
                 row[k] = e[k]
         if e["kind"] == "baked" and "textures" not in row and e.get("mode") == "uv":
             row["textures"] = {}
         if e.get("variants"):
-            row["variants"] = [dict(v, prim=_prim(root_prim, v.get("material", ""))) for v in e["variants"]]
+            row["variants"] = [dict({k: x for k, x in v.items() if k != "suffix"},
+                                    prim=_prim(root_prim, v.get("material", ""))) for v in e["variants"]]
         mats[name] = row
     sidecar["materials"] = mats
     atl = []
     for r in result.get("atlases", []):
         a = {k: r[k] for k in ("mesh", "mesh_exported", "resolution", "objects", "materials", "textures",
-                               "constants", "emission_strength", "glass", "error", "notes", "seconds")
+                               "constants", "emission_strength", "glass", "error", "notes", "seconds",
+                               "variant", "values", "constant")
              if k in r}
         a["prims"] = [_prim(root_prim, n) for n in r.get("material_names", [])]
         atl.append(a)
     sidecar["material_atlases"] = atl
     sidecar["material_bake"] = {"seconds": result.get("seconds"), "device": result.get("device"),
                                 "bakes": result.get("bakes"), "cache_hits": result.get("cache_hits"),
-                                "counts": result.get("counts")}
+                                "counts": result.get("counts"), "variation": result.get("variation") or [],
+                                "collection_copies": result.get("collection_copies", 0)}
     return sidecar
 
 
@@ -1741,13 +2310,23 @@ def report_lines(result):
          % (c.get("principled", 0), c.get("baked", 0), c.get("baked_uv", 0), c.get("baked_mesh", 0),
             c.get("atlases", 0), c.get("fallback", 0)),
          "- %s s in all, %s bakes on %s, %s sets from the cache"
-         % (result.get("seconds"), result.get("bakes"), result.get("device"), result.get("cache_hits")), ""]
+         % (result.get("seconds"), result.get("bakes"), result.get("device"), result.get("cache_hits"))]
+    if result.get("deduplicated"):
+        L.append("- %d baked images came out identical to another one and are stored once" % result["deduplicated"])
+    for p in result.get("variation") or []:
+        L.append("- per-object variation: %s: %d uses (%d distinct) in %d variants"
+                 % (p["pool"], p["units"], p["distinct"], p["variants"]))
+    if c.get("atlases_constant"):
+        L.append("- %d atlases came out uniform: those meshes keep their own UVs" % c["atlases_constant"])
+    L.append("")
     rows = sorted(result["materials"].items(), key=lambda kv: -float(kv[1].get("seconds") or 0))
     L += ["| material | kind | mode | seconds | textures | note |", "| --- | --- | --- | --- | --- | --- |"]
     for name, e in rows:
         tex = ", ".join(sorted((e.get("textures") or {}).keys()))
         if e.get("variants"):
             tex = "%d variants" % len(e["variants"])
+        elif (e.get("variant_count") or 0) > 1:
+            tex = "%d atlases x %d variants" % (len(e.get("atlases") or []), e["variant_count"])
         elif e.get("mode") == "mesh":
             tex = "%d atlases" % len(e.get("atlases") or [])
         note = e.get("reason") or e.get("why") or "; ".join(e.get("notes") or [])

@@ -57,10 +57,14 @@ const nameOf = node => node.getName() || (node.getParentNode() ? node.getParentN
 // "name#k" (extract_layer.mjs nodeKeys: the k-th repeat of a name) -> name
 const baseKey = k => String(k).replace(/#\d+$/, '');
 
-// -> { bounds: Map<"name|material", { count, min, max }>, area: Map<material, m2>, triangles }
+// -> { bounds: Map<"name|material", { count, min, max }>, area: Map<material, m2>, triangles, skinned }
+// Skinned nodes are left out (counted in "skinned"): their vertices are placed by the joints and inverse bind matrices,
+// not by the node's matrix (glTF ignores it for a skinned mesh), and quantize() puts a skinned mesh's dequantisation INTO
+// those matrices, so "node matrix x positions" reads the quantized [-1, 1] box. Blender's Classroom (2026-12-13): the
+// rigged venetian blinds measured 0.85 m in scene.glb and exactly 2 m in scene_c, a FAIL with nothing changed on screen.
 export function measure(doc) {
   const bounds = new Map(), area = new Map();
-  let triangles = 0;
+  let triangles = 0, skinned = 0;
   const posCache = new Map();
   const positions = acc => {                                 // denormalised floats (quantized accessors included)
     if (posCache.has(acc)) return posCache.get(acc);
@@ -72,6 +76,7 @@ export function measure(doc) {
   for (const node of doc.getRoot().listNodes()) {
     const mesh = node.getMesh();
     if (!mesh) continue;
+    if (node.getSkin()) { skinned++; continue; }
     const places = placements(node);
     const keys = node.getExtension('EXT_mesh_gpu_instancing')
       ? ((node.getExtras() || {}).wsInstanceOf || null)      // instances without names: area only
@@ -120,7 +125,7 @@ export function measure(doc) {
       });
     }
   }
-  return { bounds, area, triangles };
+  return { bounds, area, triangles, skinned };
 }
 
 // src, out: measure() results -> { offenders: [{ kind, key, ... }], compared: { bounds, materials } }
@@ -176,7 +181,7 @@ if (isMain) {
   const out = measure(await io.read(outFile));
   const { offenders, compared } = compare(src, out, { tol });
   console.log(`scale check: ${path.basename(srcFile)} (${src.triangles} triangles) vs ${path.relative(dir, outFile)} (${out.triangles}); ` +
-    `${compared.bounds} named node / material boxes, ${compared.materials} materials; tolerance ${(tol * 100).toFixed(1)} %; ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+    `${compared.bounds} named node / material boxes, ${compared.materials} materials${src.skinned ? `, ${src.skinned} skinned nodes not measured` : ''}; tolerance ${(tol * 100).toFixed(1)} %; ${((Date.now() - t0) / 1000).toFixed(1)} s`);
   for (const o of offenders.slice(0, 40)) console.log(o.kind === 'bounds'
     ? `  bounds  ${o.key}: size x${o.ratio} (${o.src.join(' ')} m -> ${o.out.join(' ')} m), centre moved ${o.shift} m`
     : `  area    ${o.key}: x${o.ratio} (${o.src} -> ${o.out} m2)`);

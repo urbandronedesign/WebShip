@@ -57,3 +57,30 @@ test('unsharePrimitives: a primitive in two meshes gets a clone in the second', 
   assert.notEqual(b.listPrimitives()[0], prim);
   assert.equal(b.listPrimitives()[0].getAttribute('POSITION'), prim.getAttribute('POSITION'));
 });
+
+// Blender's Classroom (2026-12-13): quantize() puts a skinned mesh's dequantisation into its inverse bind matrices, so
+// node matrix x positions read the [-1, 1] box (a 0.85 m blind "became" 2 m). Skinned nodes are not measured.
+test('a skinned mesh quantized by meshopt is not reported as resized', async () => {
+  await MeshoptEncoder.ready;
+  const doc = new Document();
+  const buf = doc.createBuffer(), sc = doc.createScene('scene');
+  const acc = (type, arr) => doc.createAccessor().setBuffer(buf).setType(type).setArray(arr);
+  const blind = doc.createMaterial('MI_paintedBlind');
+  const prim = doc.createPrimitive().setMaterial(blind)
+    .setAttribute('POSITION', acc('VEC3', new Float32Array([0, 0, 0, 0.05, 0, 0, 0, 0, 0.85])))
+    .setAttribute('JOINTS_0', acc('VEC4', new Uint16Array(12)))
+    .setAttribute('WEIGHTS_0', acc('VEC4', new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0])))
+    .setIndices(acc('SCALAR', new Uint16Array([0, 1, 2])));
+  const bone = doc.createNode('bone');
+  const skin = doc.createSkin('rig').addJoint(bone)
+    .setInverseBindMatrices(acc('MAT4', new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])));
+  sc.addChild(bone);
+  sc.addChild(doc.createNode('venitianBlind').setMesh(doc.createMesh('blind').addPrimitive(prim)).setSkin(skin)
+    .setTranslation([3, 0, 1]));
+  const before = measure(doc);
+  assert.equal(before.skinned, 1);
+  await doc.transform(meshopt({ encoder: MeshoptEncoder, level: 'medium', quantizePosition: 16 }));
+  const after = measure(doc);
+  assert.equal(after.skinned, 1);
+  assert.deepEqual(compare(before, after).offenders, []);
+});

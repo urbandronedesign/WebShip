@@ -1,7 +1,7 @@
 # Plan: Blender scenes through WebShip — export, import, bake, WebXR
 
-Status: **proposed 2026-12-13**, decisions BD1–BD7 open (section 8). Built on spike SB1 (section 2), run the same day
-on a real Blender interior.
+Status: **decided 2026-12-13** (owner: "go with your recommendations and start"): BD1–BD7 as recommended in section 8.
+Built on spike SB1 (section 2), run the same day on a real Blender interior. Steps 1 and 2 started 2026-12-13.
 
 ## 1. Goal
 
@@ -201,7 +201,7 @@ Unreal runs are serialised (one headless editor per project); Blender runs can g
 - **Licences** of test and client scenes: Blender demo files vary (CC0 to CC-BY-SA); nothing is published from a
   scene whose licence is not confirmed.
 
-## 8. Decisions to take
+## 8. Decisions (taken 2026-12-13: the recommendations below)
 
 | # | Decision | Recommendation |
 | --- | --- | --- |

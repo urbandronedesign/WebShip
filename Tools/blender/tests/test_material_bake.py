@@ -13,6 +13,7 @@ scene are untouched; a third export bounds the variants.  Prints WEBSHIP_BAKE_TE
 PASS|FAIL, exits 0 / 1.
 """
 import json
+import shutil
 import os
 import sys
 import tempfile
@@ -584,8 +585,22 @@ for k in state0:
     check(state0[k] == state1[k], "scene restored: %s differs" % k)
 check(os.path.getmtime(blend) == mtime0 and os.path.getsize(blend) == size0, "the .blend was not written")
 
+# stale files an earlier export of a different scene would have left: an image and its bake record
+stale_png = os.path.join(out, "textures", "WS_stale_old_basecolor.png")
+stale_meta = os.path.join(out, "textures", "WS_stale_old.json")
+shutil.copyfile(next(os.path.join(out, "textures", f) for f in os.listdir(os.path.join(out, "textures"))
+                     if f.endswith(".png")), stale_png)
+with open(stale_meta, "w", encoding="utf-8") as f:
+    json.dump({"key": "old", "version": 0, "chans": {"textures": {"base": "textures/WS_stale_old_basecolor.png"}}}, f)
+
 # a second export into the same folder comes from the cache
 rep2 = exporter.export(out, scene, bake=dict(BAKE_OPTS))
+check(not os.path.exists(stale_png) and not os.path.exists(stale_meta),
+      "stale image and bake record removed: %s" % rep2.get("textures_pruned"))
+check(set(rep2.get("textures_pruned") or []) == {"WS_stale_old_basecolor.png", "WS_stale_old.json"},
+      "only the stale files were pruned: %s" % rep2.get("textures_pruned"))
+_refs = material_bake.referenced_assets(os.path.join(out, "BakeScene.usdc"))
+check(all(os.path.exists(r) for r in _refs), "every referenced texture still exists after pruning")
 mb2 = rep2.get("material_bake") or {}
 check(rep2["ok"], "second export ok: %s" % rep2["errors"])
 check(mb2.get("bakes") == 0 and mb2.get("cache_hits", 0) >= 20,

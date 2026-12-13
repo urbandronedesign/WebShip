@@ -2318,6 +2318,8 @@ def report_lines(result):
                  % (p["pool"], p["units"], p["distinct"], p["variants"]))
     if c.get("atlases_constant"):
         L.append("- %d atlases came out uniform: those meshes keep their own UVs" % c["atlases_constant"])
+    if result.get("pruned"):
+        L.append("- %d old files removed from textures/ (left by earlier exports, no longer used)" % len(result["pruned"]))
     L.append("")
     rows = sorted(result["materials"].items(), key=lambda kv: -float(kv[1].get("seconds") or 0))
     L += ["| material | kind | mode | seconds | textures | note |", "| --- | --- | --- | --- | --- | --- |"]
@@ -2336,3 +2338,79 @@ def report_lines(result):
     if result.get("warnings"):
         L += ["### Bake warnings"] + ["- " + w for w in result["warnings"]] + [""]
     return L
+
+
+# ---- stale textures ----------------------------------------------------------------------------
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".exr", ".hdr", ".tga", ".tif", ".tiff", ".bmp", ".webp"}
+
+
+def referenced_assets(usd_path):
+    """Absolute, normalised paths of every asset the stage references (every asset-valued attribute of every
+    prim, prototypes and instance proxies included), or None when pxr cannot read the stage."""
+    try:
+        from pxr import Usd, Sdf
+    except Exception:
+        return None
+    st = Usd.Stage.Open(usd_path)
+    if st is None:
+        return None
+    base = os.path.dirname(os.path.abspath(usd_path))
+    refs = set()
+
+    def add(v):
+        if isinstance(v, Sdf.AssetPath):
+            p = v.resolvedPath or v.path
+            if p:
+                refs.add(os.path.normcase(os.path.normpath(p if os.path.isabs(p) else os.path.join(base, p))))
+
+    roots = [st.GetPseudoRoot()] + list(st.GetPrototypes())
+    for root in roots:
+        for prim in Usd.PrimRange(root, Usd.TraverseInstanceProxies()):
+            for attr in prim.GetAttributes():
+                if attr.GetTypeName() in (Sdf.ValueTypeNames.Asset, Sdf.ValueTypeNames.AssetArray):
+                    v = attr.Get()
+                    if isinstance(v, Sdf.AssetPath):
+                        add(v)
+                    elif v is not None:
+                        for item in v:
+                            add(item)
+    return refs
+
+
+def prune_textures(out_dir, usd_path, report):
+    """Delete what earlier exports left in <out_dir>/textures and this one no longer uses: every image the
+    written stage does not reference, and every bake record (the cache meta JSON) whose images are all gone.
+    Re-exporting a changed scene into the same folder otherwise ships the old bakes. Only that one folder is
+    touched (a separate cache_dir never is); nothing is deleted when the stage cannot be read. -> report
+    "textures_pruned": [file names]."""
+    tex = os.path.join(out_dir, BAKED_DIR)
+    report["textures_pruned"] = []
+    if not os.path.isdir(tex):
+        return []
+    refs = referenced_assets(usd_path)
+    if refs is None:
+        report["warnings"].append("pxr could not read the stage: old textures were not pruned")
+        return []
+    gone = []
+    for fn in sorted(os.listdir(tex)):
+        p = os.path.join(tex, fn)
+        if os.path.isfile(p) and os.path.splitext(fn)[1].lower() in IMAGE_EXTS \
+                and os.path.normcase(os.path.normpath(p)) not in refs:
+            os.remove(p)
+            gone.append(fn)
+    for fn in sorted(os.listdir(tex)):
+        p = os.path.join(tex, fn)
+        if not fn.lower().endswith(".json") or not os.path.isfile(p):
+            continue
+        try:
+            with open(p, encoding="utf-8") as f:
+                meta = json.load(f)
+        except Exception:
+            continue
+        files = list(((meta.get("chans") or {}).get("textures") or {}).values()) if isinstance(meta, dict) else []
+        if "key" in meta and files and not any(os.path.exists(os.path.join(tex, os.path.basename(r))) for r in files):
+            os.remove(p)
+            gone.append(fn)
+    report["textures_pruned"] = gone
+    return gone
+

@@ -409,6 +409,9 @@ def _export_inner(out_dir, scene, report, undo, bake_opts=None):
 
     # --- (5)(6) stage check + sidecar ----------------------------------------------------
     stage = _inspect_stage(usd_path, report)
+    pruned = mb.prune_textures(out_dir, usd_path, report)       # old bakes no longer referenced
+    if report.get("material_bake") is not None:
+        report["material_bake"]["pruned"] = pruned
     sidecar_dict = _build_sidecar(scene, vl, in_layer, parents, mapping, frozen, usd_name, stage,
                                   out_dir, report)
     mb.apply_to_sidecar(sidecar_dict, report.get("material_bake"), ROOT_PRIM)

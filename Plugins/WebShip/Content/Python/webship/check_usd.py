@@ -216,12 +216,17 @@ def check(usd_path: str | Path) -> dict:
     kinds: dict[str, int] = {}
     for m in mats.values():
         kinds[m.get("kind", "?")] = kinds.get(m.get("kind", "?"), 0) + 1
-    def _opacity(d):        # the lowest of the row and its variants: constant, or a map's mean (an old row: constants)
-        rows = [d] + [v for v in d.get("variants") or [] if isinstance(v, dict)]
-        return min(opacity_value(r.get("opacity"), r.get("constants")) for r in rows)
-
-    glass = sorted({m for m, d in mats.items() if _opacity(d) < 0.99}
-                   | {objects[n].get("blender_object") or n for n in by_role.get("glass", [])})
+    # glass / cut-out / hidden: the SAME decision the materials step applies (usd_glass.decide; materials.usd_convert),
+    # so the plan lists exactly the glass that step turns into M_WS_Glass. Opacity maps are read from the export.
+    from webship import usd_glass
+    decisions = usd_glass.decide_all(mats, lambda rel: usd_glass.png_opacity_stats(str(root_dir / rel)),
+                                     side.get("material_atlases"))
+    glass = usd_glass.names_of(decisions, "glass")
+    cutouts = usd_glass.names_of(decisions, "mask")
+    hidden = usd_glass.names_of(decisions, "hidden")
+    unread = sorted({t for d in decisions.values() for t in d["unread"]})
+    # objects the artist put in a "glass" collection: listed, not converted (the step goes by material)
+    glass_objects = sorted({objects[n].get("blender_object") or n for n in by_role.get("glass", [])})
     referenced = _images(side.get("materials")) | _images(side.get("material_atlases"))
     tex_missing = sorted(p for p in referenced if not (root_dir / p).is_file())
     textures = []
@@ -269,7 +274,10 @@ def check(usd_path: str | Path) -> dict:
         "veg_instances": len(veg_names), "triangles_placed_est": tris_placed, "triangles_exact": tris_exact,
         "heaviest": heaviest, "cameras": cameras, "camera_span_m": cam_span, "lights": lights, "decals": 0,
         "materials": len(mats), "material_parents": dict(sorted(kinds.items(), key=lambda kv: -kv[1])),
-        "glass_materials": glass, "textures": len(textures),
+        "glass_materials": glass, "cutout_materials": cutouts, "hidden_materials": hidden,
+        "glass_objects": glass_objects, "transparency": {n: d["why"] for n, d in sorted(decisions.items())
+                                                         if d["kind"] != "opaque"},
+        "textures": len(textures),
         "texture_mpix": round(sum(t["w"] * t["h"] for t in textures) / 1e6, 1),
         "textures_over_4k": sum(1 for t in textures if max(t["w"], t["h"]) > 4096),
         "backdrops": backdrops, "radius_m": {"p50": pct(0.5), "p90": pct(0.9), "p100": pct(1.0)},
@@ -309,8 +317,20 @@ def check(usd_path: str | Path) -> dict:
     if facts["textures_over_4k"]:
         issue("info", "big-textures", f"{facts['textures_over_4k']} textures over 4K (capped at 2048 in both builds)", auto=True)
     if glass:
-        issue("warn", "glass", f"{len(glass)} glass/transparent materials ({', '.join(glass[:4])}): converted to the "
-              "opaque/masked masters for now; check them")
+        issue("warn", "glass", f"{len(glass)} glass materials ({', '.join(glass[:6])}): the materials step makes them "
+              "WebShip glass (M_WS_Glass: dielectric, thin panes two-sided), as for Twinmotion; check them", auto=True)
+    if cutouts:
+        issue("info", "cutouts", f"{len(cutouts)} cut-out materials (an opacity map of 0s and 1s: {', '.join(cutouts[:6])}): "
+              "masked (M_WS_Masked), not glass", auto=True)
+    if hidden:
+        issue("info", "hidden-materials", f"{len(hidden)} fully transparent materials, not glass in Blender "
+              f"({', '.join(hidden[:6])}: a Cycles helper such as a light portal): their objects are removed", auto=True)
+    if unread:
+        issue("info", "opacity-maps-unread", f"{len(unread)} opacity maps could not be read ({unread[0]}): judged by "
+              "their mean (glass), not checked for a cut-out")
+    if glass_objects:
+        issue("info", "glass-objects", f"{len(glass_objects)} objects in a glass collection ({', '.join(glass_objects[:4])}): "
+              "glass is converted by material; give them a transparent or Glass BSDF material in Blender")
     if kinds.get("fallback"):
         issue("warn", "usd-material-fallback", f"{kinds['fallback']} materials the exporter could not bake fell back to "
               "a constant colour (see the export report)")

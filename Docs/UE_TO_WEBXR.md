@@ -318,6 +318,23 @@ The **glass rule** (`materials.glass_rule`, run by the Materials step, idempoten
 - The report (`reports\materials.md`, section *Glass (thin walls)*) lists each placed glass instance: two-sided or
   not, the single-faced share, and its area.
 
+**Blender scenes (USD intake).** Unreal's USD importer makes every Blender material an instance of a `/USDCore`
+UsdPreviewSurface master, so window glass arrives as a generic translucent surface. The Materials step reads the
+export's sidecar (`webship_blender.json`) and judges each material (`webship/usd_glass.py`, the same rule the
+pre-import check lists, so the plan and the step name the same glass):
+- **glass**: Blender called it glass (a Glass / Refraction BSDF: the row's `glass`; a Principled with `transmission`
+  over 0.5), or its opacity is under 0.99 (constant, or an opacity map's mean). The USD instance is re-parented **in
+  place** to `M_WS_Glass` (every component and mesh slot using it follows): tint = the constant base colour (a base
+  colour map goes to `ColorMap`, as for Twinmotion; the viewer's marker then carries a white tint), `OpacityAmount` =
+  the row's constant (the exporter's tiny opacity tile is ignored), roughness, normal map. Then the glass rule above
+  runs unchanged. The importer's normal maps are `TC_Normalmap`; the step makes them TC_Default linear (the masters
+  unpack x2-1) when only converted instances use them.
+- **cut-out**: the opacity comes from a map whose texels are mostly 0 or 1 (80 % or more, at least 1 % cut): a wire
+  mesh, torn paper, leaves. Re-parented to `M_WS_Masked` (two-sided when Blender's was), not glass.
+- **hidden**: opacity 0 everywhere and not glass in Blender: a Cycles helper such as the Classroom's light portals.
+  Actors whose only material it is are deleted.
+- The report (`reports\materials.md`, *Blender materials*) lists each decision and each converted instance.
+
 Not done (doubts):
 - **Translucency sort priority** is per component, not per material. Glass behind glass sorts by distance. WebShip
   sets no priorities.

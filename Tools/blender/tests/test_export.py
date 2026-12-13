@@ -153,6 +153,12 @@ mat_a.node_tree.nodes["Principled BSDF"].inputs["Alpha"].default_value = 0.3
 bpy.ops.mesh.primitive_plane_add(location=(13, 0, 1))
 bpy.context.active_object.name = "AlphaPlane"
 bpy.context.active_object.data.materials.append(mat_a)
+mat_t = bpy.data.materials.new("MatTransmission")      # a Principled glass: transmission recorded for the intake
+mat_t.use_nodes = True
+mat_t.node_tree.nodes["Principled BSDF"].inputs["Transmission Weight"].default_value = 1.0
+bpy.ops.mesh.primitive_plane_add(location=(17, 0, 1))
+bpy.context.active_object.name = "TransmissionPlane"
+bpy.context.active_object.data.materials.append(mat_t)
 mat_g = bpy.data.materials.new("MatGlassBsdf")
 mat_g.use_nodes = True
 for n in list(mat_g.node_tree.nodes):
@@ -232,6 +238,10 @@ check(0 < st_.get("triangles_unique", 0) < st_.get("triangles_placed", 0) + 1 an
 mt_ = sd["materials"]
 check(mt_["MatAlpha"].get("opacity") == {"constant": 0.3}, "Principled Alpha 0.3 -> opacity constant: %s" % mt_["MatAlpha"])
 check(0.0 < mt_["MatGlassBsdf"].get("opacity", {}).get("constant", 1.0) < 0.99, "baked glass -> opacity constant: %s" % mt_["MatGlassBsdf"])
+check(mt_["MatTransmission"].get("transmission") == 1.0, "Principled transmission 1 -> transmission 1: %s" % mt_["MatTransmission"])
+check(mt_["MatGlassBsdf"].get("transmission") == 1.0, "baked Glass BSDF -> transmission 1: %s" % mt_["MatGlassBsdf"])
+check("transmission" not in mt_["MatAlpha"] and "transmission" not in mt_["MatPrincipled"],
+      "no transmission on a plain Principled: %s" % mt_["MatAlpha"])
 check(mt_["MatPrincipled"].get("opacity") == {"constant": 1.0}, "an opaque Principled says 1.0: %s" % mt_["MatPrincipled"].get("opacity"))
 
 # the stage, independently of the exporter's own check

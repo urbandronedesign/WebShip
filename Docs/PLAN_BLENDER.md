@@ -98,6 +98,8 @@ The sidecar, `webship_blender.json`, is the contract between the two halves (ver
 - `lights`: per light, Blender type, power in W (W/m² for the sun), colour, size / spread, so the import converts
   them instead of trusting USD's numbers;
 - `materials`: per material, `principled` / `baked` / `fallback`, and for baked ones the texture set written;
+  `opacity`; `glass` (a baked Glass / Refraction BSDF) and `transmission` (0..1, optional: a Principled's Transmission
+  Weight, 1 for baked glass), which the Materials step reads to make WebShip glass (`webship/usd_glass.py`);
 - `cameras`: names, with the active one first (start point and tour);
 - `sounds`: Blender **Speaker** objects (file, volume, distance), the Blender counterpart of Twinmotion's sound
   emitters, in the same row format as `effects.json` audio (`tmsounds.audio_row`).

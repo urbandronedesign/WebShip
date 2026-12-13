@@ -43,6 +43,7 @@ are not compiled, so Visual Studio is required.
 | Visual Studio 2022 with **Game development with C++** | Building WebShip's fixed GPU Lightmass on the first GPU bake (about 2 minutes, once per engine install), rebuilding the plugins for another engine build, and the native Quest app |
 | Google Chrome | Automatic screenshots of the web export, and plant stand-in cards for distant vegetation |
 | Twinmotion 2026.2 (2025.2 also works) | Starting from a Twinmotion scene (USER_GUIDE chapter 6) |
+| Blender 4.2 LTS or newer | Starting from a `.blend` scene (manual chapter 4b). The installer adds it with winget and installs the WebShip Export add-on |
 | Android SDK, NDK and JDK 21, and the engine's Android support | The native Quest app only: [ANDROID_QUEST_SETUP.md](ANDROID_QUEST_SETUP.md). The three.js page needs none of this: the Quest Browser opens it |
 
 ## 3. Install on a machine (once per PC)
@@ -74,7 +75,7 @@ One line per check: `[ OK ]`, `[WARN]` (optional, missing), `[FAIL]` (required, 
 | --- | --- |
 | 0 | Checks Windows 11, the NVIDIA card (RTX, 8 GB or more) and driver, and 100 GB of free disk |
 | 1 | Looks for **Unreal Engine 5.9** and **Twinmotion** (the Epic launcher's list and the standard folders). It never installs them: when missing, it says what to install |
-| 2 | Installs with winget what is missing: Git, Node.js LTS, 7-Zip, Google Chrome, Android platform-tools |
+| 2 | Installs with winget what is missing: Git, Node.js LTS, 7-Zip, Google Chrome, Android platform-tools, FFmpeg, Blender (`BlenderFoundation.Blender`; Chrome, platform-tools, FFmpeg and Blender are optional). Then builds the **WebShip Export** add-on with Blender's own `extension build` and installs it into every Blender 4.2 or newer it finds (`blender --command extension install-file`); a version already installed is left alone. No Blender: it warns, and only `.blend` scenes need it |
 | 3 | Checks the toolkit (`Tools\webship.ps1`) |
 | 4 | Copies the plugin to `<Engine>\Plugins\Marketplace\WebShip` and writes `.webship-version` (only from a release toolkit: compiled plugin), and the WebXR project template to `<Engine>\..\Templates\TP_WebXR_BP` |
 | 5 | Runs `Tools\setup-pc.ps1` (npm packages, KTX-Software, Open Image Denoise) |
@@ -90,7 +91,7 @@ folder is the **fleet page**: one row per machine report there, so "is every PC 
 `data_root` at a shared folder to collect the whole team's. Rewrite it any time with
 `<Engine>\Binaries\ThirdParty\Python3\Win64\python.exe C:\WebShip\Plugins\WebShip\Content\Python\webship\doctor.py --machine`.
 
-**`machine.json`** holds every path that belongs to one PC (engine, Twinmotion, new-projects folder, data folder,
+**`machine.json`** holds every path that belongs to one PC (engine, Twinmotion, `blender_exe` (the newest Blender 4.2+, unless you set one), new-projects folder, data folder,
 `max_editors`, `gpus`). The scripts read their defaults from it, so `tm-intake.ps1` puts new projects in `projects_root`
 without `-Projects`. An explicit parameter always wins; without the file the defaults apply. Edit it by hand if a path
 changes.
@@ -112,7 +113,7 @@ The same steps, in the same order.
 4. **Step 0, check the machine:** Windows 11; `nvidia-smi` shows an RTX card with 8 GB or more; at least 100 GB free.
 5. **Step 1, Unreal Engine 5.9 and Twinmotion:** in the Epic Games Launcher install Unreal Engine **5.9.0** and, to start
    from a `.tm` file, Twinmotion **2026.2**; open Twinmotion once and sign in.
-6. **Step 2, the tools:** install Git, Node.js 20 or newer (LTS), 7-Zip, Google Chrome, the Android platform-tools and FFmpeg,
+6. **Step 2, the tools:** install Git, Node.js 20 or newer (LTS), 7-Zip, Google Chrome, the Android platform-tools, FFmpeg and (only for `.blend` scenes) Blender 4.2 or newer,
    from their sites or with winget:
 
    ```powershell
@@ -122,7 +123,13 @@ The same steps, in the same order.
    winget install --id Google.Chrome --exact
    winget install --id Google.PlatformTools --exact
    winget install --id Gyan.FFmpeg --exact
+   winget install --id BlenderFoundation.Blender --exact
    ```
+
+   With Blender in place, install the **WebShip Export** add-on by hand: build its package with
+   `blender -b --command extension build --source-dir C:\WebShip\Tools\blender\webship_export --output-filepath webship_export.zip`,
+   then in Blender **Edit ▸ Preferences ▸ Get Extensions ▸** the arrow menu at the top right **▸ Install from Disk**, and pick the zip
+   (or `blender -b --command extension install-file -r user_default -e webship_export.zip`).
 
 7. **Step 3, the toolkit** is the folder you unzipped: check that `C:\WebShip\Tools\webship.ps1` exists.
 8. **Step 4, the engine plugin:** copy `C:\WebShip\Plugins\WebShip` to

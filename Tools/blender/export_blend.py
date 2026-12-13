@@ -1,0 +1,57 @@
+"""Headless WebShip export:
+
+    blender -b -Y <file.blend> --python Tools/blender/export_blend.py -- --out <dir> [--scene name]
+
+-Y keeps auto-run scripts OFF (a downloaded .blend can carry Python).  Prints
+WEBSHIP_BLENDER_EXPORT PASS|FAIL <summary> and exits 0 / 1.
+"""
+import os
+import sys
+
+
+def _args():
+    argv = sys.argv
+    argv = argv[argv.index("--") + 1:] if "--" in argv else []
+    out = scene = None
+    i = 0
+    while i < len(argv):
+        if argv[i] == "--out" and i + 1 < len(argv):
+            out = argv[i + 1]; i += 2
+        elif argv[i] == "--scene" and i + 1 < len(argv):
+            scene = argv[i + 1]; i += 2
+        else:
+            i += 1
+    return out, scene
+
+
+def main():
+    out, scene_name = _args()
+    if not out:
+        print("WEBSHIP_BLENDER_EXPORT FAIL usage: -- --out <dir> [--scene name]")
+        return 1
+    import bpy
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from webship_export import exporter
+    scene = None
+    if scene_name:
+        scene = bpy.data.scenes.get(scene_name)
+        if scene is None:
+            print("WEBSHIP_BLENDER_EXPORT FAIL no scene named %r (have %s)"
+                  % (scene_name, [s.name for s in bpy.data.scenes]))
+            return 1
+    rep = exporter.export(out, scene)
+    if rep["ok"]:
+        c, st = rep["counts"], rep["stage"]
+        print("WEBSHIP_BLENDER_EXPORT PASS scene=%s objects=%d frozen=%d uv_added=%d lights=%d cameras=%d "
+              "instances=%s prototypes=%s unknown_args=%d out=%s"
+              % (rep["scene"], c["objects_in_sidecar"], c["frozen"], c["uv_maps_added"], c["lights"],
+                 c["cameras"], st.get("instances"), st.get("prototypes"), len(rep["unknown_usd_args"]), out))
+        return 0
+    print("WEBSHIP_BLENDER_EXPORT FAIL " + " | ".join(rep["errors"])[:1500])
+    return 1
+
+
+if __name__ == "__main__":
+    code = main()
+    sys.stdout.flush()
+    os._exit(code)

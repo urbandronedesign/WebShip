@@ -105,6 +105,11 @@ def test_stretch_degenerate_empty():
     assert s0["stretch_p90_p10"] <= br.STRETCH_CAP and json.loads(json.dumps(s0, allow_nan=False))
     # no triangle at all: every fact None, so no rule reads "uses 0 % of the map"
     assert set(br.uv_summary([], []).values()) == {None}
+    # EVERY triangle UV-collapsed (a Blender mesh with no UV map: USD writes a zero channel): worst stretch, no
+    # ZeroDivisionError (it failed the whole audit on the Blender Classroom, 2026-12-13)
+    zero = [(0.0, 0.0, 0.0, 0.0, 0.0, 0.0)] * 16
+    sz = br.uv_summary(zero, mesh(*[quad(0, 0, 1, 1, z=100 * i) for i in range(8)])[1])
+    assert sz["stretch_p90_p10"] == br.STRETCH_CAP and json.loads(json.dumps(sz, allow_nan=False)), sz
 
 
 def test_nan_raises_for_the_caller():

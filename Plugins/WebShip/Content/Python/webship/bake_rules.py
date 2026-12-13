@@ -206,6 +206,12 @@ def uv_summary(uvs: list, pos: list | None) -> dict:
         ratios = [abs(_tri_area2(*q)) / 2 / a for q, a in zip(uvs, m2s) if a > 1e-10]
         if len(ratios) >= STRETCH_MIN_TRIS:
             mean = sum(ratios) / len(ratios)
+            if mean <= 0:
+                # every triangle has zero UV area: the lightmap UVs are collapsed to points (a Blender mesh exported with
+                # no UV map: USD writes a zero channel). Worst stretch, so the regen rule picks it up; was a
+                # ZeroDivisionError that failed the whole audit (Blender Classroom, 2026-12-13)
+                out["stretch_p90_p10"] = STRETCH_CAP
+                return out
             ratios.sort()
             p10, p90 = ratios[int(0.1 * (len(ratios) - 1))] / mean, ratios[int(0.9 * (len(ratios) - 1))] / mean
             out["stretch_p90_p10"] = round(min(p90 / p10, STRETCH_CAP), 2) if p10 > 0 else STRETCH_CAP

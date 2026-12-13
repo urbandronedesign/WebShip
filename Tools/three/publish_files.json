@@ -13,6 +13,8 @@
       { "name": "glass_presets.json", "why": "the project's own glass tints (glass.js), optional" },
       { "name": "effects.json" },
       { "name": "tour.json" },
+      { "name": "look.json", "why": "a Blender scene's look (look_export.py): the viewer tone maps with Blender's display LUT instead of ACES" },
+      { "name": "look_lut.png", "why": "look.json lut.file: Blender's display chain as a 3D LUT strip" },
       { "name": "credits.json" },
       { "name": "thumb.jpg", "fallback": "../thumb.jpg", "why": "the loading screen's picture, named by site.json" }
     ],
@@ -55,6 +57,7 @@
       { "literal": "scene/glass_presets.json", "served": "scene/glass_presets.json" },
       { "literal": "scene/effects.json", "served": "scene/effects.json" },
       { "literal": "scene/tour.json", "served": "scene/tour.json" },
+      { "literal": "look.json", "served": "scene/look.json", "why": "look.js loadLook: base 'scene/' + 'look.json'" },
       { "literal": "scene/credits.json", "served": "scene/credits.json" },
       { "literal": "scene/audio/", "served": "scene/audio/", "why": "audio.js: scene/audio/audio.json and the sound files it names" },
       { "literal": "audio.json", "served": "scene/audio/audio.json" },
@@ -72,7 +75,8 @@
       { "from": "a lighting scenario's lights.json (layers.json scenarios[].lights) and its sky", "served": "scene/scene_c/layers/" },
       { "from": "scene.gltf buffers / images", "served": "scene/scene_c/" },
       { "from": "impostors.json atlases", "served": "scene/scene_c/impostors/" },
-      { "from": "site.json thumb", "served": "scene/thumb.jpg" }
+      { "from": "site.json thumb", "served": "scene/thumb.jpg" },
+      { "from": "look.json lut.file", "served": "scene/look_lut.png" }
     ]
   }
 }

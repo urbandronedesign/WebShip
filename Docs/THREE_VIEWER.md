@@ -368,8 +368,10 @@ Combine with `&`, e.g. `?xrscale=0.8&mirrors=0`.
 | `raw=1` | | Load the uncompressed `scene.glb` |
 | `tier=quest\|hd` | by device | Quality tier (an export made with `"tiers": true`): `hd` loads `scene_c_hd/`, `quest` loads `scene_c/`. Default: `hd` on a desktop GPU, `quest` on a headset, a phone or tablet, or a software renderer. Ignored without an HD tier |
 | `view=scene\|collision` | `scene` when there is one | Start view |
-| `exposure=<x>` | auto | Tone-mapping exposure. Default: measured once at the start view (log average of the middle 80 % of the linear luminance, set to 0.18; clamped 0.25-64), like UE's eye adaptation |
+| `exposure=<x>` | auto | Tone-mapping exposure. Default: measured once at the start view (log average of the middle 80 % of the linear luminance, set to 0.18; clamped 0.25-64), like UE's eye adaptation. With the Blender look: Blender's own, fixed (look.json `exposure_scale`) |
 | `autoexposure=0` | on | Exposure 1.0 instead of the measured one |
+| `look=aces\|blender` | `blender` when the export has `look.json` | `aces`: three's ACES filmic curve (the Twinmotion / Unreal default) on a Blender scene. `blender`: Blender's display transform as baked by Blender (see 8, "Blender look") |
+| `autoexp=1` (or `autoexposure=1`) | off with the Blender look | Auto exposure on a Blender-look scene too (it replaces Blender's exposure); `autoexp=0` = `autoexposure=0` |
 | `fill=0` | on | No sun / sky fill on the meshes without a lightmap (they get the probe's diffuse only) |
 | `irr=0` | on | The meshes without a lightmap keep the one sun / sky fill measured at the start point (default: each gets the reflection probes' irradiance at its own position, see 8) |
 | `dirlm=0` | on | UE's constant lightmap Directionality 0.6 instead of the directional term (A/B; the directional term needs coefficient 1's scale / add in the export, see 8) |
@@ -468,6 +470,7 @@ and the Lightmass bake already has the bounce and AO.
 | --- | --- |
 | `index.html` | Import map (three 0.186.1, three-mesh-bvh 0.9.16), HUD, help line |
 | `main.js` | Loads everything, desktop walk / orbit, keys, the render loop, the WebXR block; `window.__app` for tests |
+| `look.js` | The Blender look: `look.json` + `look_lut.png` as three's `CustomToneMapping` (a 3D texture sampled through a log2 shaper), the TSL twin for `?post=`, the CPU lookup (photo mode) and the grey-axis inverse (SSR history) |
 | `physics.js` | Capsule walker (three-mesh-bvh shapecast on "solid"), `teleportTarget`, `standProblem` |
 | `lightmap.js` | Decodes `EPIC_lightmap_textures` (UE `GetLightMapColorHQ`) for WebGL; `makeMaterial`, `applyEpicLightmaps`, `assignMaterials`. One lightmap texture copy per UV channel (UE packs UV1 and UV2 meshes into one atlas). `FILL`: meshes without a lightmap (UE lights them from the volumetric lightmap, not exported) get the Static sun from `lights.json`, unshadowed, plus a sky/ground fill measured at eye height over the start (`setUnlitSun`, `setUnlitFill`). WebGL only |
 | `material_features.js` | After load: clearcoat roughness floor 0.15, default sheen roughness 0.5, transmission -> clear glass on a headset (`?glass=`) |
@@ -507,6 +510,7 @@ and the Lightmass bake already has the bounce and AO.
 | File | Role |
 | --- | --- |
 | `serve.py` | Local server (`--project`, `--port`); sends `Cache-Control: no-store` |
+| `look_export.py` | export-all step `look`: a Blender scene's sidecar `look` row + `look_lut.png` -> `three/look.json` + `look_lut.png` (SKIP otherwise, a stale pair removed) |
 | `serve_https.py` | The same server over HTTPS on all interfaces, for the Quest Browser without adb (`--project`, `--port`, `--cert`/`--key`); makes a per-PC self-signed certificate (section 2) |
 | `cull_small.mjs` | Distance-cull policy of `compress.mjs`: size class and `extras.wsCullDistance` per small static node, and the nodes it leaves alone |
 | `web_tiers.mjs` | Quality tiers (`compress.mjs`): the encoding key that decides which textures the two tiers share, the file sharing (`../scene_c/` URIs) and the per-profile budget check |
@@ -1003,6 +1007,38 @@ change one thing, resolution last. `?debug` shows ms median / p95, fps, scale, f
 textures and geometries.
 
 **Specular occlusion and probe placement.** A probe cube is captured in the middle of its room, so on a surface in a dark corner its reflection would still show the bright room. The probe radiance (the only indirect specular) is multiplied by Lagarde's `saturate( pow( ao + N.V, exp2( -16 roughness - 1 ) ) - 1 + ao )`, in both renderer paths (GLSL in `lightmap_decode.js` `SPEC_OCC_GLSL`, appended to three's `lights_fragment_maps` after the diffuse indirect is known; TSL in `lightmap_node.js`, on the probe node). `ao` = the luminance of the surface's diffuse indirect (the decoded lightmap, or the probes' SH for meshes without one) over the level that exposes to middle grey on a 0.5 albedo, `0.36 PI / exposure`, set once at load from the exposure. The automatic probes take their cell from the room (floor's longest side / 6, 2-6 m), sit 1.2 m above the floor at the cell centres, slide to a free neighbouring cell (or are dropped) when the centre lies inside a collision solid, and their boxes run from the floor to the ceiling found by rays against the collider.
+
+### Blender look (Docs/PLAN_BLENDER_BAKE.md L1)
+
+A Blender scene is shown the way Blender displays it. The Blender export bakes Blender's own display chain (view transform,
+look, curves, white balance, gamma, display: Standard, Filmic, AgX, anything Blender's OCIO config has) into a 65^3 LUT
+(`Tools/blender/webship_export/look.py`, Tools/blender/README.md "Look"); export-all's `look` step writes
+`three/look.json` (`view_transform`, `look`, `exposure`, `per_watt`, `exposure_scale`, `lut`, `glare`, `not_reproduced`)
+and copies `look_lut.png`. With `look.json` present (and not `?look=aces`):
+
+- **Tone mapping** is `THREE.CustomToneMapping`, in the material shaders like ACES (no extra pass, no render target:
+  WebXR multiview on the Quest included): scene linear x `toneMappingExposure` -> `t = (log2 x + 15) / 24` -> one
+  trilinear fetch of the LUT (an RGBA8 `Data3DTexture`, 1.1 MB) -> the display value Blender writes, decoded to linear
+  because three's output step encodes it again. The LUT reaches every program through each `ShaderLib` entry's
+  uniforms (its `clone()` returns itself: one texture); ShaderMaterials that include `<tonemapping_fragment>` spread
+  `LOOK_UNIFORMS` (particles). Cost per pixel: a log2 and one 3D texture fetch, against ACES' two 3x3 matrices and a
+  rational fit.
+- **Exposure** = `exposure_scale` = 2^(Blender exposure) / `per_watt` (the Cycles lightmaps are in Unreal's units x
+  `per_watt`, PLAN_BLENDER_BAKE C3), so the values Cycles rendered reach the LUT. Auto exposure is off (Blender's exposure
+  is fixed, as in the Cycles render) unless `?autoexp=1`; `?exposure=` still pins and `[ ]` still adjust; scenario and tour
+  exposure changes multiply it as before.
+- **SSR** undoes the look in its history pass along the LUT's grey axis (exact for Standard, a per-channel curve; the
+  neutral axis's inverse for Filmic / AgX). **Photo mode** applies the LUT on the CPU (trilinear, as the GPU).
+- **WebGPU** (`?post=`): no CustomToneMapping there; the renderer's tone mapping is `NoToneMapping` and post.js applies
+  the same chain in TSL (`texture3D`) on the pipeline's output (off in the collision view).
+- The compositor (`look.json glare`, `not_reproduced`) is listed, not applied: a desktop-only bloom matching Glare is
+  optional and not built (the Classroom's render does not run its compositor). `film_transparent` is not reproduced:
+  the viewer draws its sky behind the windows.
+
+Classroom (`renderCam`, 1280x720, the C3 export, compared with the Cycles render by compare6.py): ACES with auto exposure
+(what the viewer showed) median 0.203 (+0.65 stop), SSIM 0.635; LinearToneMapping x 1/per_watt (the comparisons' trick)
+0.102 (-0.33), 0.706; the Blender look as the browser shows it 0.103 (-0.32), 0.707. The remaining gap is the lighting
+(C3's open items), not the curve.
 
 ## 9. Testing
 

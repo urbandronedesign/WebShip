@@ -11,6 +11,7 @@
 // emissive ones (fire, candle) are additive and light the room through a small pool of flickering PointLights.
 // WebGLRenderer only (GLSL ShaderMaterial): the WebGPU post-effects path gets no particles.
 import * as THREE from 'three';
+import { LOOK_UNIFORMS } from './look.js';
 
 export const DEG = Math.PI / 180, G = 9.81;
 export const LOD_NEAR = 40, LOD_FAR = 80, LOD_MARGIN = 2;      // m: half the count beyond NEAR, asleep beyond FAR
@@ -469,6 +470,7 @@ function buildSystem(e, def, n, atlas, inst, seed) {
       uColour: { value: new THREE.Vector3(...e.params.colour) }, uCam: { value: new THREE.Vector3() },
       uRect: { value: new THREE.Vector4(...spriteRect(def.sprite)) }, uLight: { value: new THREE.Vector3(1, 1, 1) },
       uMap: { value: atlas },
+      ...LOOK_UNIFORMS,                         // the Blender look's LUT (look.js): <tonemapping_fragment> reads it
     },
     transparent: true, depthWrite: false, depthTest: true,
     blending: def.blend === 'add' ? THREE.AdditiveBlending : THREE.NormalBlending,

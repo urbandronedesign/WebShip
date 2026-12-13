@@ -347,6 +347,23 @@ Options après `--` : `--scene <nom>`, `--no-bake` (pas de cuisson des matériau
 profil .json>`, `--no-lightmap-uvs` (voir UV de lightmap plus bas). La dernière ligne affichée est
 `WEBSHIP_BLENDER_EXPORT PASS` ou `FAIL` avec la raison.
 
+### L'aspect de la scène sur le web
+
+La page web montre une scène Blender **telle que Blender l'affiche** : l'export relève la gestion des couleurs de la
+scène (**Propriétés du rendu ▸ Gestion des couleurs** : transformation d'affichage comme Standard, Filmic ou AgX, look,
+exposition, gamma, courbes, balance des blancs) et Blender lui-même la transforme en une petite table de couleurs,
+`look_lut.png`, que la visionneuse applique à chaque pixel, sur ordinateur comme dans le casque. La luminosité est
+l'exposition de Blender, fixe, comme dans votre rendu : l'exposition automatique de la visionneuse est coupée pour ces
+scènes. Les scènes Twinmotion et Unreal gardent leur rendu filmique habituel.
+
+- Réglez dans Blender l'aspect voulu avant d'exporter ; rien à régler dans WebShip.
+- **Le compositeur n'est pas reproduit** (glare, vignettage, nœuds d'étalonnage) : le rapport d'export liste ce qu'il a
+  trouvé. Étalonnez plutôt avec la transformation d'affichage, le look et les courbes si la page web doit le montrer.
+- Pour comparer avec l'ancien rendu, ajoutez `?look=aces` à l'adresse de la page ; `?autoexp=1` rétablit l'exposition
+  automatique.
+- Un export fait avant cette fonction n'a pas d'aspect : exportez à nouveau, ou lancez `Tools\blender\look_blend.py`
+  sur le `.blend` (Tools/blender/README.md).
+
 ### Que faire dans Blender
 
 - **Unités métriques.** Réglez le système d'unités de la scène sur Metric, échelle 1 (**Scene Properties ▸ Units**) et

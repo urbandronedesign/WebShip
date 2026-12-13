@@ -106,7 +106,31 @@ the box Unreal exported); per mesh `uv_hash` (Blender's loop order: the cache ch
 ## Output folder
 
 `<scene>.usdc`, `textures/`, `audio/` (speaker sounds), `webship_blender.json`, `export_report.json`, `export_report.md`,
-`wsLightmap_cache.json` + `.bin` (the lightmap UV layouts, for the light bake's `uv_cache`).
+`wsLightmap_cache.json` + `.bin` (the lightmap UV layouts, for the light bake's `uv_cache`), `look_lut.png` (the look, below).
+
+## Look (how Blender displays the scene, Docs/PLAN_BLENDER_BAKE.md L1)
+
+The export writes the sidecar's `look` row (`webship_export/look.py`, validated by `sidecar.validate_look`; optional,
+schema stays 1): `view_transform`, `look`, `exposure`, `gamma`, `display_device`, `use_curve_mapping` + `curve` (black /
+white level and the 4 curves' points), `white_balance` (`{temperature, tint}` when on, else null), `film_transparent`,
+`compositor` (`used`: the render runs it, `render.use_compositing` and a tree that is on; Blender 5.x
+`scene.compositing_node_group`, 4.x `scene.node_tree` + `use_nodes`; `glare`: each Glare node's type, quality, threshold,
+strength, size, ...; `not_reproduced`: every other node kind) and `lut`.
+
+`look_lut.png` is Blender's own display chain baked on a 65^3 lattice: each node is a scene-linear colour through a log2
+shaper (`t = (log2 x + 15) / 24`, x from 2^-15 to 2^9, 1.0 on a node), the lattice image is written by
+`Image.save_render` through the scene's view settings (dither off, 16-bit) and rounded to 8 bits; strip `N^2 x N`, pixel
+(x = r + N b, y = g). Exposure is left out (the viewer multiplies by 2^exposure) unless curves are on (Blender applies
+them before its exposure: `lut.includes_exposure`). Measured against Blender's transform on 4200 colours (8-bit levels,
+mean / p99 / max): Standard 0.13 / 0.48 / 0.49, AgX 0.19 / 1.1 / 5.3, Filmic 0.20 / 1.1 / 6.7 (maxima at the gamut edge).
+A failed bake leaves `lut` null (a warning; the viewer keeps ACES). An older export gets both without exporting again:
+
+```
+blender -b -Y <file.blend> --python Tools/blender/look_blend.py -- --out <export dir> [--scene name]
+```
+
+(`WEBSHIP_BLENDER_LOOK PASS|FAIL`; the row goes into the sidecar there.) The web export's `look` step
+(`Tools/three/look_export.py`) turns it into `three/look.json` + `look_lut.png`: Docs/THREE_VIEWER.md, "Blender look".
 
 ## Tests
 
@@ -114,10 +138,12 @@ the box Unreal exported); per mesh `uv_hash` (Blender's loop order: the cache ch
 python Tools/blender/tests/test_sidecar.py                                              # no Blender needed
 python Tools/blender/tests/test_lightmap_uv.py                                          # no Blender needed
 python Tools/blender/tests/test_light_bake.py                                           # no Blender needed
+python Tools/blender/tests/test_look.py                                                 # look shaper, strip, PNG, no Blender
 python Tools/three/tests/test_cyclesmaps.py                                             # C3 matching + plan, no Blender
 blender -b -Y --factory-startup --python Tools/blender/tests/test_export.py             # builds a scene in code
 blender -b -Y --factory-startup --python Tools/blender/tests/test_material_bake.py      # the material bake
 blender -b -Y --factory-startup --python Tools/blender/tests/test_light_bake_blender.py # the light bake (runner)
+blender -b -Y --factory-startup --python Tools/blender/tests/test_look_blender.py       # the look LUT (Standard, AgX, Filmic)
 ```
 
 ## Prim paths

@@ -183,7 +183,7 @@ def world_entry(kind, color=(0.0, 0.0, 0.0), strength=0.0, hdri=None, rotation_d
 
 
 def build_sidecar(*, blender, scene, units, exported_at, usd, objects, lights, materials,
-                  cameras, sounds, stats=None, world=None, lightmaps=None):
+                  cameras, sounds, stats=None, world=None, lightmaps=None, look=None):
     out = {
         "schema": SCHEMA,
         "blender": blender,
@@ -203,7 +203,61 @@ def build_sidecar(*, blender, scene, units, exported_at, usd, objects, lights, m
         out["world"] = world
     if lightmaps is not None:
         out["lightmaps"] = lightmaps
+    if look is not None:
+        out["look"] = look
     return out
+
+
+def validate_look(lk):
+    """`look` is optional (added after schema 1 shipped, Docs/PLAN_BLENDER_BAKE.md L1; webship_export/look.py): how
+    Blender displays the scene (view transform, look, exposure, gamma, display, curves, white balance, film
+    transparency, compositor) and the 3D LUT of that display chain baked next to the USD (lut: null when not baked)."""
+    if not isinstance(lk, dict):
+        return ["look must be an object"]
+    errs = []
+    for k in ("view_transform", "look", "display_device"):
+        if not (isinstance(lk.get(k), str) and lk[k]):
+            errs.append("look.%s must be a non-empty string" % k)
+    for k in ("exposure", "gamma"):
+        if not _is_num(lk.get(k)):
+            errs.append("look.%s must be a number" % k)
+    if _is_num(lk.get("gamma")) and lk["gamma"] <= 0:
+        errs.append("look.gamma must be over 0")
+    for k in ("use_curve_mapping", "film_transparent"):
+        if not isinstance(lk.get(k), bool):
+            errs.append("look.%s must be a bool" % k)
+    cv = lk.get("curve")
+    if lk.get("use_curve_mapping") is True:
+        if not (isinstance(cv, dict) and isinstance(cv.get("curves"), list) and len(cv["curves"]) == 4
+                and all(isinstance(c, list) and len(c) >= 2 and all(isinstance(p, list) and len(p) == 2
+                                                                  and all(_is_num(x) for x in p) for p in c)
+                        for c in cv["curves"])):
+            errs.append("look.curve needs 4 curves (combined, R, G, B) of [x, y] points when use_curve_mapping")
+    wb = lk.get("white_balance")
+    if wb is not None and not (isinstance(wb, dict) and _is_num(wb.get("temperature")) and _is_num(wb.get("tint"))):
+        errs.append("look.white_balance must be null or {temperature, tint}")
+    comp = lk.get("compositor")
+    if not (isinstance(comp, dict) and isinstance(comp.get("used"), bool) and isinstance(comp.get("glare"), list)
+            and isinstance(comp.get("not_reproduced"), list)):
+        errs.append("look.compositor needs used (bool), glare (list), not_reproduced (list)")
+    lut = lk.get("lut")
+    if lut is not None:
+        if not isinstance(lut, dict):
+            return errs + ["look.lut must be null or an object"]
+        if not _rel_path_ok(lut.get("file")):
+            errs.append("look.lut.file must be a relative path")
+        n = lut.get("size")
+        if not (isinstance(n, int) and not isinstance(n, bool) and 2 <= n <= 256):
+            errs.append("look.lut.size must be an integer in 2..256")
+        sh = lut.get("shaper")
+        if not (isinstance(sh, dict) and sh.get("kind") == "log2" and _is_num(sh.get("lo")) and _is_num(sh.get("hi"))
+                and sh["hi"] > sh["lo"]):
+            errs.append("look.lut.shaper must be {kind: log2, lo, hi} with hi over lo")
+        if lut.get("encoding") != "srgb8":
+            errs.append("look.lut.encoding must be srgb8")
+        if not isinstance(lut.get("includes_exposure"), bool):
+            errs.append("look.lut.includes_exposure must be a bool")
+    return errs
 
 
 def validate_lightmaps(lm):
@@ -389,6 +443,8 @@ def validate_sidecar(sc):
         errs.extend(validate_stats(sc["stats"]))
     if "lightmaps" in sc:
         errs.extend(validate_lightmaps(sc["lightmaps"]))
+    if "look" in sc:
+        errs.extend(validate_look(sc["look"]))
     if not isinstance(sc["sounds"], list):
         errs.append("sounds must be a list")
     else:

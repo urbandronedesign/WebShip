@@ -262,9 +262,29 @@ export function acesInverse(rgb, exposure) {
   return mulCols(inv3(ACES_IN), v).map(x => Math.max(0, x) * 0.6 / exposure);
 }
 const glMat = m => `mat3( ${m.map(c => `vec3( ${c.map(x => x.toFixed(8)).join(', ')} )`).join(', ')} )`;
+// the Blender look's inverse (look.js lookInverse): per channel along the LUT's grey axis (display-linear nodes, the
+// value CustomToneMapping returns) back to the shaper, then to scene linear / exposure. Exact for Standard (a
+// per-channel curve); for Filmic / AgX the neutral axis's inverse, like the ACES one above. '' without a look.
+function lookInverseGlsl(look) {
+  if (!look) return 'vec3 wsLookInverse( vec3 y ) { return y / uExposure; }';
+  const n = look.n, sh = look.shaper, d = Array.from(look.diag);
+  let top = n - 1;
+  while (top > 0 && d[top - 1] >= d[n - 1]) top--;
+  return /* glsl */`const float WS_LOOK_DIAG[ ${n} ] = float[ ${n} ]( ${d.map(x => x.toFixed(7)).join(', ')} );
+float wsLookInv1( float y ) {
+	float k = ${top}.0;
+	if ( y <= WS_LOOK_DIAG[ 0 ] ) k = 0.0;
+	else for ( int i = 0; i < ${n - 1}; i ++ ) {
+		float a = WS_LOOK_DIAG[ i ], b = WS_LOOK_DIAG[ i + 1 ];
+		if ( y <= b && b > a ) { k = float( i ) + ( y - a ) / ( b - a ); break; }
+	}
+	return exp2( ${sh.lo.toFixed(1)} + k / ${(n - 1).toFixed(1)} * ${(sh.hi - sh.lo).toFixed(1)} );
+}
+vec3 wsLookInverse( vec3 y ) { return vec3( wsLookInv1( y.r ), wsLookInv1( y.g ), wsLookInv1( y.b ) ) / uExposure; }`;
+}
 // history: the lit colour back in linear HDR + the linear depth (metres along -z; the sky = far). uTone: 1 = the canvas
-// look is ACES (the lit view), 0 = none (the collision view)
-const HIST_FRAG = /* glsl */`
+// look is ACES (the lit view), 2 = the Blender look (look.js), 0 = none (the collision view)
+const histFrag = look => /* glsl */`
 #include <packing>
 uniform sampler2D tColor;
 uniform sampler2D tDepth;
@@ -280,11 +300,12 @@ vec3 wsAcesInverse( vec3 y ) {
 	vec3 v = ( - b + sqrt( b * b - 4.0 * a * k ) ) / ( 2.0 * a );
 	return max( ${glMat(inv3(ACES_IN))} * v, 0.0 ) * 0.6 / uExposure;
 }
+${lookInverseGlsl(look)}
 void main() {
 	float d = texture2D( tDepth, vUv ).x;
 	float z = - perspectiveDepthToViewZ( d, uNear, uFar );
 	vec3 disp = sRGBTransferEOTF( vec4( texture2D( tColor, vUv ).rgb, 1.0 ) ).rgb;
-	vec3 lin = uTone > 0.5 ? wsAcesInverse( disp ) : disp;
+	vec3 lin = uTone > 1.5 ? wsLookInverse( disp ) : uTone > 0.5 ? wsAcesInverse( disp ) : disp;
 	gl_FragColor = vec4( lin, min( z, 60000.0 ) );
 }
 `;
@@ -296,14 +317,15 @@ void main() { gl_FragColor = texture2D( tColor, vUv ); }
 `;
 
 // renderer, scene, camera: the live ones. half: the history at half resolution (the march reads 4x fewer texels).
+// look: look.js's loaded look (a Blender scene), so the history undoes the Blender look instead of ACES.
 // Returns { render(), withOn(fn), dispose(), stats }
-export function createSSR({ renderer, scene, camera, half = false }) {
+export function createSSR({ renderer, scene, camera, half = false, look = null }) {
   const quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
   quad.frustumCulled = false;
   const quadScene = new THREE.Scene();
   quadScene.add(quad);
-  const histMat = new THREE.ShaderMaterial({ vertexShader: QUAD_VERT, fragmentShader: HIST_FRAG, depthTest: false, depthWrite: false, toneMapped: false,
+  const histMat = new THREE.ShaderMaterial({ vertexShader: QUAD_VERT, fragmentShader: histFrag(look), depthTest: false, depthWrite: false, toneMapped: false,
     uniforms: { tColor: { value: null }, tDepth: { value: null }, uNear: { value: 0.05 }, uFar: { value: 2000 }, uExposure: { value: 1 }, uTone: { value: 1 } } });
   const outMat = new THREE.ShaderMaterial({ vertexShader: QUAD_VERT, fragmentShader: OUT_FRAG, depthTest: false, depthWrite: false, toneMapped: false,
     uniforms: { tColor: { value: null } } });
@@ -355,7 +377,8 @@ export function createSSR({ renderer, scene, camera, half = false }) {
     histMat.uniforms.uNear.value = camera.near;
     histMat.uniforms.uFar.value = camera.far;
     histMat.uniforms.uExposure.value = renderer.toneMappingExposure;
-    histMat.uniforms.uTone.value = renderer.toneMapping === THREE.ACESFilmicToneMapping ? 1 : 0;
+    histMat.uniforms.uTone.value = renderer.toneMapping === THREE.ACESFilmicToneMapping ? 1
+      : renderer.toneMapping === THREE.CustomToneMapping && look ? 2 : 0;
     renderer.autoClear = false;
     blit(histMat, histRT);
     // the history's camera: the one this frame was drawn with

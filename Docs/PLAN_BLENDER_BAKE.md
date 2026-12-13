@@ -407,6 +407,40 @@ nearly the same as the Cycles camera render; artefacts on the little meshes and 
 
 Quality presets after L1–L5: *Final* = 2048 spp, atlas cap 4096 on desktop (2048 on Quest), detail AO on.
 
+### L1 progress (2026-12-13): the camera look
+
+**Built**: the add-on writes the sidecar's `look` row (`webship_export/look.py`, `sidecar.validate_look`, schema stays 1:
+view transform, look, exposure, gamma, display, curves + points, white balance, film transparent, the compositor:
+`used`, its Glare nodes, the other node kinds as not reproduced; 5.x `compositing_node_group` and 4.x `node_tree`) and
+bakes **`look_lut.png`**: a 65^3 lattice through a log2 shaper (log2 x from -15 to +9: 12.5 stops under middle grey, 11.5
+over, 0.375 stop a step, 1.0 on a node so Standard's clip is exact) pushed through Blender's own colour management by
+`Image.save_render` (16-bit, dither off), rounded to 8 bits, strip N^2 x N. Exposure is kept out of the LUT (the viewer
+multiplies) unless curves are on. Accuracy against Blender's transform on 4200 colours (8-bit levels, mean / p99 / max):
+Standard 0.13 / 0.48 / 0.49 (33^3: 0.22 / 1.5 / 1.6), AgX 0.19 / 1.1 / 5.3, Filmic 0.20 / 1.1 / 6.7 (maxima at the gamut
+edge). Sanity: Blender 5.3's AgX vs three's AgXToneMapping on a grey ramp, mean 4.7 / max 13.8 levels (three's is a fit,
+through a 2.2 power). `look_blend.py` adds it to an older export. export-all step **`look`** (`look_export.py`) ->
+`three/look.json` (`exposure_scale` = 2^exposure / per_watt) + `look_lut.png`; the viewer (`look.js`) tone maps with it as
+`CustomToneMapping` (WebXR / Quest included), auto exposure off unless `?autoexp=1`, `?look=aces` for the old curve; SSR's
+history, photo mode and the WebGPU path (`post.js`, TSL) follow it.
+
+The Classroom renders with Standard (no look, exposure 0, gamma 1, sRGB, no curves); its compositor (glare, vignette,
+dust, grading) is NOT run by its render (`render.use_compositing` false), so the viewer adds no glare.
+
+**Gate met**, C3 export copied to `<data_root>\exports\ClassroomL1\site`, renderCam as the browser shows it
+(`<data_root>\exports\ClassroomL1\side_by_side.png` + `.json`):
+
+| | Median luma (stops) | SSIM vs Cycles |
+| --- | --- | --- |
+| Cycles render | 0.129 | 1 |
+| ACES + auto exposure (the viewer until L1) | 0.203 (+0.65) | 0.635 |
+| LinearToneMapping x 1/per_watt (the comparison trick) | 0.102 (-0.33) | 0.706 |
+| **L1: Blender look** | 0.103 (**-0.32**) | **0.707** |
+| L1 on the WebGPU path (`?post=gtao`, TSL look + GTAO) | 0.093 (-0.47) | 0.709 |
+
+`?post=` had not loaded since the anisotropy setting (`renderer.capabilities` is WebGL-only): fixed. What still differs is the light, not the curve: C3's open items (the black alphabet strip and papers, the dark doorway,
+the left wall), Unreal-captured reflections (L5), small-mesh blotches (L2). Open: a desktop bloom for scenes whose render
+runs a Glare node; non-sRGB display devices are shown on an sRGB canvas.
+
 ## 7. Risks
 
 - **Bake time.** Per-object Cycles bakes with high samples on hundreds of placements: mitigated by density bands,

@@ -111,6 +111,29 @@ def sidecar(hdr_path: str | Path | None = None) -> dict:
     return json.loads(hdr.with_suffix(".json").read_text(encoding="utf-8"))
 
 
+def _hdri_sun_tool() -> Path | None:
+    """Tools/hdri_sun.py: in the toolkit machine.json names (webship_root) first, then next to this plugin when it runs
+    from the repo (Plugins/WebShip/... -> the repo root). The plugin installed in the engine
+    (<Engine>/Plugins/Marketplace/WebShip) has no Tools/ beside it: only the machine.json root finds the script there,
+    and without it every sky downloaded from the panel failed with "has no sun file" (BlendClassroom, 2026-12-13)."""
+    roots = []
+    try:
+        from webship import machine
+        r = machine.webship_root()
+        if r:
+            roots.append(Path(r))
+    except Exception:  # noqa: BLE001 - no machine.json: the repo layout below
+        pass
+    here = Path(__file__).resolve()
+    if len(here.parents) > 5:
+        roots.append(here.parents[5])
+    for root in roots:
+        tool = root / "Tools" / "hdri_sun.py"
+        if tool.is_file():
+            return tool
+    return None
+
+
 def ensure_sidecar(hdr_path: str | Path) -> dict:
     """The sidecar of a .hdr, written first when it is missing (Tools/hdri_sun.py's analysis, loaded from the repo:
     the presets and the Twinmotion sky bring theirs; a custom file the user picked does not). Raises RuntimeError saying
@@ -119,8 +142,8 @@ def ensure_sidecar(hdr_path: str | Path) -> dict:
     hdr = Path(hdr_path)
     side = hdr.with_suffix(".json")
     if not side.is_file():
-        tool = Path(__file__).resolve().parents[5] / "Tools" / "hdri_sun.py"
-        if not tool.is_file():
+        tool = _hdri_sun_tool()
+        if tool is None:
             raise RuntimeError(f"{hdr.name} has no sun file ({side.name}) and Tools/hdri_sun.py is not here to make one")
         spec = importlib.util.spec_from_file_location("ws_hdri_sun", tool)
         mod = importlib.util.module_from_spec(spec)

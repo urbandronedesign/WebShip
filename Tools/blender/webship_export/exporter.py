@@ -517,6 +517,14 @@ def _export_inner(out_dir, scene, report, undo, bake_opts=None, lm_opts=None):
     if lm_on:
         lm_cfg = lmu.settings_from(lm_opts.get("settings"))
         lm_res = lmu.make_lightmap_uvs(scene, lm_cfg, lm_opts.get("mode") or "auto", undo=undo, report=report)
+        # the layouts for the light bake (job key uv_cache): it puts them back on the same geometry instead of laying
+        # every mesh out a second time (C3; a cache that does not fit is ignored mesh by mesh)
+        try:
+            cpath = lmu.save_layout_cache(out_dir, lm_res["meshes"], {m.name: m for m in bpy.data.meshes})
+            if cpath:
+                report.setdefault("lightmap_uvs", {})["cache"] = os.path.basename(cpath)
+        except Exception as e:                      # never fails the export
+            report["warnings"].append("lightmap UV cache not written: %s" % e)
 
     # --- (4) the USD export -------------------------------------------------------------
     usd_name = sc.safe_prim_name(scene.name) + ".usdc"

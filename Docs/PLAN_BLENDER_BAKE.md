@@ -194,6 +194,61 @@ Open: the 2 meshes C1 cannot lay out are not baked (coat, Loft01); papers whose 
 raised layout is redone); lightmap UVs are made twice (export and bake: deterministic, `uv_hash` lets C3 check);
 predicted prim paths under collection instances (C3 matches by instancer + object + matrix).
 
+### C3 progress (2026-12-13): Cycles lightmaps in the web export
+
+**Built**: `export-all.ps1` step **`cyclesmaps`** (after `gltf`; default only when intake `lighting.baker` is `"cycles"`,
+default `"lightmass"`; `lighting.cycles` = the bake job's keys, `blend` when intake has no `source_blend`).
+`Tools/three/cyclesmaps.py plan` writes `<Project>\WebShip\cycles\job.json` and says whether the bake is stale (no
+bake.json, `stamp.json` missing, the .blend's size / time or the job changed); Blender bakes through `bake_blend.py`
+(`-b -Y`); `cycles_lightmaps.mjs` then runs `cyclesmaps.py match`, encodes each EXR into UE HQ (coefficient 0 =
+`lightmap_codec.encodeTexel` with k = 1, colour x `per_watt` / 0.6, Scale / Add per atlas: UVW to its 99.9th percentile,
+LogL from the black point to the brightest texel; coefficient 1 neutral, no `lightmapScale1`: the viewer's constant 0.6
+until C4) and swaps it into scene.glb (kept: `scene_lightmass.glb`; `--restore` when the baker goes back). Lightmass
+entries no node uses are dropped, so compress prunes their atlases. `denoise` is skipped on a Cycles scene unless `web`
+`denoise` true. **Units**: the encode multiplies by `per_watt`, so the Cycles maps are in Unreal's units like everything
+else in the export (Lightmass fallbacks, probes, sky); the viewer shot is then at x 1/per_watt like the six-way's Unreal
+images.
+
+**Matching** (`cyclesmaps.py`): names cannot carry it (the USD writer renames data prims under collection instances;
+Unreal labels actors after the mesh prim and dedups identical meshes: node `Cylinder_027_frozen_0` draws
+`SM_Cylinder_055_frozen`). A node and a placement pair when Blender's matrix in the glTF frame (x, z, -y) equals the
+node's world matrix (1 mm, 1e-3), then on the **lightmap UV signature** of the node's lightmap channel (area within 5 %,
+area-weighted centroid within one texel: `lightmap_uv.uv_signature`, order-free; bake.json's loop-order `uv_hash` cannot
+survive USD -> Unreal -> glTF), with the evaluated mesh's local box and the name as tie-breaks (a chair's parts share its
+matrix). The bake now records `uv_sig` + `bbox` per placement on its EVALUATED mesh (subdivision: the base cage's box
+missed 60 nodes). Unmatched nodes keep their Lightmass lightmap; a node with no lightmap keeps the viewer's unlit fill;
+all listed in `three\cyclesmaps.json`.
+
+**UV cache (C2's open item)**: the export writes `wsLightmap_cache.json` + `.bin` next to the USD (layout per loop, the
+mesh's geometry hash, the row); the bake (job `uv_cache`, set by the plan from intake `source_usd`) puts a layout back on
+a mesh of the same geometry, checked by uv_hash. Classroom: 148 of 238 baked meshes cached (the rest changed by the
+export's material bake), lightmap UVs 108 -> 35 s, bake total 121 -> 47 s; all 238 `uv_hash` equal to C2's uncached bake.
+
+**Gate, Classroom on `<projects_root>\BlendC1` / `ClassroomC1`** (C1's import, a CPU Lightmass Preview with WebShip's day
+preset, NOT Blender's lights), Production 512 spp, viewer shot from `renderCam` at LinearToneMapping x 0.3185, compared
+with the Cycles render (`<data_root>\exports\ClassroomC3\side_by_side.png` + `.json`):
+
+| | Median luma (stops) | SSIM vs Cycles |
+| --- | --- | --- |
+| Cycles render | 0.129 | 1 |
+| **C3: viewer, Cycles lightmaps** | 0.102 (**-0.33**) | **0.706** |
+| SB2 spike viewer (BlendCycles) | 0.112 (-0.20) | 0.757 |
+
+**Not met, by a hair on luminance (-0.334 stop against a third) and 0.05 SSIM under the spike**, for reasons outside the
+encode: per region, ceiling 0.00, windows -0.02, desks + floor -0.21 (spike -0.14), front wall -0.42 (spike -0.32: the
+alphabet strip is BLACK, a node refused on its UVs whose Lightmass map is black), left wall -0.52 (spike -0.12: the cork
+board's papers render black, the known alpha defect, worse on this import, and the doorway is dark). The encode itself
+round-trips to 0.3 % luminance (test). 784 of 838 lightmapped nodes on Cycles; 54 keep Lightmass: 41 refused on their UVs
+(the 9 meshes C1's intake gave Unreal-generated lightmap UVs: alphabet, plank, 3 coat-rack cubes, 20 chair Cylinder813.003,
+16 paper balls; plus 3 thumbtacks Unreal dedup'd onto one layout), 13 with no placement (glass, lamp shades, coat, Loft01,
+a wall piece). Size: lightmaps in scene_c 10.5 MB (Cycles 2048 atlas 4.4 MB + the 6 Lightmass atlases the fallback nodes
+still need, 5.6 MB) against 7.2 MB Lightmass only; scene_c 27.0 against 24.2 MB.
+
+Open (C3 follow-ups): the 41 refused nodes (fix C1's intake fallbacks, or re-encode their Lightmass texels into a small
+Cycles-units atlas so the 6 atlases go); the alphabet / papers / doorway on this import; rerun the gate on a project
+lit by Blender's own lights (BlendCycles setup) and on C8's other scenes. C4: the directional term (coefficient 1). C5:
+the Unreal preview map from the same bake.json + match.
+
 About 12 days after the spike, one opus agent per hard step (C1, C2, C4, C6), sonnet for wiring and docs, orchestrated
 as before; Blender runs can go in parallel, Unreal runs are serialised per project.
 

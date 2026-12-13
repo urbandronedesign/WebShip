@@ -191,7 +191,7 @@ class Runner:
         self.builder = builder or stagemod.build
         self.from_stage, self.only, self.dry_run, self.collect = from_stage, only, dry_run, collect
         self.tick, self.max_tries = tick, max_tries
-        self.caps = {"twinmotion": 1, "editor": int(settings["max_editors"]), "gpu": int(settings["gpus"])}
+        self.caps = {"twinmotion": 1, "blender": 1, "editor": int(settings["max_editors"]), "gpu": int(settings["gpus"])}
         self.q: queue.Queue = queue.Queue()
         self.stop = threading.Event()
         self.procs: dict = {}
@@ -389,6 +389,7 @@ class Runner:
         if s == "export":
             r = read_json(stagemod.export_dir(ps) / "result.json", {}) or {}
             ps.data["udatasmith"] = r.get("udatasmith")
+            ps.data["usd"] = r.get("usd")                      # a .blend job: what blender_intake.py --export-only wrote
             ps.data["export"] = {k: r.get(k) for k in ("assisted", "seconds", "reason")}
             if r.get("assisted"):
                 notes.append("exported in assisted mode")
@@ -453,7 +454,7 @@ class Runner:
     def dry(self) -> int:
         """Print what would run; write nothing."""
         say(f"DRY RUN batch {self.batch}: {len(self.spec['projects'])} project(s), folder {self.batch_dir}")
-        say(f"slots: twinmotion 1, editor {self.caps['editor']}, gpu {self.caps['gpu']}; projects in "
+        say(f"slots: twinmotion 1, blender 1, editor {self.caps['editor']}, gpu {self.caps['gpu']}; projects in "
             f"{self.ctx.projects_root}")
         for job in self.spec["projects"]:
             folder = self.folder(job["name"])
@@ -577,13 +578,16 @@ def _signature(p: Path) -> tuple:
 
 def inbox_items(inbox: Path) -> list[tuple[Path, list[Path], Path]]:
     """What was dropped: (the file to run, everything to move with it, the item's signature root list).
-    A top-level .tm / .udatasmith (a .udatasmith takes its <stem>_Assets folder along), or a folder holding one
+    A top-level .tm / .udatasmith (a .udatasmith takes its <stem>_Assets folder along) / .blend / .usd / .usdc (a USD
+    file stands alone: its textures are next to it, so give a folder for those), or a folder holding one
     .udatasmith (a whole export folder: its Content/ goes with it, tm_intake copies Content/Twinmotion)."""
     out = []
     for p in sorted(inbox.iterdir()):
         if p.name.startswith(".") or p.name.lower() == "defaults.json":
             continue
         if p.is_file() and p.suffix.lower() == ".tm":
+            out.append((p, [p], p))
+        elif p.is_file() and p.suffix.lower() in (".blend", ".usd", ".usdc", ".usda", ".usdz"):
             out.append((p, [p], p))
         elif p.is_file() and p.suffix.lower() == ".udatasmith":
             group = [p] + [q for q in (p.with_name(p.stem + "_Assets"),) if q.is_dir()]

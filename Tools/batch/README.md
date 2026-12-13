@@ -1,6 +1,6 @@
 # WebShip batch
 
-Runs a list of Twinmotion projects (or Datasmith exports) through the whole WebShip chain with nobody at the
+Runs a list of Twinmotion projects (or Datasmith exports, or Blender scenes) through the whole WebShip chain with nobody at the
 machine, and writes one report per batch. Plan: [Docs/PLAN_PIPELINE.md](../../Docs/PLAN_PIPELINE.md), workstream W4.
 
 Every stage calls a tool that already works on its own, so a stage that fails can be run and read by hand the usual
@@ -8,8 +8,8 @@ way ([Docs/USER_GUIDE.md](../../Docs/USER_GUIDE.md) section 6):
 
 | Stage | What runs | At once on one machine |
 | --- | --- | --- |
-| `export` | the Twinmotion driver (`Tools/twinmotion/driver.py`): `.tm` → `.udatasmith`. Skipped when the job gives a `.udatasmith` | 1 (one Twinmotion) |
-| `import` | `Tools/tm_intake.py --udatasmith`: scene check, new project in `projects_root`, headless import | `max_editors` |
+| `export` | the Twinmotion driver (`Tools/twinmotion/driver.py`): `.tm` → `.udatasmith`. For a `.blend`: Blender headless (`-b -Y`, `Tools/blender_intake.py --export-only`) → `.usdc` + sidecar, in `<batch>\<project>\export`. Skipped when the job gives a `.udatasmith` or a `.usd` / `.usdc` | 1 (one Twinmotion), 1 (one Blender) |
+| `import` | `Tools/tm_intake.py --udatasmith`: scene check, new project in `projects_root`, headless import. For a `.blend` / `.usd` / `.usdc`: `Tools/blender_intake.py` (USD import, flattened to static meshes, lightmap UVs) | `max_editors` |
 | `prepare` | the job's `profile` and `intake` written into the project's `WebShip/intake.json`, then `tm-step.ps1` plan, optimize, materials, impostors, lighting, audit, effects, start, vr, ship (ship only with `"prep_stage": "edit"`): the `-Step all` chain up to the bake | `max_editors` |
 | `bake` | `tm-step.ps1` bake (`-Quality` from the job) and bakereport; testbake + testbake_gate first when `lighting.bake_gate` is `measured`. Skipped for dynamic lighting (exteriors), as `all` does | `gpus` |
 | `web` | `Tools/three/export-all.ps1`, then the site folder (`three.py site`, into `<project>\Saved\WebShip\Three-Site`) | `max_editors` |
@@ -30,6 +30,8 @@ the same project never run at the same time.
   "defaults": {"profile": null, "quality": "Production", "outputs": ["web", "quest_app"]},
   "projects": [
     {"tm": "D:\\Scenes\\Serre\\Serre.tm", "name": "Serre"},
+    {"tm": "D:\\Scenes\\Classroom\\classroom.blend", "name": "Classroom", "profile": "interior",
+     "intake": {"lighting": {"drop_blender_lights": ["exterior_fillLight"]}}},
     {"tm": "D:\\Exports\\Loft\\Loft.udatasmith", "name": "Loft", "quality": "Medium",
      "intake": {"lighting": {"preset": "golden_hour"}}},
     {"tm": "D:\\Scenes\\Office.tm", "timeout_min": {"bake": 480}}
@@ -49,14 +51,14 @@ A CSV has no `defaults` block: put one in a file and pass `--defaults defaults.j
 
 | Key | Meaning | Default |
 | --- | --- | --- |
-| `tm` | the `.tm`, or a `.udatasmith` (then there is no export stage). Keep the export's `_Assets` and `Content` folders next to it | required |
+| `tm` | the `.tm`, a `.udatasmith` (then there is no Twinmotion export stage; keep the export's `_Assets` and `Content` folders next to it), a `.blend` (the export stage runs Blender 4.2+ headless: `blender_exe` of `machine.json`, else the newest in Program Files), or a `.usd` / `.usdc` exported from Blender (no export stage; keep its `textures` folder and `webship_blender.json` beside it) | required |
 | `source_tm` | with a `.udatasmith` `tm`: the `.tm` it was exported from, recorded in `intake.json` so the Twinmotion sounds (WAV, volume, range) come through. Without it the sound emitters carry no audio. Also a CSV column | none |
 | `name` | the Unreal project's name: a letter, then letters, digits or `_`, 20 characters at most. Names must be unique in the batch | from the file name |
 | `profile` | `exterior`, `interior`, `large_site`, `product`: saved as your choice in `intake.json`; `null` lets the plan step decide | `null` |
 | `quality` | bake quality: `Preview`, `Medium`, `High`, `Production` | the project's own |
 | `outputs` | `web` (site folder) and / or `quest_app` (Quest app) | both |
 | `intake` | anything to merge into the project's `intake.json` before the prepare stage (same keys as by hand) | none |
-| `timeout_min` | minutes per stage, e.g. `{"bake": 480}` | export 60, import 120, prepare 240, bake 240 (or from the scene size), web 120, app 30, publish 30 |
+| `timeout_min` | minutes per stage, e.g. `{"bake": 480}`; for a `.blend`, `export` is Blender's own limit (60 by default: raise it for a big scene) | export 60, import 120, prepare 240, bake 240 (or from the scene size), web 120, app 30, publish 30 |
 | `reuse_project` | `true` allows a project folder that already exists. Otherwise the batch refuses to import into a folder it did not create | `false` |
 | `publish`, `publish_command` | `"site"` and an argument list (`{site}`, `{project}`, `{name}` are filled in) | off |
 
@@ -117,6 +119,8 @@ Open `report.html` while the batch runs: it is rewritten after every stage.
 
 - a `.tm` file;
 - a `.udatasmith` file (its `<name>_Assets` folder is moved with it);
+- a `.blend` or a `.usd` / `.usdc` (the file alone is moved: a `.blend` that links other files, or a USD with
+  textures, goes in a batch.json job instead, pointing at where those files are);
 - a folder holding exactly one `.udatasmith`: a whole Twinmotion export folder, with its `Content` folder.
 
 `<data_root>\inbox\defaults.json` (the same keys as a `defaults` block) is applied to every dropped item. Leave

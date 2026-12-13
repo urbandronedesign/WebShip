@@ -15,7 +15,9 @@ batch.csv: a header row with the columns tm,name,profile,quality,outputs (only t
 ";" or spaces ("web;quest_app"). An empty cell = the default. A CSV has no defaults block: pass --defaults <file>.
 
 Keys (defaults block and per project; a project key wins, "intake" and "timeout_min" are merged key by key):
-    tm             the Twinmotion project (.tm) or a Datasmith export (.udatasmith: the export stage is skipped)
+    tm             the Twinmotion project (.tm), a Datasmith export (.udatasmith: the export stage is skipped), a Blender
+                   scene (.blend: the export stage runs Blender headless) or a USD already exported from Blender
+                   (.usd, .usdc, .usda, .usdz: no export stage)
     source_tm      optional, with a .udatasmith "tm": the .tm that export came from. It is recorded in intake.json
                    ("source_tm") so the Twinmotion sounds (and the inventory) can be read; without it the sound emitters
                    are found by label only and carry no audio file
@@ -53,6 +55,8 @@ OUTPUTS = ("web", "quest_app")
 PUBLISH = (False, "site")
 CSV_COLUMNS = ("tm", "name", "profile", "quality", "outputs", "source_tm")
 PROJECT_ONLY = ("tm", "name", "source_tm")
+USD_KINDS = (".usd", ".usdc", ".usda", ".usdz")
+SOURCE_KINDS = {".tm": "tm", ".udatasmith": "udatasmith", ".blend": "blend", **{k: "usd" for k in USD_KINDS}}
 SHARED_KEYS = ("profile", "quality", "outputs", "publish", "publish_command", "intake", "timeout_min", "reuse_project")
 BUILTIN_DEFAULTS: dict = {
     "profile": None,
@@ -162,10 +166,10 @@ def normalise(raw: dict, source: str = "job", defaults: dict | None = None, chec
             raise JobSpecError(f"{where}: unknown keys {bad} (known: {', '.join(PROJECT_ONLY + SHARED_KEYS)})")
         tm = p.get("tm")
         if not tm or not isinstance(tm, str):
-            raise JobSpecError(f"{where}: \"tm\" is required (a .tm or a .udatasmith)")
+            raise JobSpecError(f"{where}: \"tm\" is required (a .tm, .udatasmith, .blend or .usd/.usdc)")
         kind = Path(tm.replace("\\", "/")).suffix.lower()
-        if kind not in (".tm", ".udatasmith"):
-            raise JobSpecError(f"{where}: {tm} is neither a .tm nor a .udatasmith")
+        if kind not in SOURCE_KINDS:
+            raise JobSpecError(f"{where}: {tm} is not a .tm, .udatasmith, .blend or USD file ({', '.join(USD_KINDS)})")
         if check_files and not Path(tm).is_file():
             raise JobSpecError(f"{where}: file not found: {tm}")
         _check_shared(where, p, STAGES)
@@ -187,7 +191,7 @@ def normalise(raw: dict, source: str = "job", defaults: dict | None = None, chec
         seen[key] = i
         job = deep_merge(base, {k: v for k, v in p.items() if k not in PROJECT_ONLY})
         job["publish"] = job.get("publish") or False
-        job.update({"tm": str(tm), "name": name, "source": "udatasmith" if kind == ".udatasmith" else "tm", "row": i})
+        job.update({"tm": str(tm), "name": name, "source": SOURCE_KINDS[kind], "row": i})
         if stm:
             job["source_tm"] = str(stm)
         out.append(job)

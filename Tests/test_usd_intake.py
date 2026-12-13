@@ -108,12 +108,12 @@ def test_proof_problems():
 
 
 def test_cli_blend_hook():
-    """The .blend route is step 2's: a clear NotImplementedError, not a silent fallback."""
+    """The .blend route (step 6): no Blender at the given path is a clear FileNotFoundError, never a silent fallback."""
     import blender_intake
     try:
-        blender_intake.export_from_blender("scene.blend")
-    except NotImplementedError as e:
-        assert "add-on" in str(e)
+        blender_intake.export_from_blender("scene.blend", "out", blender_exe="no-such-blender.exe")
+    except FileNotFoundError as e:
+        assert "Blender" in str(e)
     else:
         raise AssertionError("export_from_blender returned")
 

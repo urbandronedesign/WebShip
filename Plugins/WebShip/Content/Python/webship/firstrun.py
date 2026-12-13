@@ -6,6 +6,11 @@ into THIS project (the editor is open on it, so the import runs here, not headle
 and credits as a new project from Tools/tm_intake.py run first (tm_intake.import_into_project); once a scene is in,
 the marker is set to "fresh": false and the welcome is not shown again.
 
+A Blender scene (.blend) is exported by Blender headless (Tools/blender_intake.py --export-only, in its own console
+window, the same Slate-tick watcher as Twinmotion) and the USD it writes is imported here (webship.usd_intake: flatten,
+lightmap UVs, saved). A .usd/.usdc already exported skips the Blender run. The USDImporter plugin must be enabled in
+the project (the template since this version; blender_intake.ensure_usd_plugin does it for an older project).
+
 A Twinmotion project goes through the export driver (Tools/twinmotion/driver.py) in its own console window, because it
 drives Twinmotion for minutes; the editor watches the driver's result file on a Slate tick and imports when it lands.
 """
@@ -23,6 +28,9 @@ import unreal
 MARKER = os.path.join("WebShip", "template.json")
 _W: dict = {"tick": None, "result": None, "tm": None, "out": None, "started": 0.0, "next": 0.0}
 TWINMOTION_TIMEOUT_S = 3 * 3600
+BLENDER_TIMEOUT_S = 3 * 3600
+USD_SUFFIXES = (".usd", ".usdc", ".usda", ".usdz")
+SCENE_FILTER = "Blender or USD scene (*.blend;*.usd;*.usdc;*.usda;*.usdz)|*.blend;*.usd;*.usdc;*.usda;*.usdz"
 
 
 def _project_dir() -> str:
@@ -73,7 +81,8 @@ def on_startup() -> bool:
     except Exception as e:  # noqa: BLE001 - the welcome must never block the editor
         unreal.log_warning(f"WebShip: panel not opened at first run ({e!r})")
     _say("info", "New WebXR project. Bring your scene in: WebShip > Setup > Import Twinmotion project into this "
-                 "project (exported for you), or Import Datasmith file into this project. Then follow the panel's steps.")
+                 "project (exported for you), Import Datasmith file into this project, or Import Blender scene into "
+                 "this project (.blend, .usd or .usdc). Then follow the panel's steps.")
     return True
 
 
@@ -142,7 +151,7 @@ def import_twinmotion_here() -> bool:
     driver = os.path.join(menu.webship_root(), "Tools", "twinmotion", "driver.py")
     subprocess.Popen([py, "-I", "-B", driver, "export", tm, out, "--fallback-assisted"],
                      creationflags=subprocess.CREATE_NEW_CONSOLE)
-    _W.update(result=result, tm=tm, out=out, started=time.time(), next=0.0)
+    _W.update(kind="twinmotion", result=result, tm=tm, out=out, started=time.time(), next=0.0)
     _W["tick"] = unreal.register_slate_post_tick_callback(_watch)
     _say("info", "Twinmotion is exporting your project in its own window (a few minutes; leave the mouse alone while "
                  "it clicks). The scene is imported here when the export is done.")
@@ -160,10 +169,12 @@ def _watch(_dt: float) -> None:
     if now < _W["next"]:
         return
     _W["next"] = now + 3.0
-    if now - _W["started"] > TWINMOTION_TIMEOUT_S:
+    blender = _W.get("kind") == "blender"
+    if now - _W["started"] > (BLENDER_TIMEOUT_S if blender else TWINMOTION_TIMEOUT_S):
         _stop_watch()
-        _say("error", "The Twinmotion export did not finish in 3 hours: see its window and the screenshots in "
-                      f"{os.path.join(_W['out'], '_driver')}.")
+        _say("error", "The Blender export did not finish in 3 hours: see its window." if blender else
+             "The Twinmotion export did not finish in 3 hours: see its window and the screenshots in "
+             f"{os.path.join(_W['out'], '_driver')}.")
         return
     if not os.path.isfile(_W["result"]):
         return
@@ -173,7 +184,98 @@ def _watch(_dt: float) -> None:
     except (OSError, ValueError):
         return                                               # still being written
     _stop_watch()
+    if blender:
+        if not r.get("ok"):
+            _say("error", f"The Blender export failed: {r.get('reason')}")
+            return
+        import_usd_here(r["usd"], source=_W["tm"])
+        return
     if not r.get("ok"):
         _say("error", f"The Twinmotion export failed: {r.get('reason')}. Screenshots: {os.path.join(_W['out'], '_driver')}")
         return
     import_datasmith_here(r["udatasmith"], tm=_W["tm"])
+
+
+def _unique_map(name: str) -> tuple[str, str]:
+    """(map, content folder) for a scene name, a new one when an earlier import of that name is in the project (the
+    editor cannot replace a map it has open; the headless blender_intake.py --replace does it with the editor closed)."""
+    from webship import usd_intake
+    n, taken = name, 1
+    while unreal.EditorAssetLibrary.does_asset_exist(usd_intake.default_paths(n)[0]):
+        taken += 1
+        n = f"{name}_{taken}"
+    return usd_intake.default_paths(n)
+
+
+def import_usd_here(usd: str, source: str | None = None) -> bool:
+    """Import an exported USD (a .usdc from Blender) into the open project: a new map, flattened to StaticMeshActors,
+    lightmap UVs, saved, intake.json written (host Blender). source: the .blend it came from. True when it is in."""
+    from webship import usd_intake
+    if not hasattr(unreal, "UsdStageImportOptions"):
+        _say("error", "The USD Importer plugin is not loaded in this project. Enable it (Edit > Plugins > USD Importer), "
+                      "restart the editor, then import again. Projects made from the WebXR template of this version have it.")
+        return False
+    blend = source if source and source.lower().endswith(".blend") else None
+    map_path, content = _unique_map(usd_intake.name_for(source or usd))
+    with unreal.ScopedSlowTask(1, "WebShip: importing the Blender scene into this project") as task:
+        task.make_dialog(False)
+        task.enter_progress_frame(1, os.path.basename(usd))
+        try:
+            result = usd_intake.run(usd, map_path, content)
+            sys.path.insert(0, os.path.join(_toolkit(), "Tools"))
+            import blender_intake  # noqa: PLC0415
+            from pathlib import Path
+            blender_intake.write_intake(Path(_uproject()), Path(source or usd), Path(usd), result,
+                                        {"counts": result["counts"], "bytes": None}, None, Path(blend) if blend else None)
+        except Exception as e:  # noqa: BLE001 - say it, never crash the editor
+            unreal.log_error(f"WebShip: USD import failed: {e!r}")
+            _say("error", f"The import failed: {e}")
+            return False
+    mark_done(source or usd)
+    c = result["counts"]
+    _say("success", f"Scene imported into {map_path}: {c['static_mesh_actors']} StaticMeshActors, {c['lightmap_ready']} of "
+                    f"{c['meshes']} meshes with lightmap UVs. Next, in the WebShip panel: lighting, bake, then export. "
+                    "The import report is in WebShip/reports.")
+    return True
+
+
+def _toolkit() -> str:
+    from webship import menu
+    return menu.webship_root()
+
+
+def import_blender_here(path: str | None = None) -> bool:
+    """Pick a .blend (Blender exports it headless, in its own console window; the editor imports the USD when the result
+    file lands) or a .usd/.usdc already exported (imported right away). Blender comes from machine.json blender_exe, else
+    the newest 4.2+ in Program Files."""
+    if _W["tick"] is not None:
+        _say("warning", "An export (Twinmotion or Blender) is already running for this project.")
+        return False
+    path = path or pick_file("WebShip: a Blender scene (.blend) or an exported USD to import into this project", SCENE_FILTER)
+    if not path:
+        return False
+    if os.path.splitext(path)[1].lower() in USD_SUFFIXES:
+        return import_usd_here(path)
+    if not path.lower().endswith(".blend"):
+        _say("error", "Pick a .blend, or a .usd / .usdc exported from Blender.")
+        return False
+    from webship import machine
+    if not machine.find_blender():
+        _say("error", "Blender 4.2 or newer was not found. Install it (Install-WebShip.ps1 does), or set blender_exe in "
+                      "machine.json.")
+        return False
+    name = os.path.splitext(os.path.basename(path))[0].replace(" ", "_")
+    out = os.path.join(_project_dir(), "WebShip", "blender_export", name)
+    os.makedirs(out, exist_ok=True)
+    result = os.path.join(out, "result.json")
+    if os.path.isfile(result):
+        os.remove(result)                                     # a previous attempt's result must not be read as this one
+    py = os.path.join(machine.load()["engine_dir"], "Binaries", "ThirdParty", "Python3", "Win64", "python.exe")
+    script = os.path.join(_toolkit(), "Tools", "blender_intake.py")
+    subprocess.Popen([py, "-I", "-B", script, path, "--export-only", "--out", out, "--result", result, "--no-open"],
+                     creationflags=subprocess.CREATE_NEW_CONSOLE)
+    _W.update(kind="blender", result=result, tm=path, out=out, started=time.time(), next=0.0)
+    _W["tick"] = unreal.register_slate_post_tick_callback(_watch)
+    _say("info", "Blender is exporting your scene headless in its own window (a few minutes; it never saves your .blend). "
+                 "The scene is imported here when the export is done.")
+    return True

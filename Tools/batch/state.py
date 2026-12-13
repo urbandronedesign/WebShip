@@ -21,7 +21,9 @@ from pathlib import Path
 
 # The stages, in order. Each maps onto existing, tested entry points (stages.py builds the commands):
 #   export   Twinmotion driver (Tools/twinmotion/driver.py) .tm -> .udatasmith      [Twinmotion: 1 per machine]
+#            a .blend: Blender headless (blender_intake.py --export-only) -> .usdc      [Blender: 1 per machine]
 #   import   tm_intake.py --udatasmith: check, new project, headless import         [editor]
+#            a .blend / .usd(c): blender_intake.py (USD import, flatten, lightmap UVs)
 #   prepare  tm-step.ps1 plan .. ship, one step per call (the "all" chain up to bake) [editor]
 #   bake     tm-step.ps1 [testbake, testbake_gate,] bake, bakereport                 [GPU]
 #   web      export-all.ps1, then the site folder (three.py site)                    [editor]

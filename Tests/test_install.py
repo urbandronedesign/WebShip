@@ -64,6 +64,11 @@ def test_check_only():
         check("-CheckOnly prints one WEBSHIP_INSTALL line", len(last) == 1 and last[0] in ("WEBSHIP_INSTALL PASS", "WEBSHIP_INSTALL FAIL"), str(last))
         check("exit code matches the WEBSHIP_INSTALL line", (code == 0) == (last == ["WEBSHIP_INSTALL PASS"]), f"exit {code}")
         check("fake engine without Build.version is a FAIL for Unreal", any(l.startswith("[FAIL] Unreal Engine") for l in lines))
+        check("-CheckOnly reports Blender 4.2+ (a winget package, optional: OK or WARN, never FAIL)",
+              any(re.match(r"^\[( OK |WARN)\] Blender 4\.2\+", l) for l in lines), "\n".join(l for l in lines if "Blender" in l))
+        check("Install-WebShip.ps1 lists the winget id and the add-on install command",
+              "BlenderFoundation.Blender" in (INSTALL / "Install-WebShip.ps1").read_text(encoding="ascii")
+              and "extension install-file -r user_default" in (INSTALL / "Install-WebShip.ps1").read_text(encoding="ascii"))
         check("-CheckOnly changed nothing in the temp tree", tree(tmp) == before, str(tree(tmp)))
         check("-CheckOnly wrote no machine.json", not mfile.exists())
         check("-CheckOnly says what a real run would do", any("would write" in l for l in lines))
@@ -85,6 +90,8 @@ def test_machine_ps1():
         check("machine.ps1: no file = the machine.py defaults",
               d == [r"C:\Program Files\Epic Games\UE_5.9\Engine", r"C:\WebShipProjects", r"C:\WebShipData", "2"], str(d))
         from webship import machine as m
+        check("machine.ps1 knows blender_exe (null by default, as machine.py)", m.DEFAULTS["blender_exe"] is None
+              and "blender_exe" in (INSTALL / "machine.ps1").read_text(encoding="ascii"))
         check("machine.ps1 defaults equal machine.py DEFAULTS",
               d[:3] == [m.DEFAULTS["engine_dir"], m.DEFAULTS["projects_root"], m.DEFAULTS["data_root"]])
         # a BOM (what Set-Content -Encoding UTF8 writes) must still load, like machine.load
@@ -143,6 +150,7 @@ def test_report():
         check("report: GPU, driver, VRAM", by["NVIDIA GPU"]["status"] == "ok" and "24564 MB" in by["NVIDIA GPU"]["detail"] and "561.09" in by["NVIDIA GPU"]["detail"])
         check("report: Node 22 ok", rep["versions"]["node"] == "22.1.0" and by["Node.js"]["status"] == "ok")
         check("report: engine plugin older than toolkit warns", by["WebShip engine plugin"]["status"] == "warn" and "-Update" in by["WebShip engine plugin"]["detail"])
+        check("report: Blender line (OK or WARN: optional)", by["Blender"]["status"] in ("ok", "warn") and "blender" in rep["versions"])
         check("report: free space lines", any(c["name"].startswith("free space") for c in rep["checks"]))
         bad = mr.collect(dict(s, engine_dir=str(tmp / "nope")), run=lambda a: None, launcher_dat=str(tmp / "nodat.dat"), program_roots=[])
         check("report: missing UE / node / GPU -> FAIL overall", bad["ok"] is False and

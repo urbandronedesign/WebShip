@@ -112,7 +112,7 @@ The same steps, in the same order.
 4. **Step 0, check the machine:** Windows 11; `nvidia-smi` shows an RTX card with 8 GB or more; at least 100 GB free.
 5. **Step 1, Unreal Engine 5.9 and Twinmotion:** in the Epic Games Launcher install Unreal Engine **5.9.0** and, to start
    from a `.tm` file, Twinmotion **2026.2**; open Twinmotion once and sign in.
-6. **Step 2, the tools:** install Git, Node.js 20 or newer (LTS), 7-Zip, Google Chrome and the Android platform-tools,
+6. **Step 2, the tools:** install Git, Node.js 20 or newer (LTS), 7-Zip, Google Chrome, the Android platform-tools and FFmpeg,
    from their sites or with winget:
 
    ```powershell
@@ -121,6 +121,7 @@ The same steps, in the same order.
    winget install --id 7zip.7zip --exact
    winget install --id Google.Chrome --exact
    winget install --id Google.PlatformTools --exact
+   winget install --id Gyan.FFmpeg --exact
    ```
 
 7. **Step 3, the toolkit** is the folder you unzipped: check that `C:\WebShip\Tools\webship.ps1` exists.

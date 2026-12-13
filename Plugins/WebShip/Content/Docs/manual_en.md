@@ -57,6 +57,7 @@ WebShip runs on **Windows 10 or 11** with **Unreal Engine 5.9**.
 | NVIDIA RTX card, 8 GB or more | recommended | Fast light baking on the graphics card. Without one, WebShip bakes on the processor (slower) |
 | Visual Studio 2022 with **Game development with C++** | recommended | The first GPU bake (about 2 minutes, once), the Unreal Quest APK, rebuilding the plugins for another engine build |
 | Google Chrome | optional | Screenshots of the export and plant impostor cards |
+| [FFmpeg](https://ffmpeg.org) | optional | Compresses the Twinmotion sounds for the web (about 10 times smaller). Without it the original WAV files are shipped |
 | Twinmotion 2026.2 (2025.2 also works) | optional | Starting from a Twinmotion or SketchUp scene |
 | Android SDK, NDK and JDK 21 | optional | Only for the Unreal Quest APK. The web page needs none of it |
 
@@ -84,7 +85,7 @@ What it does, in this order:
 1. Checks Windows 11, the NVIDIA RTX card (8 GB or more) and its driver, and 100 GB of free disk.
 2. Looks for **Unreal Engine 5.9** and **Twinmotion**. It never installs them: install them from the Epic Games Launcher
    (open Twinmotion once and sign in); when missing, the line says so.
-3. Installs with winget what is missing: Git, Node.js LTS, 7-Zip, Google Chrome, Android platform-tools.
+3. Installs with winget what is missing: Git, Node.js LTS, 7-Zip, Google Chrome, Android platform-tools, FFmpeg.
 4. Checks the toolkit (`Tools\webship.ps1`).
 5. Copies the plugin to `Plugins\Marketplace\WebShip` in the engine's folder, and records its version. Only a release
    toolkit has the compiled plugin. It also copies the **WebXR (WebShip)** project template to `Templates\TP_WebXR_BP`

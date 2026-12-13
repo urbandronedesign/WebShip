@@ -10,7 +10,7 @@
     0  checks      Windows 11, NVIDIA GPU + driver + VRAM, free disk (changes nothing)
     1  Unreal 5.9 + Twinmotion   CHECK ONLY: found in the Epic launcher's list and the standard folders; when missing
                    the line says what to install (Epic gives no silent install: this script never installs them)
-    2  winget      Git.Git, OpenJS.NodeJS.LTS, 7zip.7zip, Google.Chrome, Google.PlatformTools (--exact ids)
+    2  winget      Git.Git, OpenJS.NodeJS.LTS, 7zip.7zip, Google.Chrome, Google.PlatformTools, Gyan.FFmpeg (--exact ids)
     3  toolkit     already in place (this script runs from it): Tools\webship.ps1 verified
     4  engine plugin + template   <toolkit>\Plugins\WebShip -> <EngineDir>\Plugins\Marketplace\WebShip, only from a
                    release toolkit (compiled DLL present); .webship-version records the version for -Update
@@ -270,7 +270,11 @@ $packages = @(
     @{ Id = "Google.Chrome"; Label = "Google Chrome"; Required = $false
        Find = { Find-Command @() @("$PF\Google\Chrome\Application\chrome.exe", "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe", "$env:LOCALAPPDATA\Google\Chrome\Application\chrome.exe") } },
     @{ Id = "Google.PlatformTools"; Label = "Android platform-tools (adb)"; Required = $false
-       Find = { Find-Command @("adb") @("$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe") } }
+       Find = { Find-Command @("adb") @("$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe") } },
+    # the web export's audio step encodes the Twinmotion sounds to Ogg Opus with it (6.3 -> 0.7 MB on Serre); without it
+    # the WAVs ship as they are, with a WARN. Same places audio_export.mjs looks (winget's per-user Links folder included).
+    @{ Id = "Gyan.FFmpeg"; Label = "FFmpeg (sound encoding)"; Required = $false
+       Find = { Find-Command @("ffmpeg") @("$env:LOCALAPPDATA\Microsoft\WinGet\Links\ffmpeg.exe", "C:\ffmpeg\bin\ffmpeg.exe", "$PF\ffmpeg\bin\ffmpeg.exe", "C:\ProgramData\chocolatey\bin\ffmpeg.exe") } }
 )
 if (-not $winget -and -not $CheckOnly -and -not $SkipWinget) { Say WARN "winget" "not found (App Installer from the Microsoft Store): install the tools below by hand" }
 foreach ($p in $packages) {

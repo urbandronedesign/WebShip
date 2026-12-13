@@ -10,7 +10,9 @@ Two sources, merged:
     `import pxr` works; else out of process through the python Blender bundles (it has pxr; Unreal's has none); else the
     facts fall back to the sidecar and the file size and `facts["stage_read"]` says so ("pxr", "blender", "none").
 
-Triangles are exact when the stage was read, an ESTIMATE (file size) when not. Lightmap UVs are not checked: the USD
+Triangles are exact when the stage was read, or when the sidecar carries `stats` + per-object `triangles` /
+`position_m` / `bounds_m` (added after schema 1 shipped, fields only: an old sidecar still reads, then the file size
+gives an ESTIMATE). `facts["facts_from"]` says which: "stage", "sidecar" or "estimate". Lightmap UVs are not checked: the USD
 intake generates them (usd_intake.lightmap_uvs).
 """
 
@@ -24,6 +26,21 @@ import statistics
 import subprocess
 import sys
 from pathlib import Path
+
+
+def opacity_value(op, constants=None) -> float:
+    """What to judge a material's transparency by (the exporter's sidecar.opacity_value, repeated here: this plugin
+    ships without the Blender add-on): the constant, else a map's mean, else the old constants.opacity, else 1."""
+    try:
+        if isinstance(op, dict):
+            if op.get("constant") is not None:
+                return float(op["constant"])
+            if op.get("mean") is not None:
+                return float(op["mean"])
+        legacy = (constants or {}).get("opacity")
+        return float(legacy) if legacy is not None else 1.0
+    except (TypeError, ValueError):
+        return 1.0
 
 USD_EXTS = (".usd", ".usda", ".usdc", ".usdz")
 SIDECAR_NAME = "webship_blender.json"
@@ -79,6 +96,36 @@ def read_stage(usd: Path) -> tuple[dict | None, str]:
     return None, "none"
 
 
+def _units_from_sidecar(side: dict) -> list | None:
+    """The stage read's `units`, rebuilt from the sidecar's objects (their triangles, centre and bounds in metres), or
+    None when the sidecar predates `stats` or an object lacks the numbers: then the caller estimates.  A unit is what
+    usd_stage names one: a mesh prim outside any instance (named by its mesh prim) or an instance prim.  `pose` is
+    None: the duplicate search needs the stage."""
+    objects = side.get("objects") or {}
+    if not isinstance(side.get("stats"), dict) or not objects:
+        return None
+    units = []
+    for path, o in objects.items():
+        tris = o.get("triangles")
+        if not isinstance(tris, int):
+            return None
+        if o.get("kind") == "instance" or "parts" in o:          # one unit per prim written under the instance
+            parts = o.get("parts")
+            if not isinstance(parts, list):
+                return None
+            rows = [(f"{path}/{p.get('prim')}", p, bool(p.get("instance"))) for p in parts]
+        else:
+            rows = [(o.get("mesh_prim") or path, o, False)]
+        for name, r, inst in rows:
+            pos, size, t = r.get("position_m"), r.get("bounds_m"), r.get("triangles", tris)
+            if not pos or not size or not isinstance(t, int):
+                return None
+            units.append({"name": name, "proto": f"/__Prototype/{o.get('instance_of')}/{name.rsplit('/', 1)[-1]}" if inst else None,
+                          "tris": t, "pos_cm": [round(v * 100, 2) for v in pos], "size_cm": round(max(size) * 100, 1),
+                          "pose": None, "mirrored": bool(o.get("mirrored")), "object": path})
+    return units
+
+
 def _images(node) -> set:
     """Every image path a sidecar materials / material_atlases structure names."""
     found: set = set()
@@ -115,9 +162,13 @@ def check(usd_path: str | Path) -> dict:
     # --- units placed in the stage (cm), else the sidecar's objects
     objects = side.get("objects") or {}
     units = (stage or {}).get("units")
+    facts_from = "stage"
+    if units is None:
+        units = _units_from_sidecar(side)
+        facts_from = "sidecar"
     if units is not None:
         placed = len(units)
-        meshes_unique = stage["meshes_unique"]
+        meshes_unique = stage["meshes_unique"] if stage else side["stats"]["meshes_unique"]
         tris_placed = sum(u["tris"] for u in units)
         per_mesh = {}
         for u in units:
@@ -132,6 +183,7 @@ def check(usd_path: str | Path) -> dict:
         tris_placed = usd_bytes // BYTES_PER_TRI
         per_mesh = {}
         tris_exact = False
+        facts_from = "estimate"
 
     # --- roles from the sidecar (vegetation, glass, backdrop, hide)
     by_role: dict[str, list] = {}
@@ -145,11 +197,13 @@ def check(usd_path: str | Path) -> dict:
     cameras = []
     for c in side.get("cameras") or []:
         prim_name = (c.get("prim") or "").rsplit("/", 1)[-1]
-        pos = stage_cams.get(prim_name) or (c.get("position_m") and [round(v * 100) for v in c["position_m"]]) or [0, 0, 0]
+        # the sidecar's own position (exact, and unambiguous when every camera prim is called "Camera"), else the stage's
+        pos = (c.get("position_m") and [v * 100 for v in c["position_m"]]) or stage_cams.get(prim_name) or [0, 0, 0]
         cameras.append({"label": c.get("name") or prim_name, "pos": [round(v) for v in pos]})
     if not cameras:
         cameras = [{"label": c["name"], "pos": [round(v) for v in c["pos_cm"]]} for c in (stage or {}).get("cameras", [])]
-    positioned = how != "none" or any(c["pos"] != [0, 0, 0] for c in cameras)
+    positioned = how != "none" or any(c["pos"] != [0, 0, 0] for c in cameras) or any(
+        c.get("position_m") for c in side.get("cameras") or [])
 
     # --- lights (the sidecar's own conversion data; counts by the Datasmith light kinds)
     lights: dict[str, int] = {}
@@ -162,7 +216,11 @@ def check(usd_path: str | Path) -> dict:
     kinds: dict[str, int] = {}
     for m in mats.values():
         kinds[m.get("kind", "?")] = kinds.get(m.get("kind", "?"), 0) + 1
-    glass = sorted({m for m, d in mats.items() if (d.get("constants") or {}).get("opacity", 1.0) < 0.99}
+    def _opacity(d):        # the lowest of the row and its variants: constant, or a map's mean (an old row: constants)
+        rows = [d] + [v for v in d.get("variants") or [] if isinstance(v, dict)]
+        return min(opacity_value(r.get("opacity"), r.get("constants")) for r in rows)
+
+    glass = sorted({m for m, d in mats.items() if _opacity(d) < 0.99}
                    | {objects[n].get("blender_object") or n for n in by_role.get("glass", [])})
     referenced = _images(side.get("materials")) | _images(side.get("material_atlases"))
     tex_missing = sorted(p for p in referenced if not (root_dir / p).is_file())
@@ -191,9 +249,20 @@ def check(usd_path: str | Path) -> dict:
     def pct(q):
         return round(dists[min(len(dists) - 1, int(q * len(dists)))] / 100, 1) if dists else 0.0
 
-    mirrored = [u["name"].rsplit("/", 1)[-1] for u in units or [] if u["mirrored"]]
+    # a unit's sidecar object: an instance by its prim path, a mesh by its mesh prim (marked `mirror_ok` = intended)
+    by_unit = {(o.get("mesh_prim") if o.get("kind") == "mesh" else p): o for p, o in objects.items()}
+    for p, o in objects.items():                  # the units written under an instance object: its parts
+        for part in o.get("parts") or []:
+            by_unit[f"{p}/{part.get('prim')}"] = o
+    def _owner(u):          # the sidecar object a unit belongs to (a mesh by its mesh prim, an instance prim by its parent)
+        return by_unit.get(u["name"]) or by_unit.get(u["name"].rsplit("/", 1)[0]) or {}
+
+    mirrored_units = [u for u in units or [] if u["mirrored"]]
+    intended = [u["name"].rsplit("/", 1)[-1] for u in mirrored_units if _owner(u).get("mirror_ok")]
+    mirrored = [u["name"].rsplit("/", 1)[-1] for u in mirrored_units]
+    unmarked = [n for u, n in zip(mirrored_units, mirrored) if not _owner(u).get("mirror_ok")]
     duplicates = base._find_duplicates([(u["name"].rsplit("/", 1)[-1], u["proto"], tuple(u["pose"]))
-                                        for u in units or [] if u["proto"]])
+                                        for u in units or [] if u["proto"] and u["pose"]])
     heaviest = sorted(per_mesh.values(), key=lambda r: -r["tris_est"] * max(1, r["copies"]))[:10]
     facts.update({
         "meshes": meshes_unique, "placed_copies": placed, "veg_components": veg_components,
@@ -205,6 +274,7 @@ def check(usd_path: str | Path) -> dict:
         "textures_over_4k": sum(1 for t in textures if max(t["w"], t["h"]) > 4096),
         "backdrops": backdrops, "radius_m": {"p50": pct(0.5), "p90": pct(0.9), "p100": pct(1.0)},
         "uses_twinmotion_content": False, "mirrored": mirrored, "mirrored_count": len(mirrored),
+        "mirrored_intended": intended, "mirrored_unmarked": unmarked, "facts_from": facts_from,
         "duplicates": duplicates, "duplicate_count": len(duplicates), "light_intensity": {},
         "effect_anchors": [], "sounds": len(side.get("sounds") or []), "usd_instances": sum(1 for u in units or [] if u["proto"]),
     })
@@ -223,7 +293,7 @@ def check(usd_path: str | Path) -> dict:
     elif side.get("schema") != SIDECAR_SCHEMA:
         issue("warn", "usd-sidecar", f"sidecar schema {side.get('schema')} (this reader knows {SIDECAR_SCHEMA}): "
               "update WebShip or the add-on")
-    if how == "none" and usd.is_file():
+    if how == "none" and usd.is_file() and facts_from == "estimate":
         issue("info", "usd-stage-unread", "the stage was not read (no pxr here and no Blender found): triangles are "
               "estimated from the file size and placements are unknown; the import survey gives exact numbers")
     if not cameras:
@@ -246,10 +316,13 @@ def check(usd_path: str | Path) -> dict:
               "a constant colour (see the export report)")
     if side and not lights:
         issue("info", "no-lights", "no lights in the Blender scene: the lighting step creates sun and sky", auto=True)
-    if mirrored:
-        issue("warn", "mirrored-actors", f"{len(mirrored)} mirrored placements (negative scale: {', '.join(mirrored[:5])}): "
-              "they bake black unless the audit un-mirrors them; else apply the scale in Blender (Object > Apply > Scale)",
-              auto=False)
+    if unmarked:
+        issue("warn", "mirrored-actors", f"{len(unmarked)} mirrored placements (negative scale: {', '.join(unmarked[:5])}): "
+              "they bake black unless the audit un-mirrors them; else apply the scale in Blender (Object > Apply > Scale), "
+              "or mark an intended one with the custom property webship_mirror_ok", auto=False)
+    if intended:
+        issue("info", "mirrored-intended", f"{len(intended)} mirrored placements marked webship_mirror_ok in Blender "
+              f"({', '.join(intended[:5])}): left as they are")
     if duplicates:
         issue("warn", "coplanar-duplicates", f"{len(duplicates)} duplicated instance(s) sitting on a twin "
               f"(e.g. {duplicates[0][0]} / {duplicates[0][1]}): z-fighting and lightmap bleed; the audit hides one, "

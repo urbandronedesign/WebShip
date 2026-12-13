@@ -138,6 +138,33 @@ for i, x in enumerate((4.0, 6.0)):
     inst.location = (x, 1.0, 2.5)
     link(inst)
 
+# 8. mirrored cubes (negative scale): one unmarked, one marked as intended (custom property)
+for nm, x in (("MirrorCube", 9.0), ("MirrorOkCube", 11.0)):
+    bpy.ops.mesh.primitive_cube_add(location=(x, 0, 0.5))
+    mc = bpy.context.active_object
+    mc.name = nm
+    mc.scale = (-1.0, 1.0, 1.0)
+bpy.data.objects["MirrorOkCube"]["webship_mirror_ok"] = 1
+
+# 9. transparency: a Principled with a constant Alpha 0.3, and a Glass BSDF (baked: a constant opacity too)
+mat_a = bpy.data.materials.new("MatAlpha")
+mat_a.use_nodes = True
+mat_a.node_tree.nodes["Principled BSDF"].inputs["Alpha"].default_value = 0.3
+bpy.ops.mesh.primitive_plane_add(location=(13, 0, 1))
+bpy.context.active_object.name = "AlphaPlane"
+bpy.context.active_object.data.materials.append(mat_a)
+mat_g = bpy.data.materials.new("MatGlassBsdf")
+mat_g.use_nodes = True
+for n in list(mat_g.node_tree.nodes):
+    if n.type != "OUTPUT_MATERIAL":
+        mat_g.node_tree.nodes.remove(n)
+gl = mat_g.node_tree.nodes.new("ShaderNodeBsdfGlass")
+mat_g.node_tree.links.new(gl.outputs[0], mat_g.node_tree.nodes["Material Output"].inputs["Surface"])
+bpy.ops.mesh.primitive_plane_add(location=(15, 0, 1))
+bpy.context.active_object.name = "GlassPlane"
+bpy.context.active_object.data.materials.append(mat_g)
+cam.rotation_euler = (math.radians(80), 0, math.radians(15))
+
 # custom property role on the sphere
 sphere["webship_role"] = "glass"
 
@@ -175,6 +202,38 @@ check(sp.get("file") == "audio/beep.wav" and abs(sp.get("volume", 0) - 0.5) < 1e
       and sp.get("distance_max") == 12.0 and sp.get("position") == [1.0, 2.0, 3.0], "sound row: %s" % sp)
 check(sd["units"]["scale_length"] == 1.0, "units recorded")
 
+# --- the additions the source check asked for (fields only: schema stays 1)
+cm = sd["cameras"][0]
+check(cm.get("position_m") == [0.0, -8.0, 2.0], "camera position_m: %s" % cm.get("position_m"))
+check(all(abs(a - b) < 1e-3 for a, b in zip(cm.get("rotation_deg", []), [80.0, 0.0, 15.0])),
+      "camera rotation_deg (Euler XYZ degrees): %s" % cm.get("rotation_deg"))
+check(objs.get("/root/MirrorCube", {}).get("mirrored") is True and "mirror_ok" not in objs["/root/MirrorCube"],
+      "a negative scale is flagged mirrored, not intended: %s" % objs.get("/root/MirrorCube"))
+check(objs.get("/root/MirrorOkCube", {}).get("mirrored") is True and objs["/root/MirrorOkCube"].get("mirror_ok") is True,
+      "webship_mirror_ok marks a mirrored placement intended: %s" % objs.get("/root/MirrorOkCube"))
+check("mirrored" not in objs["/root/PrincipledCube"], "an ordinary object is not mirrored")
+st_ = sd.get("stats") or {}
+cube_o = objs["/root/PrincipledCube"]
+check(cube_o.get("triangles") == 12 and cube_o.get("position_m") == [0.0, 0.0, 0.5] and cube_o.get("bounds_m") == [2.0, 2.0, 2.0],
+      "object triangles / position_m / bounds_m: %s" % {k: cube_o.get(k) for k in ("triangles", "position_m", "bounds_m")})
+mo = objs["/root/MirrorCube"]
+check(mo.get("position_m") == [9.0, 0.0, 0.5] and mo.get("bounds_m") == [2.0, 2.0, 2.0], "mirrored cube box (world, positive size): %s" % mo)
+inst_o = [o for o in objs.values() if o.get("instance_of") == "LampCol"]
+check(len(inst_o) == 2 and all(o.get("triangles") == 12 for o in inst_o)
+      and sorted(o["position_m"][0] for o in inst_o) == [4.0, 6.0] and all(sum(p["triangles"] for p in o["parts"]) == 12 for o in inst_o),
+      "each lamp placement carries the collection's triangles, one part per prim written under it: %s" % inst_o)
+check(st_.get("placed_copies") == sum(len(o["parts"]) if "parts" in o else 1 for o in objs.values())
+      and st_.get("triangles_placed") == sum(o["triangles"] for o in objs.values()),
+      "stats: placed copies and triangles (instances multiplied): %s" % {k: v for k, v in st_.items() if k != "blocks"})
+check(st_.get("blocks", {}).get("LampCol") == {"kind": "collection", "triangles": 12, "copies": 2},
+      "stats.blocks: the instanced collection once, two copies: %s" % st_.get("blocks", {}).get("LampCol"))
+check(0 < st_.get("triangles_unique", 0) < st_.get("triangles_placed", 0) + 1 and st_.get("meshes_unique", 0) >= 8,
+      "stats: unique triangles and meshes: %s" % {k: v for k, v in st_.items() if k != "blocks"})
+mt_ = sd["materials"]
+check(mt_["MatAlpha"].get("opacity") == {"constant": 0.3}, "Principled Alpha 0.3 -> opacity constant: %s" % mt_["MatAlpha"])
+check(0.0 < mt_["MatGlassBsdf"].get("opacity", {}).get("constant", 1.0) < 0.99, "baked glass -> opacity constant: %s" % mt_["MatGlassBsdf"])
+check(mt_["MatPrincipled"].get("opacity") == {"constant": 1.0}, "an opaque Principled says 1.0: %s" % mt_["MatPrincipled"].get("opacity"))
+
 # the stage, independently of the exporter's own check
 from pxr import Usd, UsdGeom  # noqa: E402
 st = Usd.Stage.Open(os.path.join(out, "TestScene.usdc"))
@@ -186,6 +245,12 @@ nost = [str(p.GetPath()) for p in st.Traverse()
 check(not nost, "every mesh has primvar st: %s" % nost)
 for path in list(objs) + [l["prim"] for l in sd["lights"].values()] + [c["prim"] for c in sd["cameras"]]:
     check(st.GetPrimAtPath(path).IsValid(), "sidecar prim exists in stage: " + path)
+# the sidecar's numbers are the stage's own: triangles of every object, from the stage read independently
+for path, o in objs.items():
+    pr = st.GetPrimAtPath(o["mesh_prim"] if o.get("kind") == "mesh" else path)
+    if o.get("kind") == "mesh" and pr.IsValid() and "triangles" in o:
+        cnt = UsdGeom.Mesh(pr).GetFaceVertexCountsAttr().Get()
+        check(sum(c - 2 for c in cnt) == o["triangles"], "triangles match the stage for " + path)
 skin_xf = st.GetPrimAtPath("/root/SkinnedCube")
 if skin_xf.IsValid():
     box = UsdGeom.Imageable(skin_xf).ComputeWorldBound(Usd.TimeCode.Default(), "default").ComputeAlignedBox()

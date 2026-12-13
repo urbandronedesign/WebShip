@@ -110,6 +110,27 @@ def _role_of(ob, scene, parents):
     return sc.role_from_names([c.name for c in names])
 
 
+def _mirror_ok_of(ob, scene, parents):
+    """True when the artist marked a mirrored placement as intended: the custom property on the object, then on its
+    nearest collections (nearest first), then the word `mirror_ok` in a collection name."""
+    f = sc.normalize_flag(ob.get(sc.MIRROR_OK_PROPERTY))
+    if f is not None:
+        return f
+    cols, seen = [], set()
+    for c in ob.users_collection:
+        cur = c
+        while cur is not None and cur != scene.collection:
+            if cur.name not in seen:
+                seen.add(cur.name)
+                cols.append(cur)
+            cur = parents.get(cur.name)
+    for c in cols:
+        f = sc.normalize_flag(c.get(sc.MIRROR_OK_PROPERTY))
+        if f is not None:
+            return f
+    return sc.mirror_ok_from_names([c.name for c in cols])
+
+
 def _is_deformed(ob):
     if ob.type != "MESH":
         return False
@@ -146,6 +167,15 @@ def _principled_surface(mat):
             continue
         return "other"
     return "other"
+
+
+def _principled_alpha(mat):
+    """The Principled BSDF's Alpha when it is a plain number (a linked Alpha is a map: unknown here)."""
+    for n in mat.node_tree.nodes if mat.use_nodes and mat.node_tree else ():
+        if n.type == "BSDF_PRINCIPLED":
+            a = n.inputs.get("Alpha")
+            return None if a is None or a.is_linked else max(0.0, min(1.0, float(a.default_value)))
+    return None
 
 
 def _eval_mesh_stats(ob, dg):
@@ -416,6 +446,11 @@ def _export_inner(out_dir, scene, report, undo, bake_opts=None):
     sidecar_dict = _build_sidecar(scene, vl, in_layer, parents, mapping, frozen, usd_name, stage,
                                   out_dir, report)
     mb.apply_to_sidecar(sidecar_dict, report.get("material_bake"), ROOT_PRIM)
+    for name, row in sidecar_dict["materials"].items():      # the bake leaves untouched materials without an opacity
+        if row.get("kind") == "principled" and "opacity" not in row and bpy.data.materials.get(name):
+            alpha = _principled_alpha(bpy.data.materials[name])
+            if alpha is not None:
+                row["opacity"] = sc.opacity_entry(constant=alpha)
     problems = sc.validate_sidecar(sidecar_dict)
     if problems:
         report["errors"].extend("sidecar: " + p for p in problems)
@@ -434,7 +469,7 @@ def _export_inner(out_dir, scene, report, undo, bake_opts=None):
                 report["sidecar_paths_missing"].append(c["prim"])
         stage.pop("paths", None)
         stage.pop("instance_lights", None)
-    report["stage"] = {k: v for k, v in stage.items() if k != "paths"}
+    report["stage"] = {k: v for k, v in stage.items() if k not in ("paths", "units")}
     report["counts"] = {
         "objects_in_sidecar": len(sidecar_dict["objects"]),
         "frozen": len(report["frozen_objects"]),
@@ -621,6 +656,66 @@ def _instance_light_prims(usd_path):
     return out
 
 
+def _assign_units(objects, units, report):
+    """Give every object its stage numbers.  A mesh object is ONE unit (its mesh prim).  A collection instance is
+    however many the exporter wrote under it: Blender 5.x writes one instanceable prim per object of the collection,
+    4.2 writes plain mesh copies; each is a `part` (the check counts a unit per prim, so does this).  An object's
+    `triangles` is the sum, its position_m / bounds_m the box around its parts."""
+    if units is None:
+        return
+    mesh_of = {o["mesh_prim"]: p for p, o in objects.items() if o.get("kind") == "mesh" and o.get("mesh_prim")}
+    inst = {p for p, o in objects.items() if o.get("kind") == "instance"}
+    parts, stray = {}, 0
+    for name, u in units.items():
+        owner = mesh_of.get(name)
+        cur = name
+        while owner is None and "/" in cur:      # nearest instance object above the prim
+            cur = cur.rsplit("/", 1)[0]
+            owner = cur if cur in inst else None
+        if owner is None:
+            stray += 1
+            continue
+        parts.setdefault(owner, []).append((name, u))
+    if stray:
+        report["warnings"].append("%d stage units belong to no sidecar object (counted in stats, not in objects)" % stray)
+    for path, o in objects.items():
+        mine = parts.get(path, [])
+        if o.get("kind") == "mesh":
+            if mine:
+                u = mine[0][1]
+                o.update(triangles=u["tris"], position_m=u["pos_m"], bounds_m=u["bounds_m"])
+            continue
+        o["parts"] = [{"prim": n[len(path) + 1:], "triangles": u["tris"], "position_m": u["pos_m"],
+                       "bounds_m": u["bounds_m"], "instance": bool(u.get("inst"))} for n, u in mine]
+        o["triangles"] = sum(u["tris"] for _, u in mine)
+        if mine:
+            lo = [min(u["pos_m"][i] - u["bounds_m"][i] / 2 for _, u in mine) for i in range(3)]
+            hi = [max(u["pos_m"][i] + u["bounds_m"][i] / 2 for _, u in mine) for i in range(3)]
+            o["position_m"] = [round((a + b) / 2, 4) for a, b in zip(lo, hi)]
+            o["bounds_m"] = [round(b - a, 4) for a, b in zip(lo, hi)]
+        else:
+            o["position_m"], o["bounds_m"] = [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]
+
+
+def _build_stats(objects, stage):
+    """`stats`: what check_usd needs to be exact without opening the stage (None when the stage was not read).
+    blocks: per mesh data block / instanced collection, its triangles ONCE and how many placements use it."""
+    units = stage.get("units")
+    if units is None:
+        return None
+    blocks = {}
+    for o in objects.values():
+        if "triangles" not in o:
+            continue
+        key = o.get("instance_of") or (o.get("mesh_prim") or "").rsplit("/", 1)[-1]
+        b = blocks.setdefault(key, {"kind": "collection" if o.get("instance_of") else "mesh",
+                                    "triangles": o["triangles"], "copies": 0})
+        b["copies"] += 1
+    return {"meshes_unique": stage["meshes_unique"], "triangles_unique": stage["triangles_unique"],
+            "triangles_placed": sum(u["tris"] for u in units.values()), "placed_copies": len(units),
+            "blocks": blocks}
+
+
 def _build_sidecar(scene, vl, in_layer, parents, mapping, frozen, usd_name, stage, out_dir, report):
     paths = stage.get("paths") or set()
 
@@ -665,7 +760,14 @@ def _build_sidecar(scene, vl, in_layer, parents, mapping, frozen, usd_name, stag
             entry["mesh_prim"] = prim_for(o, "data")
             if o.name in frozen_names:
                 entry["frozen_reason"] = frozen_names[o.name]
+        if o.matrix_world.determinant() < 0:         # a negative scale: the placement is mirrored
+            entry["mirrored"] = True
+            if _mirror_ok_of(o, scene, parents):
+                entry["mirror_ok"] = True
         objects[path] = entry
+    _assign_units(objects, stage.get("units"), report)
+
+    stats = _build_stats(objects, stage)
 
     lights = {}
     for o in scene.objects:
@@ -713,9 +815,14 @@ def _build_sidecar(scene, vl, in_layer, parents, mapping, frozen, usd_name, stag
             if slot.material:
                 used.add(slot.material)
     for m in sorted(used, key=lambda m: m.name):
-        materials[m.name] = {"kind": "other" if _principled_surface(m) != "principled" else "principled",
-                             "prim": ROOT_PRIM + "/_materials/" + sc.safe_prim_name(m.name)}
+        row = {"kind": "other" if _principled_surface(m) != "principled" else "principled",
+               "prim": ROOT_PRIM + "/_materials/" + sc.safe_prim_name(m.name)}
+        alpha = _principled_alpha(m) if row["kind"] == "principled" else None
+        if alpha is not None:
+            row["opacity"] = sc.opacity_entry(constant=alpha)
+        materials[m.name] = row
 
+    mpu = stage.get("meters_per_unit") or 1.0
     cams = []
     for o in scene.objects:
         if o.type != "CAMERA" or o.name not in in_layer or o.hide_render:
@@ -727,10 +834,13 @@ def _build_sidecar(scene, vl, in_layer, parents, mapping, frozen, usd_name, stag
             "lens_mm": C.lens, "sensor_width_mm": C.sensor_width, "sensor_height_mm": C.sensor_height,
             "sensor_fit": C.sensor_fit, "clip_start": C.clip_start, "clip_end": C.clip_end,
             "ortho": C.type == "ORTHO",
+            # where it stands, so the check does not need the stage: metres, Blender's Z up; rotation = the world
+            # matrix as Euler XYZ degrees (Blender's convention: a camera with 0,0,0 looks down -Z)
+            "position_m": [round(v * mpu, 6) for v in o.matrix_world.translation],
+            "rotation_deg": [round(math.degrees(a), 4) for a in o.matrix_world.to_euler("XYZ")],
         })
     cams.sort(key=lambda c: not c["active"])
 
-    mpu = stage.get("meters_per_unit") or 1.0
     sounds = []
     audio_dir = os.path.join(out_dir, "audio")
     for o in scene.objects:
@@ -765,7 +875,72 @@ def _build_sidecar(scene, vl, in_layer, parents, mapping, frozen, usd_name, stag
     return sc.build_sidecar(
         blender=bpy.app.version_string, scene=scene.name, units=units,
         exported_at=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        usd=usd_name, objects=objects, lights=lights, materials=materials, cameras=cams, sounds=sounds)
+        usd=usd_name, objects=objects, lights=lights, materials=materials, cameras=cams, sounds=sounds, stats=stats)
+
+
+def _proto_of(prim):
+    return prim.GetPrototype() if hasattr(prim, "GetPrototype") else prim.GetMaster()
+
+
+def _prim_tris(mesh):
+    counts = mesh.GetFaceVertexCountsAttr().Get()
+    return int(sum(max(0, int(c) - 2) for c in counts)) if counts is not None else 0
+
+
+def _stage_units(st, Usd, UsdGeom):
+    """What a reader of the written stage sees, the same rules as the plugin's usd_stage.read (the check's own stage
+    read): one UNIT per mesh prim outside any instance and per instance prim.  Returns {"units": {prim path:
+    {"tris", "pos_m", "bounds_m"}}, "meshes_unique", "mpu"}; positions are the world bounding-box centre, bounds_m
+    its size, both in metres.  `sidecar.stats` and the per-object numbers come from here, so the check can skip the
+    stage and still be exact."""
+    mpu = float(st.GetMetadata("metersPerUnit") or 1.0)
+    cache = UsdGeom.BBoxCache(Usd.TimeCode.Default(), [UsdGeom.Tokens.default_, UsdGeom.Tokens.render])
+    xc = UsdGeom.XformCache(Usd.TimeCode.Default())
+    proto_tris, proto_meshes = {}, {}
+
+    def proto_stats(proto):
+        key = str(proto.GetPath())
+        if key not in proto_tris:
+            t = n = 0
+            for p in Usd.PrimRange(proto):
+                if p.IsA(UsdGeom.Mesh):
+                    t += _prim_tris(UsdGeom.Mesh(p))
+                    n += 1
+                elif p.IsInstance():
+                    sub = _proto_of(p)
+                    if sub and sub.IsValid() and str(sub.GetPath()) != key:
+                        a, b = proto_stats(sub)
+                        t += a
+                        n += b
+            proto_tris[key], proto_meshes[key] = t, n
+        return proto_tris[key], proto_meshes[key]
+
+    def placed(prim, tris):
+        box = cache.ComputeWorldBound(prim).ComputeAlignedRange()
+        if box.IsEmpty():
+            c = xc.GetLocalToWorldTransform(prim).ExtractTranslation()
+            centre, size = (c[0], c[1], c[2]), (0.0, 0.0, 0.0)
+        else:
+            c, sz = box.GetMidpoint(), box.GetSize()
+            centre, size = (c[0], c[1], c[2]), (sz[0], sz[1], sz[2])
+        return {"tris": tris, "pos_m": [round(v * mpu, 4) for v in centre], "bounds_m": [round(v * mpu, 4) for v in size]}
+
+    units, unique, tris_unique = {}, 0, 0
+    for prim in st.Traverse():            # the default predicate skips what lives under an instance
+        if prim.IsInstance():
+            proto = _proto_of(prim)
+            if proto and proto.IsValid():
+                units[str(prim.GetPath())] = dict(placed(prim, proto_stats(proto)[0]), inst=True)
+        elif prim.IsA(UsdGeom.Mesh):
+            unique += 1
+            t = _prim_tris(UsdGeom.Mesh(prim))
+            tris_unique += t
+            units[str(prim.GetPath())] = placed(prim, t)
+    unique += sum(proto_meshes.values())
+    # each prototype's own meshes once (a prototype's nested instances count in THEIR prototype)
+    for proto in st.GetPrototypes() if hasattr(st, "GetPrototypes") else st.GetMasters():
+        tris_unique += sum(_prim_tris(UsdGeom.Mesh(p)) for p in Usd.PrimRange(proto) if p.IsA(UsdGeom.Mesh))
+    return {"units": units, "meshes_unique": unique, "triangles_unique": tris_unique, "mpu": mpu}
 
 
 def _inspect_stage(usd_path, report):
@@ -824,6 +999,7 @@ def _inspect_stage(usd_path, report):
     walk(st.GetPseudoRoot())
     for pr in protos:
         walk(pr)
+    out.update(_stage_units(st, Usd, UsdGeom))
     out.update(skel_roots=skel, skeletons=skels, meshes=meshes, empty_meshes=empty_meshes, meshes_without_st=no_st,
                meshes_without_st_examples=examples, lights=lights, lights_in_prototypes=proto_lights, dome_lights=dome, cameras=cams)
     return out

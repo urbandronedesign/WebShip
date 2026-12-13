@@ -159,6 +159,41 @@ UV0): **42 overlap lines on 36 meshes, the worst 64.4 %**. Lightmass 17.9 s / 40
   `lighting.py`'s floor is untested in a quest / final bake; the 2-4 % area mismatches are unexplained (likely
   triangles Unreal drops); the old test_export failure on 4.2 (instanced lamp prims) predates C1.
 
+### C2 progress (2026-12-13): the light bake core
+
+**Built**: `webship_export/light_bake.py` + runner `Tools/blender/bake_blend.py` (job.json in, `bake.json` + EXR atlases
+out, `WEBSHIP_BLENDER_LIGHTBAKE PASS|FAIL` last, `WEBSHIP_BLENDER_PROGRESS i/N phase` lines) + the panel's **Bake lighting
+(Cycles)** with a preset choice (a background Blender on a saved copy). Placements are the depsgraph's mesh instances;
+each gets its own power-of-two tile (BC4; the UVs 0..1 fill the inner res - 2 texels, as Lightmass pads), res = the
+lighting step's band rule for that placement, floored at the mesh's res_min; Z-order packing, no gaps; one Cycles
+DIFFUSE bake of all placements joined; a 16-sample "buried texel" bake (front faces emit green, back faces red, view-layer
+material override) marks texels inside other geometry, which are then filled from their neighbours as Lightmass does;
+fill (4 texels, then the tile mean), OIDN (Blender's library, CPU), fill again, seam stitch; half-float EXR, coverage mask,
+preview PNG. `bake.json` per placement: object, instancer, persistent id, prim / instancer prim (export naming), mesh,
+world matrix, tile, `scale_bias` (viewer convention) and Blender's, the audit's black share / noise; per mesh a
+`uv_hash` of wsLightmap. Normal maps are cut from the irradiance bake (C4's term; measured: no effect on the noise score).
+
+**Classroom, Blender 5.3, RTX 5090 (OptiX)**, 825 placements of 244 meshes (1.02 M triangles), one 2048 x 2048 atlas
+(2.87 M tile texels, 0.86 M covered), EXR 9 MB:
+
+| | Preview 64 | Production 512 | Final 2048 | GPU Lightmass Production (testbake 1) |
+| --- | --- | --- | --- | --- |
+| total | 119 s | 121 s | 128 s | 66 s (+ export) |
+| of which lightmap UVs / bake / buried / post | 109 / 2.5 / 1.0 / 5 s | 108 / 4.3 / 1.0 / 5 s | | |
+| black share (median per placement / node) | 0 (0.028 before the buried pass) | 0 (0.031 before) | 0 | 0.025 |
+| noise (median) | 0.0107 | 0.0073 (raw 0.034) | 0.0058 | 2.5e-5 (CPU ref. and PathTraced: 0) |
+
+Black share passes; **noise does not**, and cannot be compared one to one: Lightmass' irradiance cache and smoothing give
+plateaus (261 of 718 nodes score exactly 0), the score is 0 on any linear gradient, and what remains in ours is mostly
+on the 32-64 texel tiles of small props (res 128+: 0.0005-0.0009). Production vs Final differ by ~1.6 % per texel, low
+frequency (denoiser blotches), which the score does not see. The HQ encode (simulated) changes neither number. Cycles'
+seed has no effect on a bake, so two-seed noise estimates are not possible.
+
+Open: the 2 meshes C1 cannot lay out are not baked (coat, Loft01); papers whose faces point into the wall bake black
+(scene content, Lightmass too); `make_lightmap_uvs` mode auto re-checks a kept layout at the unraised res_min (a saved
+raised layout is redone); lightmap UVs are made twice (export and bake: deterministic, `uv_hash` lets C3 check);
+predicted prim paths under collection instances (C3 matches by instancer + object + matrix).
+
 About 12 days after the spike, one opus agent per hard step (C1, C2, C4, C6), sonnet for wiring and docs, orchestrated
 as before; Blender runs can go in parallel, Unreal runs are serialised per project.
 

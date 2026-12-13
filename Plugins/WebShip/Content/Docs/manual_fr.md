@@ -407,6 +407,46 @@ Pour s'en passer : `--no-lightmap-uvs` à l'export headless (ou à `blender_inta
 dans le bloc `"lighting"` d'`intake.json` avant l'import (les UV wsLightmap sont alors ignorées et Unreal génère tous les
 canaux de lightmap).
 
+### Cuire l'éclairage dans Cycles
+
+Le module sait cuire l'éclairage de la scène elle-même (vos lampes, soleil, monde et portails émissifs) avec **Cycles**
+dans des lightmaps qui utilisent la même disposition wsLightmap. **Pas encore utilisées par la page web ni par l'app
+Quest** : l'étape qui les place dans la scène exportée vient ensuite. Aujourd'hui, elles servent à juger la lumière et la
+taille des lightmaps.
+
+Dans l'onglet **WebShip**, choisissez la qualité sous **Bake** et appuyez sur **Bake lighting (Cycles)**. La cuisson tourne
+dans un second Blender en arrière-plan, sur une copie enregistrée du fichier : votre scène n'est pas modifiée, vous pouvez
+continuer à travailler, et la barre d'état montre l'avancement. Le résultat va dans `<dossier de sortie>\cycles`.
+
+| Qualité | Échantillons | Pour |
+| --- | --- | --- |
+| Preview | 64 | un coup d'œil, juger la taille des lightmaps (quelques minutes) |
+| Production | 512 | la cuisson livrée |
+| Final | 2048 | la meilleure qualité (le terme directionnel, qui fait réagir les normal maps à la lumière cuite, viendra ensuite) |
+
+Ce qu'elle fait : chaque placement d'un objet reçoit son propre carré dans l'atlas, même quand vingt chaises partagent un
+maillage et une disposition ; Cycles cuit la lumière reçue par chaque surface (sans la couleur de la surface : les
+textures restent nettes) ; le résultat est débruité, les marges autour de chaque partie sont remplies pour qu'aucun noir
+n'apparaisse sur les bords, et les texels enfouis dans d'autres objets (un pied de table dans le sol) sont remplis par
+leurs voisins. Le verre, les lampes et les portails ne reçoivent pas de lightmap mais éclairent et ombrent toujours la
+pièce. Les normal maps sont laissées de côté dans cette cuisson.
+
+Le dossier `cycles` reçoit `lightmaps\WSLM_<n>.exr` (les atlas, linéaires), `WSLM_<n>_preview.png` (une version
+visible), `WSLM_<n>_mask.png` (les texels couverts par une surface) et `bake.json` (le carré de chaque placement, les
+réglages, les temps, le périphérique, les scores de qualité et les avertissements).
+
+Sans ouvrir Blender :
+
+```powershell
+blender -b -Y D:\Scenes\Loft.blend --python C:\WebShip\Tools\blender\bake_blend.py -- D:\Exports\Loft\bake_job.json
+```
+
+Le fichier de tâche nomme au moins le dossier de sortie : `{"out_dir": "D:\\Exports\\Loft\\cycles", "preset":
+"production"}` ; les autres clés (`atlas_max`, le plus grand côté d'atlas, 2048 par défaut ; `texel_budget` ; `lightmaps`,
+le profil de densité ; `device`) sont listées dans `Tools\blender\README.md`. La dernière ligne est
+`WEBSHIP_BLENDER_LIGHTBAKE PASS` ou `FAIL` avec la raison. La cuisson utilise la carte graphique quand il y en a une
+(OptiX, sinon CUDA) et dit laquelle.
+
 ### Les rôles : dire à WebShip ce qu'est un objet
 
 Donnez un **rôle** à un objet de deux façons : placez-le dans une collection dont le **nom contient** le mot du rôle

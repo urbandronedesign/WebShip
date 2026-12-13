@@ -56,6 +56,48 @@ blender -b -Y <file.blend> --python Tools/blender/export_blend.py -- --out <dir>
 `-Y` keeps auto-run scripts off: a downloaded `.blend` can carry Python. The last line printed is
 `WEBSHIP_BLENDER_EXPORT PASS|FAIL <summary>`; the exit code is 0 or 1.
 
+## Light bake (Cycles lightmaps)
+
+`webship_export/light_bake.py` (`Docs/PLAN_BLENDER_BAKE.md` C2) bakes the scene's own lighting with Cycles into lightmap
+atlases on the wsLightmap layout. Not yet consumed by the web export (C3 encodes them into Unreal's HQ format).
+
+- Panel: **Bake** (Preview 64 / Production 512 / Final 2048 samples) and **Bake lighting (Cycles)**: saves a copy of
+  the file to a temp folder and runs the bake on it in a background Blender (`-b -Y --factory-startup`), progress in
+  the status bar; output in `<folder>/cycles`.
+- Headless:
+
+```
+blender -b -Y <file.blend> --python Tools/blender/bake_blend.py -- <job.json>
+```
+
+Job keys (defaults in `light_bake.DEFAULT_JOB`): `out_dir` (required), `preset` (`preview` | `production` | `final`),
+`scene`, `atlas_max` (largest atlas side, power of two, default 2048), `texel_budget` (tile texels, default 32 M: over it
+every tile is halved, with a warning), `resolution_scale` (power of two), `lightmaps` (density profile name or profile),
+`lightmap_mode` (`auto` keeps a clean wsLightmap already in the file), `device` (`AUTO` = OptiX, else CUDA / HIP /
+oneAPI / Metal, else CPU), `samples` (overrides the preset), `denoise`, `stitch`, `buried`, `normal_maps` (false: the
+irradiance ignores normal maps and bump), `previews`, and two debug keys: `keep_raw` (the atlas before denoising, and its
+scores) and `lit_view` (the baked lighting rendered from the scene camera). Progress lines
+`WEBSHIP_BLENDER_PROGRESS i/N phase`; the last line is `WEBSHIP_BLENDER_LIGHTBAKE PASS|FAIL`, PASS only once `bake.json`
+was written, read back and validated.
+
+What it does, on the throwaway session: linked data made local, render visibility and modifier levels, the export's
+freeze rules, wsLightmap made (C1); every render-visible mesh instance is a **placement** with its own tile (BC4: the
+mesh keeps one layout; UVs 0..1 fill the tile's inner res - 2 texels, as Lightmass pads); tiles are powers of two packed
+along a Z-order curve; one Cycles DIFFUSE bake (direct + indirect, colour off) of all placements joined; a second
+16-sample bake finds texels buried in other geometry (they see back faces) and treats them as holes, as Lightmass does;
+then per atlas: fill from covered neighbours (4 texels, then the tile mean), OpenImageDenoise, fill again, seam stitch,
+scores, EXR. Receivers: meshes with a diffuse material that the camera sees; metals bake as white diffuse; glass,
+emission-only and camera-invisible objects are not lightmapped but still light the scene.
+
+Out: `lightmaps/WSLM_<n>.exr` (linear half RGB, Blender's irradiance units), `WSLM_<n>_mask.png`,
+`WSLM_<n>_preview.png`, `bake.json`: per placement `key`, `object`, `instancer`, `persistent_id`, `prim` /
+`instancer_prim` (the export's naming; under a collection instance the instancer path is exact, the rest predicted),
+`mesh`, `mesh_prim`, `matrix_world`, `res`, `atlas`, `tile` (texels, y from the EXR's top row), `scale_bias` (the
+viewer's coordinateScaleBias: glTF convention, v down) and `scale_bias_blender`, and the lightmap audit's `black_share` /
+`noise` on covered texels (float, and `hq_*` after C3's HQ encode simulated); per mesh `uv_hash` (C3 checks the exported
+wsLightmap against it); `atlases`, `times` per phase, `device`, `texels`, `quality` (medians over placements), `skipped`,
+`warnings`. `light_bake.validate_bake` checks it.
+
 ## Output folder
 
 `<scene>.usdc`, `textures/`, `audio/` (speaker sounds), `webship_blender.json`, `export_report.json`, `export_report.md`.
@@ -65,8 +107,10 @@ blender -b -Y <file.blend> --python Tools/blender/export_blend.py -- --out <dir>
 ```
 python Tools/blender/tests/test_sidecar.py                                              # no Blender needed
 python Tools/blender/tests/test_lightmap_uv.py                                          # no Blender needed
+python Tools/blender/tests/test_light_bake.py                                           # no Blender needed
 blender -b -Y --factory-startup --python Tools/blender/tests/test_export.py             # builds a scene in code
 blender -b -Y --factory-startup --python Tools/blender/tests/test_material_bake.py      # the material bake
+blender -b -Y --factory-startup --python Tools/blender/tests/test_light_bake_blender.py # the light bake (runner)
 ```
 
 ## Prim paths

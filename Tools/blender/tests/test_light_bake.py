@@ -178,5 +178,10 @@ check(line.startswith("WEBSHIP_BLENDER_LIGHTBAKE PASS preset=preview spp=64 devi
 check(not B.job_from({"out_dir": "x", "uv_cache": "c/wsLightmap_cache.json"})[1], "uv_cache: a path")
 check(any("uv_cache" in p for p in B.job_from({"out_dir": "x", "uv_cache": 3})[1]), "uv_cache: not a number")
 
+# C3b: why a placement is not a receiver (bake.json non_receivers: the web export drops its lightmap)
+check(B.non_receiver_kind(["glass"]) == "glass" and B.non_receiver_kind(["skip", "glass"]) == "glass", "glass")
+check(B.non_receiver_kind(["skip"]) == "emission", "emission-only / transparent-only")
+check(B.classify_material(None) == "diffuse", "no material: diffuse")
+
 print("WEBSHIP_LIGHT_BAKE_TEST", "FAIL %d" % len(fails) if fails else "PASS")
 sys.exit(1 if fails else 0)

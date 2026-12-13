@@ -392,7 +392,12 @@ later), and the same layout reaches the web page.
   in Blender and again on the exported USD.
 - **Objects placed many times share one layout** (twenty chairs, one lightmap UV map).
 - **Modifiers that copy faces** (Array, Mirror, Solidify, Geometry Nodes, Boolean...) would stack copies on the same
-  spot: such objects are frozen at export, so every copy gets its own space. Subdivision and deforming modifiers stay.
+  spot: such objects are frozen at export, so every copy gets its own space. Subdivision and deforming modifiers stay;
+  a Subdivision Surface is exported **applied at its Render level** (what Cycles renders), so a high Render level adds
+  triangles to the web scene: lower it on small props if the import report shows too many.
+- **How a layout is made.** Each mesh is tried several ways (an automatic unwrap, its own texture UV map repacked, one
+  square per face) and the cleanest layout that uses the most of the square wins. A mesh made of hundreds of small
+  pieces (text, a crumpled sheet) gets more texels when its pieces need them.
 - **Linked library meshes** are exported from a local copy (the library files are not touched).
 - A mesh the add-on cannot lay out cleanly gets no wsLightmap: Unreal generates its lightmap UVs as before, and the
   export report lists it under **Lightmap UVs**.
@@ -462,6 +467,10 @@ When the scene was exported with the add-on, the bake reuses the export's lightm
 Each object of the Unreal level is matched to its Cycles square by position, shape and lightmap UVs. An object that
 does not match (for example one whose lightmap UVs Unreal made itself) keeps its Unreal lightmap, so nothing is left
 unlit; the list and the reason for each is in `WebShip\three\cyclesmaps.json`, and the step's result line counts them.
+Glass and objects that only glow (lamp shades) get no light in a Cycles bake: on the web page they show their own glass
+or glowing material, with no lightmap. Objects hidden from the camera in Blender (a window's light portal) are not
+drawn. With the Cycles baker, the bake audit no longer turns small objects into volumetric-lit ones nor remakes
+their lightmap UVs (each of them has its own Cycles square); it still lists them.
 The Unreal export is kept as `scene_lightmass.glb`; set the baker back to `"lightmass"` and run the step (or the whole
 export) to go back. Cycles lightmaps are already denoised, so the export's own lightmap denoiser is skipped unless
 `"web": {"denoise": true}`.

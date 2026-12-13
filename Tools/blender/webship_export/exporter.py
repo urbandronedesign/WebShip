@@ -49,6 +49,11 @@ USD_OPTIONS = {
     "relative_paths": True,
     "use_instancing": True,
     "evaluation_mode": "RENDER",
+    # The mesh as Cycles renders it, subdivision applied.  The default (BEST_MATCH) writes a trailing Catmull-Clark
+    # subdivision as a USD scheme over the CAGE for scene objects, yet subdivides inside instanced collections (the
+    # Classroom, Blender 5.3): Unreal ignores the scheme, so the stage mixed cages and subdivided meshes, and the light
+    # bake (which bakes the evaluated mesh) no longer matched what Unreal shows (thumbtacks, coat rack: C3b).
+    "export_subdivision": "TESSELLATE",
     "export_lights": True,
     "export_cameras": True,
     "export_meshes": True,
@@ -521,7 +526,10 @@ def _export_inner(out_dir, scene, report, undo, bake_opts=None, lm_opts=None):
         # the layouts for the light bake (job key uv_cache): it puts them back on the same geometry instead of laying
         # every mesh out a second time (C3; a cache that does not fit is ignored mesh by mesh)
         try:
-            cpath = lmu.save_layout_cache(out_dir, lm_res["meshes"], {m.name: m for m in bpy.data.meshes})
+            # by name, the mesh that CARRIES wsLightmap: a linked mesh's local copy has its library original's name,
+            # and the original (no layout) used to shadow it, so the bake laid those out again (C3b: 85 meshes)
+            cmeshes = {m.name: m for m in bpy.data.meshes if m.library is None and m.uv_layers.get(lmu.LM_UV)}
+            cpath = lmu.save_layout_cache(out_dir, lm_res["meshes"], cmeshes)
             if cpath:
                 report.setdefault("lightmap_uvs", {})["cache"] = os.path.basename(cpath)
         except Exception as e:                      # never fails the export
@@ -716,7 +724,9 @@ def _lightmap_section(lm_res, cfg, usd_path, report):
             if why:
                 failed[rows.pop(prim)["mesh"]] = why
             else:
-                rows[prim] = lmu.finish_row(rows[prim], chk["uv_sets"].get(prim) or [], chk["prims"].get(prim) or [])
+                rows[prim] = lmu.stage_area_row(
+                    lmu.finish_row(rows[prim], chk["uv_sets"].get(prim) or [], chk["prims"].get(prim) or []),
+                    (chk.get("areas") or {}).get(prim))
         if chk["bad"]:
             report["warnings"].append("%d meshes: wsLightmap not clean in the written stage (lightmap UVs generated "
                                       "in Unreal instead): %s" % (len(chk["bad"]), sorted(chk["bad"])[:8]))

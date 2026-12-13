@@ -682,20 +682,31 @@ def _node_types(nt, seen=None):
     return out
 
 
+def non_receiver_kind(kinds):
+    """Why a placement whose materials classify as `kinds` (classify_material per slot) is not a receiver: "glass"
+    when a slot is glass (a Principled with transmission), else "emission" (emission-only / transparent-only: lamp
+    shades, light portals).  Pure."""
+    return "glass" if "glass" in kinds else "emission"
+
+
+GLASS_NODES = {"BSDF_GLASS", "BSDF_REFRACTION"}
+
+
 def classify_material(m):
-    """diffuse | metal | skip, for the bake: a metal (no diffuse closure) bakes as white diffuse, glass / emission /
-    transparent-only materials are not receivers (they still light and shadow the scene as they are)."""
+    """diffuse | metal | glass | skip, for the bake: a metal (no diffuse closure) bakes as white diffuse; glass (a
+    Principled with transmission, a Glass / Refraction BSDF with no diffuse closure) and emission / transparent-only
+    materials ("skip") are not receivers (they still light and shadow the scene as they are)."""
     if m is None or not getattr(m, "node_tree", None):
         return "diffuse"
     t = _node_types(m.node_tree)
     other_diffuse = t & (DIFFUSE_NODES - {"BSDF_PRINCIPLED"})
     if "BSDF_PRINCIPLED" in t and "_GLASS" in t and not other_diffuse:
-        return "skip"
+        return "glass"
     if (t & DIFFUSE_NODES) and not ("_METAL" in t and not other_diffuse):
         return "diffuse"
     if t & GLOSSY_NODES or "_METAL" in t:
         return "metal"
-    return "skip"
+    return "glass" if t & GLASS_NODES else "skip"
 
 
 NORMAL_INPUTS = ("Normal", "Coat Normal", "Clearcoat Normal")
@@ -1157,6 +1168,17 @@ def bake(job, log=print, allow_interactive=False):
         if not any(k in ("diffuse", "metal") for k in mk) or not o.visible_camera:
             skipped.setdefault(o.name, "camera-invisible" if not o.visible_camera else
                                "no diffuse material (%s)" % ", ".join(sorted({m.name for m in mats if m})))
+            # where it stands, so the web export can tell its node apart from a placement the bake missed: a
+            # non-receiver gets NO lightmap there (its own glass / emission material), a camera-invisible helper
+            # is not drawn at all (cyclesmaps.py match)
+            bb = [tuple(c) for c in ob.bound_box]
+            report.setdefault("non_receivers", []).append({
+                "object": o.name, "mesh": base.name,
+                "instancer": inst.parent.original.name if inst.is_instance and inst.parent is not None else None,
+                "kind": "camera_invisible" if not o.visible_camera else non_receiver_kind(mk),
+                "matrix_world": [round(v, 6) for row in inst.matrix_world for v in row],
+                "bbox": [[round(min(c[i] for c in bb), 5) for i in range(3)],
+                         [round(max(c[i] for c in bb), 5) for i in range(3)]]})
             continue
         row = rows.get(base.name)
         if row is None:
@@ -1292,8 +1314,14 @@ def bake(job, log=print, allow_interactive=False):
         su, sv, bu, bv = p["scale_bias_blender"]
         uv = uv.reshape(-1, 2) * np.array([su, sv], np.float32) + np.array([bu, bv], np.float32)
         lay.data.foreach_set("uv", uv.ravel())
+        # the placement's matrix put INTO the copy (the copies are then joined at identity): a mirrored placement
+        # (negative determinant: the Classroom's left cork board papers, thumbtacks and door) gets its faces flipped,
+        # which Join does not do, so its normals keep facing the room and the irradiance is baked on the lit side
+        # (C3 baked those black, from inside the board / the wall)
+        me.transform(p["matrix"])
+        if p["matrix"].to_3x3().determinant() < 0:
+            me.flip_normals()
         t = bpy.data.objects.new("_wslb_" + p["object"], me)
-        t.matrix_world = p["matrix"]
         coll.objects.link(t)
         tmps.append(t)
     vl.update()
@@ -1517,6 +1545,7 @@ def bake(job, log=print, allow_interactive=False):
                                 "sample_clamp_indirect": cy.sample_clamp_indirect}},
         "atlases": atlas_rows, "placements": placements, "meshes": meshes,
         "skipped": report.get("skipped", []),
+        "non_receivers": report.get("non_receivers", []),
         "texels": {"allocated": int(sum(p["res"] ** 2 for p in pls)),
                    "covered": int(sum(r["covered"] for r in placements)),
                    "atlas": int(sum(a["width"] * a["height"] for a in atlas_rows)),

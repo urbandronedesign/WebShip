@@ -1281,6 +1281,19 @@ def test_round_trip():
     assert bake_rules.MeshFacts("x", None, {}).num_tris is None
 
 
+
+def test_for_baker_cycles_keeps_lightmap_slots():
+    # C3b: on a Cycles-baked scene the audit must not make a component volumetric nor regenerate its lightmap UVs
+    rows = [{"label": "a", "action": "volumetric", "why": "small"}, {"label": "b", "action": "regen_uvs", "why": "x"},
+            {"label": "c", "action": "raise_res", "why": "y"}, {"label": "d", "action": None, "why": "z"}]
+    assert bake_rules.for_baker(rows, "lightmass") is rows and bake_rules.for_baker(rows, None) is rows
+    out = bake_rules.for_baker(rows, "cycles")
+    assert [r["action"] for r in out] == [None, None, "raise_res", None]
+    assert out[0]["kept_for"] == "cycles" and "baker cycles" in out[0]["why"]
+    assert rows[0]["action"] == "volumetric", "the input rows are not changed"
+    assert not bake_rules.implemented(out[0]["action"])
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in list(globals().items()):

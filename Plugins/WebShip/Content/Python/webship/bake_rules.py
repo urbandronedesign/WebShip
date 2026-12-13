@@ -2641,6 +2641,28 @@ def apply_safe_for_setup(world) -> tuple:
     return run_actions(rule_vegetation(ctx))
 
 
+# Actions that take a component's lightmap away or replace its lightmap UVs. On a scene whose web lightmaps come from
+# Cycles (intake lighting.baker "cycles", Docs/PLAN_BLENDER_BAKE.md C3), every Blender mesh already has its Cycles tile
+# laid out in wsLightmap: a volumetric / movable component exports with NO lightmap slot (C3b: the audit made 647 of
+# 836 Classroom components volumetric, and none of them could take its Cycles tile), and regenerated UVs are no
+# longer the layout the tile was baked for. Lightmass-only remedies, so they are reported, not applied.
+CYCLES_KEEPS = ("volumetric", "movable", "regen_uvs", "lod_uv_copy")
+
+
+def for_baker(rows: list, baker: str | None) -> list:
+    """The audit rows to apply for a scene's baker: all of them for Lightmass; for "cycles", rows whose action is in
+    CYCLES_KEEPS lose their action (copied, with "kept_for": "cycles" and a note in their why). Pure."""
+    if baker != "cycles":
+        return rows
+    out = []
+    for r in rows:
+        if r.get("action") in CYCLES_KEEPS:
+            r = dict(r, action=None, kept_for="cycles",
+                     why=f"{r.get('why', '')} (not applied: lighting.baker cycles, the Cycles bake lights it)")
+        out.append(r)
+    return out
+
+
 # ----------------------------------------------------------------------------------------------------- audit
 
 def gate(rows: list) -> list:

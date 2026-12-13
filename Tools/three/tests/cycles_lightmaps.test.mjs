@@ -129,6 +129,23 @@ test('injectCycles: matched nodes on the Cycles atlas, the others keep Lightmass
   assert.equal((await sharp(back.bin.subarray(lm1.byteOffset, lm1.byteOffset + lm1.byteLength)).metadata()).width, 4);
 });
 
+test('injectCycles: a non-receiver loses its lightmap, a camera-invisible helper loses its mesh (C3b)', async () => {
+  const { json, bin } = await fixtureGlb();
+  const rgb = new Float32Array(8 * 8 * 3).fill(0.4);
+  const enc = encodeAtlas(rgb, 8, 8, 2);
+  const png = await sharp(Buffer.from(enc.px), { raw: { width: 8, height: 16, channels: 4 } }).png().toBuffer();
+  const mesh2 = json.nodes[2].mesh;
+  const match = { matched: [{ node: 0, key: 'k0', atlas: 0, scale_bias: [0.25, 0.25, 0.5, 0], texCoord: 1 }],
+    unmatched_nodes: [{ node: 1, fallback: 'none' }, { node: 2, fallback: 'hidden' }] };
+  const out = injectCycles(json, bin, match, [{ png, entry: enc.entry }]);
+  assert.equal(out.unlit, 1);
+  assert.equal(out.hidden, 1);
+  assert.ok(!(out.json.nodes[1].extensions && out.json.nodes[1].extensions[EXT]), 'the glass / shade node has no lightmap');
+  assert.equal(out.json.nodes[2].mesh, undefined, 'the portal is not drawn');
+  assert.ok(mesh2 !== undefined);
+  assert.equal(out.json.extensions[EXT].lightmaps.length, 1, 'only the Cycles entry is left');
+});
+
 test('injectCycles refuses a scene without lightmaps and a match naming what is not there', async () => {
   const { json, bin } = await fixtureGlb();
   assert.throws(() => injectCycles({ ...json, extensions: {} }, bin, { matched: [] }, []), /EPIC_lightmap_textures/);

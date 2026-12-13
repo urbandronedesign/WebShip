@@ -969,6 +969,16 @@ def lightmap_uvs(meshes: list) -> dict:
                     row["how"] = "left_to_audit"
                     row["why"] = str(e)[:200]
             st = _render_state(mesh)
+            if row["how"] == "from_uv0" and (st["state"] != "ok" or st["lm_channel"] is None or st["lm_channel"] < 1):
+                # UV0 has a layout but Unreal's own lightmap packer collapsed it (a tiled, overlapping floor board:
+                # Archiviz SM_FloorBoard_014): charts from the geometry instead, else the audit's volumetric fallback.
+                try:
+                    info = {}
+                    bake_rules.regen_lightmap_uvs(mesh, res, info=info, tiny_res=res)
+                    row["how"], row["generator"], row["note"] = "from_geometry", info.get("generator"), "uv0-collapsed-by-unreal"
+                except (bake_rules.UVNotFixed, bake_rules.UVCollapsed) as e:
+                    row["how"], row["why"] = "left_to_audit", str(e)[:200]
+                st = _render_state(mesh)
             row.update(st)
             if row["how"] != "left_to_audit" and (st["state"] != "ok" or st["lm_channel"] is None
                                                   or st["lm_channel"] < 1):

@@ -381,7 +381,7 @@ def main(argv: list[str] | None = None) -> int:
         f"{lm['left_to_audit']} left to the audit; skeletal left: {len(fl['skeletal'])}")
     proof = run_prove(uproject, map_path, {k: result["counts"][k] for k in ("static_mesh_actors", "lightmap_ready")})
     c = proof["counts"]
-    intake_file = write_intake(uproject, blend or usd, usd, result, proof, args.profile, blend, args.drop_blender_light)
+    intake_file = write_intake(uproject, usd, usd, result, proof, args.profile, blend, args.drop_blender_light)
     say(f"intake: {intake_file}")
     say(f"Next: {WEBSHIP / 'Tools' / 'tm-step.ps1'} -Project {uproject.parent} -Step all -From lighting")
     if not args.no_open and result.get("report"):

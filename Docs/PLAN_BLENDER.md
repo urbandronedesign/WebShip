@@ -72,6 +72,7 @@ neither instancing (through Unreal's importer) nor textures of non-Principled ma
 | --- | --- | --- |
 | 1 B1 import core | **done** 2026-12-13 (70d2659) | Classroom: 192 StaticMeshActors, 94 of 96 meshes with lightmap UVs, 60/60 eligible components lightmapped (132 sent to the volumetric lightmap by the lighting policy), audit fallbacks 47 -> 1, lightmap black share 0.158 -> 0.100 (target 0.03: lights, step 3, are still raw USD values), compress scale check PASS (skinned nodes no longer measured) |
 | 2 B2 add-on (no material bake) | **done** 2026-12-13 (be02e7c) | Classroom on Blender 5.1-5.3: 0 skeletal prims, 332 meshes all with UVs, 556 instances / 45 prototypes, sidecar prims all in the stage; panel not yet clicked in a UI; Blender 4.2 untested (not installed); lamps inside instanced collections not yet in the sidecar |
+| 4 B2 material bake | **done** 2026-12-13 (f77c6a1) | Classroom: 78 of 78 materials baked in 87 s (OptiX), from cache in 2.3 s; walls, wainscot, boards, wood and chrome match the original Cycles render; open: baked textures stored twice (textures/baked and textures/), per-object variation (Object Info Random) taken from one object, pure-glossy black plastics export as black metal |
 
 ## 3. Target architecture
 

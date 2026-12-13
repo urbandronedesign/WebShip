@@ -424,14 +424,20 @@ bar shows the progress. The result goes into `<output folder>\cycles`.
 | Quality | Samples | For |
 | --- | --- | --- |
 | Preview | 64 | a quick look, judging lightmap sizes (minutes) |
-| Production | 512 | the bake you ship |
-| Final | 2048 | the highest quality (the directional term, which makes normal maps react to the baked light, comes later) |
+| Production | 512 | the bake you ship, with the light's direction (below) |
+| Final | 2048 | the highest quality, with the light's direction |
 
 What it does: every placement of an object gets its own square in the lightmap atlas, even when twenty chairs share
 one mesh and one layout; Cycles bakes the light falling on each surface (without the surface's colour, so textures stay
 sharp); the result is denoised, the gaps around each part are filled so no black creeps in at the edges, and texels
 buried inside other objects (a table leg in the floor) are filled from their neighbours. Glass, lamps and portals are
 not lightmapped but still light and shadow the room. Normal maps are left out of this bake.
+
+Production and Final also record **where the light comes from** at every texel: Cycles bakes the light three more times
+with the surface turned a little (45 degrees) in three directions, and the difference tells which way the light leans.
+On the web page a normal-mapped wall, floor or desk then catches more light on the bumps that face the light and less on
+the others, and rough surfaces get a soft highlight from that direction. It takes about three times as long as the
+light alone (the Classroom: 85 s instead of 28 s) and adds about 1 MB to the download.
 
 Each part of an object (each island of its lightmap layout) is denoised on its own, so no part takes light from its
 neighbour in the atlas.
@@ -441,7 +447,8 @@ atlas: their light is measured in the same bake and kept as one colour plus the 
 lit from above and darker underneath like the rest, and the atlas keeps its texels for the larger surfaces.
 
 The `cycles` folder gets `lightmaps\WSLM_<n>.exr` (the atlases, linear), `WSLM_<n>_preview.png` (a viewable version),
-`WSLM_<n>_mask.png` (the texels a surface covers) and `bake.json` (every placement's square, the bake's settings, times,
+`WSLM_<n>_mask.png` (the texels a surface covers), `WSLM_<n>_dir.exr` (the light's direction, Production and Final)
+and `bake.json` (every placement's square, the bake's settings, times,
 device, quality scores and warnings).
 
 Without opening Blender:
@@ -482,7 +489,8 @@ The Unreal export is kept as `scene_lightmass.glb`; set the baker back to `"ligh
 export) to go back. Cycles lightmaps are already denoised, so the export's own lightmap denoiser is skipped unless
 `"web": {"denoise": true}`.
 
-Not yet: the directional term (normal maps do not react to the Cycles light) and light switches.
+Not yet: light switches. To compare without the light's direction on the web page, add `?lmdir=0` to the page's address
+(`?shspec=0` turns off only the soft highlight it gives rough surfaces).
 
 ### Reflections from Blender
 

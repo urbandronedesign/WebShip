@@ -63,7 +63,8 @@ atlases on the wsLightmap layout. The web export ships them (C3): `Tools/three/e
 intake.json `lighting.baker` is `"cycles"`, bakes through this runner and encodes the atlases into Unreal's HQ lightmap
 format (`Tools/three/cycles_lightmaps.mjs`, matching in `Tools/three/cyclesmaps.py`; `Docs/THREE_VIEWER.md`).
 
-- Panel: **Bake** (Preview 64 / Production 512 / Final 2048 samples) and **Bake lighting (Cycles)**: saves a copy of
+- Panel: **Bake** (Preview 64 / Production 512 / Final 2048 samples; Production and Final also bake the direction,
+  C4) and **Bake lighting (Cycles)**: saves a copy of
   the file to a temp folder and runs the bake on it in a background Blender (`-b -Y --factory-startup`), progress in
   the status bar; output in `<folder>/cycles`.
 - Headless:
@@ -79,13 +80,17 @@ every tile is halved, with a warning), `resolution_scale` (power of two), `light
 measured worse on the Classroom, see PLAN_BLENDER_BAKE L2),
 `denoise_scope` (`chart`: each UV chart alone, in its own extension; `atlas`: C2's whole-atlas pass), `oidn_dir` (a folder
 with an OpenImageDenoise that has the RTLightmap weights; else `WEBSHIP_OIDN_DIR`, else the Unreal Engine installs),
-`tiny_m` (placements smaller than this leave the atlas as one colour + an L1 direction; default 0.1, 0 = off), `rev`
+`tiny_m` (placements smaller than this leave the atlas as one colour + an L1 direction; default 0.1, 0 = off),
+`directional` (C4, MonoSH: three more bakes against normals tilted `dir_tilt` degrees, default 45, and
+`lightmaps/WSLM_<n>_dir.exr` = per texel the light's tangential gradient d, Blender world frame, and k = 1; null = the
+preset's: production and final), `rev`
 (informational), `device` (`AUTO` = OptiX, else CUDA / HIP /
 oneAPI / Metal, else CPU), `samples` (overrides the preset), `uv_cache` (the export's `wsLightmap_cache.json`: its
 layouts are put back on meshes of the same geometry instead of being made again; Classroom: lightmap UVs 108 s -> 35 s,
 153 of 244 meshes cached, the rest changed by the export's material bake), `denoise`, `stitch`, `buried`, `normal_maps` (false: the
 irradiance ignores normal maps and bump), `previews`, and two debug keys: `keep_raw` (the atlas before denoising, and its
-scores) and `lit_view` (the baked lighting rendered from the scene camera). Progress lines
+scores; with `directional`, also `WSLM_<n>_nrm.exr`, the normals the solve used, and `WSLM_<n>_tilts.exr`, the four
+denoised luminances) and `lit_view` (the baked lighting rendered from the scene camera). Progress lines
 `WEBSHIP_BLENDER_PROGRESS i/N phase`; the last line is `WEBSHIP_BLENDER_LIGHTBAKE PASS|FAIL`, PASS only once `bake.json`
 was written, read back and validated.
 

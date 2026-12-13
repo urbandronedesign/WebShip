@@ -65,7 +65,7 @@ LIN_TOL = 1e-3
 BBOX_TOL = 2e-3          # metres, plus BBOX_REL of the box's largest side: the box only tells apart the parts of one
 BBOX_REL = 0.1           # instance at one matrix; it differs by millimetres when the bake's and the USD's evaluation do
 JOB_IGNORE = ("uv_cache", "out_dir", "oidn_dir")   # job keys that do not change the bake's result
-BAKE_REV = "L2"          # the bake code's revision for the job (light_bake.py DEFAULT_JOB rev): a new one re-bakes
+BAKE_REV = "C4"          # the bake code's revision for the job (light_bake.py DEFAULT_JOB rev): a new one re-bakes
 
 
 # =============================================================================================== intake / plan
@@ -171,6 +171,8 @@ def staleness(bake_dir: str, job: dict, blend: str | None) -> str | None:
     for a in d.get("atlases") or []:
         if not os.path.isfile(os.path.join(bake_dir, a.get("file") or "")):
             return "atlas %s missing" % a.get("file")
+        if a.get("dir_file") and not os.path.isfile(os.path.join(bake_dir, a["dir_file"])):
+            return "direction %s missing" % a.get("dir_file")
     return None
 
 
@@ -546,7 +548,10 @@ def match_files(glb: str, bake_json: str, out: str, intake_path: str | None = No
               "uv_sig": all(p.get("uv_sig") or ((bake.get("meshes") or {}).get(p.get("mesh")) or {}).get("uv_sig")
                             for p in bake.get("placements") or []),
               "atlases": [{"index": a["index"], "file": os.path.join(os.path.dirname(os.path.abspath(bake_json)), a["file"]),
-                           "width": a["width"], "height": a["height"]} for a in bake.get("atlases") or []]})
+                           "width": a["width"], "height": a["height"],
+                           # C4: the MonoSH direction (light_bake.py WSLM_<n>_dir.exr), when the bake wrote one
+                           "dir_file": (os.path.join(os.path.dirname(os.path.abspath(bake_json)), a["dir_file"])
+                                        if a.get("dir_file") else None)} for a in bake.get("atlases") or []]})
     with open(out, "w", encoding="utf-8") as f:
         json.dump(r, f, indent=1)
     return r

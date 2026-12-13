@@ -242,9 +242,11 @@ function entryAt(t, vertex) {
   if (lm.instanced) {
     const at = name => { const a = g.getAttribute(name); return a ? v4(a, a.isInstancedBufferAttribute ? t.index : vertex) : null; };
     const sc1 = lm.attrDirectional ? at('wsLmScale1') : null, ad1 = lm.attrDirectional ? at('wsLmAdd1') : null;
-    return { sb: at('wsLmSB'), sc: at('wsLmScale'), ad: at('wsLmAdd'), sc1: LM_OPTS.directional ? sc1 : null, ad1: LM_OPTS.directional ? ad1 : null };
+    // Cycles lightmaps (C4): always directional, their colour is encoded for it (lightmap_decode.js lmDirMode)
+    const on = LM_OPTS.directional || LM_OPTS.cycles;
+    return { sb: at('wsLmSB'), sc: at('wsLmScale'), ad: at('wsLmAdd'), sc1: on ? sc1 : null, ad1: on ? ad1 : null };
   }
-  const dir = LM_OPTS.directional && hasDirectional(lm) ? coef1(lm) : null;
+  const dir = (LM_OPTS.directional || LM_OPTS.cycles) && hasDirectional(lm) ? coef1(lm) : null;
   return { sb: lm.coordinateScaleBias, sc: lm.lightmapScale, ad: lm.lightmapAdd, sc1: dir && dir.scale, ad1: dir && dir.add };
 }
 

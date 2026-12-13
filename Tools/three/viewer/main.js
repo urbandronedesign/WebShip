@@ -12,8 +12,8 @@ import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { GroundedSkybox } from 'three/addons/objects/GroundedSkybox.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { createWalker, teleportTarget, HEIGHT, WALK, RUN } from './physics.js';
-import { applyEpicLightmaps, makeMaterial, setUnlitSun, setUnlitFill, setSpecOcclusion, setGlassHook, LM_OPTS, FILL, setProbeNormUniforms, setSpecAAUniforms } from './lightmap.js';
-import { PROBE_NORM, probeNormOptions, SPEC_AA, specAAOptions } from './lightmap_decode.js';
+import { applyEpicLightmaps, makeMaterial, setUnlitSun, setUnlitFill, setSpecOcclusion, setGlassHook, LM_OPTS, FILL, setProbeNormUniforms, setSpecAAUniforms, setShSpecUniforms } from './lightmap.js';
+import { PROBE_NORM, probeNormOptions, SPEC_AA, specAAOptions, SH_SPEC, shSpecOptions, lmDirParam } from './lightmap_decode.js';
 import { BICUBIC } from './lightmap_bicubic.js';
 import { loadProbes, loadBlenderProbes, loadBakedProbes, captureProbes, recaptureProbes, useProbes, probePicker, autoProbes, probeSizeFor } from './reflections.js';
 import { probeSH, createIrradianceField, attachIrradiance, reevaluateIrradiance, clearIrradiance, calibrateProbeNorm, BAKED_NORM } from './probes.js';
@@ -765,10 +765,14 @@ async function main() {
     // =sigma2[,kappa]): lightmap_decode.js PROBE_NORM / SPEC_AA, PLAN_BLENDER_BAKE 6e items 4 + 7; set before any material
     Object.assign(PROBE_NORM, probeNormOptions(params.get('probenorm')));
     Object.assign(SPEC_AA, specAAOptions(params.get('specaa')));
+    // C4 (Cycles lightmaps only): the directional term's reconstruction (?lmdir=0 at the geometric normal, =nl
+    // non-linear, =1 linear at the shading normal) and SH specular (?shspec=0 off, =k[,rough0,rough1[,share]])
+    LM_OPTS.dirMode = lmDirParam(params.get('lmdir'));
+    Object.assign(SH_SPEC, shSpecOptions(params.get('shspec')));
     console.log(`[webship] probe normalisation ${PROBE_NORM.on ? `on (ratio ${PROBE_NORM.lo}-${PROBE_NORM.hi}, glossy x${PROBE_NORM.glossy})` : 'off'}; ` +
       `specular AA ${SPEC_AA.on ? `on (sigma2 ${SPEC_AA.sigma2}, kappa ${SPEC_AA.kappa})` : 'off'}`);
-    if (WGPU) { const n = await import('./lightmap_node.js'); n.setProbeNormNodeUniforms(); n.setSpecAANodeUniforms(); makeMat = n.makeNodeMaterial; }
-    else { setProbeNormUniforms(); setSpecAAUniforms(); makeMat = makeMaterial; }
+    if (WGPU) { const n = await import('./lightmap_node.js'); n.setProbeNormNodeUniforms(); n.setSpecAANodeUniforms(); n.setShSpecNodeUniforms(); makeMat = n.makeNodeMaterial; }
+    else { setProbeNormUniforms(); setSpecAAUniforms(); setShSpecUniforms(); makeMat = makeMaterial; }
     // the baked sun for the meshes without a lightmap (lightmap.js FILL): set before their materials are made
     loading.begin('lights');
     const lr = await fetch('scene/lights.json');

@@ -60,10 +60,10 @@ LUMA = (0.2126, 0.7152, 0.0722)
 PASS_TAG = "WEBSHIP_BLENDER_LIGHTBAKE"
 PROGRESS_TAG = "WEBSHIP_BLENDER_PROGRESS"
 
-# BC5.  Final's directional term is C4: recorded, not baked yet.
+# BC5.  "directional" = C4's MonoSH term (three tilted bakes more: L0 colour + an L1 luminance direction per texel)
 PRESETS = {
     "preview": {"samples": 64, "directional": False, "label": "Preview"},
-    "production": {"samples": 512, "directional": False, "label": "Production"},
+    "production": {"samples": 512, "directional": True, "label": "Production"},
     "final": {"samples": 2048, "directional": True, "label": "Final"},
 }
 GPU_ORDER = ("OPTIX", "CUDA", "HIP", "ONEAPI", "METAL")
@@ -73,6 +73,22 @@ TINY_TILE = 4                     # texels a side of a tiny placement's constant
                                   # one UASTC / BC block, so block compression keeps the colour exact)
 TINY_RIDGE = 0.02                 # the L1 fit's ridge on d (x the texel count): a prop seen from one side keeps no direction
 TINY_DIR_MAX = 2.0                # |d| of E(n) = c (1 + d.n): 2 = a single distant light's clamped cosine
+# C4 (MonoSH): the irradiance against the surface normal n0 and three normals tilted DIR_TILT_DEG from it (azimuths
+# DIR_AZIMUTHS in the texel's tangent frame), solved per texel for E(n) = A + B . n (the L1 cosine-convolved form)
+DIR_TILT_DEG = 45.0
+DIR_AZIMUTHS = (0.0, 120.0, 240.0)
+DIR_FRAME_Z = 0.9                 # the tangent frame: T = cross(ref, n), ref = Z when |n.z| < this, else X (the bake's
+                                  # node group computes the same, light_bake._tilt_group)
+DIR_FRAME_EPS = 0.01              # texels this close to the switch keep no direction (GPU and numpy may pick differently)
+DIR_UT_MAX = 2.0                  # cap on |the tangential gradient| u_t = B_t / E(n0) (grazing light: E small, B large)
+DIR_UN_RANGE = (0.0, 0.0)         # cap on u_n = B_n / E(n0) (d = u / (1 - u_n), k = 1 / (1 - u_n)). Measured on the
+                                  # Classroom: u_n is mostly > 0.6, and any k != 1 makes the LEVEL depend on reading d
+                                  # against its own normal (the decode at n0 is E(n0) (1 + d . n0) / k): a thin tube or
+                                  # frame whose texels are mixed around its circumference (bilinear, mips) averages d's
+                                  # normal parts away and reads E(n0) / k, up to 0.3 stop dark (chair legs, window
+                                  # frames). With u_n = 0 (k = 1, d tangent to the surface) a mixed d reads ~ E(n0);
+                                  # what is lost is only the second-order term u_n (cos(tilt) - 1): under 2 % at 15
+                                  # degrees of normal-map tilt, 7 % at 30
 
 DEFAULT_JOB = {
     "scene": None,                # None: the file's current scene
@@ -94,6 +110,9 @@ DEFAULT_JOB = {
                                   # between charts); atlas: the whole atlas at once (C2's way, for A/B)
     "oidn_dir": None,             # a folder holding an OpenImageDenoise library WITH the RTLightmap weights (Blender's
                                   # has none); None: WEBSHIP_OIDN_DIR, else the Unreal Engine installs are tried
+    "directional": None,          # C4 MonoSH: also bake three tilted normals and write WSLM_<n>_dir.exr (None: the
+                                  # preset's; production and final bake it)
+    "dir_tilt": DIR_TILT_DEG,     # degrees between the surface normal and the tilted bake normals
     "tiny_m": 0.1,                # placements smaller than this (metres, the box's largest side) leave the atlas: their
                                   # light is one colour + an L1 direction (fitted to a scratch bake), 0 = off
     "stitch": True,
@@ -175,6 +194,14 @@ def job_from(data):
             probs.append("tiny_m must be >= 0")
     except (TypeError, ValueError):
         probs.append("tiny_m must be a number")
+    if job["directional"] is not None and not isinstance(job["directional"], bool):
+        probs.append("directional must be true, false or null")
+    try:
+        job["dir_tilt"] = float(job["dir_tilt"])
+        if not 10.0 <= job["dir_tilt"] <= 75.0:
+            probs.append("dir_tilt %s: 10..75 degrees" % job["dir_tilt"])
+    except (TypeError, ValueError):
+        probs.append("dir_tilt must be a number")
     if job["lightmap_mode"] not in ("auto", "refresh"):
         probs.append("lightmap_mode %r: auto or refresh" % job["lightmap_mode"])
     try:
@@ -186,6 +213,35 @@ def job_from(data):
 
 def samples_of(job):
     return int(job["samples"]) if job.get("samples") else PRESETS[job["preset"]]["samples"]
+
+
+def directional_of(job):
+    """C4: whether this job bakes the directional (MonoSH) term: the job's own choice, else the preset's."""
+    return bool(job["directional"]) if job.get("directional") is not None else bool(PRESETS[job["preset"]]["directional"])
+
+
+def tilt_normals_local(theta_deg=DIR_TILT_DEG):
+    """The four bake normals in the texel's tangent frame (T, B, n): n0 = (0, 0, 1), then three tilted theta_deg from
+    it at DIR_AZIMUTHS.  Pure."""
+    t = math.radians(theta_deg)
+    out = [(0.0, 0.0, 1.0)]
+    for a in DIR_AZIMUTHS:
+        r = math.radians(a)
+        out.append((math.sin(t) * math.cos(r), math.sin(t) * math.sin(r), math.cos(t)))
+    return out
+
+
+def monosh_from_u(ut, vt, un):
+    """The stored direction d (local frame) and k = 1 + d . n0 from the measured relative gradient u = B / E(n0)
+    (ut, vt tangential, un normal), capped (DIR_UT_MAX, DIR_UN_RANGE).  d = u / (1 - u_n) is the one direction for which
+    the decode's E(n) = E(n0) (1 + d . n) / (1 + d . n0) has gradient u at n0: the tangential response (what a normal
+    map tilts into) is kept exactly, only the second-order normal part is capped.  Pure (floats)."""
+    m = math.hypot(ut, vt)
+    if m > DIR_UT_MAX:
+        ut, vt = ut * DIR_UT_MAX / m, vt * DIR_UT_MAX / m
+    un = min(max(un, DIR_UN_RANGE[0]), DIR_UN_RANGE[1])
+    k = 1.0 / (1.0 - un)
+    return (ut * k, vt * k, un * k), k
 
 
 # =============================================================================================== pure: resolution
@@ -337,6 +393,8 @@ def validate_bake(d, out_dir=None):
             p.append("atlas %d: no file" % i)
         elif out_dir and not os.path.isfile(os.path.join(out_dir, a["file"])):
             p.append("atlas %d: %s not written" % (i, a["file"]))
+        if a.get("dir_file") is not None and out_dir and not os.path.isfile(os.path.join(out_dir, a["dir_file"])):
+            p.append("atlas %d: %s not written" % (i, a["dir_file"]))
         sizes.append((w or 0, h or 0))
     if not d["placements"]:
         p.append("no placement baked")
@@ -667,6 +725,52 @@ def fit_tiny(E, N, ridge=TINY_RIDGE, dmax=TINY_DIR_MAX):
     return [float(v) for v in rgb], [float(v) for v in d], rmse
 
 
+def tangent_frame(N):
+    """Per texel (..., 3) normals -> (n, T, B, ambiguous): the frame the bake's tilt node group builds (T = cross(ref,
+    n) normalised, ref = Z when |n.z| < DIR_FRAME_Z else X; B = cross(n, T)); ambiguous = within DIR_FRAME_EPS of the
+    switch (the GPU's normal and this one may pick different references there)."""
+    np = _np()
+    n = np.asarray(N, np.float64)
+    n = n / np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), 1e-12)
+    az = np.abs(n[..., 2])
+    use_z = az < DIR_FRAME_Z
+    ref = np.zeros_like(n)
+    ref[..., 2] = use_z
+    ref[..., 0] = ~use_z
+    T = np.cross(ref, n)
+    T = T / np.maximum(np.linalg.norm(T, axis=-1, keepdims=True), 1e-12)
+    B = np.cross(n, T)
+    return n, T, B, np.abs(az - DIR_FRAME_Z) < DIR_FRAME_EPS
+
+
+def tilted_normals(N, theta_deg=DIR_TILT_DEG):
+    """The four bake normals in world space for per-texel normals N (..., 3): [n0, t1, t2, t3]."""
+    n, T, B, _ = tangent_frame(N)
+    return [T * a + B * b + n * c for a, b, c in tilt_normals_local(theta_deg)]
+
+
+def solve_monosh(Ls, N, theta_deg=DIR_TILT_DEG, eps=1e-8):
+    """C4's per-texel solve.  Ls = four luminance arrays (...): the irradiance baked against n0 and the three tilted
+    normals (tilted_normals); N (..., 3) = n0.  E(n) = A + B . n through the four (exactly determined: one constant 4 x
+    4 inverse in the tangent frame), u = B / E(n0), then monosh_from_u's caps.  Returns (d (..., 3) in N's frame, k =
+    1 + d . n0 (...)): E(n) ~ E(n0) (1 + d . n) / k.  Texels with E(n0) <= eps, or on the frame's switch: d = 0, k = 1."""
+    np = _np()
+    M = np.array([[1.0] + list(m) for m in tilt_normals_local(theta_deg)])
+    x = np.stack([np.asarray(L, np.float64) for L in Ls], axis=-1) @ np.linalg.inv(M).T   # (A, b_t, b_b, b_n)
+    n, T, B, amb = tangent_frame(N)
+    E0 = np.asarray(Ls[0], np.float64)
+    ok = (E0 > eps) & ~amb
+    E0s = np.where(ok, E0, 1.0)
+    ut, vt, un = [np.where(ok, x[..., i] / E0s, 0.0) for i in (1, 2, 3)]
+    m = np.hypot(ut, vt)
+    f = np.where(m > DIR_UT_MAX, DIR_UT_MAX / np.maximum(m, 1e-12), 1.0)
+    ut, vt = ut * f, vt * f
+    un = np.clip(un, DIR_UN_RANGE[0], DIR_UN_RANGE[1])
+    k = 1.0 / (1.0 - un)
+    d = (T * (ut * k)[..., None] + B * (vt * k)[..., None] + n * (un * k)[..., None])
+    return d, k
+
+
 def luminance(rgb):
     np = _np()
     return (rgb[..., 0] * LUMA[0] + rgb[..., 1] * LUMA[1] + rgb[..., 2] * LUMA[2]).astype(np.float64)
@@ -873,6 +977,24 @@ def tonemap_preview(rgb, covered):
     x = x / (1.0 + x)
     s = np.where(x <= 0.0031308, 12.92 * x, 1.055 * np.power(x, 1 / 2.4) - 0.055)
     return np.clip(np.round(s * 255), 0, 255).astype(np.uint8)
+
+
+def write_exr(path, arr):
+    """A half-float ZIP EXR of (H, W, C) floats in Blender's row order (row 0 at the bottom), through OpenImageIO."""
+    np = _np()
+    import OpenImageIO as oiio
+    H, W, C = arr.shape
+    spec = oiio.ImageSpec(W, H, C, oiio.HALF)
+    spec.attribute("compression", "zip")
+    out = oiio.ImageOutput.create(path)
+    if out is None:
+        raise RuntimeError("OpenImageIO cannot write %s: %s" % (path, oiio.geterror()))
+    out.open(path, spec)
+    ok = out.write_image(np.ascontiguousarray(arr[::-1].astype(np.float32)))
+    out.close()
+    if not ok:
+        raise RuntimeError("OpenImageIO failed writing %s" % path)
+    return os.path.getsize(path)
 
 
 def write_atlas_files(path_exr, rgb, covered, preview_path=None, mask_path=None):
@@ -1327,6 +1449,145 @@ def _normal_bake(scene, vl, joined, images, tex_nodes, atlases, report):
     return out
 
 
+def _tilt_group():
+    """C4: a shader node group giving the bake its tilted normal.  Inputs (tx, ty, tz) = the tilted normal in the
+    texel's tangent frame (tilt_normals_local); output = that normal in world space on CAMERA rays only (the bake's
+    own shading point: Cycles starts a bake path as a camera ray), the surface's own normal on every other ray, so the
+    light bouncing around the room is the untilted scene's.  The frame is tangent_frame's: T = normalize(cross(ref,
+    n)), ref = Z when |n.z| < DIR_FRAME_Z else X, B = cross(n, T)."""
+    g = bpy.data.node_groups.new("_wslb_tilt", "ShaderNodeTree")
+    for nm in ("tx", "ty", "tz"):
+        g.interface.new_socket(name=nm, in_out="INPUT", socket_type="NodeSocketFloat")
+    g.interface.new_socket(name="Normal", in_out="OUTPUT", socket_type="NodeSocketVector")
+    N, L = g.nodes, g.links
+    gi, go = N.new("NodeGroupInput"), N.new("NodeGroupOutput")
+    geo, lp = N.new("ShaderNodeNewGeometry"), N.new("ShaderNodeLightPath")
+    n = geo.outputs["Normal"]
+
+    def math_(op, a, b=None):
+        m = N.new("ShaderNodeMath")
+        m.operation = op
+        for i, v in enumerate((a, b)):
+            if v is None:
+                continue
+            if isinstance(v, (int, float)):
+                m.inputs[i].default_value = v
+            else:
+                L.new(v, m.inputs[i])
+        return m.outputs[0]
+
+    def vm(op, a, b=None, scale=None):
+        m = N.new("ShaderNodeVectorMath")
+        m.operation = op
+        L.new(a, m.inputs[0])
+        if b is not None:
+            L.new(b, m.inputs[1])
+        if scale is not None:
+            L.new(scale, m.inputs[3])
+        return m.outputs[0]
+
+    sep = N.new("ShaderNodeSeparateXYZ")
+    L.new(n, sep.inputs[0])
+    lt = math_("LESS_THAN", math_("ABSOLUTE", sep.outputs[2]), DIR_FRAME_Z)
+    ref = N.new("ShaderNodeCombineXYZ")
+    L.new(math_("SUBTRACT", 1.0, lt), ref.inputs[0])
+    L.new(lt, ref.inputs[2])
+    t = vm("NORMALIZE", vm("CROSS_PRODUCT", ref.outputs[0], n))
+    b = vm("CROSS_PRODUCT", n, t)
+    v = vm("ADD", vm("ADD", vm("SCALE", t, scale=gi.outputs["tx"]), vm("SCALE", b, scale=gi.outputs["ty"])),
+           vm("SCALE", n, scale=gi.outputs["tz"]))
+    v = vm("NORMALIZE", v)
+    out = vm("ADD", n, vm("SCALE", vm("SUBTRACT", v, n), scale=lp.outputs["Is Camera Ray"]))
+    L.new(out, go.inputs["Normal"])
+    return g
+
+
+def _inject_tilt(trees, group):
+    """Every BSDF's unlinked Normal input in the bake copies' node trees (node groups included, once each) fed by one
+    instance of the tilt group per tree.  Returns the group nodes (their tx / ty / tz set per tilted bake) and the
+    links made (removed by _remove_tilt)."""
+    nodes, links, seen = [], [], set()
+
+    def walk(nt):
+        # by pointer: every material's embedded tree is called "Shader Nodetree"
+        if nt is None or nt.as_pointer() in seen:
+            return
+        seen.add(nt.as_pointer())
+        gn = None
+        for nd in list(nt.nodes):
+            if nd.type == "GROUP" and nd.node_tree is not None and nd.node_tree != group:
+                walk(nd.node_tree)
+            # a BSDF, or a group exposing a Normal input (a material wrapper whose BSDF reads it)
+            if not (nd.type.startswith("BSDF") or nd.type in ("SUBSURFACE_SCATTERING", "GROUP")):
+                continue
+            s = nd.inputs.get("Normal")
+            if s is None or s.is_linked:
+                continue
+            if gn is None:
+                gn = nt.nodes.new("ShaderNodeGroup")
+                gn.node_tree = group
+                nodes.append(gn)
+            links.append((nt, nt.links.new(gn.outputs["Normal"], s)))
+    for nt in trees:
+        walk(nt)
+    return nodes, links
+
+
+def _remove_tilt(nodes, links):
+    for nt, l in links:
+        try:
+            nt.links.remove(l)
+        except (RuntimeError, ReferenceError):
+            pass
+    for gn in nodes:
+        try:
+            gn.id_data.nodes.remove(gn)
+        except (RuntimeError, ReferenceError):
+            pass
+
+
+def _tilt_bakes(scene, vl, joined, images, tex_nodes, copies, theta, report):
+    """C4: the irradiance against the three tilted normals (tilt_normals_local[1:]), the same Cycles DIFFUSE bake as
+    the main one (direct + indirect, colour off, the job's samples) into fresh images.  Returns [per tilt: [per atlas:
+    (H, W, 4) float32]] or None (a warning) when a bake failed."""
+    np = _np()
+    group = _tilt_group()
+    gnodes, glinks = _inject_tilt([c.node_tree for c in copies.values()], group)
+    report["tilt_inputs"] = len(glinks)
+    out = []
+    try:
+        for k, (tx, ty, tz) in enumerate(tilt_normals_local(theta)[1:]):
+            for gn in gnodes:
+                gn.inputs["tx"].default_value, gn.inputs["ty"].default_value, gn.inputs["tz"].default_value = tx, ty, tz
+            imgs = [bpy.data.images.new("WSLM_tilt%d_%d" % (k, a), i.size[0], i.size[1], alpha=True, float_buffer=True)
+                    for a, i in enumerate(images)]
+            for (name, a), tn in tex_nodes.items():
+                tn.image = imgs[a]
+            with _ctx(scene, vl, active_object=joined, object=joined, selected_objects=[joined],
+                      selected_editable_objects=[joined]):
+                r = bpy.ops.object.bake(type="DIFFUSE", pass_filter={"DIRECT", "INDIRECT"}, margin=0, use_clear=True,
+                                        uv_layer=UV_ATLAS, target="IMAGE_TEXTURES")
+            if "FINISHED" not in r:
+                raise RuntimeError("tilted bake %d did not finish: %s" % (k, r))
+            got = []
+            for img in imgs:
+                W, H = img.size
+                px = np.empty(W * H * 4, np.float32)
+                img.pixels.foreach_get(px)
+                got.append(px.reshape(H, W, 4))
+            out.append(got)
+            print("light bake: tilted bake %d (%.3f, %.3f, %.3f): %d normal inputs, mean %s" % (
+                k, tx, ty, tz, len(glinks), [float(g[..., :3].mean()) for g in got]), flush=True)
+    except RuntimeError as e:
+        report["warnings"].append("directional (C4) bakes failed (%s): no direction written" % e)
+        return None
+    finally:
+        _remove_tilt(gnodes, glinks)
+        for (name, a), tn in tex_nodes.items():
+            tn.image = images[a]
+    return out
+
+
 def _lit_view(scene, vl, copies, exr_paths, path, exposure=1.0, size=(1280, 720)):
     """Debug: the baked lighting seen from the scene camera.  Every bake material copy becomes emission = its atlas
     (wsAtlas UV) x exposure, so receivers show their lightmap only (white albedo); non-receivers keep their own
@@ -1410,11 +1671,8 @@ def bake(job, log=print, allow_interactive=False):
     lm_dir = os.path.join(out_dir, "lightmaps")
     os.makedirs(lm_dir, exist_ok=True)
     cfg = lmu.settings_from(job["lightmaps"])
-    preset = PRESETS[job["preset"]]
     spp = samples_of(job)
-    if preset["directional"]:
-        report["warnings"].append("preset %s: the directional term comes with C4; this bake is irradiance only"
-                                  % job["preset"])
+    directional = directional_of(job)
     unit = scene.unit_settings.scale_length or 1.0
 
     # ---- 1. prepare ------------------------------------------------------------------------------------------
@@ -1677,16 +1935,27 @@ def bake(job, log=print, allow_interactive=False):
         img.pixels.foreach_get(px)
         baked.append(px.reshape(H, W, 4))
     phase("bake")
+    # C4 (MonoSH): the normals of every texel, then the three tilted bakes (before the buried pass, which changes the
+    # scene's lights and world)
+    normals = {}
+    tilts = None
+    if directional or tiny:
+        progress(6, NPH, "normals")
+        normals = _normal_bake(scene, vl, joined, images, tex_nodes,
+                               range(len(images)) if directional else range(n_real, len(images)), report)
+        phase("normals")
+    if directional:
+        if len(normals) < len(images):
+            report["warnings"].append("directional (C4): the normal bake failed, no direction written")
+        else:
+            progress(6, NPH, "directional bakes")
+            tilts = _tilt_bakes(scene, vl, joined, images, tex_nodes, copies, job["dir_tilt"], report)
+        phase("tilts")
     back = [None] * len(images)
     if job["buried"]:
         progress(6, NPH, "buried texels")
         back = _buried_bake(scene, vl, joined, images, tex_nodes, report)
         phase("buried")
-    normals = {}
-    if tiny:
-        progress(6, NPH, "tiny props: normals")
-        normals = _normal_bake(scene, vl, joined, images, tex_nodes, range(n_real, len(images)), report)
-        phase("normals")
 
     # ---- 6. post: dilate, denoise, stitch, measure, write ----------------------------------------------------
     stitch_pairs = {}
@@ -1733,6 +2002,12 @@ def bake(job, log=print, allow_interactive=False):
             if nrm is not None:
                 N = nrm[sel]
                 N = N / np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-6)
+                if tilts is not None:
+                    # C4: the tilted bakes add three more normals per texel (a prop seen from one side still gets
+                    # its direction: the tilts span the hemisphere around each normal)
+                    tn = tilted_normals(N, job["dir_tilt"])
+                    E = np.concatenate([E] + [np.maximum(np.nan_to_num(t[a][..., :3][sel]), 0.0) for t in tilts])
+                    N = np.concatenate(tn)
             else:
                 N = np.zeros_like(E)
             c, d, err = fit_tiny(E, N)
@@ -1757,47 +2032,87 @@ def bake(job, log=print, allow_interactive=False):
         W, H = shapes[a]
         rgb, covered, valid, tid, idxs = prep[a]
         px = baked[a]
-        t0 = time.time()
-        filled_rgb, f2 = dilate(rgb, valid, tid)
-        filled_rgb = fill_tiles(filled_rgb, f2, tid, len(idxs))
-        T["dilate"] += time.time() - t0
-        den = filled_rgb
-        if den_info is not None:
-            try:
-                if job["denoise_scope"] == "chart":
-                    # every chart alone, inside its own extension: the denoiser never sees another chart, a gutter
-                    # of mixed charts or a tile mean (the blotches C2 left on small props)
-                    t0 = time.time()
-                    lab, n_c, boxes = label_charts(covered, tid)
-                    crops = chart_crops(rgb, valid, lab, boxes)
-                    n_charts += n_c
-                    T["charts"] += time.time() - t0
-                    t0 = time.time()
-                    outs = oidn_denoise_crops(den_info, [c[3] for c in crops], in_scale, lm_dir)
-                    den = filled_rgb.copy()
-                    for (c, y0, x0, crop), o in zip(crops, outs):
-                        h, w = crop.shape[:2]
-                        m = lab[y0:y0 + h, x0:x0 + w] == c
-                        den[y0:y0 + h, x0:x0 + w][m] = np.maximum(o[m], 0.0)
-                else:
-                    t0 = time.time()
-                    den = np.maximum(oidn_denoise_crops(den_info, [filled_rgb], in_scale, lm_dir)[0], 0.0)
-            except Exception as e:
-                den = filled_rgb
-                report["warnings"].append("denoise skipped on atlas %d: %s" % (a, e))
-            T["denoise"] += time.time() - t0
-        t0 = time.time()
-        out, f3 = dilate(den, valid, tid)        # the denoised valid texels, the fill redone around them
-        out = fill_tiles(out, f3, tid, len(idxs))
-        T["dilate"] += time.time() - t0
-        t0 = time.time()
+        lab_box = [None]
+
+        def clean(src, what=""):
+            """fill, denoise (per chart), fill again, stitch: the same steps for the main bake and C4's tilted ones,
+            so the four are denoised alike (one inputScale, the same crops)"""
+            t0 = time.time()
+            filled_rgb, f2 = dilate(src, valid, tid)
+            filled_rgb = fill_tiles(filled_rgb, f2, tid, len(idxs))
+            T["dilate"] += time.time() - t0
+            den = filled_rgb
+            if den_info is not None:
+                t0 = time.time()
+                try:
+                    if job["denoise_scope"] == "chart":
+                        # every chart alone, inside its own extension: the denoiser never sees another chart, a
+                        # gutter of mixed charts or a tile mean (the blotches C2 left on small props)
+                        if lab_box[0] is None:
+                            lab_box[0] = label_charts(covered, tid)
+                        lab, n_c, boxes = lab_box[0]
+                        crops = chart_crops(src, valid, lab, boxes)
+                        T["charts"] += time.time() - t0
+                        t0 = time.time()
+                        outs = oidn_denoise_crops(den_info, [c[3] for c in crops], in_scale, lm_dir)
+                        den = filled_rgb.copy()
+                        for (c, y0, x0, crop), o in zip(crops, outs):
+                            h, w = crop.shape[:2]
+                            m = lab[y0:y0 + h, x0:x0 + w] == c
+                            den[y0:y0 + h, x0:x0 + w][m] = np.maximum(o[m], 0.0)
+                    else:
+                        den = np.maximum(oidn_denoise_crops(den_info, [filled_rgb], in_scale, lm_dir)[0], 0.0)
+                except Exception as e:
+                    den = filled_rgb
+                    report["warnings"].append("denoise skipped on atlas %d%s: %s" % (a, what, e))
+                T["denoise"] += time.time() - t0
+            t0 = time.time()
+            o, f3 = dilate(den, valid, tid)          # the denoised valid texels, the fill redone around them
+            o = fill_tiles(o, f3, tid, len(idxs))
+            T["dilate"] += time.time() - t0
+            t0 = time.time()
+            if stitch_pairs.get(a):
+                o = stitch(o, ia, ib)
+            T["stitch"] += time.time() - t0
+            return o
+
         n_pairs = 0
+        ia = ib = None
         if stitch_pairs.get(a):
             ia = np.concatenate([q[0] for q in stitch_pairs[a]])
             ib = np.concatenate([q[1] for q in stitch_pairs[a]])
             n_pairs = len(ia)
-            out = stitch(out, ia, ib)
-        T["stitch"] += time.time() - t0
+        out = clean(rgb)
+        if lab_box[0] is not None:
+            n_charts += lab_box[0][1]
+        dir_row = None
+        if tilts is not None:
+            # C4: the three tilted bakes cleaned alike, then E(n) = A + B . n per texel (solve_monosh), written as
+            # WSLM_<n>_dir.exr: rgb = d (Blender's world frame), a = k = 1 + d . n0; the colour EXR stays E(n0)
+            t0 = time.time()
+            Ls = [luminance(out)] + [luminance(clean(np.maximum(np.nan_to_num(t[a][..., :3], nan=0.0, posinf=0.0,
+                                                                              neginf=0.0), 0.0), " (tilt %d)" % j))
+                                     for j, t in enumerate(tilts)]
+            dvec, kk = solve_monosh(Ls, normals[a], job["dir_tilt"])
+            # the gutters (no normal there) take their chart's direction as the colour takes its light (dilate), the
+            # rest of a tile none. NOT stitched: the two sides of a seam are often two normals (a box's hard edge), and
+            # d only reads right against its own texel's normal (the decode at n0 is E(n0) (1 + d . n0) / k: a
+            # neighbour's d there is a dark or bright line along every edge, measured)
+            dk = np.concatenate([dvec, kk[..., None]], axis=-1)
+            dk[~valid] = 0.0
+            dk, fd = dilate(dk, valid, tid)
+            dk[~fd] = (0.0, 0.0, 0.0, 1.0)
+            dvec, kk = dk[..., :3], dk[..., 3]
+            T["directional"] = T.get("directional", 0.0) + time.time() - t0
+            dpath = os.path.join(lm_dir, "WSLM_%d_dir.exr" % a)
+            write_exr(dpath, np.concatenate([dvec, kk[..., None]], axis=-1).astype(np.float32))
+            if job["keep_raw"]:                 # debug: the normals the solve used, and the four raw luminances
+                write_exr(os.path.join(lm_dir, "WSLM_%d_nrm.exr" % a), normals[a].astype(np.float32))
+                write_exr(os.path.join(lm_dir, "WSLM_%d_tilts.exr" % a), np.stack(Ls, axis=-1).astype(np.float32))
+            dm = np.linalg.norm(dvec, axis=-1)[covered]
+            dir_row = {"dir_file": "lightmaps/WSLM_%d_dir.exr" % a,
+                       "dir_norm_p50": float(np.median(dm)) if len(dm) else None,
+                       "dir_norm_p99": float(np.percentile(dm, 99)) if len(dm) else None}
         t0 = time.time()
         if job["keep_raw"]:
             rm = placement_metrics(luminance(rgb), covered, tid, len(idxs))
@@ -1828,7 +2143,9 @@ def bake(job, log=print, allow_interactive=False):
             write_atlas_files(os.path.join(lm_dir, stem + "_raw.exr"), rgb.astype(np.float32), covered)
         T["write"] += time.time() - t0
         L = luminance(out)
-        atlas_rows.append({"index": a, "file": "lightmaps/%s.exr" % stem, "mask": "lightmaps/%s_mask.png" % stem,
+        if dir_row is None and os.path.isfile(os.path.join(lm_dir, stem + "_dir.exr")):
+            os.remove(os.path.join(lm_dir, stem + "_dir.exr"))      # an older directional bake's: not this one's
+        atlas_rows.append({**(dir_row or {}), "index": a, "file": "lightmaps/%s.exr" % stem, "mask": "lightmaps/%s_mask.png" % stem,
                            "preview": ("lightmaps/%s_preview.png" % stem) if job["previews"] else None,
                            "width": W, "height": H, "placements": len(idxs), "bytes": int(nbytes),
                            "allocated_texels": int(sum(pls[i]["res"] ** 2 for i in idxs)),
@@ -1837,12 +2154,13 @@ def bake(job, log=print, allow_interactive=False):
                            "luminance_p50": float(np.median(L[covered])) if covered.any() else None,
                            "luminance_max": float(L[covered].max()) if covered.any() else None})
     for stale in range(n_real, 64):                # an older bake's atlases past the real ones (tiny went scratch)
-        for suf in (".exr", "_mask.png", "_preview.png", "_raw.exr"):
+        for suf in (".exr", "_mask.png", "_preview.png", "_raw.exr", "_dir.exr"):
             f = os.path.join(lm_dir, "WSLM_%d%s" % (stale, suf))
             if os.path.isfile(f):
                 os.remove(f)
-    for k in ("denoise", "dilate", "stitch", "measure", "write", "charts"):
-        T[k] = round(T[k], 2)
+    for k in ("denoise", "dilate", "stitch", "measure", "write", "charts", "directional"):
+        if k in T:
+            T[k] = round(T[k], 2)
     if job["lit_view"]:
         try:
             _lit_view(scene, vl, copies, [os.path.join(out_dir, a["file"]) for a in atlas_rows],
@@ -1891,7 +2209,7 @@ def bake(job, log=print, allow_interactive=False):
     d = {
         "schema": SCHEMA, "kind": KIND, "blender": bpy.app.version_string,
         "blend_file": os.path.basename(bpy.data.filepath) if bpy.data.filepath else None,
-        "scene": scene.name, "preset": job["preset"], "samples": spp, "directional": False,
+        "scene": scene.name, "preset": job["preset"], "samples": spp, "directional": tilts is not None,
         "device": {"type": dev, "names": dev_names},
         "denoiser": denoiser, "uv_set": lmu.LM_UV, "uv_atlas": UV_ATLAS,
         "units": "Cycles DIFFUSE direct + indirect with the colour pass off: irradiance in Blender's units (a 1 W/m2 "
@@ -1906,6 +2224,10 @@ def bake(job, log=print, allow_interactive=False):
                       "so the web export can check the channel Unreal exported (uv_hash is in Blender's loop order). Per "
                       "mesh: on the data block; per placement: on its evaluated mesh, what the USD holds",
             "bbox": "per placement: its evaluated mesh's local bounding box [min, max], Blender units, its own frame",
+            "dir_file": "C4 (MonoSH), per atlas when directional: half-float RGBA, rgb = d in Blender's world frame, a = "
+                        "k = 1 + d . n0 (n0 = the texel's normal); the irradiance against a normal n is E(n0) (1 + d . n) "
+                        "/ k, E(n0) = the colour atlas (light_bake.solve_monosh: three bakes tilted settings.dir_tilt "
+                        "degrees, the same denoise)",
             "tiny": "a placement under settings.tiny_m: no tile (atlas / tile / scale_bias null, res 0); its irradiance "
                     "E(n) = rgb x (1 + dir . n), rgb in the atlases' units, dir in Blender's world frame (n = the "
                     "world normal), fitted to a scratch bake of scratch_res texels (light_bake.fit_tiny)"},
@@ -1918,6 +2240,7 @@ def bake(job, log=print, allow_interactive=False):
                      "denoise_filter": den_info["filter"] if den_info else None,
                      "denoise_library": (den_info["where"] if den_info else None), "input_scale": in_scale,
                      "denoise_guard": DENOISE_GUARD, "tiny_m": job["tiny_m"], "tiny_tile": TINY_TILE,
+                     "dir_tilt": job["dir_tilt"] if tilts is not None else None,
                      "lightmaps": cfg, "lightmap_mode": job["lightmap_mode"],
                      "cycles": {"max_bounces": cy.max_bounces, "diffuse_bounces": cy.diffuse_bounces,
                                 "glossy_bounces": cy.glossy_bounces,

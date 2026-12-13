@@ -10,7 +10,9 @@
   lightmap denoiser (denoise: denoise_lightmaps.mjs, Open Image Denoise + chart dilation on scene.glb, which keeps the
   export as scene_raw.glb; dilation only without oidnDenoise.exe; intake.json "web" denoise false restores the export), the
   lightmap scorer (audit: lightmap_audit.mjs, a measurement of the lit scene: WebShip\three\lightmap_audit.json and
-  reports\bake_quality.md; a FAIL there does not stop the steps after it), the Blender look (look: look_export.py, a Blender
+  reports\bake_quality.md; a FAIL there does not stop the steps after it), a Blender scene's reflection probes (blenderprobes:
+  blender_probes.py + Tools\blender\probes_blend.py -> probes_blender.json + probes_blender\, Docs/PLAN_BLENDER_BAKE.md L5; SKIP
+  otherwise), the Blender look (look: look_export.py, a Blender
   scene's display transform as look.json + look_lut.png, Docs/PLAN_BLENDER_BAKE.md L1; SKIP otherwise), then the GPU compression (compress.mjs), then
   (opt-in: -Only impostors, or intake.json "web" impostors true; needs Chrome + puppeteer-core) the foliage impostor atlases
   (impostors: impostor_bake.mjs -> scene_c\impostors\ + scene_c\impostors.json), then (optional, needs Chrome + puppeteer-core) screenshots of the export in headless
@@ -31,7 +33,7 @@
 param(
     [Parameter(Mandatory = $true)] [string] $Project,
     [string] $Map,
-    [string[]] $Only,                    # collision, gltf, cyclesmaps, denoise, audit, probes, lights, tour, look, audio, compress, impostors, shots
+    [string[]] $Only,                    # collision, gltf, cyclesmaps, denoise, audit, probes, blenderprobes, lights, tour, look, audio, compress, impostors, shots
                                          # (default: all but impostors, which runs by default only with intake.json "web" impostors true,
                                          # and cyclesmaps, only with intake.json "lighting" baker "cycles")
     [switch] $Serve,                     # after the export: serve and open the browser
@@ -143,7 +145,7 @@ function Start-Viewer {
 if ($ServeOnly) { Start-Viewer; exit 0 }
 
 # ---------------------------------------------------------------------------------------------- export
-$AllSteps = @("collision", "gltf", "cyclesmaps", "denoise", "audit", "probes", "lights", "tour", "look", "audio", "compress", "impostors", "shots")
+$AllSteps = @("collision", "gltf", "cyclesmaps", "denoise", "audit", "probes", "blenderprobes", "lights", "tour", "look", "audio", "compress", "impostors", "shots")
 # impostors (Docs/VEGETATION.md plan item 7) is opt-in until the viewer draws them: it adds ~19 MB to Serre_GRP01's scene_c
 # cyclesmaps (Docs/PLAN_BLENDER_BAKE.md C3) runs by default only when intake.json "lighting" "baker" is "cycles" (the
 # default baker stays "lightmass" until the owner flips it after C8)
@@ -253,6 +255,46 @@ foreach ($s in $steps) {
         Write-Host ("   {0} in {1} s: {2}" -f $(if ($ok) { "PASS" } else { "FAIL" }), $secs, $text)
         $report.steps["cyclesmaps"] = [ordered]@{ ok = [bool]$ok; seconds = $secs; result = $text; log = $log }
         if (-not $ok) { $failed += "cyclesmaps" }
+    }
+    elseif ($s -eq "blenderprobes") {
+        # Blender's reflection probes (Docs/PLAN_BLENDER_BAKE.md L5): blender_probes.py plan says whether the scene came
+        # from Blender (else SKIP) and whether three\probes_blender.json is stale (none yet, the .blend or the job changed);
+        # then Blender (Tools\blender\probes_blend.py, -b -Y) places the probes (the scene's light probe objects, else
+        # one per room found in the geometry) and, with intake.json lighting.baker "cycles" (or lighting.probes.bake),
+        # renders a Cycles panorama per probe into three\probes_blender\. The viewer reads them beside probes.json.
+        $log = Join-Path $LogDir ("three-blenderprobes-{0:yyyyMMdd-HHmmss}.log" -f (Get-Date))
+        $t0 = Get-Date
+        $ok = $false; $text = ""
+        $planLine = & $Python (Join-Path $ThreeTools "blender_probes.py") plan "$ProjectDir" | Where-Object { "$_" -match '^BLENDERPROBES_PLAN ' } | Select-Object -Last 1
+        if (-not $planLine) { $text = "blender_probes.py plan printed nothing (engine Python: $Python)" }
+        else {
+            $plan = ("$planLine" -replace '^BLENDERPROBES_PLAN ', '') | ConvertFrom-Json
+            if ($plan.skip) { Write-Host "== blenderprobes: $($plan.skip), skipped"; continue }
+            Write-Host ""
+            Write-Host "== blenderprobes  (log: $log)"
+            Add-Content -Path $log -Value "$planLine"
+            if ($plan.problems -and @($plan.problems).Count) { $text = (@($plan.problems) -join "; ") }
+            elseif (-not $plan.stale) { $ok = $true; $text = "current (three\probes_blender.json)" }
+            elseif (-not $plan.blender) { $text = "no Blender 4.2+ found (machine.json blender_exe or Program Files)" }
+            else {
+                Write-Host "   probes: $($plan.stale) -> Blender $($plan.blender)"
+                $blog = "$log.blender"
+                $bp = Start-Process -FilePath $plan.blender -ArgumentList @("-b", "-Y", "`"$($plan.blend)`"", "--python",
+                    "`"$(Join-Path $WebShipDir 'Tools\blender\probes_blend.py')`"", "--", "`"$($plan.job)`"") -NoNewWindow -PassThru -Wait `
+                    -RedirectStandardOutput $blog -RedirectStandardError "$blog.err"
+                $bl = Select-String -Path $blog -Pattern "WEBSHIP_BLENDER_PROBES (PASS|FAIL)" | Select-Object -Last 1
+                Add-Content -Path $log -Value "$($bl.Line)"
+                if ($bl -and $bl.Line -match "WEBSHIP_BLENDER_PROBES PASS") {
+                    & $Python (Join-Path $ThreeTools "blender_probes.py") stamp "$ProjectDir" | Add-Content -Path $log
+                    $ok = $true
+                }
+                $text = if ($bl) { $bl.Line -replace '^.*?WEBSHIP_BLENDER_PROBES (PASS|FAIL) ', '' } else { "no result line (exit code $($bp.ExitCode)): see $blog" }
+            }
+        }
+        $secs = [int]((Get-Date) - $t0).TotalSeconds
+        Write-Host ("   {0} in {1} s: {2}" -f $(if ($ok) { "PASS" } else { "FAIL" }), $secs, $text)
+        $report.steps["blenderprobes"] = [ordered]@{ ok = [bool]$ok; seconds = $secs; result = $text; log = $log }
+        if (-not $ok) { $failed += "blenderprobes" }
     }
     elseif ($s -eq "denoise") {
         # lightmap denoising + chart dilation on scene.glb, before the audit (the score is of what ships) and compress.
@@ -470,7 +512,7 @@ if ((($steps -contains "lights") -or ($steps -contains "tour")) -and (Test-Path 
 $report.finished = (Get-Date).ToString("s")
 $report.ok = ($failed.Count -eq 0) -and -not ($report.steps.Values | Where-Object { -not $_.ok })
 $report.files = [ordered]@{}
-foreach ($f in "collision.glb", "scene.glb", "scene_raw.glb", "scene_lightmass.glb", "scene_c.glb", "probes.json", "lights.json", "effects.json", "tour.json", "look.json", "credits.json") {
+foreach ($f in "collision.glb", "scene.glb", "scene_raw.glb", "scene_lightmass.glb", "scene_c.glb", "probes.json", "probes_blender.json", "lights.json", "effects.json", "tour.json", "look.json", "credits.json") {
     $p = Join-Path $Out $f
     if (Test-Path $p) { $report.files[$f] = [ordered]@{ mb = [math]::Round((Get-Item $p).Length / 1MB, 1); time = (Get-Item $p).LastWriteTime.ToString("s") } }
 }

@@ -142,7 +142,8 @@ export class LightmappedMaterial extends MeshStandardNodeMaterial {
     // probe normalisation: lightmapped + a probe (the probe's SH, a uniform array updated in place by probes.js)
     if (probe && lmTexture && PROBE_NORM.on) this.probeSh = uniformArray(probeShUniform(probe));
     if (probe) {
-      const dir = boxProject(reflectVector, uniform(probe.box.min.clone()), uniform(probe.box.max.clone()),
+      const pb = probe.parallax || probe.box;            // the parallax box (Blender probes: the room)
+      const dir = boxProject(reflectVector, uniform(pb.min.clone()), uniform(pb.max.clone()),
                              uniform(probe.position.clone()));
       this.envNode = pmremTexture(probe.cubeTexture, dir);
       this.envMapIntensity = 1;

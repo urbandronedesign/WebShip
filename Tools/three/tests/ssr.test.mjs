@@ -63,7 +63,7 @@ test('march: the screen clip, the hit test with its thickness, the depth and the
   near(coneLod(0, 10, 10, 1.3, 720, 6, 0.9), 0);
   for (const m of [SSR_MARCH.full, SSR_MARCH.half]) assert.ok(m.steps > 0 && m.refine > 0 && m.len > 0);
   assert.ok(SSR_MARCH.half.steps < SSR_MARCH.full.steps);
-  assert.deepEqual(Object.keys(ssrDefines(false)).sort(), ['WS_SSR', 'WS_SSR_LEN', 'WS_SSR_MIN_STEPS', 'WS_SSR_REFINE', 'WS_SSR_STEPS', 'WS_SSR_STRIDE']);
+  assert.deepEqual(Object.keys(ssrDefines(false)).sort(), ['WS_SSR', 'WS_SSR_LEN', 'WS_SSR_MIN_STEPS', 'WS_SSR_R0', 'WS_SSR_R1', 'WS_SSR_REFINE', 'WS_SSR_STEPS', 'WS_SSR_STRIDE']);
   assert.equal(ssrDefines(true).WS_SSR_STEPS, String(SSR_MARCH.half.steps));
 });
 

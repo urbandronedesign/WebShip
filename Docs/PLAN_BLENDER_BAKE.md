@@ -472,7 +472,7 @@ nearly the same as the Cycles camera render; artefacts on the little meshes and 
 | L2 | **Small meshes.** (a) A floor on texels per chart, not per tile: every UV island ≥ 4×4 texels at the placement's res, raising res (or merging tiny placements' tiles) until it holds; (b) placements under a size threshold (thumbtacks, paper balls, chair feet) baked to **vertex colours** (Cycles bakes to a colour attribute; exported as COLOR_1 and decoded like a lightmap texel) instead of a tile; (c) OIDN with **albedo + normal** auxiliary passes (edges preserved, no smear across charts), denoise per atlas with chart-aware padding; (d) no tile-mean fill inside charts. | the six-way crops of small props: SSIM per crop vs the Cycles render up; no blotch visible in a 2× crop review |
 | L3 | **Smarter texel density.** Texels go where they are seen and where the light changes: (a) *importance* = projected size from the visitor's places (the tour cameras, the play area's walk grid at eye height: solid angle per placement), (b) *light complexity* = a 16-spp pre-bake at a uniform low density measures each placement's irradiance gradient energy (sun streaks, contact shadows); (c) a greedy allocator spends the atlas budget (per profile: web / Quest) where the predicted error drops most per texel, within band floors/ceilings. Report: texels before/after per class, the 10 biggest movers and why. | same atlas budget, higher SSIM on the six-way view and on two extra tour views; no placement below its floor |
 | L4 | **Contact AO / detail.** The bake already holds occlusion, so no separate AO is added on top by default (a doubled AO darkens). For texel-starved surfaces, an optional **detail-AO map per mesh** (short-range Cycles AO, 0.1–0.3 m, in the mesh's own UV, shared by its instances, high density because it is reused) multiplies only the *indirect* part in the viewer; on by profile, off on Quest by default. | contact shadows on chairs/desks visible at L2's density; no double darkening (median unchanged within 0.05 stop) |
-| L5 | **Reflections, robust (owner 2026-12-13: widened, after L2).** Correction: the viewer's probes are NOT Unreal captures; `probes.js` renders them at load from the lightmapped scene (6 views each, re-captured on a light/scenario switch), so with Cycles lightmaps they already see the Cycles-lit room. Weak points: placement is a floor grid (2-6 m cells, up to 24), probes see only lightmapped diffuse (no glossy interreflection, no lamps unless emissive), Quest has probes only (128 px), and reflections were never measured on their own. Steps: (a) **measure**: per-region score vs the Cycles render (floor, desk tops, chrome, window wall), SSR on/off, headset tier separately; (b) **Blender-authored probes**: Blender's light probe objects (sphere / cubemap) to the sidecar (position + influence box), plus an add-on auto-placer (one per room from Blender's geometry); the viewer's grid fills only rooms without one; (c) **Cycles-baked probes** at export: path-traced cubes (glossy, lamps, the real sky), HDR, compressed, pre-filtered per roughness, one set per light layer / scenario as the lightmaps; the in-viewer capture stays the fallback when a set is missing; (d) SSR (desktop) and mirrors kept, plus a check that probe and SSR agree in brightness where both are valid. Cost about 0.5-1.5 MB per probe (Quest 128 px about a quarter). | per-region SSIM on floor, desks and chrome up vs today's in-viewer probes; Quest tier scored separately; no visible probe/SSR seams |
+| L5 | **Reflections, robust (owner 2026-12-13: widened, after L2; built 2026-12-13, see L5 progress).** Correction: the viewer's probes are NOT Unreal captures; `probes.js` renders them at load from the lightmapped scene (6 views each, re-captured on a light/scenario switch), so with Cycles lightmaps they already see the Cycles-lit room. Weak points: placement is a floor grid (2-6 m cells, up to 24), probes see only lightmapped diffuse (no glossy interreflection, no lamps unless emissive), Quest has probes only (128 px), and reflections were never measured on their own. Steps: (a) **measure**: per-region score vs the Cycles render (floor, desk tops, chrome, window wall), SSR on/off, headset tier separately; (b) **Blender-authored probes**: Blender's light probe objects (sphere / cubemap) to the sidecar (position + influence box), plus an add-on auto-placer (one per room from Blender's geometry); the viewer's grid fills only rooms without one; (c) **Cycles-baked probes** at export: path-traced cubes (glossy, lamps, the real sky), HDR, compressed, pre-filtered per roughness, one set per light layer / scenario as the lightmaps; the in-viewer capture stays the fallback when a set is missing; (d) SSR (desktop) and mirrors kept, plus a check that probe and SSR agree in brightness where both are valid. Cost about 0.5-1.5 MB per probe (Quest 128 px about a quarter). | per-region SSIM on floor, desks and chrome up vs today's in-viewer probes; Quest tier scored separately; no visible probe/SSR seams |
 
 Quality presets after L1–L5: *Final* = 2048 spp, atlas cap 4096 on desktop (2048 on Quest), detail AO on.
 
@@ -636,6 +636,83 @@ of the remaining dark patches; the chairs' frames still read dark brown where Cy
 caps the crop scores; C4 can reuse the tiny atlas' coefficient 1 path for every tile. **C3b's Loft01 item**: not a
 resolution mismatch (headless check: SM_Loft01 is lit at 128, its layout floor, no component override); the 3.1 %
 overlap is Lightmass reading Blender's 128 layout itself, and Cycles bakes Loft01 fine, so left as is.
+
+### L5 progress (2026-12-13): robust reflections
+
+**Built.** (a) **Region scores** as the standard gate tool: `Tools/three/score_regions.mjs` (whole frame, named regions,
+crops, 2x crop sheet, side by side, `--ratio a/b`; regions in a JSON next to the reference: `<data_root>\exports\
+ClassroomCompare\cycles\cycles_render.regions.json`, the 6e regions + chrome frames + L2's crops + 4 walk views) and
+`Tools/three/view_shots.mjs` (shots per variant and view, load time, MB, probe list, GPU medians, `--serve` an older
+checkout's viewer); THREE_VIEWER.md section 9. (b) **Blender probes**: `webship_export/probes.py` + `probe_place.py`:
+the scene's SPHERE light probes (influence BOX / ELIPSOID through the object's matrix, custom parallax), else the
+**auto-placer** (a BVH of the render-visible meshes without vegetation / people roles; walkable columns with 1.9 m free
+above; a face facing up above a column = inside a solid; neighbours joined within 0.35 m and a clear 2.2 m line; roofs,
+regions under 4 m² or 1.2 m wide and regions a visitor cannot reach dropped; a probe per tile of at most 8 m, 24 m over
+open ground, at 1.5 m; influence = tile, parallax = room). The export writes them into the sidecar (`probes`); the web
+export's step **`blenderprobes`** (`Tools/three/blender_probes.py` plan / stamp + `Tools/blender/probes_blend.py`, no
+Unreal) writes `three/probes_blender.json`. The viewer loads them first (`loadBlenderProbes`), projects on the parallax
+box, and its floor grid only fills cells no Blender influence box holds. (c) **Cycles panoramas**: per probe an
+equirectangular Cycles render (the scene's lights, world, light paths and clamps, indirect clamped at 10 when unset,
+OIDN, x per_watt) as **Radiance RGBE** 1024 x 512 + a box-filtered 512 x 256 for the Quest tier: decoded by the sky's
+HDRLoader (CPU to half float: Quest-safe, no float filtering, no transcoder, full lamp range), drawn into the probe's own
+cube (`fromEquirectangularTexture`) and pre-filtered by the viewer's PMREM exactly as a live capture, so the SH, the
+calibration and the box projection are unchanged; RGBE-in-PNG was set aside (a canvas premultiplies its alpha = the
+exponent) and KTX2 HDR is out per 6e. In-viewer capture stays the fallback (no file, a failed file, a lighting scenario
+without its own set: `scenarios` reserved in the file, base only implemented: Blender scenes have no layers yet).
+(d) **Blending / agreement**: nearest (smallest box) probe per mesh + normalisation kept (one probe per material, no
+extra sampler); SSR on surfaces whose probe is a panorama marches near-mirrors only (`SSR_ROUGH_BAKED` 0.1..0.25,
+`?ssrbaked=`), after the agreement check found SSR 0.14 stop under the panorama on the desk tops. (e) The clamp, measured.
+
+**Classroom, BlendC1 export (L2) + `blenderprobes`, renderCam vs the Cycles render** (stops / SSIM; desktop with SSR;
+side by sides and crop sheets `<data_root>\exports\ClassroomL5\L5_{desktop,quest}_*.png`):
+
+| desktop | whole | floor | desk tops | chrome legs | chrome frames | window wall | under desks | crops mean |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| L2 (viewer grid, live capture) | -0.212 / 0.7669 | -0.181 / 0.6726 | -0.406 / 0.7839 | +0.141 / 0.4935 | -0.203 / 0.6542 | -0.015 / 0.7352 | -0.070 / 0.5455 | 0.7232 |
+| (b) Blender placement, live capture | -0.204 / 0.7718 | -0.290 / 0.6739 | -0.392 / 0.7963 | +0.043 / 0.5134 | -0.197 / 0.6619 | -0.015 / 0.7352 | -0.124 / 0.5648 | 0.7313 |
+| **(b)+(c) Cycles panoramas** | -0.149 / **0.7747** | -0.148 / **0.6755** | -0.208 / **0.8031** | +0.269 / **0.5158** | -0.087 / **0.6736** | -0.015 / 0.7356 | +0.083 / 0.5826 | **0.7349** |
+| (b)+(c)+(e) clamp 0.25..2 | -0.129 / 0.7742 | +0.039 / 0.6792 | -0.133 / 0.8035 | +0.301 / 0.5105 | -0.060 / 0.6749 | -0.010 / 0.7366 | +0.316 / 0.5802 | 0.7341 |
+
+| `?tier=quest` (probe cubes 128 px on this tier now, as on a headset; L2 measured so) | whole | floor | desk tops | chrome legs | chrome frames | window wall | under desks | crops mean |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| L2 | -0.225 / 0.7661 | -0.188 / 0.6721 | -0.488 / 0.7888 | +0.121 / 0.4870 | -0.205 / 0.6530 | -0.015 / 0.7349 | -0.086 / 0.5445 | 0.7221 |
+| (b) | -0.202 / 0.7714 | -0.293 / 0.6738 | -0.372 / 0.7981 | +0.018 / 0.5116 | -0.205 / 0.6603 | -0.015 / 0.7350 | -0.145 / 0.5714 | 0.7312 |
+| **(b)+(c)** | -0.149 / **0.7747** | -0.153 / **0.6756** | -0.207 / **0.8030** | +0.274 / **0.5158** | -0.086 / **0.6736** | -0.015 / 0.7353 | +0.093 / 0.5845 | **0.7350** |
+| (b)+(c)+(e) | -0.130 / 0.7742 | +0.033 / 0.6793 | -0.132 / 0.8032 | +0.306 / 0.5104 | -0.060 / 0.6749 | -0.010 / 0.7363 | +0.323 / 0.5823 | 0.7342 |
+
+**Gate met** on both tiers: floor, desk tops, chrome legs and frames up against L2 (desk tops +0.019 desktop / +0.014
+Quest, chrome frames +0.019 / +0.021, the crops +0.012 / +0.013); the median luma 0.06 stop closer. The chairs' frames
+read grey chrome where L2 showed brown (2x crop `seam_front_back.png`). Decisions from the measurements: **calibration
+kept for panoramas** (`?bprobek=1`, trusting the units, read chrome +0.58 stop and lowered the SSIMs: the lightmap floor
+under a probe holds sun streaks the probe 1.5 m up does not see, k = 1.1-1.5 corridor side, 2.8-3.8 by the windows);
+**clamp kept darken-only** (e): allowing x2 brings the floor's median onto Cycles' but the regions under the desks 0.32
+stop over and the chrome's SSIM down; **spacing 8 m** (4 probes) over 4 m (9) and 3 m (12): no better, the per-probe
+calibration noise dominates; **SSR range** on panorama probes (before it: desk tops 0.7817, SSR / probe ratio -0.14
+stop; after: 0.8031, ratio 0.00 on every region). Seams: none seen in renderCam + 4 walk views (`walk_L2_vs_L5_desktop.png`);
+the floor is one mesh (one probe, the room's parallax box), and neighbouring desks on different tiles differ by their
+probes' k (1.1 vs 3.8) without a visible step. Two-probe blending was not needed for that and is not built.
+
+**Cost.** 4 probes, Cycles 8 s on the RTX (256 spp, OIDN), 5.40 MB desktop (1.2-1.6 MB each) + 1.43 MB Quest (0.34-0.41 MB);
+download 22.8 -> 28.3 MB desktop, 24.3 MB Quest tier. Load (local server, two alternating runs) 2.02 -> 2.09 / 2.19 s
+desktop, 2.03 -> 1.91 / 1.95 s Quest tier; decode + draw 100 ms desktop, 40 ms Quest; the probes' total draw 350 ms either
+way (the grid's 14 live probes, most of them on the roof the viewer's walkable floor includes). GPU per frame unchanged
+(renderCam 0.92 -> 0.91 ms desktop, 0.75 -> 0.72 ms Quest tier: no new sampler or pass).
+
+**Auto-placer.** Classroom: 1 room (classroom + corridor, 63 m², the roof dropped), 4 probes at 1.5 m over the floor on 4.5 x 4 m
+tiles, parallax = the room (glTF x -5.67..3.58, z -3.57..4.68, floor to 2.90 m), 0.35 s. Pavilion garden
+(`pavilion_garden.blend`, placement only): 4 rooms, 25 probes in 1.6 s on a 0.65 m grid of the site (the 800 m ground no
+longer stretches it): the lawn (7356 m², open) 20 probes on ~20 m tiles, the pavilion podium (1495 m², open, floor 1.2 m)
+3 probes at 3.0 m, a 43 m² and a 6 m² patch one each. The hedges were "rooms" until the inside-a-solid rule, their tops
+until the reach rule. Not yet separated: the pavilion's roofed rooms from its open podium (the majority of the region
+is open; its glass and marble walls leave doorways), and the reflecting pools get the lawn's probes.
+
+**Serre_GRP01** (Twinmotion, no Blender file): start view before / after pixel-identical (0 pixels over 8 levels), the
+same 1 + 21 probes, GPU 2.15 / 2.23 ms (noise). **What still differs from Cycles**: the chrome legs' sharp highlights (a
+256 px cube PMREM'd and box-projected cannot hold a chrome tube's near-field reflection; SSR is off there by design), the
+desk tops' diffuse level (-0.21 stop: the lightmap's, C4), the reference's depth of field (the near desk), and the
+per-probe calibration's spread. Open: a set per lighting scenario when a Blender scene gets scenarios; the WebGPU path
+(`?post=`) loads the panoramas but its calibration median reads 33 (300 without them: the floor read-back there is off,
+not L5's) and the desks' metal pipelines exceed 8 vertex buffers (both before L5).
 
 ### Exterior validation scene (owner, 2026-12-13)
 After the 6d workstreams the whole pipeline is redone on an exterior and everything that breaks is fixed; the goal is the

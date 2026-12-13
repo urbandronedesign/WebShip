@@ -6,14 +6,71 @@ import * as THREE from 'three';
 import { assignMaterials } from './lightmap.js';
 import { refreshIrradiance } from './probes.js';
 
-export function loadProbes(data) {
-  return (data.probes || []).map((p, index) => {
+export function loadProbes(data, { first = 0 } = {}) {
+  return (data.probes || []).map((p, i) => {
     const position = new THREE.Vector3(...p.position);
     const box = p.type === 'box'
       ? new THREE.Box3(new THREE.Vector3(...p.min), new THREE.Vector3(...p.max))
       : new THREE.Box3().setFromCenterAndSize(position, new THREE.Vector3().setScalar(2 * p.radius));
-    return { index, name: p.name, type: p.type, position, box };
+    // parallax: the box the reflection ray is projected on (lightmap.js WS_BOX_PROBE); absent = the influence box
+    const parallax = p.parallax ? new THREE.Box3(new THREE.Vector3(...p.parallax.min), new THREE.Vector3(...p.parallax.max)) : box;
+    return { index: first + i, name: p.name, type: p.type, position, box, parallax };
   });
+}
+
+// Blender's probes (Docs/PLAN_BLENDER_BAKE.md L5; probes_blender.json, written by the web export's step blenderprobes:
+// Tools/blender/webship_export/probes.py): the scene's own light probe objects or the add-on's rooms, each with an
+// influence box (min / max: probePicker's) and a parallax box (the room: the box projection's), and, when Cycles baked
+// it, an equirectangular RGBE panorama per tier (baked.hdr, baked.hdr_quest). mode 'place' keeps the placement and drops
+// the panoramas (the probes are then captured here like any other).
+export function loadBlenderProbes(data, { first = 0, mode = 'baked', quest = false } = {}) {
+  return loadProbes(data, { first }).map((p, i) => {
+    const src = data.probes[i], b = src.baked;
+    p.source = 'blender';
+    if (b && mode !== 'place') p.baked = { url: quest && b.hdr_quest ? b.hdr_quest : b.hdr, scenario: null };
+    return p;
+  });
+}
+
+// the baked panoramas into textures (before captureProbes): per probe p.bakedTex (the HDR as HDRLoader decodes it: half
+// float, linear, flipY) and p.bakedIrrTex (box-filtered to 128 x 64: the 32 px irradiance cube drawn from the full
+// panorama would alias its bright lamp texels in and out of the SH). A probe whose file fails keeps no texture and is
+// captured live. root: where the paths are relative to ('scene/').
+export async function loadBakedProbes(probes, root, HDRLoader) {
+  const loader = new HDRLoader();
+  const t0 = performance.now();
+  let n = 0;
+  await Promise.all(probes.filter(p => p.baked).map(async p => {
+    try {
+      const tex = await loader.loadAsync(root + p.baked.url);
+      p.bakedTex = tex;
+      p.bakedIrrTex = downsampleEquirect(tex, 128, 64);
+      p.bakedScenario = p.baked.scenario;
+      n++;
+    } catch (err) { console.warn(`[webship] Blender probes: ${p.baked.url} not loaded, captured live instead`, err); }
+  }));
+  return { loaded: n, ms: performance.now() - t0 };
+}
+
+// an equirect DataTexture (half or float RGBA) box-filtered to w x h, half float (Quest: no float filtering needed)
+export function downsampleEquirect(tex, w, h) {
+  const { data, width: W, height: H } = tex.image;
+  const half = tex.type === THREE.HalfFloatType, get = half ? v => THREE.DataUtils.fromHalfFloat(v) : v => v;
+  const out = new Uint16Array(w * h * 4), fx = W / w, fy = H / h;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let r = 0, g = 0, b = 0, c = 0;
+    for (let yy = Math.floor(y * fy); yy < Math.floor((y + 1) * fy); yy++) for (let xx = Math.floor(x * fx); xx < Math.floor((x + 1) * fx); xx++) {
+      const o = 4 * (yy * W + xx); r += get(data[o]); g += get(data[o + 1]); b += get(data[o + 2]); c++;
+    }
+    const o = 4 * (y * w + x);
+    out[o] = THREE.DataUtils.toHalfFloat(r / c); out[o + 1] = THREE.DataUtils.toHalfFloat(g / c);
+    out[o + 2] = THREE.DataUtils.toHalfFloat(b / c); out[o + 3] = THREE.DataUtils.toHalfFloat(1);
+  }
+  const t = new THREE.DataTexture(out, w, h, THREE.RGBAFormat, THREE.HalfFloatType);
+  t.flipY = tex.flipY; t.mapping = THREE.EquirectangularReflectionMapping;
+  t.minFilter = t.magFilter = THREE.LinearFilter; t.colorSpace = tex.colorSpace;
+  t.needsUpdate = true;
+  return t;
 }
 
 // cube size of a probe: ?probesize= wins; else 256 px on a desktop, 128 px in a headset (Quest Browser: the capture's
@@ -26,7 +83,7 @@ export function probeSizeFor({ param = null, vr = false } = {}) {
 // renders every probe; `hidden` = objects to hide while capturing (collision view, helpers). irrSize (0 = off): a
 // second, tiny cube (32 px) per probe for probes.js' SH9 irradiance, which only needs the low frequencies: reading
 // back and projecting 6 x 256^2 texels cost ~50 ms of CPU per probe at load; at 32 px it is ~1 ms
-export function captureProbes(renderer, scene, probes, { WGPU = null, size = 256, irrSize = 32, hidden = [] } = {}) {
+export function captureProbes(renderer, scene, probes, { WGPU = null, size = 256, irrSize = 32, hidden = [], scenario = null } = {}) {
   const wasVisible = hidden.map(o => o.visible);
   hidden.forEach(o => { o.visible = false; });
   const env = scene.environment;
@@ -36,18 +93,16 @@ export function captureProbes(renderer, scene, probes, { WGPU = null, size = 256
     const rt = WGPU
       ? new WGPU.CubeRenderTarget(size, { type: THREE.HalfFloatType })
       : new THREE.WebGLCubeRenderTarget(size, { type: THREE.HalfFloatType });
-    const cam = new THREE.CubeCamera(0.02, 100, rt);
-    cam.position.copy(p.position);
-    cam.update(renderer, scene);
+    const baked = useBaked(p, scenario);
+    p.bakedInUse = baked;                            // probes.js calibrateProbeNorm: its units are the lightmap's
+    drawProbe(renderer, scene, p, rt, baked ? p.bakedTex : null);
     p.cubeTexture = rt.texture;                      // WebGPU: pmremTexture() filters it in the material
     p.cubeRT = rt;                                   // probes.js probeSH reads it back (unless irrRT below)
     if (irrSize > 0 && irrSize < size) {
       const ir = WGPU
         ? new WGPU.CubeRenderTarget(irrSize, { type: THREE.HalfFloatType })
         : new THREE.WebGLCubeRenderTarget(irrSize, { type: THREE.HalfFloatType });
-      const ic = new THREE.CubeCamera(0.02, 100, ir);
-      ic.position.copy(p.position);
-      ic.update(renderer, scene);
+      drawProbe(renderer, scene, p, ir, baked ? p.bakedIrrTex : null);
       p.irrRT = ir;
     }
     if (pmrem) { p.envRT = pmrem.fromCubemap(rt.texture); p.envMap = p.envRT.texture; }
@@ -62,7 +117,7 @@ export function captureProbes(renderer, scene, probes, { WGPU = null, size = 256
 // caller takes the probes off the materials first (useProbes off), as at load: no probe sees itself. Costs what the
 // capture at load cost: per probe 6 renders of the scene at the probe size + 6 at irrSize (for probes.js probeSH, which
 // the caller runs next) + one PMREM pass. WebGPU: the material's pmremTexture re-filters on needsPMREMUpdate.
-export function recaptureProbes(renderer, scene, probes, { WGPU = null, irrSize = 32, hidden = [] } = {}) {
+export function recaptureProbes(renderer, scene, probes, { WGPU = null, irrSize = 32, hidden = [], scenario = null } = {}) {
   const wasVisible = hidden.map(o => o.visible);
   hidden.forEach(o => { o.visible = false; });
   const env = scene.environment;
@@ -70,17 +125,15 @@ export function recaptureProbes(renderer, scene, probes, { WGPU = null, irrSize 
   const pmrem = WGPU ? null : new THREE.PMREMGenerator(renderer);
   for (const p of probes) {
     if (!p.cubeRT) continue;
-    const cam = new THREE.CubeCamera(0.02, 100, p.cubeRT);
-    cam.position.copy(p.position);
-    cam.update(renderer, scene);
+    const baked = useBaked(p, scenario);
+    p.bakedInUse = baked;                            // probes.js calibrateProbeNorm: its units are the lightmap's
+    drawProbe(renderer, scene, p, p.cubeRT, baked ? p.bakedTex : null);
     if (irrSize > 0 && irrSize < p.cubeRT.width) {
       if (p.irrRT) p.irrRT.dispose();
       const ir = WGPU
         ? new WGPU.CubeRenderTarget(irrSize, { type: THREE.HalfFloatType })
         : new THREE.WebGLCubeRenderTarget(irrSize, { type: THREE.HalfFloatType });
-      const ic = new THREE.CubeCamera(0.02, 100, ir);
-      ic.position.copy(p.position);
-      ic.update(renderer, scene);
+      drawProbe(renderer, scene, p, ir, baked ? p.bakedIrrTex : null);
       p.irrRT = ir;
     }
     if (pmrem && p.envRT) pmrem.fromCubemap(p.cubeRT.texture, p.envRT);
@@ -89,6 +142,20 @@ export function recaptureProbes(renderer, scene, probes, { WGPU = null, irrSize 
   if (pmrem) pmrem.dispose();
   scene.environment = env;
   hidden.forEach((o, i) => { o.visible = wasVisible[i]; });
+}
+
+// One probe cube: from its Cycles panorama (Blender probes, L5(c)) or rendered here from the lightmapped scene.
+function drawProbe(renderer, scene, p, rt, equirect) {
+  if (equirect) { rt.fromEquirectangularTexture(renderer, equirect); return; }
+  const cam = new THREE.CubeCamera(0.02, 100, rt);
+  cam.position.copy(p.position);
+  cam.update(renderer, scene);
+}
+// a probe's panorama is used for the lighting it was baked under: the real bake (scenario null) unless the export baked
+// a set for the scenario; any other lighting scenario captures the probe live (the fallback), and the panorama comes back
+// with the real bake
+export function useBaked(p, scenario = null) {
+  return !!(p.bakedTex && (p.bakedScenario ?? null) === (scenario ?? null));
 }
 
 export function probePicker(probes) {
@@ -158,7 +225,7 @@ export function insideSolid(collider, point, { far = 200, votes = 4 } = {}) {
 // collider (down: the floor's top, so a reflection of the floor lines up; up: the ceiling, capped at maxHeight).
 // UE maps often carry one big sphere capture (Serre_GRP01: 68 m radius, 11 m up in the canopy): everything reflected
 // that one view. Returns probes like loadProbes'.
-export function autoProbes(walkable, collider, { cell = null, maxProbes = 24, eye = 1.2, maxHeight = 20, first = 0 } = {}) {
+export function autoProbes(walkable, collider, { cell = null, maxProbes = 24, eye = 1.2, maxHeight = 20, first = 0, covered = [] } = {}) {
   const g = walkable.geometry, pos = g.attributes.position, idx = g.index;
   const m = walkable.matrixWorld;
   const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
@@ -194,6 +261,9 @@ export function autoProbes(walkable, collider, { cell = null, maxProbes = 24, ey
     for (const p of e.pts) { const d = (p.x - cx) ** 2 + (p.z - cz) ** 2; if (d < bd) { bd = d; best = p; } }
     return new THREE.Vector3(cx, best.y + eye, cz);
   };
+  // cells whose probe point another probe source already covers (Blender's probes: their influence boxes) get none: the
+  // grid only fills what they leave (Docs/PLAN_BLENDER_BAKE.md L5(b))
+  if (covered.length) for (const [k, e] of [...cells]) { const c = centreOf(e); if (covered.some(b => b.containsPoint(c))) cells.delete(k); }
   const centres = new Map([...cells].map(([k, e]) => [k, centreOf(e)]));
   const taken = new Set();
   for (const [k, e] of cells) {

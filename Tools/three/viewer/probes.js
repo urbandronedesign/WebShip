@@ -49,6 +49,10 @@ function setProbeShUniform(p) {
 // WebGL; the WebGPU path passes lightmap_node.js readFloorIrradianceNode). Without a read-back the probes stay uncalibrated
 // and the normalisation is a no-op.
 // Returns { k: [per probe], open: the median, ms } or null.
+// A probe drawn from its Cycles panorama (Blender probes, L5(c)) is in the lightmap's own units and saw the lamps and the
+// sun: BAKED_NORM.k (default 1: no calibration) is its factor instead of the measured one; ?bprobek=cal measures it like
+// the others, ?bprobek=<k> sets it.
+export const BAKED_NORM = { k: 0 };
 export async function calibrateProbeNorm({ renderer, entries, probes, read = readFloorIrradiance }) {
   const t0 = performance.now();
   const list = probes.filter(p => p.sh), origins = [], owner = [];
@@ -77,6 +81,7 @@ export async function calibrateProbeNorm({ renderer, entries, probes, read = rea
     // held within 4x of the median: a probe whose readings all landed in the dark (under a deck) or in a sun patch would
     // otherwise brighten / darken its whole box (Serre: two probes at 0.02-0.03 against a median of 0.46)
     p.wsPnK = own.length >= 3 && open ? Math.min(Math.max(openRatio(own), open / 4), open * 4) : open || 0;
+    if (p.bakedInUse && BAKED_NORM.k > 0) p.wsPnK = BAKED_NORM.k;
     setProbeShUniform(p);
     return +p.wsPnK.toFixed(3);
   });

@@ -15,8 +15,8 @@ import { createWalker, teleportTarget, HEIGHT, WALK, RUN } from './physics.js';
 import { applyEpicLightmaps, makeMaterial, setUnlitSun, setUnlitFill, setSpecOcclusion, setGlassHook, LM_OPTS, FILL, setProbeNormUniforms, setSpecAAUniforms } from './lightmap.js';
 import { PROBE_NORM, probeNormOptions, SPEC_AA, specAAOptions } from './lightmap_decode.js';
 import { BICUBIC } from './lightmap_bicubic.js';
-import { loadProbes, captureProbes, recaptureProbes, useProbes, probePicker, autoProbes, probeSizeFor } from './reflections.js';
-import { probeSH, createIrradianceField, attachIrradiance, reevaluateIrradiance, clearIrradiance, calibrateProbeNorm } from './probes.js';
+import { loadProbes, loadBlenderProbes, loadBakedProbes, captureProbes, recaptureProbes, useProbes, probePicker, autoProbes, probeSizeFor } from './reflections.js';
+import { probeSH, createIrradianceField, attachIrradiance, reevaluateIrradiance, clearIrradiance, calibrateProbeNorm, BAKED_NORM } from './probes.js';
 import { addMirrors } from './mirrors.js';
 import { addUnbakedLights, kelvinToRGB } from './lights.js';
 import { createGrab } from './grab.js';
@@ -45,7 +45,7 @@ import { applyMaterialFeatures } from './material_features.js';
 import { createGlass, presetsOrDefault, presetFromParam } from './glass.js';
 import { createPhoto, VR_SIZE } from './photo.js';
 import { loadLook, installLook, lookMode } from './look.js';
-import { SSR_OPTS, ssrOptions, createSSR } from './ssr.js';
+import { SSR_OPTS, ssrOptions, ssrRoughParam, createSSR } from './ssr.js';
 import { GLASS_OPTS, transparentSortFor } from './transparency.js';
 import { decodePose } from './pose.js';
 import { NATIVE_PATHS, PAGE_FEATURES, XR_OPTIONAL_FEATURES, nativeUa, nativeControllerProfiles } from './native.js';
@@ -99,11 +99,14 @@ const UA = NATIVE ? nativeUa(navigator.userAgent, GPU) : navigator.userAgent;
 // before / after on one export; ?glass=old ignores it too)
 GLASS_OPTS.old = params.get('glass') === 'old';
 GLASS_OPTS.marker = params.get('glassmarker') !== '0';
+// the DEVICE's tier (a headset, phone or software renderer = quest; ?tier= forces it): SSR below, the reflection probes'
+// cube size and which of a Blender probe's panoramas is loaded (L5)
+const DEVICE_TIER = foliageTier({ ua: UA, gpu: GPU, query: params.get('tier'), native: NATIVE,
+  coarse: typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches });
 if (!WGPU) {
-  const tier0 = foliageTier({ ua: UA, gpu: GPU, query: params.get('tier'), native: NATIVE,
-    coarse: typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches });
+  const tier0 = DEVICE_TIER;
   const o = ssrOptions(params.get('ssr'), params.get('ssrq'), { tier: tier0 });
-  Object.assign(SSR_OPTS, { on: o.on, half: o.half });
+  Object.assign(SSR_OPTS, { on: o.on, half: o.half, roughBaked: ssrRoughParam(params.get('ssrbaked')) });
   console.log(`[webship] screen-space reflections ${o.on ? `on (${o.half ? 'half' : 'full'})` : 'off'}: ${o.why}`);
 }
 // the tone curve of the lit view (LIT_TM): ACES (UE's filmic tone curve is ACES-like) for Twinmotion / Unreal scenes; a
@@ -178,6 +181,8 @@ let overdraw = null, overdrawText = '';               // overdraw.js: ?overdraw=
 let start = scenarioStart(null), lightLayers = null;   // the load-time ?scene= switch (light_layers_plan.js)
 // lighting scenarios (applyScenarioLights): the scene's own lights.json, the baked sun light, the PMREM generator
 let mainLights = null, bakedSun = null, pm = null, irrOn = false, probesCaptured = false;
+// the lighting scenario the probes are (to be) captured for: null = the real bake (reflections.js useBaked)
+let probeScenario = null;
 let pendingExposure = 1;             // a switch in VR: its exposure factor, applied when the session ends
 const skyCache = new Map();          // scenario id (null = the real bake) -> { tex, env }: decoded once, kept
 const deskHolder = new THREE.Object3D();          // desktop: a held object keeps its offset to the camera
@@ -533,10 +538,12 @@ function scaleExposure(k) {
 // meshes without a lightmap. Planar mirrors are shown as their plain surface meanwhile (no mirror inside a cube map).
 async function captureAllProbes() {
   hud.textContent = `Capturing ${probes.length} reflection probes…`;
+  const tCap = performance.now();
   withoutMirrors(() => captureProbes(renderer, scene, probes, { WGPU,
-    size: probeSizeFor({ param: params.get('probesize'), vr: NATIVE || /OculusBrowser|Quest/i.test(UA) }),
-    hidden: [collider, walkable, viewLights] }));
+    size: probeSizeFor({ param: params.get('probesize'), vr: NATIVE || /OculusBrowser|Quest/i.test(UA) || DEVICE_TIER === 'quest' }),
+    hidden: [collider, walkable, viewLights], scenario: probeScenario }));
   probesCaptured = true;
+  console.log(`[webship] probes: ${probes.length} drawn (${probes.filter(p => p.bakedInUse).length} from Cycles panoramas) in ${(performance.now() - tCap).toFixed(0)} ms`);
   useProbes(litEntries, probes, makeMat, true);
   probesOn = true;
   pickProbe = probePicker(probes);
@@ -633,13 +640,14 @@ async function applyScenarioLights(scen, root, to, from) {
   }
   renderer.shadowMap.needsUpdate = true;               // the baked sun's map is rendered once (autoUpdate off)
   const tProbes = performance.now();
+  probeScenario = scen ? scen.id : null;
   if (probes.length && !probesCaptured) await captureAllProbes();   // the load-time ?scene= switch: the first capture
   else if (probes.some(p => p.cubeRT)) {
     await refreshProbes({
       clearIrradiance: () => { if (irrOn) clearIrradiance(); },     // the unlit meshes lose the old probes' light first
       recapture: () => {
         useProbes(litEntries, probes, makeMat, false); // as at load: no probe sees its own old reflection
-        withoutMirrors(() => recaptureProbes(renderer, scene, probes, { WGPU, hidden: [collider, walkable, viewLights] }));
+        withoutMirrors(() => recaptureProbes(renderer, scene, probes, { WGPU, hidden: [collider, walkable, viewLights], scenario: probeScenario }));
         useProbes(litEntries, probes, makeMat, probesOn);
       },
       probeSH: async () => { if (irrOn) { await probeSH(renderer, probes); await probeNormCalibrate(); } },
@@ -858,20 +866,34 @@ async function main() {
     else if (scenarioSun && sunShadowed) bakedSun = addBakedSun({ color: new THREE.Color(1, 1, 1), intensity: 0, toSun: new THREE.Vector3(0, 1, 0) });
     loading.finish('lights');
 
-    // local reflection probes from UE's reflection captures (Tools/editor/ws_probes.py)
+    // local reflection probes from UE's reflection captures (Tools/editor/ws_probes.py) and, for a Blender scene, the
+    // add-on's (probes_blender.json, Docs/PLAN_BLENDER_BAKE.md L5: the artist's light probes or one per room, each with
+    // its Cycles panorama). ?bprobes=0 ignores the Blender file, ?bprobes=place keeps its placement and captures here
     loading.begin('probes');
     const pr = await fetch('scene/probes.json');
-    if (pr.ok && params.get('probes') !== '0') {
-      const probeData = await pr.json();
-      probes = loadProbes(probeData);
+    const bmode = params.get('bprobes') ?? '1';
+    if (params.get('bprobek') === 'cal') BAKED_NORM.k = 0;           // measured like a live capture
+    else if (Number(params.get('bprobek')) > 0) BAKED_NORM.k = Number(params.get('bprobek'));
+    const bp = bmode !== '0' && params.get('probes') !== '0'
+      ? await fetch('scene/probes_blender.json').then(r => (r.ok ? r.json() : null)).catch(() => null) : null;
+    if ((pr.ok || bp) && params.get('probes') !== '0') {
+      const probeData = pr.ok ? await pr.json() : { probes: [], planar: [] };
+      // Blender's first: probePicker takes the smallest box holding a mesh, so a room's tile wins over UE's big sphere
+      const bl = bp ? loadBlenderProbes(bp, { mode: bmode === 'place' ? 'place' : 'baked', quest: DEVICE_TIER === 'quest' }) : [];
+      if (bl.some(p => p.baked)) {
+        const r = await loadBakedProbes(bl, 'scene/', HDRLoader);
+        console.log(`[webship] Blender probes: ${bl.length} (${bp.placement && bp.placement.placement}), ${r.loaded} Cycles panoramas (${DEVICE_TIER} tier) in ${r.ms.toFixed(0)} ms`);
+      } else if (bl.length) console.log(`[webship] Blender probes: ${bl.length} (${bp.placement && bp.placement.placement}), captured here`);
+      probes = [...bl, ...loadProbes(probeData, { first: bl.length })];
       // plus automatic box probes over the walkable floor (reflections.js autoProbes): ?autoprobes=<max> (default
-      // 24, 0 = off), ?probecell=<m> (default: the floor's longest side / 6, 2-6 m: reflections.js autoCell)
+      // 24, 0 = off), ?probecell=<m> (default: the floor's longest side / 6, 2-6 m: reflections.js autoCell); only
+      // where Blender's probes do not reach (their influence boxes)
       const autoMax = Number(params.get('autoprobes') ?? 24);
       if (autoMax > 0) {
         const auto = autoProbes(walkable, collider, { maxProbes: autoMax, cell: Number(params.get('probecell')) || null,
-                                                      first: probes.length });
+                                                      first: probes.length, covered: bl.map(p => p.box) });
         probes.push(...auto);
-        console.log(`[webship] probes: ${probes.length - auto.length} from UE + ${auto.length} automatic`);
+        console.log(`[webship] probes: ${bl.length} from Blender + ${probes.length - auto.length - bl.length} from UE + ${auto.length} automatic`);
       }
       // ?scene=<id>: the probes wait for the switch to the scenario at the end of the load (captured once, for it)
       if (probes.length && !start.deferProbes) await captureAllProbes();
@@ -1047,6 +1069,7 @@ async function main() {
   // ?overdraw=1 (alpha-tested, kept fragments) | all (every foliage fragment): the foliage overdraw view (overdraw.js), desktop
   if (visual && !WGPU && overdrawMode(params.get('overdraw'))) overdraw = createOverdraw(renderer, scene, camera, { mode: overdrawMode(params.get('overdraw')) });
   window.__app = { THREE, scene, rig, camera, renderer, walker, grab, variants, xr, collider, lightLayers, veg, ssr,
+    probes: () => probes,                              // the reflection probes (view_shots.mjs lists them)
     foliage: { tier: fTier, thin: thinOpts, overdraw: mode => createOverdraw(renderer, scene, camera, { mode }), drawSplit: () => drawSplit(renderer, scene, camera) } };
   window.__ready = true;
   loading.ready();                                     // fade from black into the start view, help collapsed

@@ -369,6 +369,21 @@ def validate_material(name, m):
     return errs
 
 
+def _probe_place():
+    """probe_place.py (the `probes` block's rules), in the package or loaded beside this file (the tests load sidecar.py
+    on its own)."""
+    try:
+        from . import probe_place
+        return probe_place
+    except ImportError:
+        import importlib.util
+        import os
+        spec = importlib.util.spec_from_file_location("ws_probe_place", os.path.join(os.path.dirname(__file__), "probe_place.py"))
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        return m
+
+
 def validate_sidecar(sc):
     """Return a list of problems (empty = valid).  Checks shape only, not the stage."""
     errs = []
@@ -445,6 +460,8 @@ def validate_sidecar(sc):
         errs.extend(validate_lightmaps(sc["lightmaps"]))
     if "look" in sc:
         errs.extend(validate_look(sc["look"]))
+    if "probes" in sc:
+        errs.extend(_probe_place().validate_probes(sc["probes"]))
     if not isinstance(sc["sounds"], list):
         errs.append("sounds must be a list")
     else:

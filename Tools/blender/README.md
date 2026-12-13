@@ -20,7 +20,7 @@ What it does, in memory (it never saves your `.blend`, and puts back what it tou
   area by which it finds the channel; a mesh that cannot be laid out cleanly is listed and left to Unreal;
 - exports USD (instancing kept, render evaluation, lights, cameras, textures) and checks every USD argument
   against the running Blender's operator; arguments it does not have are listed in the report;
-- writes `webship_blender.json` (roles, lights, materials, cameras, speakers), `export_report.json` / `.md`.
+- writes `webship_blender.json` (roles, lights, materials, cameras, speakers, reflection probes: below), `export_report.json` / `.md`.
 
 Materials: a Principled BSDF fed by image textures goes out as it is; every other material is baked in
 Cycles to plain textures (base colour, roughness, metallic, normal, emission, opacity) on a Principled
@@ -141,6 +141,40 @@ blender -b -Y <file.blend> --python Tools/blender/look_blend.py -- --out <export
 (`WEBSHIP_BLENDER_LOOK PASS|FAIL`; the row goes into the sidecar there.) The web export's `look` step
 (`Tools/three/look_export.py`) turns it into `three/look.json` + `look_lut.png`: Docs/THREE_VIEWER.md, "Blender look".
 
+## Reflection probes (Docs/PLAN_BLENDER_BAKE.md L5)
+
+`webship_export/probes.py` (bpy) + `probe_place.py` (the pure rules). **Where**: the scene's light probe objects of type
+SPHERE (position; influence BOX or ELIPSOID x `influence_distance` through the object's matrix; `use_custom_parallax`
+with its own shape and distance, else the influence), as axis-aligned boxes. Without any, the **auto-placer**: one BVH of
+the render-visible meshes (no `vegetation` / `people` / `hide` role, nothing the camera does not see, nothing under 0.3 m;
+objects over 200 m across, a ground to the horizon, do not stretch the grid), a grid of cells (the site's longest side /
+160, 0.25-1 m), per column every upward-facing surface a ray down meets, walkable where 1.9 m is free above it (a face
+facing UP above it means the column is inside a closed solid: not walkable), neighbours joined when their floors are within
+0.35 m and nothing stands between their centres at 2.2 m (walls, door heads). Regions under 4 m², narrower than 1.2 m,
+roofs (open regions over another floor) and regions a visitor cannot reach (no neighbour floor within 1.5 m of the main
+floor's region chain: a hedge top) are dropped. Per room, tiles of at most 8 m (24 m over open ground; both grow x 1.25
+until at most 32 probes), a probe per tile at 1.5 m over the floor; influence = the tile, parallax = the room's box,
+floor to ceiling (open: 10 m). Job keys `place` = `probe_place.PLACE_DEFAULTS`. The export writes the rows into the
+sidecar's `probes` (Blender frame; `sidecar.validate_sidecar` checks them).
+
+**What they see** (`render_panoramas`): per probe a Cycles equirectangular panorama from its point (camera at Euler
+90 / 0 / -90 deg: three.js' equirect layout in the glTF frame), the scene's own lights, world, light paths and clamps
+(indirect 10 when the scene sets none), OpenImageDenoise, x `gain` (the intake's per_watt), written as Radiance RGBE
+`.hdr`: 1024 x 512 (~1.4 MB) and a box-filtered 512 x 256 (~0.35 MB) for the Quest. RGBE because the viewer already
+decodes it for the sky (HDRLoader: CPU to half float, Quest-safe, no float textures, no transcoder) and it keeps the
+lamps' full range; pre-filtering is the viewer's PMREM, as for a live capture.
+
+```
+blender -b -Y <file.blend> --python Tools/blender/probes_blend.py -- <job.json>
+```
+
+Job keys (`probes.DEFAULT_JOB`): `out_dir` (the web export folder), `scene`, `place`, `bake` (false: placement only),
+`size`, `size_quest`, `samples` (256), `clamp_indirect`, `gain`, `device`, `max_probes`. Writes `probes_blender.json`
+(glTF frame: `probes[]` with `position`, `min` / `max` = the influence, `parallax`, `baked` {`hdr`, `hdr_quest`, sizes,
+MB, mean luminance}; `placement` stats; `bake` device / seconds; `scenarios` {} reserved for one set per lighting
+scenario) + `probes_blender/`. Last line `WEBSHIP_BLENDER_PROBES PASS|FAIL`. The web export runs it as step
+`blenderprobes` (Tools/three/blender_probes.py; Docs/THREE_VIEWER.md).
+
 ## Tests
 
 ```
@@ -153,6 +187,9 @@ blender -b -Y --factory-startup --python Tools/blender/tests/test_export.py     
 blender -b -Y --factory-startup --python Tools/blender/tests/test_material_bake.py      # the material bake
 blender -b -Y --factory-startup --python Tools/blender/tests/test_light_bake_blender.py # the light bake (runner)
 blender -b -Y --factory-startup --python Tools/blender/tests/test_look_blender.py       # the look LUT (Standard, AgX, Filmic)
+python Tools/blender/tests/test_probe_place.py                                         # probe placement rules, no Blender
+python Tools/three/tests/test_blender_probes.py                                         # blenderprobes plan / stamp, no Blender
+blender -b -Y --factory-startup --python Tools/blender/tests/test_probes_blender.py     # rooms, authored probe, panorama layout
 ```
 
 ## Prim paths

@@ -272,7 +272,9 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null) {
   if (glassM) { c.defines = Object.assign({}, c.defines, { WS_GLASS_MARKER: '' }); u.uWsGlassFresnel = { value: c.userData.wsGlassMarker.fresnel }; }
   // screen-space reflections (ssr.js, desktop): where the specular-occlusion chunk adds the probe, not on foliage
   const ssr = ssrWanted({ on: SSR_OPTS.on, foliage: isFoliage(src) }) && !!(tex || FILL.on || irr);
-  if (ssr) { Object.assign(u, SSR_U); c.defines = Object.assign({}, c.defines, ssrDefines(SSR_OPTS.half)); }
+  // a probe drawn from its Cycles panorama: SSR on the near-mirrors only (ssr.js SSR_ROUGH_BAKED)
+  const ssrBaked = ssr && !!(probe && probe.bakedInUse);
+  if (ssr) { Object.assign(u, SSR_U); c.defines = Object.assign({}, c.defines, ssrBaked ? ssrDefines(SSR_OPTS.half, SSR_OPTS.roughBaked) : ssrDefines(SSR_OPTS.half)); }
   // lighting layers (light_layers.js): lm.wsLayers = { slots: [{ tex, sb, s, a, s1, a1, w }], data } ; data = the
   // per-instance entries of instanced copies (then the base's too: the attributes below are the real map's bake)
   const lay = tex && lm.wsLayers ? lm.wsLayers : null;
@@ -333,7 +335,8 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null) {
     c.envMap = probe.envMap;
     c.envMapIntensity = 1;
     Object.assign(u, {
-      uProbeMin: { value: probe.box.min.clone() }, uProbeMax: { value: probe.box.max.clone() },
+      // the parallax box (Blender probes: the room; else the influence box itself)
+      uProbeMin: { value: (probe.parallax || probe.box).min.clone() }, uProbeMax: { value: (probe.parallax || probe.box).max.clone() },
       uProbePos: { value: probe.position.clone() },
     });
     c.defines = Object.assign({}, c.defines, { WS_BOX_PROBE: '' });
@@ -424,7 +427,7 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null) {
   c.customProgramCacheKey = () => 'ws-lightmap' + (tex ? (inst ? '-lmi' : '-lm') : '') + (dir ? '-dir' : '') +
     (lay ? `-L${nLay}${layInst ? 'i' : ''}${dirLay ? 'd' : ''}` : '') + (probe ? '-box' : '') + (fill ? (irr ? '-irr' : '-fill') + c.defines.WS_WRAP : '') + (noDirect ? '-nd' : '') +
     (leaf ? '-leaf' : '') + (a2c ? '-a2c' : '') + (leafVar ? '-lv' : '') + (plantAmb ? (irr.ambInst ? '-pai' : '-pa') : '') + (canopy ? '-cn' : '') +
-    (glassF ? '-gf' : '') + (glassM ? '-gm' : '') + (pn ? '-pn' : '') + (saa ? '-saa' : '') + (bicubic ? '-bc' : '') + (ssr ? (SSR_OPTS.half ? '-ssrh' : '-ssr') : '');
+    (glassF ? '-gf' : '') + (glassM ? '-gm' : '') + (pn ? '-pn' : '') + (saa ? '-saa' : '') + (bicubic ? '-bc' : '') + (ssr ? (SSR_OPTS.half ? '-ssrh' : '-ssr') + (ssrBaked ? 'b' : '') : '');
   applyWind(c, src);   // foliage sway (wind.js): chains the onBeforeCompile and the cache key above
   if (glassHook && (c.userData.wsGlass || c.transmission > 0)) glassHook(c);   // glass.js: the chosen tint survives a rebuild
   materialCache.set(key, c);

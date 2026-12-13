@@ -9,6 +9,7 @@
       { "name": "lights.json" },
       { "name": "sky.hdr", "why": "lights.json sky.hdri (lights_export.py always names the dome's copy sky.hdr)" },
       { "name": "probes.json" },
+      { "name": "probes_blender.json", "why": "a Blender scene's reflection probes (blender_probes.py, Docs/PLAN_BLENDER_BAKE.md L5): the artist's light probes or the add-on's rooms, with their Cycles panoramas in probes_blender/" },
       { "name": "variants.json", "fallback": "../variants.json", "why": "the project's variants.json (WebShip/, shared with the Unreal APK) unless WebShip/three/ has its own" },
       { "name": "glass_presets.json", "why": "the project's own glass tints (glass.js), optional" },
       { "name": "effects.json" },
@@ -21,7 +22,8 @@
     "dirs": [
       { "name": "scene_c", "why": "compress.mjs: scene.gltf + .bin parts + tex/, manifest.json, layers.json + layers/ (lighting layers and scenario folders), impostors.json + impostors/" },
       { "name": "scene_c_hd", "why": "the desktop tier (opt-in); a headset never loads it, but the site serves it to desktops" },
-      { "name": "audio", "marker": "audio.json", "why": "the ambient sounds (audio_export.mjs): audio.json + one Ogg Opus (or WAV) per sound file; the folder is copied only when its audio.json exists" }
+      { "name": "audio", "marker": "audio.json", "why": "the ambient sounds (audio_export.mjs): audio.json + one Ogg Opus (or WAV) per sound file; the folder is copied only when its audio.json exists" },
+      { "name": "probes_blender", "marker": "../probes_blender.json", "why": "the Cycles panoramas of probes_blender.json (RGBE .hdr, a desktop and a Quest size per probe)" }
     ],
     "never": ["scene.glb", "scene_raw.glb", "collision_raw.glb", "scene_before_coef1.glb"]
   },
@@ -53,6 +55,7 @@
       { "literal": "scene/", "served": "scene/" },
       { "literal": "scene/lights.json", "served": "scene/lights.json" },
       { "literal": "scene/probes.json", "served": "scene/probes.json" },
+      { "literal": "scene/probes_blender.json", "served": "scene/probes_blender.json" },
       { "literal": "scene/variants.json", "served": "scene/variants.json" },
       { "literal": "scene/glass_presets.json", "served": "scene/glass_presets.json" },
       { "literal": "scene/effects.json", "served": "scene/effects.json" },
@@ -72,6 +75,7 @@
     ],
     "data": [
       { "from": "lights.json sky.hdri", "served": "scene/sky.hdr" },
+      { "from": "probes_blender.json probes[].baked.hdr / hdr_quest", "served": "scene/probes_blender/" },
       { "from": "a lighting scenario's lights.json (layers.json scenarios[].lights) and its sky", "served": "scene/scene_c/layers/" },
       { "from": "scene.gltf buffers / images", "served": "scene/scene_c/" },
       { "from": "impostors.json atlases", "served": "scene/scene_c/impostors/" },

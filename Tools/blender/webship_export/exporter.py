@@ -587,6 +587,17 @@ def _export_inner(out_dir, scene, report, undo, bake_opts=None, lm_opts=None):
         report["warnings"].append("look: the compositor's %s are not reproduced in the viewer"
                                   % ", ".join(comp["not_reproduced"]))
     report["look"] = {k: sidecar_dict["look"][k] for k in ("view_transform", "look", "exposure", "gamma")}
+    # reflection probes (probes.py, Docs/PLAN_BLENDER_BAKE.md L5): the scene's light probe objects, else one per room
+    # found in the geometry; Blender's frame. The web export's step blenderprobes places (and renders) them again on the
+    # .blend with the same code; the sidecar carries them for the Unreal intake. A failure leaves them out (the viewer's
+    # own grid then places its probes).
+    try:
+        from . import probes as pr
+        rows, pinfo = pr.scene_probes(scene, log=lambda *a: None)
+        sidecar_dict["probes"] = rows
+        report["probes"] = {"placement": pinfo.get("placement"), "count": len(rows), "rooms": pinfo.get("rooms")}
+    except Exception as e:  # noqa: BLE001 - optional
+        report["warnings"].append("probes: not placed (%s): the viewer places its own" % e)
     for name, row in sidecar_dict["materials"].items():      # the bake leaves untouched materials without an opacity
         if row.get("kind") == "principled" and bpy.data.materials.get(name):
             if "opacity" not in row:

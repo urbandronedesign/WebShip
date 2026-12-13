@@ -505,8 +505,29 @@ de lightmap (chacun a son propre carré Cycles) ; il les liste toujours. L'expor
 `scene_lightmass.glb` ; remettez le cuiseur à `"lightmass"` et relancez l'étape (ou tout l'export) pour revenir en arrière. Les lightmaps Cycles sont déjà débruitées :
 le débruiteur de lightmaps de l'export est sauté, sauf avec `"web": {"denoise": true}`.
 
-Pas encore : le terme directionnel (les normal maps ne réagissent pas à la lumière Cycles), les interrupteurs de lumière
-et les sondes de reflets rendues par Cycles.
+Pas encore : le terme directionnel (les normal maps ne réagissent pas à la lumière Cycles) et les interrupteurs de
+lumière.
+
+### Les reflets venus de Blender
+
+Les surfaces brillantes (bureaux vernis, chrome, parquet ciré) reflètent des **sondes de reflets** : des points de la
+scène qui enregistrent ce qu'ils voient tout autour. Pour une scène Blender, l'export web les place et, avec le cuiseur
+Cycles, rend dans Cycles ce que voit chacune : les reflets montrent la pièce telle que Cycles l'éclaire, lampes, soleil
+et autres surfaces brillantes compris.
+
+- **Où.** Si la scène a des **sondes lumineuses** (Ajouter ▸ Sonde lumineuse ▸ **Sphère**), WebShip les utilise : la
+  position, l'**influence** (boîte ou ellipsoïde, à l'échelle de l'objet) et, avec **Parallaxe personnalisée**, la forme
+  de parallaxe. Placez-en une au milieu de chaque pièce, à hauteur des yeux, l'influence à la taille de la pièce. Sans
+  aucune, WebShip trouve lui-même les pièces d'après les sols et les murs (une sonde par pièce, davantage dans une pièce
+  longue ou en terrain ouvert) et corrige les reflets sur les murs de chaque pièce. Les plantes et les personnages (selon
+  leur rôle) ne comptent pas comme des murs.
+- **Quand.** L'étape **blenderprobes** de l'export web s'en charge après l'étape des sondes, dans un Blender en tâche de
+  fond, et ne recommence que si le `.blend` a changé. Avec `"baker": "cycles"` elle rend aussi les sondes (quelques
+  secondes chacune sur un GPU, environ 1,4 Mo par sonde sur la page web et 0,35 Mo sur le Quest) ; avec `"lightmass"`
+  elle les place seulement et la page les dessine elle-même. Réglages dans `intake.json`
+  `"lighting": {"probes": {...}}` : `"bake": true|false`, `"samples"` (256), `"place": {"spacing_m": 8, "max_probes": 32}`.
+- **Vérifier.** `?bprobes=0` dans l'adresse de la page montre les reflets sans elles, `?bprobes=place` avec le
+  placement seul. Une scène Twinmotion ou Unreal n'est pas concernée.
 
 ### Les rôles : dire à WebShip ce qu'est un objet
 

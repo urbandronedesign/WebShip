@@ -81,7 +81,17 @@ export const SSR_GRAZE_LOD_BIAS = 1.5;      // the foreshortening mip: log2(1 / 
 const sat = x => Math.min(1, Math.max(0, x));
 export const smoothstep = (a, b, x) => { const t = sat((x - a) / (b - a)); return t * t * (3 - 2 * t); };
 // JS twins of the GLSL weights (the same arithmetic)
-export const roughFade = r => 1 - smoothstep(SSR_ROUGH[0], SSR_ROUGH[1], r);
+export const roughFade = (r, range = SSR_ROUGH) => 1 - smoothstep(range[0], range[1], r);
+// On a surface whose probe is a Cycles panorama (L5) the probe is already the path-traced room, lamps and glossy
+// bounces included, while the screen SSR reads is the viewer's own frame (lightmaps, no chrome in what it reflects): on
+// the Classroom SSR pulled the desk tops 0.14 stop under the panorama and further from Cycles (SSIM 0.803 -> 0.782). There
+// SSR keeps the near-mirrors only, where the panorama's parallax error shows: full below 0.1, gone at 0.25 (measured,
+// PLAN_BLENDER_BAKE L5). ?ssrbaked=<r0>,<r1> overrides; ?ssrbaked=0.3,0.6 = as any other surface.
+export const SSR_ROUGH_BAKED = [0.1, 0.25];
+export function ssrRoughParam(v, def = SSR_ROUGH_BAKED) {
+  const a = String(v ?? '').split(',').map(Number);
+  return a.length === 2 && a.every(Number.isFinite) && a[0] >= 0 && a[1] > a[0] ? a : def;
+}
 export const edgeFade = (u, v) => smoothstep(0, SSR_EDGE, Math.min(u, v, 1 - u, 1 - v));
 export const facingFade = dz => 1 - smoothstep(SSR_FACING[0], SSR_FACING[1], dz);
 export const distanceFade = (t, len) => 1 - smoothstep(0.6 * len, len, t);
@@ -114,10 +124,12 @@ export function screenClip([x0, y0], [x1, y1], w, h) {
 export const linearDepth = (d, near, far) => (near * far) / ((far - near) * d - far) * -1;
 
 const f = x => { const s = String(x); return s.includes('.') || s.includes('e') ? s : s + '.0'; };
-export function ssrDefines(half) {
+// rough = the roughness range of the fade ([full below, gone at]): SSR_ROUGH, or SSR_ROUGH_BAKED on a surface whose probe
+// is a Cycles panorama (lightmap.js; Docs/PLAN_BLENDER_BAKE.md L5(d))
+export function ssrDefines(half, rough = SSR_ROUGH) {
   const m = half ? SSR_MARCH.half : SSR_MARCH.full;
   return { WS_SSR: '', WS_SSR_STEPS: String(m.steps), WS_SSR_MIN_STEPS: String(m.minSteps), WS_SSR_STRIDE: f(m.stride),
-    WS_SSR_REFINE: String(m.refine), WS_SSR_LEN: f(m.len) };
+    WS_SSR_REFINE: String(m.refine), WS_SSR_LEN: f(m.len), WS_SSR_R0: f(rough[0]), WS_SSR_R1: f(rough[1]) };
 }
 
 // the shared uniforms (every SSR material binds these objects: the pipeline updates them once per frame)
@@ -129,7 +141,7 @@ export const SSR_U = {
   uWsSsrSize: { value: new THREE.Vector2(1, 1) },
   uWsSsrMaxLod: { value: 0 },
 };
-export const SSR_OPTS = { on: false, half: false };
+export const SSR_OPTS = { on: false, half: false, roughBaked: SSR_ROUGH_BAKED };
 SSR_U.uWsSsrHist.value = new THREE.DataTexture(new Uint16Array([0, 0, 0, 0x7bff]), 1, 1, THREE.RGBAFormat, THREE.HalfFloatType);
 SSR_U.uWsSsrHist.value.needsUpdate = true;
 
@@ -202,7 +214,7 @@ vec4 wsSsrTrace( vec3 wsP, vec3 wsR, float rough, float ndv ) {
 	vec2 e = min( uv, 1.0 - uv );
 	float nearPx = smoothstep( ${f(SSR_NEAR_PX[0])}, ${f(SSR_NEAR_PX[1])}, hi * length( dp ) );
 	float conf = prec * flat_ * nearPx * facing * smoothstep( 0.0, ${SSR_EDGE}, min( e.x, e.y ) ) * ( 1.0 - smoothstep( 0.6 * WS_SSR_LEN, WS_SSR_LEN, t ) )
-		* ( 1.0 - smoothstep( ${SSR_ROUGH[0]}, ${SSR_ROUGH[1]}, rough ) );
+		* ( 1.0 - smoothstep( WS_SSR_R0, WS_SSR_R1, rough ) );
 	float px = rough * rough * 2.0 * t / max( rzh, 1e-3 ) * uWsSsrProj[ 1 ][ 1 ] * 0.5 * uWsSsrSize.y;
 	// + the reflector's own foreshortening: at grazing one pixel of the surface spans a long strip of it, whose rays fan
 	// out over many history pixels; one sample of them aliased into streaks along a glass wall (blurred instead)
@@ -214,7 +226,7 @@ vec4 wsSsrTrace( vec3 wsP, vec3 wsR, float rough, float ndv ) {
 export const SPEC_OCC_LINE = 'radiance += iblRadiance * saturate( 1.0 - uWsSoK * ( 1.0 - soVal ) );';
 export const SSR_APPLY_GLSL = /* glsl */`
 		vec3 wsProbeSpec = iblRadiance * saturate( 1.0 - uWsSoK * ( 1.0 - soVal ) );
-		if ( uWsSsrOn > 0.5 && material.roughness < ${SSR_ROUGH[1]} ) {
+		if ( uWsSsrOn > 0.5 && material.roughness < WS_SSR_R1 ) {
 			vec3 wsRv = normalize( mix( reflect( - geometryViewDir, geometryNormal ), geometryNormal, pow4( material.roughness ) ) );
 			vec4 wsS = wsSsrTrace( vWsPos, inverseTransformDirection( wsRv, viewMatrix ), material.roughness, saturate( dot( geometryNormal, geometryViewDir ) ) );
 			wsProbeSpec = mix( wsProbeSpec, wsS.rgb, wsS.a );

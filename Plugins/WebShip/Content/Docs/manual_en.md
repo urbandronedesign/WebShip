@@ -482,8 +482,26 @@ The Unreal export is kept as `scene_lightmass.glb`; set the baker back to `"ligh
 export) to go back. Cycles lightmaps are already denoised, so the export's own lightmap denoiser is skipped unless
 `"web": {"denoise": true}`.
 
-Not yet: the directional term (normal maps do not react to the Cycles light), light switches and reflection probes
-rendered by Cycles.
+Not yet: the directional term (normal maps do not react to the Cycles light) and light switches.
+
+### Reflections from Blender
+
+Glossy surfaces (varnished desks, chrome, a polished floor) reflect **reflection probes**: points in the scene that
+record what they see all around. For a Blender scene the web export places them and, with the Cycles baker, renders
+what each one sees in Cycles, so the reflections show the room as Cycles lights it: lamps, sun, other glossy surfaces.
+
+- **Where.** If your scene has **light probes** (Add ▸ Light Probe ▸ **Sphere**), WebShip uses them: the probe's position,
+  its **influence** (box or ellipsoid, scaled with the object) and, when **Custom Parallax** is on, its parallax shape.
+  Put one in the middle of each room at eye height and size its influence to the room. Without any, WebShip finds the
+  rooms itself from the floors and walls (one probe per room, more along a long room or over open ground) and the
+  reflections are corrected to each room's walls. Plants and people (by their role) do not count as walls.
+- **When.** The web export's step **blenderprobes** does it after the probes step, in a background Blender, and again
+  only when the `.blend` changed. With `"baker": "cycles"` it also renders the probes (a few seconds each on a GPU,
+  about 1.4 MB per probe on the web page and 0.35 MB on the Quest); with `"lightmass"` it only places them and the
+  page draws them itself. Settings go in `intake.json` `"lighting": {"probes": {...}}`: `"bake": true|false`,
+  `"samples"` (256), `"place": {"spacing_m": 8, "max_probes": 32}`.
+- **Checking.** `?bprobes=0` on the page's address shows the reflections without them, `?bprobes=place` with the
+  placement only. A Twinmotion or Unreal scene is not affected.
 
 ### Roles: telling WebShip what an object is
 

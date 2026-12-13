@@ -1,0 +1,1561 @@
+"""WebShip for Blender: the light bake core (Docs/PLAN_BLENDER_BAKE.md, workstream C2).
+
+The artist's lighting, rendered by Cycles, baked into lightmap atlases: a job in, linear EXR atlases and `bake.json`
+out.  What it does, on a THROWAWAY session (the headless runner Tools/blender/bake_blend.py, or the child Blender the
+panel's "Bake lighting (Cycles)" button starts on a saved copy): it changes the scene freely and never saves it.
+
+  1. prepare: linked data made local (so it can be frozen and laid out), every object evaluated as a render would
+     (render subdivision levels, render-only modifiers, render visibility), objects the export freezes frozen the
+     same way (rigs, shape keys, face-duplicating modifiers, curves / text: exporter.py's rules, the frozen mesh named
+     `<object>_frozen` as there), then lightmap UVs: `wsLightmap`, one layout per mesh DATA block, made by C1's
+     lightmap_uv.make_lightmap_uvs (mode auto: a clean layout already in the file is kept).
+  2. placements (BC4): every render-visible mesh instance of the depsgraph, collection instances included, is a
+     placement.  Geometry stays shared (one layout per mesh); each placement gets its own atlas TILE, a square of
+     `res` texels whose inner res - 2 hold the UVs 0..1 (one texel of padding per side, as Lightmass pads its
+     mappings: C1's margins are planned on res - 2).  res = the lighting step's band rule for this placement (a
+     small placement of a big mesh is lowered, never under the mesh's res_min), times the job's resolution scale,
+     halved while the texel budget is exceeded.  Recorded per placement: the viewer's `coordinateScaleBias` (glTF
+     convention, v down, row 0 = the EXR's top row) and Blender's (v up).
+  3. pack: power-of-two squares, largest first, along a Z-order curve: no gaps, deterministic; an atlas is the
+     smallest power-of-two square (or 2:1 rectangle) holding its tiles, never over the job's cap.
+  4. bake: each placement is copied ("realised" only in this session) with a `wsAtlas` UV = wsLightmap x scale +
+     bias, all copies joined into one object (one scene sync), materials copied per (material, atlas) with the atlas
+     image node active; Cycles DIFFUSE, direct + indirect, colour OFF = irradiance, margin 0 (the alpha channel then
+     says which texels a triangle covers); the originals of the receivers are hidden for the bake, everything else
+     (glass, lamps, portals, the world) lights the scene as the artist made it.  Materials with no diffuse closure
+     (chrome) bake as white diffuse (else their diffuse pass is 0); glass / emission-only / camera-invisible objects
+     are not receivers.  Device: OptiX, else CUDA (HIP / oneAPI / Metal), else CPU; the one used is reported.
+  5. post: per atlas, uncovered texels of every tile are filled from their covered neighbours (DILATE_STEPS texels,
+     then the tile's mean, so bilinear filtering and mips never pull black, and the denoiser never sees a chart
+     border against black), OpenImageDenoise (Blender's own library, HDR, colour only), covered texels kept and the
+     fill redone around them, then seams stitched (texels on both sides of a UV seam of one edge set to their mean).
+  6. out: `lightmaps/WSLM_<n>.exr` (linear, half float, RGB, Blender's irradiance units), `WSLM_<n>_mask.png`
+     (covered texels), `WSLM_<n>_preview.png` (tone-mapped, for eyes only) and bake.json (bake_record /
+     validate_bake), with the lightmap audit's black share and noise per placement measured on the covered texels,
+     on the float atlas and as the audit would read it after an HQ encode (hq_luminance: C3's encoding simulated).
+
+Pure parts (presets, the job, placement resolution, the budget, packing, scale / bias, device choice, bake.json
+validation, the PASS line) need neither Blender nor numpy (Tools/blender/tests/test_light_bake.py).  The numpy parts
+(dilate, fill, stitch, metrics, HQ simulation, OIDN) run in Blender's Python; the bpy part is `bake()`.
+"""
+import hashlib
+import json
+import math
+import os
+import sys
+import time
+
+from . import lightmap_uv as lmu
+
+SCHEMA = 1
+KIND = "webship_cycles_lightmaps"
+BAKE_JSON = "bake.json"
+UV_ATLAS = "wsAtlas"              # the bake-only UV (wsLightmap placed in the atlas); never exported
+PAD = 1                           # texels of padding per tile side (Lightmass: bPadMappings)
+DILATE_STEPS = 4                  # texels filled from covered neighbours before the tile mean takes over
+STITCH_PASSES = 2
+BLACK_ABS, BLACK_REL = 0.002, 0.01   # lightmap_audit.mjs: black = L < max(BLACK_ABS, BLACK_REL * the node's p95)
+NOISE_EPS = 1e-4                  # lightmap_audit.mjs: |L - med3x3| / (mean3x3 + NOISE_EPS)
+LUMA = (0.2126, 0.7152, 0.0722)
+PASS_TAG = "WEBSHIP_BLENDER_LIGHTBAKE"
+PROGRESS_TAG = "WEBSHIP_BLENDER_PROGRESS"
+
+# BC5.  Final's directional term is C4: recorded, not baked yet.
+PRESETS = {
+    "preview": {"samples": 64, "directional": False, "label": "Preview"},
+    "production": {"samples": 512, "directional": False, "label": "Production"},
+    "final": {"samples": 2048, "directional": True, "label": "Final"},
+}
+GPU_ORDER = ("OPTIX", "CUDA", "HIP", "ONEAPI", "METAL")
+
+DEFAULT_JOB = {
+    "scene": None,                # None: the file's current scene
+    "preset": "preview",
+    "out_dir": None,              # required
+    "atlas_max": 2048,            # the largest atlas side (Quest: 2k)
+    "texel_budget": 32 * 1024 * 1024,   # allocated tile texels; over it every tile is halved (warned)
+    "resolution_scale": 1.0,      # a power of two: 2 = four times the texels (the reference bakes' "x2")
+    "lightmaps": "interior",      # lightmap_uv.settings_from: a profile name, a profile or its "bake" block
+    "lightmap_mode": "auto",      # auto: keep a clean wsLightmap already in the file; refresh: make them all again
+    "device": "AUTO",             # AUTO | OPTIX | CUDA | HIP | ONEAPI | METAL | CPU
+    "samples": None,              # None: the preset's
+    "denoise": True,
+    "stitch": True,
+    "normal_maps": False,         # False: irradiance on the smooth normal (normal maps / bump cut in the bake copies)
+    "previews": True,
+    "buried": True,               # texels inside other geometry filled from their neighbours, as Lightmass does
+    "keep_raw": False,
+    "lit_view": False,            # debug: also render the baked lighting from the scene camera (lit_view.png)            # also write the bake before denoise / dilation (WSLM_<n>_raw.exr) and measure it
+    "blend": None,                # informational: the .blend the job is for (the runner warns on a mismatch)
+}
+
+
+# =============================================================================================== pure: the job
+
+def is_pow2(n):
+    return isinstance(n, int) and n > 0 and not (n & (n - 1))
+
+
+def job_from(data):
+    """(job, problems): the job dict completed with DEFAULT_JOB and checked.  A job with problems must not run."""
+    job = dict(DEFAULT_JOB)
+    probs = []
+    if not isinstance(data, dict):
+        return job, ["the job is not a JSON object"]
+    unknown = sorted(k for k in data if k not in DEFAULT_JOB)
+    if unknown:
+        probs.append("unknown job keys: %s" % ", ".join(unknown))
+    job.update({k: v for k, v in data.items() if k in DEFAULT_JOB})
+    job["preset"] = str(job["preset"] or "").lower()
+    if job["preset"] not in PRESETS:
+        probs.append("preset %r: one of %s" % (job["preset"], sorted(PRESETS)))
+    if not job["out_dir"] or not isinstance(job["out_dir"], str):
+        probs.append("out_dir is required")
+    try:
+        job["atlas_max"] = int(job["atlas_max"])
+        if not is_pow2(job["atlas_max"]) or not 64 <= job["atlas_max"] <= 16384:
+            probs.append("atlas_max %s: a power of two in 64..16384" % job["atlas_max"])
+    except (TypeError, ValueError):
+        probs.append("atlas_max must be an integer")
+    if job["texel_budget"] is not None:
+        try:
+            job["texel_budget"] = int(job["texel_budget"])
+            if job["texel_budget"] <= 0:
+                probs.append("texel_budget must be positive")
+        except (TypeError, ValueError):
+            probs.append("texel_budget must be an integer or null")
+    try:
+        rs = float(job["resolution_scale"])
+        if rs <= 0 or abs(math.log2(rs) - round(math.log2(rs))) > 1e-9:
+            probs.append("resolution_scale %s: a power of two (0.5, 1, 2, ...)" % rs)
+        job["resolution_scale"] = rs
+    except (TypeError, ValueError):
+        probs.append("resolution_scale must be a number")
+    job["device"] = str(job["device"] or "AUTO").upper()
+    if job["device"] not in ("AUTO", "GPU", "CPU") + GPU_ORDER:
+        probs.append("device %r: AUTO, CPU or one of %s" % (job["device"], ", ".join(GPU_ORDER)))
+    if job["samples"] is not None:
+        try:
+            job["samples"] = int(job["samples"])
+            if job["samples"] < 1:
+                probs.append("samples must be at least 1")
+        except (TypeError, ValueError):
+            probs.append("samples must be an integer or null")
+    if job["lightmap_mode"] not in ("auto", "refresh"):
+        probs.append("lightmap_mode %r: auto or refresh" % job["lightmap_mode"])
+    try:
+        lmu.settings_from(job["lightmaps"])
+    except (ValueError, AttributeError, TypeError) as e:
+        probs.append("lightmaps: %s" % e)
+    return job, probs
+
+
+def samples_of(job):
+    return int(job["samples"]) if job.get("samples") else PRESETS[job["preset"]]["samples"]
+
+
+# =============================================================================================== pure: resolution
+
+def placement_res(row, side_m, size_m, cfg):
+    """The tile resolution of one placement of a mesh laid out by C1 (row: its lightmap_uv row with res / res_min):
+    the lighting step's band rule for THIS placement (bake_budget.band_res: a placement over its band's high end is
+    lowered, one under the low end raised), never under the mesh's res_min (C1 planned the margins for it, and a
+    raised mesh keeps its floor)."""
+    res, res_min = int(row["res"]), int(row["res_min"])
+    band = (cfg.get("density_texels_per_m") or {}).get(lmu.class_of(size_m, cfg))
+    if band and side_m > 0:
+        r = lmu.band_res(res, side_m, (float(band[0]), float(band[1])), int(cfg["lightmap_min"]),
+                         int(cfg["lightmap_max"]))
+    else:
+        r = res
+    return max(int(r), res_min)
+
+
+def scaled_res(res, scale, atlas_max):
+    """res x scale (a power of two), at least 4 texels (two of padding, two of chart), at most the atlas."""
+    r = int(round(res * scale))
+    r = 2 ** max(2, int(round(math.log2(max(r, 1)))))
+    return min(r, int(atlas_max))
+
+
+def fit_budget(resolutions, budget, atlas_max, scale=1.0):
+    """(scale, resolutions): the job's resolution scale halved until the tiles' texels fit the budget (None = no
+    budget).  Halving stops when every tile is at its 4-texel floor."""
+    s = float(scale)
+    while True:
+        rs = [scaled_res(r, s, atlas_max) for r in resolutions]
+        if budget is None or sum(r * r for r in rs) <= budget or all(r <= 4 for r in rs):
+            return s, rs
+        s /= 2.0
+
+
+# =============================================================================================== pure: packing
+
+def morton_xy(i):
+    """Z-order cell i -> (x, y): x from the even bits, y from the odd ones (cells 0, 1 lie side by side)."""
+    x = y = 0
+    b = 0
+    while i:
+        x |= (i & 1) << b
+        i >>= 1
+        y |= (i & 1) << b
+        i >>= 1
+        b += 1
+    return x, y
+
+
+def atlas_shape(used_texels):
+    """The smallest (width, height) holding the first `used_texels` cells of a Z-order curve: a power-of-two square,
+    or a 2:1 rectangle (width = 2 x height)."""
+    m = 0
+    while (1 << m) < used_texels:
+        m += 1
+    return (1 << ((m + 1) // 2), 1 << (m // 2))
+
+
+def pack_tiles(sizes, atlas_max):
+    """Power-of-two squares into atlases of at most atlas_max x atlas_max.  sizes: [res]; returns (places, atlases):
+    places[i] = (atlas, x, y) with y counted from the TOP row (glTF / file order), atlases = [(width, height)].
+    Largest first (ties in input order), each tile at the next Z-order cell of its size: tiles sorted by decreasing
+    power of two always land on a cell boundary, so an atlas has no gap until its last tile."""
+    cap = int(atlas_max)
+    order = sorted(range(len(sizes)), key=lambda i: (-int(sizes[i]), i))
+    places = [None] * len(sizes)
+    used = []
+    cur = -1
+    cursor = cap * cap
+    for i in order:
+        s = int(sizes[i])
+        if not is_pow2(s) or s > cap:
+            raise ValueError("tile %d: size %s is not a power of two up to %d" % (i, s, cap))
+        if cursor + s * s > cap * cap:
+            used.append(0)
+            cur += 1
+            cursor = 0
+        x, y = morton_xy(cursor)
+        places[i] = (cur, x, y)
+        cursor += s * s
+        used[cur] = cursor
+    return places, [atlas_shape(u) for u in used]
+
+
+def scale_bias(x, y_top, res, width, height, pad=PAD):
+    """The tile's mapping of the UVs 0..1 onto its inner res - 2 * pad texels.
+    gltf: [su, sv, bu, bv] for uv' = uv * s + b in glTF / the viewer's convention (v down, v' = 0 at the EXR's top
+    row: the viewer's coordinateScaleBias); blender: the same in Blender's (v up, row 0 at the bottom)."""
+    inner = res - 2 * pad
+    su, sv = inner / float(width), inner / float(height)
+    bu = (x + pad) / float(width)
+    return {"gltf": [su, sv, bu, (y_top + pad) / float(height)],
+            "blender": [su, sv, bu, (height - y_top - res + pad) / float(height)]}
+
+
+# =============================================================================================== pure: device
+
+def pick_device(available, wanted="AUTO"):
+    """(type, names) from {type: [device names]} (what Cycles lists per compute type): AUTO / GPU = the first of
+    GPU_ORDER that has a device, else CPU; a named type when it has a device, else CPU (the caller warns)."""
+    wanted = (wanted or "AUTO").upper()
+    order = GPU_ORDER if wanted in ("AUTO", "GPU") else ((wanted,) if wanted != "CPU" else ())
+    for t in order:
+        if available.get(t):
+            return t, list(available[t])
+    return "CPU", list(available.get("CPU") or ["CPU"])
+
+
+# =============================================================================================== pure: bake.json
+
+def _num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and v == v
+
+
+def validate_bake(d, out_dir=None):
+    """Problems with a bake.json dict (empty list = valid).  out_dir: also check the atlas files exist there."""
+    p = []
+    if not isinstance(d, dict):
+        return ["bake.json is not an object"]
+    for k, t in (("schema", int), ("kind", str), ("preset", str), ("samples", int), ("device", dict),
+                 ("atlases", list), ("placements", list), ("meshes", dict), ("times", dict), ("texels", dict),
+                 ("warnings", list), ("settings", dict), ("uv_set", str)):
+        if not isinstance(d.get(k), t) or isinstance(d.get(k), bool):
+            p.append("%s: missing or not %s" % (k, t.__name__))
+    if p:
+        return p
+    if d["schema"] != SCHEMA or d["kind"] != KIND:
+        p.append("schema / kind: %s / %s" % (d["schema"], d["kind"]))
+    if d["preset"] not in PRESETS:
+        p.append("preset %r unknown" % d["preset"])
+    if d["samples"] < 1:
+        p.append("samples %s" % d["samples"])
+    if not isinstance(d["device"].get("type"), str):
+        p.append("device.type missing")
+    if d["uv_set"] != lmu.LM_UV:
+        p.append("uv_set %r, expected %r" % (d["uv_set"], lmu.LM_UV))
+    cap = d["settings"].get("atlas_max")
+    sizes = []
+    for i, a in enumerate(d["atlases"]):
+        w, h = a.get("width"), a.get("height")
+        if a.get("index") != i:
+            p.append("atlas %d: index %s" % (i, a.get("index")))
+        if not (is_pow2(w) and is_pow2(h)) or (cap and (w > cap or h > cap)):
+            p.append("atlas %d: size %sx%s (powers of two up to %s)" % (i, w, h, cap))
+        if not isinstance(a.get("file"), str) or not a["file"]:
+            p.append("atlas %d: no file" % i)
+        elif out_dir and not os.path.isfile(os.path.join(out_dir, a["file"])):
+            p.append("atlas %d: %s not written" % (i, a["file"]))
+        sizes.append((w or 0, h or 0))
+    if not d["placements"]:
+        p.append("no placement baked")
+    keys = set()
+    rects = {}
+    alloc = 0
+    for j, r in enumerate(d["placements"]):
+        tag = "placement %d (%s)" % (j, r.get("object"))
+        for k in ("key", "object", "mesh", "atlas", "tile", "scale_bias", "scale_bias_blender", "res"):
+            if k not in r:
+                p.append("%s: no %s" % (tag, k))
+        if any(k not in r for k in ("atlas", "tile", "scale_bias", "res")):
+            continue
+        if r["key"] in keys:
+            p.append("%s: key %r twice" % (tag, r["key"]))
+        keys.add(r["key"])
+        if r.get("mesh") not in d["meshes"]:
+            p.append("%s: mesh %r not in meshes" % (tag, r.get("mesh")))
+        a = r["atlas"]
+        if not isinstance(a, int) or not 0 <= a < len(sizes):
+            p.append("%s: atlas %r" % (tag, a))
+            continue
+        x, y, w, h = r["tile"]
+        W, H = sizes[a]
+        if w != r["res"] or h != r["res"] or not is_pow2(r["res"]):
+            p.append("%s: tile %s for res %s" % (tag, r["tile"], r["res"]))
+        if x < 0 or y < 0 or x + w > W or y + h > H:
+            p.append("%s: tile %s outside atlas %dx%d" % (tag, r["tile"], W, H))
+        want = scale_bias(x, y, r["res"], W, H)
+        for name, got in (("gltf", r["scale_bias"]), ("blender", r.get("scale_bias_blender"))):
+            if not isinstance(got, list) or len(got) != 4 or any(abs(g - e) > 1e-9 for g, e in zip(got, want[name])):
+                p.append("%s: scale_bias (%s) %s, expected %s" % (tag, name, got, want[name]))
+        alloc += w * h
+        rects.setdefault(a, []).append((x, y, w, h, j))
+    for a, rs in rects.items():                       # no two tiles overlap (sweep on x)
+        rs.sort()
+        active = []
+        for x, y, w, h, j in rs:
+            active = [t for t in active if t[0] + t[2] > x]
+            for ax, ay, aw, ah, aj in active:
+                if ay < y + h and y < ay + ah:
+                    p.append("atlas %d: tiles of placements %d and %d overlap" % (a, aj, j))
+            active.append((x, y, w, h, j))
+    if d["texels"].get("allocated") != alloc:
+        p.append("texels.allocated %s, tiles hold %d" % (d["texels"].get("allocated"), alloc))
+    for k, v in d["times"].items():
+        if not _num(v):
+            p.append("times.%s: %r" % (k, v))
+    return p
+
+
+def pass_line(d, out_dir, seconds=None):
+    """The runner's last line when bake.json was written and checked."""
+    q = (d.get("quality") or {}).get("hq") or (d.get("quality") or {}).get("float") or {}
+    return ("%s PASS preset=%s spp=%d device=%s placements=%d atlases=%d (%s) texels=%d covered=%d black=%s noise=%s "
+            "seconds=%s out=%s" % (
+                PASS_TAG, d["preset"], d["samples"], d["device"].get("type"), len(d["placements"]),
+                len(d["atlases"]), ",".join("%dx%d" % (a["width"], a["height"]) for a in d["atlases"]),
+                d["texels"].get("allocated", 0), d["texels"].get("covered", 0), _fmt(q.get("black_share_median")),
+                _fmt(q.get("noise_median")), seconds if seconds is not None else d["times"].get("total"), out_dir))
+
+
+def _fmt(v):
+    return "-" if v is None else ("%.4g" % v)
+
+
+def median(vals):
+    """lightmap_audit's median: the sorted value at round(0.5 * (n - 1)) (no averaging)."""
+    v = sorted(x for x in vals if x is not None)
+    return v[int(round(0.5 * (len(v) - 1)))] if v else None
+
+
+def summarize(rows):
+    """Medians over placements (the audit reports medians per node) + the worst black / noise."""
+    ok = [r for r in rows if r.get("covered")]
+    return {"placements": len(ok),
+            "black_share_median": median([r.get("black_share") for r in ok]),
+            "noise_median": median([r.get("noise") for r in ok]),
+            "black_share_mean": (sum(r["black_share"] for r in ok) / len(ok)) if ok else None,
+            "covered": sum(r["covered"] for r in ok)}
+
+
+# =============================================================================================== numpy (in Blender)
+
+def _np():
+    import numpy as np
+    return np
+
+
+def _shift(a, dy, dx, fill):
+    """out[y, x] = a[y + dy, x + dx], `fill` outside."""
+    np = _np()
+    out = np.full_like(a, fill)
+    H, W = a.shape[:2]
+    ys, yd = (slice(dy, H), slice(0, H - dy)) if dy >= 0 else (slice(0, H + dy), slice(-dy, H))
+    xs, xd = (slice(dx, W), slice(0, W - dx)) if dx >= 0 else (slice(0, W + dx), slice(-dx, W))
+    out[yd, xd] = a[ys, xs]
+    return out
+
+
+_N8 = ((-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1))
+
+
+def dilate(rgb, filled, tid, steps=DILATE_STEPS):
+    """Unfilled texels of a tile take the mean of their filled 8-neighbours OF THE SAME TILE, `steps` times.
+    rgb (H, W, 3) float32, filled bool (H, W), tid int32 (H, W), -1 outside tiles.  Returns (rgb, filled) copies."""
+    np = _np()
+    rgb = rgb.copy()
+    filled = filled.copy()
+    same = [(_shift(tid, dy, dx, -1) == tid) & (tid >= 0) for dy, dx in _N8]
+    for _ in range(steps):
+        todo = (~filled) & (tid >= 0)
+        if not todo.any():
+            break
+        acc = np.zeros_like(rgb)
+        cnt = np.zeros(filled.shape, np.float32)
+        for (dy, dx), sm in zip(_N8, same):
+            ok = todo & sm & _shift(filled, dy, dx, False)
+            acc += _shift(rgb, dy, dx, 0.0) * ok[..., None]
+            cnt += ok
+        new = cnt > 0
+        rgb[new] = acc[new] / cnt[new][:, None]
+        filled |= new
+    return rgb, filled
+
+
+def fill_tiles(rgb, filled, tid, n_tiles):
+    """Texels still unfilled: their tile's mean (of its filled texels); outside every tile: the atlas mean."""
+    np = _np()
+    rgb = rgb.copy()
+    t = tid[filled]
+    cnt = np.bincount(t[t >= 0], minlength=n_tiles).astype(np.float64)
+    means = np.zeros((n_tiles, 3))
+    for c in range(3):
+        means[:, c] = np.bincount(t[t >= 0], weights=rgb[..., c][filled][t >= 0], minlength=n_tiles)
+    means /= np.maximum(cnt, 1)[:, None]
+    hole = (~filled) & (tid >= 0)
+    rgb[hole] = means[tid[hole]].astype(rgb.dtype)
+    out = tid < 0
+    if out.any():
+        rgb[out] = rgb[filled].mean(axis=0) if filled.any() else 0.0
+    return rgb
+
+
+def stitch(rgb, ia, ib, passes=STITCH_PASSES):
+    """Seam stitching: ia[k], ib[k] = flat texel indices on the two sides of a UV seam at the same point of one
+    edge; both get the mean of the pair (a texel in several pairs: the mean of its pairs).  `passes` times."""
+    np = _np()
+    if not len(ia):
+        return rgb
+    H, W, _ = rgb.shape
+    flat = rgb.reshape(-1, 3)
+    for _ in range(passes):
+        avg = 0.5 * (flat[ia] + flat[ib])
+        acc = np.zeros_like(flat)
+        cnt = np.zeros(len(flat), np.float32)
+        np.add.at(acc, ia, avg)
+        np.add.at(acc, ib, avg)
+        np.add.at(cnt, ia, 1.0)
+        np.add.at(cnt, ib, 1.0)
+        m = cnt > 0
+        flat[m] = acc[m] / cnt[m][:, None]
+    return flat.reshape(H, W, 3)
+
+
+def luminance(rgb):
+    np = _np()
+    return (rgb[..., 0] * LUMA[0] + rgb[..., 1] * LUMA[1] + rgb[..., 2] * LUMA[2]).astype(np.float64)
+
+
+# C3's encoding as the SB2 spike did it (spike encode_hq.py = Tools/three/lightmap_codec.mjs encodeTexel with k = 1
+# and fixed Scale / Add), and lightmap_audit.mjs's decode: what the audit will read from the viewer's atlas.
+HQ_LOG_BLACK = 0.01858136
+HQ_DIR = 0.6
+HQ_SCALE = (2.0, 2.0, 2.0, 12.0)
+HQ_ADD_W = math.log2(HQ_LOG_BLACK)
+
+
+def hq_luminance(rgb):
+    """Luminance after an HQ encode (8-bit sRGB of sqrt(UVW / 2), 16-bit LogL over 12 stops) and the audit's decode."""
+    np = _np()
+    c = np.maximum(rgb.astype(np.float64), 0.0) / HQ_DIR
+    L = c @ np.array(LUMA)
+    uvw = np.where(L[..., None] > 1e-12, c / np.maximum(L, 1e-12)[..., None], 1.0)
+    t = np.clip(uvw / HQ_SCALE[0], 0.0, 1.0)
+    s = np.sqrt(t)
+    srgb = np.where(s <= 0.0031308, 12.92 * s, 1.055 * np.power(s, 1 / 2.4) - 0.055)
+    b = np.round(srgb * 255.0)
+    n = np.where(L > 0, (np.log2(L + HQ_LOG_BLACK) - HQ_ADD_W) / HQ_SCALE[3], -0.5 / 255)
+    n = np.clip(n, -0.5 / 255, 1 + 0.5 / 255)
+    a0 = np.clip(np.round(n * 255), 0, 255)
+    a1 = np.clip(np.round((n * 255 - a0 + 0.5) * 255), 0, 255)
+    logl = (a0 / 255 + a1 / 255 / 255 - 0.5 / 255) * HQ_SCALE[3] + HQ_ADD_W
+    lev = np.maximum(np.power(2.0, logl) - HQ_LOG_BLACK, 0.0) * HQ_DIR
+    v = b / 255.0
+    lin = np.where(v <= 0.04045, v / 12.92, np.power((v + 0.055) / 1.055, 2.4))   # the audit's SRGB_LUT
+    return lev * ((lin * lin * HQ_SCALE[0]) @ np.array(LUMA))
+
+
+def placement_metrics(L, covered, tid, n_tiles):
+    """lightmap_audit.mjs's per-node numbers on covered texels, per tile: black share (L < max(BLACK_ABS, BLACK_REL x
+    the tile's p95)), noise (median over texels whose 3x3 is covered by the same tile of |L - med3x3| / (mean3x3 +
+    NOISE_EPS)), covered, p50 / p95.  Returns a list of dicts, one per tile id."""
+    np = _np()
+    L = L.astype(np.float32)
+    st = np.stack([L] + [_shift(L, dy, dx, 0.0) for dy, dx in _N8])
+    full = covered.copy()
+    for dy, dx in _N8:
+        full &= _shift(covered, dy, dx, False) & (_shift(tid, dy, dx, -1) == tid)
+    v9 = st[:, full]
+    ratio = np.abs(v9[0] - np.median(v9, axis=0)) / (v9.mean(axis=0) + NOISE_EPS)
+    rt = tid[full]
+    out = [{"covered": 0} for _ in range(n_tiles)]
+    ct = tid[covered]
+    cl = L[covered]
+    o = np.argsort(ct, kind="stable")
+    ct, cl = ct[o], cl[o]
+    bounds = np.searchsorted(ct, np.arange(n_tiles + 1))
+    o2 = np.argsort(rt, kind="stable")
+    rt, ratio = rt[o2], ratio[o2]
+    rb = np.searchsorted(rt, np.arange(n_tiles + 1))
+    for t in range(n_tiles):
+        vals = np.sort(cl[bounds[t]:bounds[t + 1]])
+        n = len(vals)
+        if not n:
+            continue
+        p95 = float(vals[int(round(0.95 * (n - 1)))])
+        thr = max(BLACK_ABS, BLACK_REL * p95)
+        rr = np.sort(ratio[rb[t]:rb[t + 1]])
+        out[t] = {"covered": int(n), "black_share": float((vals < thr).sum()) / n,
+                  "noise": float(rr[int(round(0.5 * (len(rr) - 1)))]) if len(rr) else None,
+                  "noise_samples": int(len(rr)), "p50": float(vals[int(round(0.5 * (n - 1)))]), "p95": p95}
+    return out
+
+
+def _find_oidn():
+    """Blender's own OpenImageDenoise library (it ships with Cycles), or None."""
+    import ctypes
+    try:
+        import bpy
+        base = os.path.dirname(bpy.app.binary_path)
+    except Exception:
+        base = os.path.dirname(sys.executable)
+    names = {"win32": ["OpenImageDenoise.dll"], "darwin": ["libOpenImageDenoise.2.dylib", "libOpenImageDenoise.dylib"]}
+    names = names.get(sys.platform, ["libOpenImageDenoise.so.2", "libOpenImageDenoise.so"])
+    dirs = [os.path.join(base, "blender.shared"), base, os.path.join(base, "lib"),
+            os.path.join(base, "..", "Resources", "lib"), os.path.join(base, "..", "lib")]
+    for d in dirs:
+        for n in names:
+            f = os.path.join(d, n)
+            if os.path.isfile(f):
+                if hasattr(os, "add_dll_directory"):
+                    os.add_dll_directory(os.path.abspath(d))
+                return ctypes.CDLL(f)
+    return None
+
+
+def oidn_denoise(rgb):
+    """OpenImageDenoise RT filter, HDR, high quality, colour only, on the CPU device (shared host buffers).
+    rgb (H, W, 3) float32; returns the denoised copy; raises when the library is missing or reports an error."""
+    import ctypes
+    np = _np()
+    lib = _find_oidn()
+    if lib is None:
+        raise RuntimeError("OpenImageDenoise library not found next to Blender")
+    c_void_p, c_char_p, c_size_t = ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t
+    lib.oidnNewDevice.restype = c_void_p
+    lib.oidnNewDevice.argtypes = [ctypes.c_int]
+    lib.oidnCommitDevice.argtypes = [c_void_p]
+    lib.oidnNewFilter.restype = c_void_p
+    lib.oidnNewFilter.argtypes = [c_void_p, c_char_p]
+    lib.oidnSetSharedFilterImage.argtypes = [c_void_p, c_char_p, c_void_p, ctypes.c_int, c_size_t, c_size_t,
+                                             c_size_t, c_size_t, c_size_t]
+    lib.oidnSetFilterBool.argtypes = [c_void_p, c_char_p, ctypes.c_bool]
+    lib.oidnSetFilterInt.argtypes = [c_void_p, c_char_p, ctypes.c_int]
+    lib.oidnCommitFilter.argtypes = [c_void_p]
+    lib.oidnExecuteFilter.argtypes = [c_void_p]
+    lib.oidnGetDeviceError.argtypes = [c_void_p, ctypes.POINTER(c_char_p)]
+    lib.oidnGetDeviceError.restype = ctypes.c_int
+    lib.oidnReleaseFilter.argtypes = [c_void_p]
+    lib.oidnReleaseDevice.argtypes = [c_void_p]
+    h, w, _ = rgb.shape
+    src = np.ascontiguousarray(rgb, np.float32)
+    dst = np.zeros_like(src)
+    dev = lib.oidnNewDevice(1)                    # OIDN_DEVICE_TYPE_CPU
+    lib.oidnCommitDevice(dev)
+    f = lib.oidnNewFilter(dev, b"RT")
+    lib.oidnSetSharedFilterImage(f, b"color", src.ctypes.data, 3, w, h, 0, 0, 0)    # OIDN_FORMAT_FLOAT3
+    lib.oidnSetSharedFilterImage(f, b"output", dst.ctypes.data, 3, w, h, 0, 0, 0)
+    lib.oidnSetFilterBool(f, b"hdr", True)
+    lib.oidnSetFilterInt(f, b"quality", 6)        # OIDN_QUALITY_HIGH
+    lib.oidnCommitFilter(f)
+    lib.oidnExecuteFilter(f)
+    msg = c_char_p()
+    err = lib.oidnGetDeviceError(dev, ctypes.byref(msg))
+    lib.oidnReleaseFilter(f)
+    lib.oidnReleaseDevice(dev)
+    if err:
+        raise RuntimeError("OpenImageDenoise error %d: %s" % (err, msg.value))
+    return dst
+
+
+def tonemap_preview(rgb, covered):
+    """8-bit sRGB preview: exposure putting the covered texels' median luminance at 0.18, then x / (1 + x)."""
+    np = _np()
+    L = luminance(rgb)
+    med = float(np.median(L[covered])) if covered.any() else 1.0
+    x = np.maximum(rgb, 0.0) * (0.18 / max(med, 1e-6)) * 2.0
+    x = x / (1.0 + x)
+    s = np.where(x <= 0.0031308, 12.92 * x, 1.055 * np.power(x, 1 / 2.4) - 0.055)
+    return np.clip(np.round(s * 255), 0, 255).astype(np.uint8)
+
+
+def write_atlas_files(path_exr, rgb, covered, preview_path=None, mask_path=None):
+    """The EXR (linear half RGB, ZIP) through OpenImageIO (Blender 4.x / 5.x ship it), the mask and the preview PNGs.
+    Arrays are Blender's (row 0 at the bottom): flipped to file order.  Returns the EXR's bytes."""
+    np = _np()
+    import OpenImageIO as oiio
+    H, W, _ = rgb.shape
+
+    def put(path, arr, chans, fmt, comp=None):
+        spec = oiio.ImageSpec(W, H, chans, fmt)
+        if comp:
+            spec.attribute("compression", comp)
+        out = oiio.ImageOutput.create(path)
+        if out is None:
+            raise RuntimeError("OpenImageIO cannot write %s: %s" % (path, oiio.geterror()))
+        out.open(path, spec)
+        ok = out.write_image(np.ascontiguousarray(arr[::-1]))
+        out.close()
+        if not ok:
+            raise RuntimeError("OpenImageIO failed writing %s: %s" % (path, out.geterror()))
+
+    put(path_exr, rgb.astype(np.float32), 3, oiio.HALF, "zip")
+    if mask_path:
+        put(mask_path, (covered.astype(np.uint8) * 255)[..., None], 1, oiio.UINT8)
+    if preview_path:
+        put(preview_path, tonemap_preview(rgb, covered), 3, oiio.UINT8)
+    return os.path.getsize(path_exr)
+
+
+# =============================================================================================== bpy
+
+try:
+    import bpy
+except ImportError:          # the pure part is tested without Blender
+    bpy = None
+
+
+def progress(i, n, what):
+    print("%s %d/%d %s" % (PROGRESS_TAG, i, n, what), flush=True)
+
+
+DIFFUSE_NODES = {"BSDF_DIFFUSE", "BSDF_PRINCIPLED", "SUBSURFACE_SCATTERING", "BSDF_TOON", "BSDF_SHEEN"}
+GLOSSY_NODES = {"BSDF_GLOSSY", "BSDF_ANISOTROPIC", "BSDF_METALLIC"}
+
+
+def _node_types(nt, seen=None):
+    seen = seen if seen is not None else set()
+    out = set()
+    if nt is None or nt.name in seen:
+        return out
+    seen.add(nt.name)
+    for n in nt.nodes:
+        out.add(n.type)
+        if n.type == "GROUP" and n.node_tree:
+            out |= _node_types(n.node_tree, seen)
+        if n.type == "BSDF_PRINCIPLED":
+            for name, tag in (("Metallic", "_METAL"), ("Transmission Weight", "_GLASS"), ("Transmission", "_GLASS")):
+                s = n.inputs.get(name)
+                if s is not None and not s.is_linked and s.default_value > 0.99:
+                    out.add(tag)
+    return out
+
+
+def classify_material(m):
+    """diffuse | metal | skip, for the bake: a metal (no diffuse closure) bakes as white diffuse, glass / emission /
+    transparent-only materials are not receivers (they still light and shadow the scene as they are)."""
+    if m is None or not getattr(m, "node_tree", None):
+        return "diffuse"
+    t = _node_types(m.node_tree)
+    other_diffuse = t & (DIFFUSE_NODES - {"BSDF_PRINCIPLED"})
+    if "BSDF_PRINCIPLED" in t and "_GLASS" in t and not other_diffuse:
+        return "skip"
+    if (t & DIFFUSE_NODES) and not ("_METAL" in t and not other_diffuse):
+        return "diffuse"
+    if t & GLOSSY_NODES or "_METAL" in t:
+        return "metal"
+    return "skip"
+
+
+NORMAL_INPUTS = ("Normal", "Coat Normal", "Clearcoat Normal")
+
+
+def strip_normals(nt, seen=None):
+    """Irradiance is baked on the surface's own (smooth) normal: links into the BSDFs' normal inputs (normal maps,
+    bump) and into the output's Displacement are cut, in node groups too.  Normal-map detail is not irradiance: at
+    lightmap density it aliases into texel noise, and the viewer applies the normal map itself (C4's directional
+    term is where it reacts to baked light, as with Unreal's HQ lightmaps).  Returns the links cut."""
+    seen = seen if seen is not None else set()
+    if nt is None or nt.name in seen:
+        return 0
+    seen.add(nt.name)
+    cut = 0
+    for n in nt.nodes:
+        if n.type == "GROUP" and n.node_tree:
+            cut += strip_normals(n.node_tree, seen)
+        names = NORMAL_INPUTS + (("Displacement",) if n.type == "OUTPUT_MATERIAL" else ())
+        for s in n.inputs:
+            if s.name in names and s.is_linked and (n.type.startswith("BSDF") or n.type in (
+                    "OUTPUT_MATERIAL", "SUBSURFACE_SCATTERING", "PRINCIPLED_VOLUME")):
+                for l in list(s.links):
+                    nt.links.remove(l)
+                    cut += 1
+    return cut
+
+
+def _ctx(scene, vl, **kw):
+    return bpy.context.temp_override(scene=scene, view_layer=vl, **kw)
+
+
+def _depsgraph(scene, vl):
+    with _ctx(scene, vl):
+        dg = bpy.context.evaluated_depsgraph_get()
+        dg.update()
+    return dg
+
+
+def _make_local(report):
+    """Linked collections, objects and meshes made local (this session only): they get frozen, laid out, hidden."""
+    n = 0
+    for coll in (bpy.data.collections, bpy.data.objects, bpy.data.meshes):
+        for idb in list(coll):
+            if idb.library is not None:
+                try:
+                    idb.make_local()
+                    n += 1
+                except Exception as e:
+                    report["warnings"].append("could not make %s local: %s" % (idb.name, e))
+    return n
+
+
+def _render_visibility(scene, vl):
+    """The viewport depsgraph (the only one Python has) made to evaluate what a render evaluates: render-only
+    modifiers on, render subdivision levels, render-hidden things hidden and render-visible things shown."""
+    for o in bpy.data.objects:
+        if o.library is not None:
+            continue
+        for m in getattr(o, "modifiers", ()):
+            if m.show_viewport != m.show_render:
+                m.show_viewport = m.show_render
+            if hasattr(m, "render_levels") and hasattr(m, "levels") and m.levels != m.render_levels:
+                m.levels = m.render_levels
+        if o.hide_viewport != o.hide_render:
+            o.hide_viewport = o.hide_render
+    for c in bpy.data.collections:
+        if c.library is None and c.hide_viewport != c.hide_render:
+            c.hide_viewport = c.hide_render
+
+    def walk(lc):
+        lc.hide_viewport = False
+        for ch in lc.children:
+            walk(ch)
+    walk(vl.layer_collection)
+    for o in vl.objects:
+        if o.hide_get():
+            o.hide_set(False)
+    vl.update()
+
+
+def _freeze(scene, vl, report):
+    """The export's freeze (exporter.py), in place: rigs / shape keys, face-duplicating modifiers and curves / text
+    with a surface become static meshes named `<object>_frozen`, modifiers removed; scene objects and those inside
+    instanced collections (each frozen once: every instance shows the frozen mesh)."""
+    from . import exporter as ex
+    dg = _depsgraph(scene, vl)
+    todo = {}
+    for inst in dg.object_instances:
+        o = inst.object.original
+        if o.library is not None or o.hide_render:
+            continue
+        if o.type == "MESH" and (ex._is_deformed(o) or lmu.needs_freeze(o)):
+            todo[o.as_pointer()] = (o, "mesh")
+        elif o.type in ex.GEOMETRY_TYPES:
+            todo[o.as_pointer()] = (o, "curve")
+    jobs = []
+    for o, kind in todo.values():
+        try:
+            me = bpy.data.meshes.new_from_object(o.evaluated_get(dg), preserve_all_data_layers=True, depsgraph=dg)
+        except Exception as e:
+            report["warnings"].append("could not freeze %s: %s" % (o.name, e))
+            continue
+        jobs.append((o, kind, me))
+    n = 0
+    for o, kind, me in jobs:
+        if me is None or not len(me.polygons):
+            if kind == "curve":
+                o.hide_render = o.hide_viewport = True
+            continue
+        me.name = o.name + "_frozen"
+        if kind == "mesh":
+            mats = [(s.link, s.material) for s in o.material_slots]
+            o.modifiers.clear()
+            o.data = me
+            for i, (link, m) in enumerate(mats):
+                if link == "OBJECT" and i < len(o.material_slots):
+                    o.material_slots[i].link = "OBJECT"
+                    o.material_slots[i].material = m
+        else:
+            name = o.name
+            no = bpy.data.objects.new(name + "__ws_mesh", me)
+            no.matrix_world = o.matrix_world.copy()
+            for c in (o.users_collection or [scene.collection]):
+                c.objects.link(no)
+            o.hide_render = o.hide_viewport = True
+            o.name = name + "__ws_src"
+            no.name = name
+        n += 1
+    # children of armatures / lattices keep their world placement (the export hides rigs)
+    for o in bpy.data.objects:
+        if o.library is None and o.type == "MESH" and o.parent is not None and o.parent.type in ex.EXCLUDED_RIG_TYPES:
+            mw = o.matrix_world.copy()
+            o.parent = None
+            o.matrix_world = mw
+    vl.update()
+    return n
+
+
+def _uv_hash(me, layer=lmu.LM_UV):
+    """A short hash of a mesh's wsLightmap (loop order, 1e-5 grid): C3 checks the exported mesh against it."""
+    lay = me.uv_layers.get(layer)
+    if lay is None:
+        return None
+    np = _np()
+    buf = np.empty(2 * len(me.loops), np.float32)
+    lay.data.foreach_get("uv", buf)
+    return hashlib.sha1(np.round(buf.astype(np.float64) * 1e5).astype(np.int64).tobytes()).hexdigest()[:16]
+
+
+def _seams(me, layer=lmu.LM_UV):
+    """UV seams of a mesh's wsLightmap: (A0, A1, B0, B1), each (n, 2): the two UV segments of every edge with two
+    face corners whose UVs differ (A0 / B0 at the same vertex)."""
+    np = _np()
+    nl = len(me.loops)
+    if not nl or me.uv_layers.get(layer) is None:
+        z = np.zeros((0, 2), np.float64)
+        return z, z, z, z
+    uv = np.empty(2 * nl, np.float32)
+    me.uv_layers[layer].data.foreach_get("uv", uv)
+    uv = uv.reshape(-1, 2).astype(np.float64)
+    vi = np.empty(nl, np.int64)
+    ei = np.empty(nl, np.int64)
+    me.loops.foreach_get("vertex_index", vi)
+    me.loops.foreach_get("edge_index", ei)
+    ls = np.empty(len(me.polygons), np.int64)
+    lt = np.empty(len(me.polygons), np.int64)
+    me.polygons.foreach_get("loop_start", ls)
+    me.polygons.foreach_get("loop_total", lt)
+    poly = np.repeat(np.arange(len(ls)), lt)
+    idx = np.arange(nl)
+    nxt = np.where(idx + 1 < ls[poly] + lt[poly], idx + 1, ls[poly])
+    o = np.argsort(ei, kind="stable")
+    e_sorted = ei[o]
+    uniq, start, cnt = np.unique(e_sorted, return_index=True, return_counts=True)
+    two = cnt == 2
+    a = o[start[two]]
+    b = o[start[two] + 1]
+    same = vi[a] == vi[b]                     # b runs the same way as a (unusual winding)
+    a0, a1 = uv[a], uv[nxt[a]]
+    b0 = np.where(same[:, None], uv[b], uv[nxt[b]])
+    b1 = np.where(same[:, None], uv[nxt[b]], uv[b])
+    seam = (np.abs(a0 - b0).max(axis=1) > 1e-6) | (np.abs(a1 - b1).max(axis=1) > 1e-6)
+    return a0[seam], a1[seam], b0[seam], b1[seam]
+
+
+def _seam_texels(seams, sb_blender, W, H, res):
+    """Flat texel indices (Blender row order) of matched points along every seam of one placement."""
+    np = _np()
+    a0, a1, b0, b1 = seams
+    if not len(a0):
+        e = np.zeros(0, np.int64)
+        return e, e
+    su, sv, bu, bv = sb_blender
+    sc = np.array([su * W, sv * H])
+    bb = np.array([bu * W, bv * H])
+    la = np.linalg.norm((a1 - a0) * sc, axis=1)
+    lb = np.linalg.norm((b1 - b0) * sc, axis=1)
+    k = np.clip(np.ceil(np.maximum(la, lb) * 2).astype(np.int64) + 1, 2, 4 * res)
+    rep = np.repeat(np.arange(len(a0)), k)
+    t = (np.arange(len(rep)) - np.repeat(np.cumsum(k) - k, k)) / np.repeat(k - 1, k)
+    t = t[:, None]
+    pa = (a0[rep] * (1 - t) + a1[rep] * t) * sc + bb
+    pb = (b0[rep] * (1 - t) + b1[rep] * t) * sc + bb
+    xa = np.clip(np.floor(pa[:, 0]).astype(np.int64), 0, W - 1)
+    ya = np.clip(np.floor(pa[:, 1]).astype(np.int64), 0, H - 1)
+    xb = np.clip(np.floor(pb[:, 0]).astype(np.int64), 0, W - 1)
+    yb = np.clip(np.floor(pb[:, 1]).astype(np.int64), 0, H - 1)
+    ia, ib = ya * W + xa, yb * W + xb
+    keep = ia != ib
+    return ia[keep], ib[keep]
+
+
+def setup_device(scene, wanted, report):
+    """Cycles on the best device: (type, names).  The add-on's preferences are this session's (the runner runs
+    --factory-startup or on a throwaway copy), so they are set freely."""
+    try:
+        prefs = bpy.context.preferences.addons["cycles"].preferences
+    except KeyError:
+        report["warnings"].append("the Cycles add-on is not enabled: CPU")
+        scene.cycles.device = "CPU"
+        return "CPU", ["CPU"]
+    avail = {}
+    for t in GPU_ORDER:
+        try:
+            prefs.compute_device_type = t
+        except TypeError:
+            continue
+        try:
+            if hasattr(prefs, "refresh_devices"):
+                prefs.refresh_devices()
+            else:
+                prefs.get_devices()
+        except Exception:
+            pass
+        names = [d.name for d in prefs.devices if d.type == t]
+        if names:
+            avail[t] = names
+    avail["CPU"] = [d.name for d in prefs.devices if d.type == "CPU"] or ["CPU"]
+    typ, names = pick_device(avail, wanted)
+    if wanted not in ("AUTO", "GPU", "CPU", typ):
+        report["warnings"].append("device %s not available: %s" % (wanted, typ))
+    if typ == "CPU":
+        scene.cycles.device = "CPU"
+    else:
+        prefs.compute_device_type = typ
+        try:
+            prefs.refresh_devices() if hasattr(prefs, "refresh_devices") else prefs.get_devices()
+        except Exception:
+            pass
+        for d in prefs.devices:
+            d.use = d.type == typ
+        scene.cycles.device = "GPU"
+    return typ, names
+
+
+BURIED_SHARE = 0.4        # a covered texel whose indirect rays see more back faces than this is buried (Lightmass' rule)
+BURIED_SAMPLES = 16
+
+
+def _probe_material():
+    """The buried-texel probe: front faces emit green, back faces red, on a white diffuse (the receiver's DIFFUSE
+    pass then reads which side its rays hit)."""
+    m = bpy.data.materials.new("_wslb_buried_probe")
+    m.use_nodes = True
+    nt = m.node_tree
+    for n in list(nt.nodes):
+        nt.nodes.remove(n)
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    geo = nt.nodes.new("ShaderNodeNewGeometry")
+    mix = nt.nodes.new("ShaderNodeMix")
+    mix.data_type = "RGBA"
+    mix.inputs[6].default_value = (0.0, 1.0, 0.0, 1.0)
+    mix.inputs[7].default_value = (1.0, 0.0, 0.0, 1.0)
+    nt.links.new(geo.outputs["Backfacing"], mix.inputs[0])
+    em = nt.nodes.new("ShaderNodeEmission")
+    nt.links.new(mix.outputs[2], em.inputs["Color"])
+    df = nt.nodes.new("ShaderNodeBsdfDiffuse")
+    add = nt.nodes.new("ShaderNodeAddShader")
+    nt.links.new(df.outputs[0], add.inputs[0])
+    nt.links.new(em.outputs[0], add.inputs[1])
+    nt.links.new(add.outputs[0], out.inputs["Surface"])
+    return m
+
+
+def _buried_bake(scene, vl, joined, images, tex_nodes, report):
+    """Lightmass treats a texel whose rays mostly hit BACK faces as inside geometry (a desk leg's foot in the floor, a
+    board against a wall) and fills it from its valid neighbours; Cycles bakes it black, and bilinear filtering then
+    pulls that black along every contact line.  One extra low-sample bake finds them: every surface (view-layer
+    material override) emits green on its front and red on its back, lights and world off, one bounce; per texel the
+    red share of the indirect light.  Returns, per atlas, that share (H, W) or None.  Runs after the light bake: the
+    scene's lights, world and bounces are left changed (throwaway session)."""
+    np = _np()
+    probe = _probe_material()
+    back_imgs = [bpy.data.images.new("WSLM_back_%d" % a, i.size[0], i.size[1], alpha=True, float_buffer=True)
+                 for a, i in enumerate(images)]
+    for (name, a), tn in tex_nodes.items():
+        tn.image = back_imgs[a]
+    vl.material_override = probe
+    scene.world = None
+    for o in scene.objects:
+        if o.type == "LIGHT":
+            o.hide_render = True
+    cy = scene.cycles
+    cy.samples = BURIED_SAMPLES
+    cy.max_bounces = cy.diffuse_bounces = 1
+    try:
+        with _ctx(scene, vl, active_object=joined, object=joined, selected_objects=[joined],
+                  selected_editable_objects=[joined]):
+            r = bpy.ops.object.bake(type="DIFFUSE", pass_filter={"INDIRECT"}, margin=0, use_clear=True,
+                                    uv_layer=UV_ATLAS, target="IMAGE_TEXTURES")
+    except RuntimeError as e:
+        report["warnings"].append("buried-texel bake failed (%s): buried texels stay black" % e)
+        return [None] * len(images)
+    finally:
+        vl.material_override = None
+    if "FINISHED" not in r:
+        return [None] * len(images)
+    out = []
+    for img in back_imgs:
+        W, H = img.size
+        px = np.empty(W * H * 4, np.float32)
+        img.pixels.foreach_get(px)
+        px = px.reshape(H, W, 4)
+        red, green = np.maximum(px[..., 0] - px[..., 2], 0), np.maximum(px[..., 1] - px[..., 2], 0)
+        out.append(np.where(red + green > 1e-6, red / np.maximum(red + green, 1e-6), 0.0))
+    return out
+
+
+def _lit_view(scene, vl, copies, exr_paths, path, exposure=1.0, size=(1280, 720)):
+    """Debug: the baked lighting seen from the scene camera.  Every bake material copy becomes emission = its atlas
+    (wsAtlas UV) x exposure, so receivers show their lightmap only (white albedo); non-receivers keep their own
+    materials; lights and world are off.  Rendered with Cycles at 16 spp to `path` (PNG, the scene's view transform)."""
+    if scene.camera is None:
+        return None
+    imgs = [bpy.data.images.load(p, check_existing=False) for p in exr_paths]
+    for (name, a), c in copies.items():
+        nt = c.node_tree
+        for n in list(nt.nodes):
+            nt.nodes.remove(n)
+        out = nt.nodes.new("ShaderNodeOutputMaterial")
+        uv = nt.nodes.new("ShaderNodeUVMap")
+        uv.uv_map = UV_ATLAS
+        tex = nt.nodes.new("ShaderNodeTexImage")
+        tex.image = imgs[a]
+        tex.interpolation = "Linear"
+        em = nt.nodes.new("ShaderNodeEmission")
+        em.inputs["Strength"].default_value = exposure
+        nt.links.new(uv.outputs[0], tex.inputs[0])
+        nt.links.new(tex.outputs[0], em.inputs["Color"])
+        nt.links.new(em.outputs[0], out.inputs["Surface"])
+    vl.material_override = None
+    scene.world = None
+    for o in scene.objects:
+        if o.type == "LIGHT":
+            o.hide_render = True
+    scene.cycles.samples = 16
+    scene.cycles.max_bounces = 0
+    scene.render.resolution_x, scene.render.resolution_y = size
+    scene.render.resolution_percentage = 100
+    scene.render.image_settings.file_format = "PNG"
+    scene.render.filepath = path
+    with _ctx(scene, vl):
+        bpy.ops.render.render(write_still=True)
+    return path
+
+
+def _predicted_prims(o_src, inst):
+    """Prim paths as the export names them (exporter._compute_mapping): an object placed directly is
+    /root/<parents>/<object> with its mesh as a child named after the data; one inside a collection instance sits
+    under the instancer's prim, whose children the USD writer may suffix (_<n>): the instancer path is exact, the
+    rest a prediction (C3 matches by instancer, object, mesh and world matrix)."""
+    from . import exporter as ex
+    from . import sidecar as sc
+    if inst.is_instance and inst.parent is not None:
+        par = inst.parent.original
+        ip = sc.prim_path(ex.ROOT_PRIM, ex._chain(par))
+        return ip, ip + "/" + sc.safe_prim_name(o_src.name)
+    return None, sc.prim_path(ex.ROOT_PRIM, ex._chain(o_src))
+
+
+def bake(job, log=print, allow_interactive=False):
+    """Run a light bake job (job_from's dict) on the current file.  Writes <out_dir>/bake.json and the atlases;
+    returns (bake dict, problems).  The scene is changed and never restored: run it headless (bake_blend.py) or in
+    the child Blender the panel starts on a saved copy."""
+    if not bpy.app.background and not allow_interactive:
+        raise RuntimeError("light_bake.bake changes the scene: run it headless (Tools/blender/bake_blend.py)")
+    np = _np()
+    T = {}
+    t_all = time.time()
+    tick = [time.time()]
+
+    def phase(name):
+        now = time.time()
+        T[name] = round(now - tick[0], 2)
+        tick[0] = now
+
+    NPH = 9
+    report = {"warnings": []}
+    scene = bpy.data.scenes.get(job["scene"]) if job.get("scene") else bpy.context.scene
+    if scene is None:
+        return None, ["no scene named %r (have %s)" % (job["scene"], [s.name for s in bpy.data.scenes])]
+    for lib in bpy.data.libraries:
+        if getattr(lib, "is_missing", False):
+            return None, ["missing linked library %s" % lib.filepath]
+    if bpy.context.window is not None and bpy.context.window.scene != scene:
+        bpy.context.window.scene = scene
+    vl = scene.view_layers[0]
+    out_dir = os.path.abspath(job["out_dir"])
+    lm_dir = os.path.join(out_dir, "lightmaps")
+    os.makedirs(lm_dir, exist_ok=True)
+    cfg = lmu.settings_from(job["lightmaps"])
+    preset = PRESETS[job["preset"]]
+    spp = samples_of(job)
+    if preset["directional"]:
+        report["warnings"].append("preset %s: the directional term comes with C4; this bake is irradiance only"
+                                  % job["preset"])
+    unit = scene.unit_settings.scale_length or 1.0
+
+    # ---- 1. prepare ------------------------------------------------------------------------------------------
+    progress(1, NPH, "prepare")
+    n_local = _make_local(report)
+    _render_visibility(scene, vl)
+    n_frozen = _freeze(scene, vl, report)
+    phase("prepare")
+    progress(2, NPH, "lightmap UVs")
+    lm = lmu.make_lightmap_uvs(scene, cfg, job["lightmap_mode"], log=None)
+    rows = lm["meshes"]
+    for name, why in sorted(lm["failed"].items()):
+        report["warnings"].append("mesh %s has no clean wsLightmap (%s): not baked" % (name, why))
+    phase("uvs")
+
+    # ---- 2. placements ---------------------------------------------------------------------------------------
+    progress(3, NPH, "placements")
+    import mathutils
+    dg = _depsgraph(scene, vl)
+    templates = {}             # source object pointer -> (template mesh, source object, base mesh)
+    kinds = {}
+    pls = []
+    skipped = {}
+    boxes = {}
+    for inst in dg.object_instances:
+        ob = inst.object
+        if ob is None or ob.type != "MESH":
+            continue
+        o = ob.original
+        if o.type != "MESH" or o.hide_render:
+            continue
+        if inst.is_instance and inst.parent is not None and inst.parent.original.hide_render:
+            continue
+        base = o.data
+        if base is None or not len(base.polygons):
+            continue
+        mats = [(s.material.original if s.material is not None else None) for s in ob.material_slots] or [None]
+        mk = [kinds.setdefault(m.name if m else None, classify_material(m)) for m in mats]
+        if not any(k in ("diffuse", "metal") for k in mk) or not o.visible_camera:
+            skipped.setdefault(o.name, "camera-invisible" if not o.visible_camera else
+                               "no diffuse material (%s)" % ", ".join(sorted({m.name for m in mats if m})))
+            continue
+        row = rows.get(base.name)
+        if row is None:
+            skipped.setdefault(o.name, "mesh %s has no wsLightmap" % base.name)
+            continue
+        key = o.as_pointer()
+        if key not in templates:
+            tm = bpy.data.meshes.new_from_object(ob, preserve_all_data_layers=True, depsgraph=dg)
+            if tm is None or tm.uv_layers.get(lmu.LM_UV) is None or not len(tm.polygons):
+                skipped.setdefault(o.name, "the evaluated mesh lost wsLightmap")
+                if tm is not None:
+                    bpy.data.meshes.remove(tm)
+                continue
+            tm.name = "_wslb_" + o.name
+            templates[key] = (tm, o, base)
+        if base.as_pointer() not in boxes:
+            co = np.empty(3 * len(base.vertices), np.float64)
+            base.vertices.foreach_get("co", co)
+            co = co.reshape(-1, 3)
+            lo, hi = co.min(axis=0), co.max(axis=0)
+            boxes[base.as_pointer()] = [(x, y, z) for x in (lo[0], hi[0]) for y in (lo[1], hi[1])
+                                        for z in (lo[2], hi[2])]
+        M = inst.matrix_world.copy()
+        sx, sy, sz = M.to_scale()
+        pts = [M @ mathutils.Vector(c) for c in boxes[base.as_pointer()]]
+        size = max(max(p[i] for p in pts) - min(p[i] for p in pts) for i in range(3)) * unit
+        surf = row.get("_surface")
+        if surf is None:
+            surf = row["_surface"] = sum(p.area for p in base.polygons) * unit * unit
+        side = math.sqrt(max(surf * lmu.scale_area(sx, sy, sz), 0.0))
+        ip, prim = _predicted_prims(o, inst)
+        pid = [int(x) for x in inst.persistent_id if x != 0x7fffffff] if inst.is_instance else []
+        pls.append({"src": key, "object": o.name, "instancer": inst.parent.original.name if inst.is_instance and
+                    inst.parent is not None else None, "persistent_id": pid, "instancer_prim": ip, "prim": prim,
+                    "mesh": base.name, "matrix": M, "mats": mats, "side_m": round(side, 4), "size_m": round(size, 4),
+                    "res_band": placement_res(row, side, size, cfg)})
+    for name, why in sorted(skipped.items()):
+        report.setdefault("skipped", []).append({"object": name, "why": why})
+    if not pls:
+        return None, ["no receiver to bake in scene %s" % scene.name]
+    for i, p in enumerate(sorted(pls, key=lambda p: (p["instancer"] or "", p["object"], p["persistent_id"]))):
+        p["key"] = "%s|%s|%s" % (p["instancer"] or "", p["object"], ".".join(str(x) for x in p["persistent_id"]))
+    keys = {}
+    for p in pls:                              # duplicate keys (two depsgraph instances alike): numbered
+        k = p["key"]
+        keys[k] = keys.get(k, 0) + 1
+        if keys[k] > 1:
+            p["key"] = "%s#%d" % (k, keys[k])
+    phase("placements")
+
+    # ---- 3. resolution + pack --------------------------------------------------------------------------------
+    progress(4, NPH, "pack")
+    scale, res_list = fit_budget([p["res_band"] for p in pls], job["texel_budget"], job["atlas_max"],
+                                 job["resolution_scale"])
+    if scale < job["resolution_scale"]:
+        report["warnings"].append("texel budget %d exceeded: every tile scaled by %g (margins may fall under %d "
+                                  "texels)" % (job["texel_budget"], scale, lmu.MARGIN_TEXELS))
+    places, shapes = pack_tiles(res_list, job["atlas_max"])
+    for p, r, (a, x, y) in zip(pls, res_list, places):
+        W, H = shapes[a]
+        sb = scale_bias(x, y, r, W, H)
+        p.update(res=r, atlas=a, tile=[x, y, r, r], scale_bias=sb["gltf"], scale_bias_blender=sb["blender"])
+    phase("pack")
+
+    # ---- 4. bake geometry + materials + images ---------------------------------------------------------------
+    progress(5, NPH, "build")
+    images = []
+    for a, (W, H) in enumerate(shapes):
+        images.append(bpy.data.images.new("WSLM_%d" % a, W, H, alpha=True, float_buffer=True))
+    copies = {}
+    tex_nodes = {}
+
+    def mat_copy(m, a):
+        k = (m.name if m else None, a)
+        if k in copies:
+            return copies[k]
+        if m is None:
+            c = bpy.data.materials.new("_wslb_default_%d" % a)
+            c.use_nodes = True
+        else:
+            c = m.copy()
+            c.name = "_wslb_%s_%d" % (m.name, a)
+        nt = c.node_tree
+        if classify_material(m) == "metal":
+            outn = next((n for n in nt.nodes if n.type == "OUTPUT_MATERIAL" and n.is_active_output), None) \
+                or nt.nodes.new("ShaderNodeOutputMaterial")
+            d = nt.nodes.new("ShaderNodeBsdfDiffuse")
+            d.inputs["Color"].default_value = (0.8, 0.8, 0.8, 1.0)
+            for l in list(outn.inputs["Surface"].links):
+                nt.links.remove(l)
+            nt.links.new(d.outputs[0], outn.inputs["Surface"])
+        if job["normal_maps"] is False:
+            strip_normals(nt)
+        tn = nt.nodes.new("ShaderNodeTexImage")
+        tn.image = images[a]
+        for n in nt.nodes:
+            n.select = False
+        tn.select = True
+        nt.nodes.active = tn
+        copies[k] = c
+        tex_nodes[k] = tn
+        return c
+
+    coll = bpy.data.collections.new("_wslb_bake")
+    scene.collection.children.link(coll)
+    tmps = []
+    seams = {}
+    hashes = {}
+    for p in pls:
+        tm, o, base = templates[p["src"]]
+        if p["src"] not in seams:
+            seams[p["src"]] = _seams(tm)
+        if base.name not in hashes:
+            hashes[base.name] = _uv_hash(base)
+        me = tm.copy()
+        me.materials.clear()
+        for m in p["mats"]:
+            me.materials.append(mat_copy(m, p["atlas"]))
+        lay = me.uv_layers.new(name=UV_ATLAS, do_init=False)
+        uv = np.empty(2 * len(me.loops), np.float32)
+        me.uv_layers[lmu.LM_UV].data.foreach_get("uv", uv)
+        su, sv, bu, bv = p["scale_bias_blender"]
+        uv = uv.reshape(-1, 2) * np.array([su, sv], np.float32) + np.array([bu, bv], np.float32)
+        lay.data.foreach_set("uv", uv.ravel())
+        t = bpy.data.objects.new("_wslb_" + p["object"], me)
+        t.matrix_world = p["matrix"]
+        coll.objects.link(t)
+        tmps.append(t)
+    vl.update()
+    receivers = {templates[k][1] for k in {p["src"] for p in pls}}
+    for o in receivers:                         # the copies stand in for them during the bake
+        o.hide_render = True
+    for x in vl.objects:
+        if x.select_get():
+            x.select_set(False)
+    for t in tmps:
+        t.select_set(True)
+    vl.objects.active = tmps[0]
+    with _ctx(scene, vl, active_object=tmps[0], object=tmps[0], selected_objects=tmps,
+              selected_editable_objects=tmps):
+        bpy.ops.object.join()
+    joined = tmps[0]
+    for x in vl.objects:
+        if x.select_get() and x != joined:
+            x.select_set(False)
+    joined.select_set(True)
+    vl.objects.active = joined
+    n_tris = sum(len(pg.vertices) - 2 for pg in joined.data.polygons)
+    phase("build")
+
+    # ---- 5. bake ---------------------------------------------------------------------------------------------
+    progress(6, NPH, "bake")
+    scene.render.engine = "CYCLES"
+    dev, dev_names = setup_device(scene, job["device"], report)
+    cy = scene.cycles
+    cy.samples = spp
+    if hasattr(cy, "use_adaptive_sampling"):
+        cy.use_adaptive_sampling = False
+    bk = scene.render.bake
+    bk.use_pass_direct, bk.use_pass_indirect, bk.use_pass_color = True, True, False
+    if hasattr(bk, "use_selected_to_active"):
+        bk.use_selected_to_active = False
+    log("light bake: %d placements, %d atlases %s, %.2f M tile texels, %d triangles, %d spp on %s %s"
+        % (len(pls), len(shapes), shapes, sum(r * r for r in res_list) / 1e6, n_tris, spp, dev, dev_names))
+    with _ctx(scene, vl, active_object=joined, object=joined, selected_objects=[joined],
+              selected_editable_objects=[joined]):
+        r = bpy.ops.object.bake(type="DIFFUSE", pass_filter={"DIRECT", "INDIRECT"}, margin=0, use_clear=True,
+                                uv_layer=UV_ATLAS, target="IMAGE_TEXTURES")
+    if "FINISHED" not in r:
+        return None, ["Cycles bake did not finish: %s" % (r,)]
+    baked = []
+    for a, img in enumerate(images):
+        W, H = shapes[a]
+        px = np.empty(W * H * 4, np.float32)
+        img.pixels.foreach_get(px)
+        baked.append(px.reshape(H, W, 4))
+    phase("bake")
+    back = [None] * len(images)
+    if job["buried"]:
+        progress(6, NPH, "buried texels")
+        back = _buried_bake(scene, vl, joined, images, tex_nodes, report)
+        phase("buried")
+
+    # ---- 6. post: dilate, denoise, stitch, measure, write ----------------------------------------------------
+    stitch_pairs = {}
+    if job["stitch"]:
+        for idx, p in enumerate(pls):
+            W, H = shapes[p["atlas"]]
+            ia, ib = _seam_texels(seams[p["src"]], p["scale_bias_blender"], W, H, p["res"])
+            stitch_pairs.setdefault(p["atlas"], []).append((ia, ib))
+    atlas_rows = []
+    T["denoise"] = T["dilate"] = T["stitch"] = T["measure"] = T["write"] = 0.0
+    float_rows = [None] * len(pls)
+    hq_rows = [None] * len(pls)
+    raw_rows = [None] * len(pls)
+    denoiser = None
+    for a, img in enumerate(images):
+        progress(7, NPH, "post atlas %d/%d" % (a + 1, len(images)))
+        W, H = shapes[a]
+        t0 = time.time()
+        px = baked[a]
+        rgb = np.nan_to_num(px[..., :3], nan=0.0, posinf=0.0, neginf=0.0)
+        rgb = np.maximum(rgb, 0.0)
+        covered = px[..., 3] > 0.5
+        idxs = [i for i, p in enumerate(pls) if p["atlas"] == a]
+        tid = np.full((H, W), -1, np.int32)
+        for local, i in enumerate(idxs):
+            x, y_top, rr, _ = pls[i]["tile"]
+            yb = H - y_top - rr
+            tid[yb:yb + rr, x:x + rr] = local
+        covered &= tid >= 0
+        valid = covered if back[a] is None else covered & ~(back[a] > BURIED_SHARE)
+        filled_rgb, f2 = dilate(rgb, valid, tid)
+        filled_rgb = fill_tiles(filled_rgb, f2, tid, len(idxs))
+        T["dilate"] += time.time() - t0
+        t0 = time.time()
+        if job["denoise"]:
+            try:
+                den = np.maximum(oidn_denoise(filled_rgb), 0.0)
+                denoiser = "OpenImageDenoise (CPU, HDR, colour only)"
+            except Exception as e:
+                den = filled_rgb
+                report["warnings"].append("denoise skipped: %s" % e)
+        else:
+            den = filled_rgb
+        T["denoise"] += time.time() - t0
+        t0 = time.time()
+        out, f3 = dilate(den, valid, tid)        # the denoised valid texels, the fill redone around them
+        out = fill_tiles(out, f3, tid, len(idxs))
+        T["dilate"] += time.time() - t0
+        t0 = time.time()
+        n_pairs = 0
+        if stitch_pairs.get(a):
+            ia = np.concatenate([q[0] for q in stitch_pairs[a]])
+            ib = np.concatenate([q[1] for q in stitch_pairs[a]])
+            n_pairs = len(ia)
+            out = stitch(out, ia, ib)
+        T["stitch"] += time.time() - t0
+        t0 = time.time()
+        if job["keep_raw"]:
+            rm = placement_metrics(luminance(rgb), covered, tid, len(idxs))
+            for local, i in enumerate(idxs):
+                raw_rows[i] = rm[local]
+        fm = placement_metrics(luminance(out), covered, tid, len(idxs))
+        hm = placement_metrics(hq_luminance(out), covered, tid, len(idxs))
+        for local, i in enumerate(idxs):
+            float_rows[i], hq_rows[i] = fm[local], hm[local]
+        T["measure"] += time.time() - t0
+        t0 = time.time()
+        stem = "WSLM_%d" % a
+        exr = os.path.join(lm_dir, stem + ".exr")
+        try:
+            nbytes = write_atlas_files(exr, out.astype(np.float32), covered,
+                                       os.path.join(lm_dir, stem + "_preview.png") if job["previews"] else None,
+                                       os.path.join(lm_dir, stem + "_mask.png"))
+        except ImportError:                       # no OpenImageIO: Blender's own writer (float EXR)
+            px[..., :3] = out
+            px[..., 3] = 1.0
+            img.pixels.foreach_set(px.ravel())
+            img.filepath_raw = exr
+            img.file_format = "OPEN_EXR"
+            img.save()
+            nbytes = os.path.getsize(exr)
+            report["warnings"].append("OpenImageIO missing: EXR written by Blender (no mask / preview)")
+        if job["keep_raw"]:
+            write_atlas_files(os.path.join(lm_dir, stem + "_raw.exr"), rgb.astype(np.float32), covered)
+        T["write"] += time.time() - t0
+        L = luminance(out)
+        atlas_rows.append({"index": a, "file": "lightmaps/%s.exr" % stem, "mask": "lightmaps/%s_mask.png" % stem,
+                           "preview": ("lightmaps/%s_preview.png" % stem) if job["previews"] else None,
+                           "width": W, "height": H, "placements": len(idxs), "bytes": int(nbytes),
+                           "allocated_texels": int(sum(pls[i]["res"] ** 2 for i in idxs)),
+                           "covered_texels": int(covered.sum()), "seam_pairs": int(n_pairs),
+                           "buried_texels": int((covered & ~valid).sum()),
+                           "luminance_p50": float(np.median(L[covered])) if covered.any() else None,
+                           "luminance_max": float(L[covered].max()) if covered.any() else None})
+    for k in ("denoise", "dilate", "stitch", "measure", "write"):
+        T[k] = round(T[k], 2)
+    if job["lit_view"]:
+        try:
+            _lit_view(scene, vl, copies, [os.path.join(out_dir, a["file"]) for a in atlas_rows],
+                      os.path.join(out_dir, "lit_view.png"))
+        except Exception as e:
+            report["warnings"].append("lit view failed: %s" % e)
+    tick[0] = time.time()
+
+    # ---- 7. bake.json ----------------------------------------------------------------------------------------
+    progress(8, NPH, "bake.json")
+    placements = []
+    for i, p in enumerate(pls):
+        fr, hr = float_rows[i] or {}, hq_rows[i] or {}
+        placements.append({
+            "key": p["key"], "object": p["object"], "instancer": p["instancer"], "persistent_id": p["persistent_id"],
+            "prim": p["prim"], "instancer_prim": p["instancer_prim"], "mesh": p["mesh"],
+            "mesh_prim": _safe(p["mesh"]),
+            "matrix_world": [round(v, 6) for row in p["matrix"] for v in row],
+            "side_m": p["side_m"], "size_m": p["size_m"], "res_band": p["res_band"], "res": p["res"],
+            "atlas": p["atlas"], "tile": p["tile"], "scale_bias": p["scale_bias"],
+            "scale_bias_blender": p["scale_bias_blender"],
+            "covered": fr.get("covered", 0), "black_share": _r(fr.get("black_share")), "noise": _r(fr.get("noise")),
+            "lum_p50": _r(fr.get("p50")), "lum_p95": _r(fr.get("p95")),
+            "hq_black_share": _r(hr.get("black_share")), "hq_noise": _r(hr.get("noise"))})
+    meshes = {}
+    for p in pls:
+        row = rows[p["mesh"]]
+        m = meshes.setdefault(p["mesh"], {k: row.get(k) for k in ("res", "res_min", "class", "density", "method",
+                                                                    "uv_area", "islands")})
+        m["mesh_prim"] = _safe(p["mesh"])
+        m["uv_hash"] = hashes.get(p["mesh"])
+        m["placements"] = m.get("placements", 0) + 1
+    q_float = summarize([dict(covered=r["covered"], black_share=r["black_share"], noise=r["noise"])
+                         for r in placements])
+    q_hq = summarize([dict(covered=r["covered"], black_share=r["hq_black_share"], noise=r["hq_noise"])
+                      for r in placements])
+    T["total"] = round(time.time() - t_all, 2)
+    d = {
+        "schema": SCHEMA, "kind": KIND, "blender": bpy.app.version_string,
+        "blend_file": os.path.basename(bpy.data.filepath) if bpy.data.filepath else None,
+        "scene": scene.name, "preset": job["preset"], "samples": spp, "directional": False,
+        "device": {"type": dev, "names": dev_names},
+        "denoiser": denoiser, "uv_set": lmu.LM_UV, "uv_atlas": UV_ATLAS,
+        "units": "Cycles DIFFUSE direct + indirect with the colour pass off: irradiance in Blender's units (a 1 W/m2 "
+                 "sun on a facing surface bakes 1/pi x pi = 1), linear, no exposure",
+        "conventions": {
+            "scale_bias": "glTF / viewer coordinateScaleBias: uv' = uv * [0:2] + [2:4], v down, v' = 0 at the EXR's "
+                          "top row; the UVs 0..1 fill the tile's inner res - 2 texels (one texel of padding a side)",
+            "scale_bias_blender": "the same in Blender's UV space (v up, image row 0 at the bottom)",
+            "tile": "[x, y, width, height] in texels, y from the EXR's top row",
+            "matrix_world": "Blender world matrix, row-major, Z up, metres x the scene's unit scale"},
+        "settings": {"atlas_max": job["atlas_max"], "texel_budget": job["texel_budget"],
+                     "resolution_scale": job["resolution_scale"], "applied_scale": scale, "padding_texels": PAD,
+                     "dilate_steps": DILATE_STEPS, "stitch": bool(job["stitch"]),
+                     "normal_maps": bool(job["normal_maps"]), "buried": bool(job["buried"]),
+                     "buried_share": BURIED_SHARE, "denoise": bool(job["denoise"]),
+                     "lightmaps": cfg, "lightmap_mode": job["lightmap_mode"],
+                     "cycles": {"max_bounces": cy.max_bounces, "diffuse_bounces": cy.diffuse_bounces,
+                                "glossy_bounces": cy.glossy_bounces,
+                                "transmission_bounces": cy.transmission_bounces,
+                                "transparent_max_bounces": cy.transparent_max_bounces,
+                                "sample_clamp_direct": cy.sample_clamp_direct,
+                                "sample_clamp_indirect": cy.sample_clamp_indirect}},
+        "atlases": atlas_rows, "placements": placements, "meshes": meshes,
+        "skipped": report.get("skipped", []),
+        "texels": {"allocated": int(sum(p["res"] ** 2 for p in pls)),
+                   "covered": int(sum(r["covered"] for r in placements)),
+                   "atlas": int(sum(a["width"] * a["height"] for a in atlas_rows)),
+                   "budget": job["texel_budget"]},
+        "counts": {"placements": len(pls), "meshes": len(meshes), "source_objects": len(templates),
+                   "skipped_objects": len(skipped), "made_local": n_local, "frozen": n_frozen,
+                   "lightmap_uvs": lm["stats"], "triangles": n_tris, "materials": len(copies)},
+        "quality": {"float": q_float, "hq": q_hq,
+                    "raw": summarize([dict(covered=(r or {}).get("covered", 0), black_share=(r or {}).get("black_share"),
+                                           noise=(r or {}).get("noise")) for r in raw_rows]) if job["keep_raw"] else None,
+                    "how": "lightmap_audit.mjs's black share and noise per placement on the texels a triangle covers "
+                           "(medians over placements); float = the EXR as written, hq = after C3's HQ encode as the "
+                           "audit decodes it (simulated, spike encode_hq.py)"},
+        "times": T, "warnings": report["warnings"],
+    }
+    problems = validate_bake(d, out_dir)
+    with open(os.path.join(out_dir, BAKE_JSON), "w", encoding="utf-8") as f:
+        json.dump(d, f, indent=1)
+    progress(9, NPH, "done")
+    return d, problems
+
+
+def _r(v):
+    return None if v is None else float("%.5g" % v)
+
+
+def _safe(name):
+    from . import sidecar as sc
+    return sc.safe_prim_name(name)
+
+
+# =============================================================================================== the runner
+
+def run_job_file(job_path, log=print):
+    """The headless runner's body: read the job, bake, re-read bake.json from disk and validate it.  Returns
+    (exit code, last line)."""
+    try:
+        with open(job_path, encoding="utf-8-sig") as f:
+            data = json.load(f)
+    except Exception as e:
+        return 1, "%s FAIL cannot read job %s: %s" % (PASS_TAG, job_path, e)
+    job, probs = job_from(data)
+    if probs:
+        return 1, "%s FAIL job: %s" % (PASS_TAG, "; ".join(probs))
+    if job.get("blend") and bpy.data.filepath and \
+            os.path.normcase(os.path.abspath(job["blend"])) != os.path.normcase(os.path.abspath(bpy.data.filepath)):
+        log("light bake: the job names %s, the open file is %s" % (job["blend"], bpy.data.filepath))
+    t0 = time.time()
+    try:
+        d, probs = bake(job, log=log)
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return 1, "%s FAIL %s: %s" % (PASS_TAG, type(e).__name__, e)
+    if d is None:
+        return 1, "%s FAIL %s" % (PASS_TAG, "; ".join(probs))
+    path = os.path.join(os.path.abspath(job["out_dir"]), BAKE_JSON)
+    try:
+        with open(path, encoding="utf-8") as f:
+            back = json.load(f)
+    except Exception as e:
+        return 1, "%s FAIL bake.json not readable: %s" % (PASS_TAG, e)
+    probs = validate_bake(back, os.path.dirname(path))
+    if probs:
+        return 1, "%s FAIL bake.json: %s" % (PASS_TAG, "; ".join(probs[:8]))
+    return 0, pass_line(back, os.path.dirname(path), round(time.time() - t0, 1))

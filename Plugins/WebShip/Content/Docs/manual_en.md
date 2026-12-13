@@ -391,6 +391,43 @@ Turning it off: `--no-lightmap-uvs` on the headless export (or `blender_intake.p
 false` in the `"lighting"` block of `intake.json` before the import (the wsLightmap UVs are then ignored and Unreal
 generates every lightmap channel).
 
+### Baking the lighting in Cycles
+
+The add-on can bake the scene's own lighting (your lamps, sun, world and emissive portals) with **Cycles** into
+lightmaps that use the same wsLightmap layout. **Not yet used by the web page or the Quest app**: the step that puts
+these lightmaps into the exported scene comes next. Today it is for judging the light and the lightmap sizes.
+
+In the **WebShip** tab, choose the **Bake** quality and press **Bake lighting (Cycles)**. The bake runs in a second
+Blender in the background, on a saved copy of the file: your scene is not changed, you can keep working, and the status
+bar shows the progress. The result goes into `<output folder>\cycles`.
+
+| Quality | Samples | For |
+| --- | --- | --- |
+| Preview | 64 | a quick look, judging lightmap sizes (minutes) |
+| Production | 512 | the bake you ship |
+| Final | 2048 | the highest quality (the directional term, which makes normal maps react to the baked light, comes later) |
+
+What it does: every placement of an object gets its own square in the lightmap atlas, even when twenty chairs share
+one mesh and one layout; Cycles bakes the light falling on each surface (without the surface's colour, so textures stay
+sharp); the result is denoised, the gaps around each part are filled so no black creeps in at the edges, and texels
+buried inside other objects (a table leg in the floor) are filled from their neighbours. Glass, lamps and portals are
+not lightmapped but still light and shadow the room. Normal maps are left out of this bake.
+
+The `cycles` folder gets `lightmaps\WSLM_<n>.exr` (the atlases, linear), `WSLM_<n>_preview.png` (a viewable version),
+`WSLM_<n>_mask.png` (the texels a surface covers) and `bake.json` (every placement's square, the bake's settings, times,
+device, quality scores and warnings).
+
+Without opening Blender:
+
+```powershell
+blender -b -Y D:\Scenes\Loft.blend --python C:\WebShip\Tools\blender\bake_blend.py -- D:\Exports\Loft\bake_job.json
+```
+
+The job file names at least the output folder: `{"out_dir": "D:\\Exports\\Loft\\cycles", "preset": "production"}`;
+other keys (`atlas_max`, the largest atlas side, 2048 by default; `texel_budget`; `lightmaps`, the density profile;
+`device`) are listed in `Tools\blender\README.md`. The last line is `WEBSHIP_BLENDER_LIGHTBAKE PASS` or `FAIL` with the
+reason. The bake uses the graphics card when there is one (OptiX, else CUDA) and says which.
+
 ### Roles: telling WebShip what an object is
 
 Give an object a **role** in one of two ways: put it in a collection whose **name contains** the role word

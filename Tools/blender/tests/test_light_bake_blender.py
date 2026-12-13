@@ -1,0 +1,167 @@
+"""Blender-headless test of the light bake core (webship_export/light_bake.py, Docs/PLAN_BLENDER_BAKE.md C2).
+
+    blender -b -Y --factory-startup --python Tools/blender/tests/test_light_bake_blender.py
+
+Builds a small room in code (a floor, a wall, a subdivided box placed twice through a collection instance, one copy
+scaled down, a chrome cube, a glass sphere, a sun), saves it to a temp .blend, runs the headless runner
+(Tools/blender/bake_blend.py) on it at 16 spp, then checks bake.json, the atlases and the numpy helpers.
+Prints WEBSHIP_LIGHT_BAKE_BLENDER_TEST PASS|FAIL and exits 0 / 1.
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+
+import bpy
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, ".."))
+from webship_export import light_bake as B  # noqa: E402
+
+fails = []
+
+
+def check(cond, what):
+    if not cond:
+        fails.append(what)
+        print("FAIL", what)
+
+
+# --- the numpy helpers (no scene needed)
+tid = np.full((8, 8), -1, np.int32)
+tid[0:4, 0:4] = 0
+tid[0:4, 4:8] = 1
+rgb = np.zeros((8, 8, 3), np.float32)
+cov = np.zeros((8, 8), bool)
+rgb[1, 1] = 1.0
+cov[1, 1] = True
+rgb[1, 6] = 3.0
+cov[1, 6] = True
+d, f = B.dilate(rgb, cov, tid, 1)
+check(f[0:3, 0:3].all() and abs(float(d[2, 2, 0]) - 1.0) < 1e-6 and not f[1, 4] and float(d[1, 3, 0]) == 0.0,
+      "dilate stays in its tile: %s" % d[..., 0])
+d = B.fill_tiles(d, f, tid, 2)
+check(abs(float(d[3, 3, 0]) - 1.0) < 1e-6 and abs(float(d[3, 7, 0]) - 3.0) < 1e-6 and float(d[6, 6, 0]) > 0,
+      "fill: the tile mean inside tiles, the atlas mean outside")
+st = B.stitch(np.arange(12, dtype=np.float32).reshape(2, 2, 3).copy(), np.array([0]), np.array([3]), passes=1)
+check(np.allclose(st[0, 0], st[1, 1]) and np.allclose(st[0, 0], [4.5, 5.5, 6.5]), "stitch averages a pair")
+L = np.full((8, 8), 0.5)
+L[2, 2] = 0.6
+m = B.placement_metrics(L, tid >= 0, tid, 2)
+check(m[0]["covered"] == 16 and m[0]["black_share"] == 0 and m[0]["noise"] == 0.0 and m[0]["noise_samples"] == 4,
+      "metrics: flat tile, one outlier: %s" % m[0])
+L[0, 4:8] = 0.0
+m = B.placement_metrics(L, tid >= 0, tid, 2)
+check(abs(m[1]["black_share"] - 0.25) < 1e-9, "metrics: a black row is a quarter of the tile: %s" % m[1])
+c = np.array([[[0.3, 0.2, 0.1]]], np.float32)
+h = float(B.hq_luminance(c)[0, 0])
+check(abs(h / float(B.luminance(c)[0, 0]) - 1) < 0.03, "HQ round trip within 3 %%: %s" % h)
+
+# --- the scene
+tmp = tempfile.mkdtemp(prefix="webship_lightbake_test_")
+scene = bpy.context.scene
+scene.name = "BakeScene"
+for o in list(scene.objects):
+    bpy.data.objects.remove(o)
+scene.render.engine = "CYCLES"
+scene.cycles.diffuse_bounces = 2
+
+
+def mesh_obj(name, op, coll=None, **kw):
+    op(**kw)
+    o = bpy.context.object
+    o.name = name
+    if coll is not None:
+        for c in list(o.users_collection):
+            c.objects.unlink(o)
+        coll.objects.link(o)
+    return o
+
+
+def mat(name, kind):
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    p = next(n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
+    if kind == "metal":
+        m.node_tree.nodes.remove(p)
+        g = m.node_tree.nodes.new("ShaderNodeBsdfGlossy")
+        out = next(n for n in m.node_tree.nodes if n.type == "OUTPUT_MATERIAL")
+        m.node_tree.links.new(g.outputs[0], out.inputs["Surface"])
+    elif kind == "glass":
+        p.inputs["Transmission Weight" if "Transmission Weight" in p.inputs else "Transmission"].default_value = 1.0
+    return m
+
+
+floor = mesh_obj("Floor", bpy.ops.mesh.primitive_plane_add, size=8)
+wall = mesh_obj("Wall", bpy.ops.mesh.primitive_plane_add, size=8, location=(0, 4, 4), rotation=(1.5708, 0, 0))
+box_coll = bpy.data.collections.new("BoxAsset")
+box = mesh_obj("Box", bpy.ops.mesh.primitive_cube_add, coll=box_coll, size=1, location=(0, 0, 0.5))
+box.modifiers.new("sub", "SUBSURF").render_levels = 1
+for name, loc, s in (("BoxA", (-2, 0, 0), 1.0), ("BoxB", (2, 1, 0), 0.5)):
+    e = bpy.data.objects.new(name, None)
+    e.instance_type = "COLLECTION"
+    e.instance_collection = box_coll
+    e.location = loc
+    e.scale = (s, s, s)
+    scene.collection.objects.link(e)
+chrome = mesh_obj("Chrome", bpy.ops.mesh.primitive_cube_add, size=0.6, location=(0, -2, 0.3))
+chrome.data.materials.append(mat("Chrome", "metal"))
+glass = mesh_obj("Glass", bpy.ops.mesh.primitive_uv_sphere_add, radius=0.4, location=(1, -1, 0.4))
+glass.data.materials.append(mat("Glass", "glass"))
+bpy.ops.object.light_add(type="SUN", rotation=(0.6, 0.2, 0.3))
+bpy.context.object.data.energy = 3.0
+blend = os.path.join(tmp, "room.blend")
+bpy.ops.wm.save_as_mainfile(filepath=blend)
+
+out = os.path.join(tmp, "bake")
+job = os.path.join(tmp, "job.json")
+with open(job, "w", encoding="utf-8") as f:
+    json.dump({"out_dir": out, "preset": "preview", "samples": 16, "atlas_max": 256, "blend": blend}, f)
+runner = os.path.join(HERE, "..", "bake_blend.py")
+r = subprocess.run([bpy.app.binary_path, "-b", "-Y", "--factory-startup", blend, "--python", runner, "--", job],
+                   capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900)
+last = [ln for ln in r.stdout.splitlines() if ln.startswith(B.PASS_TAG)]
+print("\n".join(ln for ln in r.stdout.splitlines() if ln.startswith(("light bake", B.PASS_TAG, B.PROGRESS_TAG))))
+check(r.returncode == 0 and last and " PASS " in last[-1], "the runner passes: %s\n%s" % (last, r.stdout[-3000:]))
+check(sum(ln.startswith(B.PROGRESS_TAG) for ln in r.stdout.splitlines()) >= 8, "progress lines")
+
+if os.path.isfile(os.path.join(out, B.BAKE_JSON)):
+    d = json.load(open(os.path.join(out, B.BAKE_JSON), encoding="utf-8"))
+    check(B.validate_bake(d, out) == [], "bake.json valid: %s" % B.validate_bake(d, out))
+    objs = sorted(p["object"] for p in d["placements"])
+    check(objs == ["Box", "Box", "Chrome", "Floor", "Wall"], "placements: two boxes, chrome, floor, wall: %s" % objs)
+    check(any(s["object"] == "Glass" for s in d["skipped"]), "glass is not a receiver: %s" % d["skipped"])
+    boxes = [p for p in d["placements"] if p["object"] == "Box"]
+    check(len({p["mesh"] for p in boxes}) == 1 and len({tuple(p["tile"]) for p in boxes}) == 2,
+          "BC4: one mesh, two tiles")
+    check({p["instancer"] for p in boxes} == {"BoxA", "BoxB"} and all(p["instancer_prim"].startswith("/root/Box")
+                                                                       for p in boxes), "instancers recorded")
+    check(boxes[0]["res"] >= boxes[1]["res"] or boxes[1]["res"] >= boxes[0]["res"], "res recorded")
+    check(all(p["covered"] > 0 for p in d["placements"]), "every placement has covered texels")
+    fl = next(p for p in d["placements"] if p["object"] == "Floor")
+    check(fl["lum_p50"] and fl["lum_p50"] > 0.1 and fl["black_share"] < 0.2, "the floor is lit: %s" % fl)
+    ch = next(p for p in d["placements"] if p["object"] == "Chrome")
+    check(ch["lum_p50"] and ch["lum_p50"] > 0.05, "the chrome cube baked as diffuse (not black): %s" % ch)
+    check(d["device"]["type"] in B.GPU_ORDER + ("CPU",) and d["samples"] == 16, "device + samples")
+    check(all(m.get("uv_hash") for m in d["meshes"].values()), "every mesh has a uv hash")
+    for k in ("prepare", "uvs", "bake", "denoise", "dilate", "write", "total"):
+        check(k in d["times"], "time of %s" % k)
+    import OpenImageIO as oiio
+    a0 = d["atlases"][0]
+    img = oiio.ImageInput.open(os.path.join(out, a0["file"]))
+    px = img.read_image("float")
+    spec = img.spec()
+    img.close()
+    check(spec.width == a0["width"] and spec.height == a0["height"] and spec.nchannels == 3
+          and spec.format == oiio.HALF, "EXR: half RGB at the atlas size")
+    x, y, w, h = fl["tile"]
+    tile = px[y:y + h, x:x + w]
+    check(float(tile.min()) > 0.0, "the floor's tile is dilated: no black texel in it (min %s)" % tile.min())
+    check(os.path.isfile(os.path.join(out, a0["mask"])) and os.path.isfile(os.path.join(out, a0["preview"])),
+          "mask + preview written")
+
+print("WEBSHIP_LIGHT_BAKE_BLENDER_TEST", "FAIL %d" % len(fails) if fails else "PASS", tmp)
+sys.stdout.flush()
+os._exit(1 if fails else 0)

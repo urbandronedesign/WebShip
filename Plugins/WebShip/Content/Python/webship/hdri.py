@@ -708,7 +708,7 @@ SITE_M = 150.0                    # a "house" box wider than this is a site (Ser
 def apply(world=None, hdr_path: str | Path | None = None, exposure_bias: float = 2.0,
           portals: bool | None = None, dome_material: str = "M_WS_HDRISky", reuse_cube: bool = False,
           rotation_deg: float | None = None, aim: tuple | None = None, twinmotion_angle: float | None = None,
-          backdrop: dict | None = None) -> list:
+          backdrop: dict | None = None, keep_suns: bool = False, dome: bool = True) -> list:
     """backdrop: the ground-projected backdrop (webship/backdrop.py: {"center" [x, y] m, "radius" m, "ground_z" m,
     "projection_height" m, "photo_ground"}, as lighting._backdrop resolved it): the dome is then centred on the building at the ground,
     with that radius, and M_WS_HDRIBackdrop projects the image onto the ground plane from the projection centre. None:
@@ -719,11 +719,19 @@ def apply(world=None, hdr_path: str | Path | None = None, exposure_bias: float =
     wider than SITE_M still gets none: wall_openings rasterizes each side of the box at 10 cm, which a 1.8 km site
     can't afford, and a site's daylight doesn't come in through windows anyway.
     rotation_deg / aim: the sky's turn (rotation_for): a number of degrees, or the (pitch, yaw) of the sun the HDRI's sun must
-    meet. Both None = unturned. The turn goes to the dome and to the sky light, the same number."""
+    meet. Both None = unturned. The turn goes to the dome and to the sky light, the same number.
+    keep_suns: intake "lighting" "keep_blender_sun" (Docs/PLAN_BLENDER_BAKE.md 6c, "same lights"): a directional light
+    WebShip did not make (not WS_*: Blender's own sun) keeps its rotation; only WebShip's suns are aimed at the HDRI's
+    (suns_to_aim). Without it every sun was re-aimed, Blender's included, and the Lightmass bake no longer saw the
+    artist's sun. With no sun left to aim the HDRI's sun file is not needed (a Blender world sky has none to find).
+    dome: False = no visible sky dome (the sky light alone; a Blender world sky the camera does not see the same way)."""
     world = world or unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
     hdr = Path(hdr_path) if hdr_path else default_hdr()
     report: list = []
-    sun_info = ensure_sidecar(hdr)
+    from webship.usd_intake import suns_to_aim
+    all_suns = [a for a in _actors(world, unreal.DirectionalLight)]
+    aimed = suns_to_aim([a.get_actor_label() for a in all_suns], keep_suns)
+    sun_info = ensure_sidecar(hdr) if (aimed or rotation_deg is None) else None
     turn, note = rotation_for(hdr, rotation_deg, aim, twinmotion_angle)
     cube = import_cube(hdr, report, reuse=reuse_cube)
     ground = None
@@ -734,7 +742,8 @@ def apply(world=None, hdr_path: str | Path | None = None, exposure_bias: float =
             ground.update(PHOTO_GROUND)      # an image with its own ground: projected as it is (backdrop.decide)
         if dome_material == "M_WS_HDRISky":
             dome_material = "M_WS_HDRIBackdrop"
-    mat = build_dome_material(cube, report, dome_material, turn, ground=ground)
+    # no dome: no dome material either (rebuilding the shared M_WS_HDRISky would change another map's dome)
+    mat = build_dome_material(cube, report, dome_material, turn, ground=ground) if dome else None
     if note:
         _log(report, note)
     eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
@@ -751,21 +760,24 @@ def apply(world=None, hdr_path: str | Path | None = None, exposure_bias: float =
         for a in _actors(world, unreal.Actor):
             if a.get_actor_label() in ("WS_SkySphere", DOME_LABEL):
                 eas.destroy_actor(a)
-        dome = eas.spawn_actor_from_class(unreal.StaticMeshActor, centre)
-        dome.set_actor_label(DOME_LABEL)
-        smc = dome.static_mesh_component
-        smc.set_mobility(unreal.ComponentMobility.MOVABLE)                 # out of Lightmass
-        smc.set_static_mesh(unreal.load_asset("/Engine/BasicShapes/Sphere"))
-        smc.set_material(0, mat)
-        smc.set_editor_property("cast_shadow", False)
-        smc.set_collision_enabled(unreal.CollisionEnabled.NO_COLLISION)
-        dome.set_actor_scale3d(unreal.Vector(1, 1, 1) * (dome_m * 100 / 50))
-        if backdrop:
+        if not dome:
+            _log(report, "no sky dome: the sky light alone lights the scene; engine sky sphere removed")
+        else:
+            dome_actor = eas.spawn_actor_from_class(unreal.StaticMeshActor, centre)
+            dome_actor.set_actor_label(DOME_LABEL)
+            smc = dome_actor.static_mesh_component
+            smc.set_mobility(unreal.ComponentMobility.MOVABLE)                 # out of Lightmass
+            smc.set_static_mesh(unreal.load_asset("/Engine/BasicShapes/Sphere"))
+            smc.set_material(0, mat)
+            smc.set_editor_property("cast_shadow", False)
+            smc.set_collision_enabled(unreal.CollisionEnabled.NO_COLLISION)
+            dome_actor.set_actor_scale3d(unreal.Vector(1, 1, 1) * (dome_m * 100 / 50))
+        if dome and backdrop:
             _log(report, f"HDRI backdrop {DOME_LABEL}: ground-projected, centre ({centre.x / 100:.1f}, {centre.y / 100:.1f}) m "
                          f"on the ground at {centre.z / 100:.2f} m, {dome_m:.0f} m radius, projected from "
                          f"{float(backdrop['projection_height']):.2f} m above the ground; Movable, no shadow; engine sky "
                          f"sphere removed")
-        else:
+        elif dome:
             _log(report, f"sky dome {DOME_LABEL}: {dome_m:.0f} m radius, Movable, no shadow; engine sky sphere removed")
 
         skies = _actors(world, unreal.SkyLight)
@@ -785,8 +797,10 @@ def apply(world=None, hdr_path: str | Path | None = None, exposure_bias: float =
             _log(report, f"{sky.get_actor_label()}: specified cubemap {cube.get_name()}, "
                          f"{sc.get_editor_property('mobility')}, intensity {sc.get_editor_property('intensity')}")
 
-        suns = [a for a in _actors(world, unreal.DirectionalLight)]
-        for sun in suns:
+        for sun in all_suns:
+            if sun.get_actor_label() not in aimed:
+                _log(report, f"{sun.get_actor_label()}: kept as the scene set it (keep_blender_sun: not aimed at the HDRI's sun)")
+                continue
             sun.modify()
             yaw = sun_info["sun_yaw"] + turn            # the HDRI's sun, turned with its sky
             sun.set_actor_rotation(unreal.Rotator(roll=0.0, pitch=sun_info["sun_pitch"], yaw=yaw), False)
@@ -816,3 +830,4 @@ def apply(world=None, hdr_path: str | Path | None = None, exposure_bias: float =
                 p.set_editor_property("settings", s)
                 _log(report, f"{p.get_actor_label()}: manual exposure {exposure_bias:+.1f}")
     return report
+

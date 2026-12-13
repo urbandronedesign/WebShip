@@ -283,6 +283,98 @@ def light_scale(units: str, rows: dict, webship_sun_lux: float | None = None) ->
     return out
 
 
+# ---------------------------------------------------------------- Blender's sky (keep_blender_sun: the same lights)
+#
+# Docs/PLAN_BLENDER_BAKE.md 6c. With intake "lighting" "keep_blender_sun", the Lightmass bake must see the lights Cycles
+# sees: Blender's sun as the artist aimed it (hdri.apply aims only WebShip's WS_* suns, suns_to_aim) and the sky from
+# Blender's WORLD, not WebShip's preset HDRI. The world comes from the sidecar's "world" row (the add-on's
+# sidecar.world_entry: colour x strength, or an equirectangular image x strength), stored at import in intake.json
+# "blender_lights" "world"; intake "lighting" "blender_sky" (same keys) overrides it by hand. It becomes a Static
+# SkyLight whose cubemap holds Blender's radiance and whose intensity is strength x per_watt: the SAME factor
+# sun_matched gives every lamp (light_scale), so the sky keeps its relation to the sun and the lamps. Why one factor
+# fits both: a Cycles sun of E W/m2 lights a white Lambertian surface to E / pi (measured: 0.3183 for E = 1) and a world
+# of radiance L to L; Unreal's sun of E x k lux gives E x k / pi nits and a sky light of intensity k over a cubemap of L
+# gives L x k nits. Every Unreal pixel is then k times the Cycles one (k = per_watt; 3.14 for the Classroom).
+# A black world (strength or colour 0) is "none": no sky light at all, as in Cycles.
+# Cycles' window-portal trick (a camera-invisible emissive plane in each window hole, Blender's Classroom
+# "dayLight_portal") has no Lightmass equivalent; the approximation is a "blender_sky" whose image is the radiance the
+# portal emits (Tools/compare_bakes/portal_sky.py renders it) with Lightmass portals on the window openings ("portals":
+# true; "portal_boxes_m", the portal planes' boxes portal_sky.py prints, puts them exactly where Blender's portals are,
+# else hdri.wall_openings looks for holes in the outer walls: it finds none behind the Classroom's venetian blinds):
+# the sky light then enters through the openings, as the portal's emission does. What differs: the sky light
+# reaches every opening of the building (not only the planes the artist placed), and its lower half lights from below
+# the horizon too (lower_hemisphere_is_black off, like the portal's below-horizon emission).
+SKY_KINDS = ("none", "color", "hdri")
+
+
+def blender_sky(lighting: dict | None, blender_lights: dict | None) -> dict | None:
+    """The sky the lighting step gives a keep_blender_sun scene, or None (no world known: WebShip's sky stays, as
+    before). Source: intake "lighting" "blender_sky" (by hand) over intake "blender_lights" "world" (the sidecar's, at
+    import). Returns {"kind": none|color|hdri, "color", "hdri", "strength", "per_watt", "intensity" (the SkyLight's),
+    "rotation_deg", "portals" (None = the intake's "portals" key decides), "origin", "why"}. Pure."""
+    lighting, blender_lights = lighting or {}, blender_lights or {}
+    if not lighting.get("keep_blender_sun"):
+        return None
+    own = lighting.get("blender_sky")
+    src, origin = (own, 'intake "lighting" "blender_sky"') if own else (blender_lights.get("world"), "Blender's world (sidecar)")
+    if not src:
+        return None
+    if src.get("kind") == "complex" and not src.get("hdri"):
+        return None                                 # a node tree the add-on could not read: nothing to reproduce
+    per_watt = float(blender_lights.get("per_watt") or 1.0)
+    strength = max(0.0, float(src.get("strength", 1.0)))
+    color = [max(0.0, float(c)) for c in (src.get("color") or [1.0, 1.0, 1.0])[:3]]
+    hdri = src.get("hdri") or None
+    if strength <= 0 or (not hdri and max(color) <= 0):
+        kind = "none"
+    else:
+        kind = "hdri" if hdri else "color"
+    out = {"kind": kind, "color": color, "hdri": hdri, "strength": strength, "per_watt": per_watt,
+           "intensity": round(strength * per_watt, 6) if kind != "none" else 0.0,
+           "rotation_deg": float(src.get("rotation_deg") or 0.0), "portals": src.get("portals"),
+           "portal_boxes_m": src.get("portal_boxes_m") or [], "origin": origin}
+    out["why"] = (f"{origin}: " + ("black (strength or colour 0): no sky light, as in Cycles" if kind == "none" else
+                                   f"{'image ' + str(hdri) if hdri else 'colour ' + str([round(c, 4) for c in color])} x "
+                                   f"strength {strength:g}; SkyLight intensity {out['intensity']:g} = strength x "
+                                   f"{per_watt:g} (the lamps' per_watt)"))
+    return out
+
+
+def portal_boxes_cm(boxes_m: list) -> list:
+    """Blender portal emitters' world boxes ({"lo", "hi"} in Blender metres, Z up: portal_sky.py prints them; intake
+    "blender_sky" "portal_boxes_m") -> hdri.place_portals boxes in Unreal cm: [(lo, hi, area m2)]. The frame is the USD
+    import's: (x, -y, z) x 100. The area is the box's two largest sides (a portal plane is flat). Pure."""
+    out = []
+    for b in boxes_m or []:
+        lo = [float(b["lo"][0]) * 100.0, -float(b["hi"][1]) * 100.0, float(b["lo"][2]) * 100.0]
+        hi = [float(b["hi"][0]) * 100.0, -float(b["lo"][1]) * 100.0, float(b["hi"][2]) * 100.0]
+        sides = sorted(hi[i] - lo[i] for i in range(3))
+        out.append((lo, hi, round(sides[1] * sides[2] / 1e4, 3)))
+    return out
+
+
+def suns_to_aim(labels: list, keep_suns: bool) -> list:
+    """Which directional lights hdri.apply aims at the HDRI's sun, by label: all of them, or with keep_suns (intake
+    keep_blender_sun) only WebShip's own (WS_*): Blender's sun keeps the artist's aim. Pure."""
+    return [l for l in labels if not keep_suns or str(l).startswith("WS_")]
+
+
+def constant_hdr(color, width: int = 64, height: int = 32) -> bytes:
+    """A Radiance .hdr (RGBE, uncompressed scanlines) of one linear colour: the cubemap of a plain-colour Blender world
+    (the SkyLight needs an image; its intensity carries the strength). Pure."""
+    import math as _m
+    r, g, b = (max(0.0, float(c)) for c in list(color)[:3])
+    v = max(r, g, b)
+    if v < 1e-32:
+        px = bytes(4)
+    else:
+        m, e = _m.frexp(v)                           # v = m * 2**e, 0.5 <= m < 1
+        f = m * 256.0 / v
+        px = bytes((min(255, int(r * f)), min(255, int(g * f)), min(255, int(b * f)), e + 128))
+    head = f"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y {int(height)} +X {int(width)}\n".encode("ascii")
+    return head + px * (int(width) * int(height))
+
+
 def convert_light(row: dict, units: str = "scene", per_watt: float | None = None) -> dict:
     """One sidecar `lights` row (Blender units) -> what to set on the Unreal light, per the LIGHT TABLE above
     (per_watt: lumens per W, from light_scale; or the plain table value of `units`).
@@ -769,11 +861,14 @@ def apply_lights(kept: list, sidecar: dict | None, units: str, keep_sun: bool, w
             "sidecar_lights": len(rows)}
 
 
-def _store_light_rule(lights: dict) -> None:
-    """intake.json "blender_lights": the conversion rule the import used (a later re-conversion or a reader can see it)."""
+def _store_light_rule(lights: dict, world: dict | None = None) -> None:
+    """intake.json "blender_lights": the conversion rule the import used (a later re-conversion or a reader can see it),
+    and Blender's world (the sidecar's "world" row, None when the add-on wrote none): the lighting step's sky for a
+    keep_blender_sun scene (blender_sky)."""
     from webship import intake
     data = intake.load_intake()
-    data["blender_lights"] = {**lights["scale"], "converted": lights["converted"], "dropped": lights["dropped"]}
+    data["blender_lights"] = {**lights["scale"], "converted": lights["converted"], "dropped": lights["dropped"],
+                              "world": world}
     intake.save_intake(data)
 
 
@@ -1084,7 +1179,7 @@ def run(usd_path: str, map_path: str, content_path: str) -> dict:
     fl = flatten(world, imp.pop("actors"))
     placements, kept = fl.pop("placements"), fl.pop("kept_actors")
     lights = apply_lights(kept, sidecar, units, keep_sun, cfg.get("sun_intensity"), cfg.get("drop_blender_lights"))
-    _store_light_rule(lights)
+    _store_light_rule(lights, (sidecar or {}).get("world"))
     roles = apply_roles(placements, sidecar, project_dir, map_path)
     fl["actors"] = roles.pop("kept")
     sounds = apply_sounds(sidecar, os.path.dirname(side_path) if side_path else None, project_dir)

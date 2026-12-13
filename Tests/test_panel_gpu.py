@@ -35,7 +35,9 @@ def test_defaults_per_quality():
         assert r["ShadowSamples"]["text"] == str(table["stationary_light_shadow_samples"])
         assert r["IrrQuality"]["text"] == str(table["irradiance_cache_quality"])
         assert r["VlmQuality"]["text"] == str(table["volumetric_lightmap_quality_multiplier"])
-        assert r["IrrCache"]["text"] == "On" and r["RayGuiding"]["text"] == "Off" and r["LeakPrevent"]["text"] == "Off"
+        traced = q == "PathTraced"                         # 6c: no irradiance cache (guiding stays off)
+        assert r["IrrCache"]["text"] == ("Off" if traced else "On"), (q, r["IrrCache"])
+        assert r["RayGuiding"]["text"] == "Off" and r["LeakPrevent"]["text"] == "Off"
         assert r["Denoiser"]["text"] == "Intel OIDN" and r["Compress"]["text"] == "Auto"
         assert r["VlmCell"]["text"] == "" and r["VlmCell"]["placeholder"] == "world's"
         assert r["IrrSpacing"]["text"] == "32" and r["IrrCorner"]["text"] == "1"

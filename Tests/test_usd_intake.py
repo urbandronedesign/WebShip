@@ -334,6 +334,54 @@ def test_sidecar_counts():
     assert (c["lights"], c["lights_unmatched"], c["roles"], c["sounds"], c["sounds_missing"], c["hidden_deleted"]) == (4, 1, 3, 2, 1, 1)
 
 
+
+def test_blender_sky_same_lights():
+    """keep_blender_sun: the sky from Blender's world, converted with the lamps' factor (Docs/PLAN_BLENDER_BAKE.md 6c)."""
+    bl = {"per_watt": 3.14, "world": {"kind": "color", "color": [0.05, 0.06, 0.08], "strength": 2.0, "hdri": None}}
+    assert ui.blender_sky({}, bl) is None                                   # not keep_blender_sun: WebShip's sky
+    s = ui.blender_sky({"keep_blender_sun": True}, bl)
+    assert s["kind"] == "color" and abs(s["intensity"] - 6.28) < 1e-9 and s["origin"].startswith("Blender's world"), s
+    black = {"per_watt": 3.14, "world": {"kind": "color", "color": [0, 0, 0], "strength": 0.0}}
+    s = ui.blender_sky({"keep_blender_sun": True}, black)
+    assert s["kind"] == "none" and s["intensity"] == 0.0, s                 # Cycles' black world: no sky light
+    own = {"hdri": "WebShip/hdri/portal.hdr", "strength": 1.0, "portals": True}
+    s = ui.blender_sky({"keep_blender_sun": True, "blender_sky": own}, black)
+    assert s["kind"] == "hdri" and s["hdri"] == own["hdri"] and s["intensity"] == 3.14 and s["portals"] is True, s
+    assert "blender_sky" in s["origin"], s
+    assert ui.blender_sky({"keep_blender_sun": True}, {"per_watt": 3.14}) is None        # world unknown (old sidecar)
+    assert ui.blender_sky({"keep_blender_sun": True}, {"world": {"kind": "complex", "strength": 1.0}}) is None
+    s = ui.blender_sky({"keep_blender_sun": True}, {"world": {"kind": "hdri", "hdri": "C:/a.hdr", "strength": 0.5,
+                                                              "rotation_deg": 30}})
+    assert s["per_watt"] == 1.0 and s["intensity"] == 0.5 and s["rotation_deg"] == 30.0, s   # no rule recorded: x1
+
+
+def test_portal_boxes_cm():
+    """Blender's portal planes (portal_sky.py, Blender m, Z up) -> Lightmass portal boxes in Unreal cm ((x, -y, z) x 100)."""
+    b = ui.portal_boxes_cm([{"lo": [3.7844, -4.3955, 0.9327], "hi": [3.7844, 3.4976, 2.7061]}])
+    lo, hi, area = b[0]
+    assert [round(v, 1) for v in lo] == [378.4, -349.8, 93.3] and [round(v, 1) for v in hi] == [378.4, 439.6, 270.6], b
+    assert abs(area - 7.893 * 1.773) < 0.01, area
+    assert ui.portal_boxes_cm(None) == []
+
+
+def test_suns_to_aim():
+    labels = ["sun", "WS_Sun", "Sun.001"]
+    assert ui.suns_to_aim(labels, False) == labels                          # the old rule: every sun to the HDRI's
+    assert ui.suns_to_aim(labels, True) == ["WS_Sun"]                       # keep_blender_sun: only WebShip's
+
+
+def test_constant_hdr():
+    import math
+    data = ui.constant_hdr([0.5, 0.25, 2.0], 4, 2)
+    head, _, body = data.partition(b"\n\n")
+    assert head.startswith(b"#?RADIANCE") and body.startswith(b"-Y 2 +X 4\n"), data[:60]
+    px = body.split(b"\n", 1)[1]
+    assert len(px) == 4 * 4 * 2 and px[:4] == px[-4:]
+    r, g, b, e = px[:4]
+    f = math.ldexp(1.0, e - 136)                                            # RGBE decode: c x 2^(e - 128 - 8)
+    assert abs(r * f - 0.5) < 0.01 and abs(g * f - 0.25) < 0.01 and abs(b * f - 2.0) < 0.02, (r * f, g * f, b * f)
+    assert ui.constant_hdr([0, 0, 0], 1, 1).endswith(bytes(4))
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in list(globals().items()):

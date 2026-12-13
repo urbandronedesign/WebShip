@@ -90,7 +90,7 @@ param(
     [Parameter(Mandatory = $true)] [string] $Project,
     [Parameter(Mandatory = $true)] [ValidateSet("survey", "plan", "optimize", "materials", "impostors", "lighting", "audit", "density", "effects", "bake", "bakereport", "start", "vr", "ship", "testbake", "testbake_gate", "bakelayers", "refshots", "gpuopen", "all")] [string] $Step,
     [ValidateSet("plan", "optimize", "materials", "impostors", "lighting", "audit", "effects", "start", "vr", "ship", "bake", "bakereport", "testbake", "testbake_gate")] [string] $From,
-    [ValidateSet("Preview", "Medium", "High", "Production")] [string] $Quality,   # with -Step bake / testbake / bakelayers: overrides intake.json lighting (bake_quality / test_quality) and the mode's default
+    [ValidateSet("Preview", "Medium", "High", "Production", "PathTraced")] [string] $Quality,   # with -Step bake / testbake / bakelayers: overrides intake.json lighting (bake_quality / test_quality) and the mode's default; PathTraced = GPU Lightmass without its irradiance cache (gpu_bake.QUALITY), Production for CPU Lightmass
     [string[]] $Compare,                 # with -Step testbake: two run numbers, e.g. 1,2 (no bake, just the comparison)
     [string] $EngineDir                       # default: machine.json engine_dir
 )
@@ -178,6 +178,10 @@ function Get-VramUsedMb {
     if ($m.Count) { return [int]$m.Maximum }
     return $null
 }
+
+# The CPU Lightmass -quality= for a WebShip quality: a GPU-only level (gpu_bake.CPU_QUALITY: PathTraced) builds at
+# Production on CPU (the fallback, or a forced cpu backend), the same rule as gpu_bake.cpu_quality.
+function Get-CpuQuality([string] $Q) { if ($Q -eq "PathTraced") { return "Production" } return $Q }
 
 # Which backend produced the lightmaps, recorded in intake.json "bake_backend" "<step>" (gpu_bake.record_backend; bakereport
 # copies the "bake" one into bake_last). k=v arguments: PS 5.1 mangles the quotes of a JSON argument to a native program.
@@ -543,9 +547,17 @@ if ($Step -eq "testbake") {
     Invoke-TestBakeStep "copy the map" @("-run=pythonscript", "-script=$scripts/tm_testbake.py", "-nullrhi") "WEBSHIP_TESTBAKE_COPY PASS" "WEBSHIP_TESTBAKE_COPY FAIL"
     # 2) bake the copy: GPU first (the bake step's rule: Invoke-GpuFirst), CPU when chosen or when the GPU bake failed
     $bk = Get-BakeBackend
-    $used = @(Invoke-GpuFirst $copyMap $quality "bake the copy" $bk)[-1]
-    if ($used -ne "gpu") {
-        Invoke-TestBakeStep "bake the copy ($quality)" @("-run=resavepackages", "-buildlighting", "-quality=$quality", "-map=$($copyMap.Split('/')[-1])", "-allowcommandletrendering") "Success - " "Failure - |error code: -?[1-9]"
+    # the CPU reference bake (intake "lighting" "bake": "reference", Docs\PLAN_BLENDER_BAKE.md 6b): Lightmass's per-project
+    # sample scales live only in Config\DefaultLightmass.ini, written for this bake and restored after it (testbake.py refini)
+    $refIni = ($intakeJson.lighting.bake -eq "reference")
+    if ($refIni) { & $py $tb refini write $proj 2>&1 | ForEach-Object { Write-Host "   $_" } }
+    try {
+        $used = @(Invoke-GpuFirst $copyMap $quality "bake the copy" $bk)[-1]
+        if ($used -ne "gpu") {
+            Invoke-TestBakeStep "bake the copy ($quality)" @("-run=resavepackages", "-buildlighting", "-quality=$(Get-CpuQuality $quality)", "-map=$($copyMap.Split('/')[-1])", "-allowcommandletrendering") "Success - " "Failure - |error code: -?[1-9]"
+        }
+    } finally {
+        if ($refIni) { & $py $tb refini restore $proj 2>&1 | ForEach-Object { Write-Host "   $_" } }
     }
     Save-BakeBackend "testbake" $bk $used $quality $copyMap
     # ResavePackages says Success when it finds no map at all (SUITE_1, 2026-12-11: an unsaved copy): the proof is the built data
@@ -641,7 +653,7 @@ if ($Step -eq "bakelayers") {
                 if ($script:LayerGpuDone.Count) { Write-Host "WebShip bakelayers: layers $($script:LayerGpuDone -join ', ') were baked on GPU, the rest on CPU (they light slightly differently: re-run bakelayers with intake.json lighting.backend cpu for one backend)." -ForegroundColor Yellow }
                 $script:LayerBk = [pscustomobject]@{ requested = $script:LayerBk.requested; backend = "cpu"; reason = "GPU fell back on layer ${Id}: $script:GpuFail"; gpu = $null }
             }
-            Invoke-LayerStep "${Id}: bake ($quality)" @("-run=resavepackages", "-buildlighting", "-quality=$quality", "-map=$($copyMap.Split('/')[-1])", "-allowcommandletrendering") "Success - " "Failure - |error code: -?[1-9]"
+            Invoke-LayerStep "${Id}: bake ($quality)" @("-run=resavepackages", "-buildlighting", "-quality=$(Get-CpuQuality $quality)", "-map=$($copyMap.Split('/')[-1])", "-allowcommandletrendering") "Success - " "Failure - |error code: -?[1-9]"
         }
         # ResavePackages says Success when it finds no map at all (SUITE_1, 2026-12-11): the proof is the built data
         if (-not (Test-Path $copyBuilt)) { Write-Host "WebShip bakelayers: the $Id bake left no $copyBuilt on disk: nothing was baked." -ForegroundColor Red; exit 1 }
@@ -756,7 +768,7 @@ switch ($Step) {
             "bake (GPU Lightmass) took {0:N0} min. Next: -Step bakereport" -f ((Get-Date) - $t0).TotalMinutes
             exit 0
         }
-        $args2 =@("-run=resavepackages", "-buildlighting", "-quality=$quality", "-map=$($map.Split('/')[-1])", "-allowcommandletrendering")
+        $args2 =@("-run=resavepackages", "-buildlighting", "-quality=$(Get-CpuQuality $quality)", "-map=$($map.Split('/')[-1])", "-allowcommandletrendering")
         $tag = "Lightmass on|storing lightmap data|Success - |Failure - "
         $fail = "Failure - |error code: -?[1-9]"  # an alternation tag would match "$tag FAIL" on any line
     }

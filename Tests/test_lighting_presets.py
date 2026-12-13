@@ -57,6 +57,17 @@ def test_fallback_is_the_interior_preset():
     assert d["bake"] == "full"
 
 
+def test_reference_lightmass():
+    """6b: the CPU reference preset: final_lightmass pushed further, no AO, uncompressed, lightmaps x2."""
+    d = _defaults()
+    r = d["reference_lightmass"]
+    assert set(r) == KEYS | {"compress_lightmaps"}, r
+    assert (r["static_lighting_level_scale"], r["indirect_lighting_quality"], r["indirect_lighting_smoothness"]) == (0.25, 4.0, 0.7)
+    assert (r["num_indirect_lighting_bounces"], r["num_sky_lighting_bounces"]) == (10, 5), r
+    assert r["use_ambient_occlusion"] is False and r["compress_lightmaps"] is False, r
+    assert d["reference_lightmap_x"] == 2
+
+
 def test_set_bake_mode_writes_the_key():
     sys.modules["unreal"] = mock.MagicMock()
     sys.path.insert(0, str(PY))

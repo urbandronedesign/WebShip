@@ -24,7 +24,8 @@ PROFILES = ROOT / "Plugins" / "WebShip" / "Templates" / "Profiles"
 
 def test_quality_table():
     q = gpu_bake.QUALITY
-    assert list(q) == ["Preview", "Medium", "High", "Production"], list(q)
+    # the four delivery levels, then PathTraced (6c: the reference level, no irradiance cache) after them
+    assert list(q) == ["Preview", "Medium", "High", "Production", "PathTraced"], list(q)
     # monotonic: every step up never lowers a sample count
     keys = ("gi_samples", "stationary_light_shadow_samples", "irradiance_cache_quality",
             "volumetric_lightmap_quality_multiplier")
@@ -481,6 +482,21 @@ def test_records():
         rows = [json.loads(x) for x in open(path, encoding="utf-8")]
         assert [r["peak_mb"] for r in rows] == [12000, 13000], rows
 
+
+
+def test_path_traced_level():
+    """6c: GPU Lightmass without the irradiance cache, 4096 GI samples, guiding OFF (on + no cache = black lightmaps in
+    5.9); CPU builds it at Production."""
+    r = gpu_bake.resolve("PathTraced")
+    assert r["use_irradiance_caching"] is False and r["gi_samples"] == 4096, r
+    assert r["stationary_light_shadow_samples"] == 1024 and r["use_first_bounce_ray_guiding"] is False, r
+    assert r["denoising_options"] == "ON_COMPLETION" and r["quality"] == "PathTraced", r
+    # the owner's per-quality pins reach it like any level (the A/B runs: guiding on, denoiser off)
+    own = {"quality": {"PathTraced": {"use_first_bounce_ray_guiding": True}}, "denoising_options": "NONE"}
+    r = gpu_bake.resolve("PathTraced", None, own)
+    assert r["use_first_bounce_ray_guiding"] is True and r["denoising_options"] == "NONE", r
+    assert gpu_bake.resolve("Production")["use_irradiance_caching"] is True     # the other levels keep the cache
+    assert gpu_bake.cpu_quality("PathTraced") == "Production" and gpu_bake.cpu_quality("Medium") == "Medium"
 
 if __name__ == "__main__":
     failed = 0

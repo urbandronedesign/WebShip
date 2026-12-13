@@ -152,5 +152,18 @@ for label, edit in (("mirrored not a bool", lambda d: d["objects"]["/root/Cube"]
 bad = {k: v for k, v in good.items() if k != "units"}
 check(any("units" in e for e in sc.validate_sidecar(bad)), "missing key caught")
 
+# --- world (optional): what the scene's world lights with (usd_intake.blender_sky reads it, Docs/PLAN_BLENDER_BAKE.md 6c)
+w = sc.world_entry("color", (0.05, 0.06, 0.08, 1.0), 2.0)
+check(w == {"kind": "color", "color": [0.05, 0.06, 0.08], "strength": 2.0, "hdri": None, "rotation_deg": 0.0}, "world colour row: %s" % w)
+check(sc.validate_sidecar(dict(good, world=w)) == [], "a sidecar with a world validates")
+check(sc.validate_sidecar(dict(good, world=sc.world_entry("hdri", (1, 1, 1), 1.0, "C:/sky.hdr", 90))) == [], "an HDRI world validates")
+check(sc.validate_sidecar(dict(good, world={"kind": "hdri", "color": [1, 1, 1], "strength": 1})), "an HDRI world without its path is caught")
+check(sc.validate_sidecar(dict(good, world={"kind": "sky"})), "an unknown world kind is caught")
+try:
+    sc.world_entry("nope")
+    check(False, "world_entry refuses an unknown kind")
+except ValueError:
+    pass
+
 print("WEBSHIP_SIDECAR_TEST", "FAIL %d" % len(fails) if fails else "PASS")
 sys.exit(1 if fails else 0)

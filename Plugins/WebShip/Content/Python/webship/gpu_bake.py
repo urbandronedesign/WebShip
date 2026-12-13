@@ -6,6 +6,7 @@ Plain Python at import (no unreal): tm-step.ps1 and the tests call it with the e
 
     python gpu_bake.py settings <ProjectDir> <Quality>     -> one JSON line: the GPU Lightmass settings for that bake
     python gpu_bake.py args                                -> the editor arguments the GPU bake needs (one per line)
+    python gpu_bake.py cpuquality <Quality>                -> the CPU Lightmass -quality= for it (PathTraced: Production)
     python gpu_bake.py backend <ProjectDir>                -> auto | cpu | gpu (intake.json "lighting" "backend")
     python gpu_bake.py auto <ProjectDir> <EngineDir> <WebShipRoot>
                                                            -> one JSON line: requested, backend (cpu | gpu), reason, gpu
@@ -64,7 +65,24 @@ QUALITY = {
                    "volumetric_lightmap_quality_multiplier": 4},
     "Production": {"gi_samples": 1024, "stationary_light_shadow_samples": 256, "irradiance_cache_quality": 256,
                    "volumetric_lightmap_quality_multiplier": 8},
+    # "PathTraced" (Docs/PLAN_BLENDER_BAKE.md 6c): GPU Lightmass with its shortcut off, the nearest it comes to baking
+    # Unreal's path-traced light. No irradiance cache (every texel from its own paths: no cache blotches or corner
+    # leaks, slower and noisier), 4x Production's GI samples to converge without it, soft area-light shadows. A
+    # reference level, not a delivery one: tm-step bakes it on GPU only (cpu_quality: Production for CPU Lightmass).
+    # First-bounce ray guiding stays OFF: with the irradiance cache off it bakes BLACK lightmaps in 5.9 (BlendCycles
+    # Classroom, 2026-12-13: "finished" in 1.3 min, 747 of 766 components, every texel 0, no error in the log; the same
+    # map with guiding off: 6.3 min, 766 of 766, black share 0.05). Pin it on only after checking the result.
+    "PathTraced": {"gi_samples": 4096, "stationary_light_shadow_samples": 1024, "irradiance_cache_quality": 256,
+                   "volumetric_lightmap_quality_multiplier": 8, "use_irradiance_caching": False,
+                   "use_first_bounce_ray_guiding": False},
 }
+# The CPU Lightmass build quality (-quality=) for a WebShip quality name: GPU-only levels map to the nearest CPU one.
+CPU_QUALITY = {"PathTraced": "Production"}
+
+
+def cpu_quality(quality: str) -> str:
+    """The -quality= of a CPU Lightmass build for this WebShip quality (a GPU-only level -> Production)."""
+    return CPU_QUALITY.get(quality, quality)
 
 # Settings that do not depend on the quality. Irradiance caching: Epic, "should be enabled with interior scenes ...
 # disabled for exterior scenes" (exteriors get it off from their profile's "gpu" key). Denoise on completion with Intel
@@ -846,6 +864,9 @@ def _main(argv: list[str]) -> int:
         return 0
     if len(argv) >= 3 and argv[0] == "settings":
         print(json.dumps(for_project(os.path.abspath(argv[1]), argv[2])))
+        return 0
+    if len(argv) >= 2 and argv[0] == "cpuquality":
+        print(cpu_quality(argv[1]))
         return 0
     if len(argv) >= 2 and argv[0] == "ensure":
         changed = ensure_project_settings(os.path.abspath(argv[1]))

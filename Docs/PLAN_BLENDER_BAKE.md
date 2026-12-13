@@ -202,6 +202,59 @@ Lightmass lights), and as the reference for both Lightmass bakes.
 1. Cycles render (the artist's intent) | 2. Cycles lightmaps (spike SB2) | 3. CPU Lightmass reference (6b) |
 4. GPU Lightmass path-traced (this section) | 5. GPU Lightmass today's default | 6. Unreal Path Tracer still.
 
+### 6c results (2026-12-13, `E:\UE5Projects\BlendCycles`, the same lights)
+
+Grid: `<data_root>\exports\ClassroomCompare\six_way.png` (+ `.json`; viewer shots for 2-5) and `six_way_unreal.png`
+(Unreal captures for 2-5). Tools: `Tools/compare_bakes/` (README in each script's docstring).
+
+**Same lights, now fixed in WebShip.** With `keep_blender_sun` the lighting step no longer re-aims Blender's sun
+(`hdri.apply(keep_suns)`: only `WS_*` suns), makes Blender's sun Static (baked, as Cycles bakes it), and the sky comes
+from Blender's world (`usd_intake.blender_sky`: the sidecar's new `world` row, or intake `lighting.blender_sky`), a
+Static SkyLight at strength x `per_watt`, the lamps' factor, no WebShip dome. The Classroom's world is black: its sky
+is the `dayLight_portal` emission, so `blender_sky` points at an equirect of what that portal emits
+(`portal_sky.py`, radiance 5-10 in Blender units) and Lightmass portals sit exactly on Blender's two portal planes
+(`portal_boxes_m`; `wall_openings` finds no opening behind the venetian blinds). **The unit rule is right**: the
+Unreal Path Tracer with these lights, shown at 1/`per_watt` (x 0.3185), has the Cycles render's median to 0.01 stop.
+That factor is used for every Unreal image below (measured: a Cycles sun of 1 W/m2 lights white to 1/pi, Unreal's
+3.14 lux sun to 1.0). The approximation that remains: the sky light enters through every opening (not only the portal
+planes), Cycles uses 2 diffuse bounces (the Lightmass runs 4-10, the Path Tracer 32).
+
+| # | Image | Median luma (stops vs Cycles) | SSIM vs Cycles | Bake | Lightmaps |
+| --- | --- | --- | --- | --- | --- |
+| 1 | Cycles render | 0.129 | 1 | - | - |
+| 2 | Cycles lightmaps, viewer (SB2) | 0.112 (-0.20) | **0.757** | 12 s (+90 s UVs) | 16.9 MB HQ atlas; site 35.7 MB |
+| 3 | CPU Lightmass reference, viewer | 0.053 (-1.28) | 0.621 | **57 min** (32 threads) | BuiltData 92.6 MB; web 66.1 MB |
+| 4 | GPU Lightmass PathTraced, viewer | 0.120 (-0.10) | 0.614 | 6.3 min | BuiltData 93.6 MB; web 67.8 MB |
+| 5 | GPU Lightmass default (Production), viewer | 0.116 (-0.16) | 0.603 | 1.1 min | BuiltData 32.0 MB; web 52.8 MB |
+| 6 | Unreal Path Tracer, 4096 spp, denoised | 0.128 (-0.01) | **0.764** | 27 s render | - |
+
+Unreal captures of 3 / 4 / 5 (SSAO on, no reflections in a commandlet): 0.040 / 0.092 / 0.090, SSIM 0.57 / 0.59 / 0.58.
+3 and 4 at lightmaps x 2 (4x texels), 5 at the imported resolution. Viewer shots: `LinearToneMapping` x 0.3185 (three.js
+ignores the exposure under `NoToneMapping`: the spike's "exposure 1.16" Lightmass shot was really x 1).
+
+What the images show:
+- **Unreal's renderer is not the gap**: the Path Tracer with the same lights is as close to Cycles as the Cycles
+  lightmaps are (SSIM 0.76), window light and wall tones included; chrome and the pinned papers' alpha still differ.
+- **The bakes are**: every Lightmass bake is 0.14-0.15 SSIM below the Cycles lightmaps. Both GPU bakes have a black,
+  blotchy front wall above the blackboard and dark patches on the side walls (in the GPU bakes only: the CPU
+  reference and the Path Tracer light that wall), harder contact darkening and no sun patch on the desks.
+  PathTraced is barely different from the default (+0.06 stop, SSIM +0.01) for 6x the time and 3x the data.
+- **The CPU reference is the cleanest Lightmass** (no blotches, sun patches on the window wall, warm walls) but
+  **1.3-1.7 stops too dark**, which no setting in it explains yet. Suspects, in order: the Lightmass portals (CPU
+  only: sky photons then come only through them), and the log line `Writing scene settings w/ QualityLevel
+  mismatch! 3 vs 0 (ini setting)`. Next test: the same bake without portals.
+- **GPU Lightmass bug**: `PathTraced` with first-bounce ray guiding (the plan's first setting) bakes BLACK lightmaps
+  with the irradiance cache off ("done" in 1.3 min, every texel 0, no error). Guiding is off in the level now; the
+  denoiser-off A/B was not run.
+
+**What this changes for the decisions**: BC2 (Cycles by default for Blender scenes) is strengthened: with the same
+lights, the best Lightmass bake an hour of CPU buys is darker and no closer to Cycles than a 12 s Cycles bake, and the
+GPU bakes carry wall artefacts the Cycles bake does not. BC7 holds (the artist's world and portals, converted by
+`per_watt`, are now what Lightmass sees too). The Lightmass fallback should use GPU Production, not PathTraced. What
+would reverse it: the CPU reference's darkness turning out to be a setting (portals or the quality-level warning) and
+the corrected reference beating the Cycles lightmaps' SSIM, or the Cycles path failing C3's gate on the two other
+scenes (C8).
+
 ## 7. Risks
 
 - **Bake time.** Per-object Cycles bakes with high samples on hundreds of placements: mitigated by density bands,

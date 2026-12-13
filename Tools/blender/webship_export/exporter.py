@@ -892,7 +892,42 @@ def _build_sidecar(scene, vl, in_layer, parents, mapping, frozen, usd_name, stag
     return sc.build_sidecar(
         blender=bpy.app.version_string, scene=scene.name, units=units,
         exported_at=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        usd=usd_name, objects=objects, lights=lights, materials=materials, cameras=cams, sounds=sounds, stats=stats)
+        usd=usd_name, objects=objects, lights=lights, materials=materials, cameras=cams, sounds=sounds, stats=stats,
+        world=_world_row(scene, report))
+
+
+def _world_row(scene, report):
+    """sidecar.world_entry for the scene's world: a Background node straight into the World Output, its Color either
+    plain or an Environment Texture (optionally through a Mapping whose Z rotation turns it); anything else "complex"
+    (reported: the intake then keeps WebShip's sky unless lighting.blender_sky says otherwise). No world: None."""
+    w = scene.world
+    if w is None:
+        return None
+    if not w.use_nodes or w.node_tree is None:
+        return sc.world_entry("color", tuple(w.color), 1.0)
+    out = next((n for n in w.node_tree.nodes if n.bl_idname == "ShaderNodeOutputWorld" and n.is_active_output), None) \
+        or next((n for n in w.node_tree.nodes if n.bl_idname == "ShaderNodeOutputWorld"), None)
+    links = out.inputs["Surface"].links if out else []
+    bg = links[0].from_node if links else None
+    if bg is None:
+        return sc.world_entry("color", (0.0, 0.0, 0.0), 0.0)
+    if bg.bl_idname != "ShaderNodeBackground" or bg.inputs["Strength"].links:
+        report["warnings"].append("world %s: not a plain Background (%s): not reproduced in Unreal" % (w.name, bg.bl_idname))
+        return sc.world_entry("complex")
+    strength = bg.inputs["Strength"].default_value
+    col = bg.inputs["Color"]
+    if not col.links:
+        return sc.world_entry("color", tuple(col.default_value), strength)
+    src = col.links[0].from_node
+    if src.bl_idname == "ShaderNodeTexEnvironment" and src.image is not None:
+        rot = 0.0
+        vec = src.inputs["Vector"].links
+        if vec and vec[0].from_node.bl_idname == "ShaderNodeMapping":
+            rot = math.degrees(vec[0].from_node.inputs["Rotation"].default_value[2])
+        path = bpy.path.abspath(src.image.filepath, library=src.image.library)
+        return sc.world_entry("hdri", (1.0, 1.0, 1.0), strength, os.path.normpath(path), rot)
+    report["warnings"].append("world %s: Background colour from %s: not reproduced in Unreal" % (w.name, src.bl_idname))
+    return sc.world_entry("complex", (0.0, 0.0, 0.0), strength)
 
 
 def _proto_of(prim):

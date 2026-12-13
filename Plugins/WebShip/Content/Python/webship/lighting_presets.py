@@ -131,7 +131,7 @@ def apply_settings(world, settings: dict, dome_material: str = "M_WS_HDRISky") -
             cfg.pop(k, None)
     report = list(hdri.apply(world, hdr_path=_hdr_path(cfg.get("hdri")), exposure_bias=float(cfg.get("hdri_exposure", 2.0)) + cfg.get("look_ev", 0.0),
                              portals=bool(cfg.get("portals", False)), dome_material=dome_material, reuse_cube=True,
-                             **lighting.sky_turn_args(cfg)))
+                             keep_suns=bool(cfg.get("keep_blender_sun")), **lighting.sky_turn_args(cfg)))
     lighting._sun_sky(world, cfg, report)
     # the real map's sun direction (a user's sun_rotation or the .tm's site), from the PROJECT's settings, not the
     # scenario's preset: the layers are summed with a base baked under that sun
@@ -192,7 +192,10 @@ def remove_twinmotion_lighting(world=None) -> list[str]:
 
 
 def bake_now(quality: str = "Production") -> None:
-    """Build the lighting in the open editor (Build > Build Lighting Only)."""
+    """Build the lighting in the open editor (Build > Build Lighting Only). A GPU-only quality (gpu_bake "PathTraced")
+    builds at its CPU equivalent (gpu_bake.cpu_quality)."""
+    from webship import gpu_bake
+    quality = gpu_bake.cpu_quality(quality)
     q = {"Preview": unreal.LightingBuildQuality.QUALITY_PREVIEW, "Medium": unreal.LightingBuildQuality.QUALITY_MEDIUM,
          "High": unreal.LightingBuildQuality.QUALITY_HIGH,
          "Production": unreal.LightingBuildQuality.QUALITY_PRODUCTION}[quality]

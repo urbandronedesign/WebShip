@@ -169,8 +169,21 @@ def light_entry(kind, energy, color, size=None, spread_deg=None, prim=None, blen
     return row
 
 
+WORLD_KINDS = ("color", "hdri", "complex")
+
+
+def world_entry(kind, color=(0.0, 0.0, 0.0), strength=0.0, hdri=None, rotation_deg=0.0):
+    """The `world` row: what the scene's world lights with, in Blender units (the intake converts it with the lamps'
+    factor, usd_intake.blender_sky).  kind "color": a Background colour x strength; "hdri": an equirectangular image
+    (absolute path) x strength, turned rotation_deg about Z; "complex": a node tree neither of those (not reproduced)."""
+    if kind not in WORLD_KINDS:
+        raise ValueError("world kind %r: one of %s" % (kind, WORLD_KINDS))
+    return {"kind": kind, "color": [round(float(c), 6) for c in list(color)[:3]], "strength": round(float(strength), 6),
+            "hdri": hdri, "rotation_deg": round(float(rotation_deg), 4)}
+
+
 def build_sidecar(*, blender, scene, units, exported_at, usd, objects, lights, materials,
-                  cameras, sounds, stats=None):
+                  cameras, sounds, stats=None, world=None):
     out = {
         "schema": SCHEMA,
         "blender": blender,
@@ -186,6 +199,8 @@ def build_sidecar(*, blender, scene, units, exported_at, usd, objects, lights, m
     }
     if stats is not None:
         out["stats"] = stats
+    if world is not None:
+        out["world"] = world
     return out
 
 
@@ -317,6 +332,14 @@ def validate_sidecar(sc):
         for p in (a.get("textures") or {}).values():
             if not _rel_path_ok(p):
                 errs.append("material atlas %s: texture path %r must be relative, with /" % (a.get("mesh"), p))
+    w = sc.get("world")
+    if w is not None:
+        if not isinstance(w, dict) or w.get("kind") not in WORLD_KINDS:
+            errs.append("world: kind must be one of %s" % (WORLD_KINDS,))
+        elif not (_vec3(w.get("color")) and _is_num(w.get("strength"))):
+            errs.append("world: needs color (3 numbers) and strength")
+        elif w["kind"] == "hdri" and not isinstance(w.get("hdri"), str):
+            errs.append("world: kind hdri needs the image path")
     if not isinstance(sc["cameras"], list):
         errs.append("cameras must be a list")
     else:

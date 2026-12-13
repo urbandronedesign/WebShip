@@ -106,6 +106,30 @@ def test_find_run_on_serre_log():
         shutil.rmtree(tmp)
 
 
+
+def test_reference_ini_write_restore():
+    """6b: the reference bake's DefaultLightmass.ini, written for that bake only; the project's own put back."""
+    tmp = tempfile.mkdtemp()
+    try:
+        ini = os.path.join(tmp, "Config", "DefaultLightmass.ini")
+        testbake.write_reference_ini(tmp)
+        text = open(ini, encoding="utf-8").read()
+        assert "[DevOptions.StaticLightingProductionQuality]" in text and "NumHemisphereSamplesScale=16" in text, text
+        assert "NumPenumbraShadowRaysScale=64" in text and "IndirectPhotonDensity=2400" in text, text
+        assert "IndirectIrradiancePhotonDensity=1200" in text, text
+        assert "removed" in testbake.restore_reference_ini(tmp) and not os.path.exists(ini)
+        with open(ini, "w", encoding="utf-8") as f:
+            f.write("[DevOptions.PhotonMapping]\nIndirectPhotonDensity=900\n")
+        testbake.write_reference_ini(tmp)
+        testbake.write_reference_ini(tmp)                    # twice (an interrupted run): the own file stays kept aside
+        assert "2400" in open(ini, encoding="utf-8").read()
+        testbake.restore_reference_ini(tmp)
+        assert open(ini, encoding="utf-8").read().endswith("IndirectPhotonDensity=900\n")
+        assert not os.path.exists(ini + testbake.REFINI_BACKUP)
+        assert testbake.restore_reference_ini(tmp) == "nothing to restore"
+    finally:
+        shutil.rmtree(tmp)
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in sorted(globals().items()):

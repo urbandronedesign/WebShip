@@ -4,6 +4,7 @@ Pure Python, stdlib only, no Unreal (the engine's python.exe runs it from tm-ste
 
     python testbake.py finish  <ProjectDir> <copyMapPath> [--n N] [--quality Preview]   ->  WEBSHIP_TESTBAKE PASS run N: ...
     python testbake.py compare <ProjectDir> <a> <b>                                       ->  the table, + reports/testbake/compare_a_b.md
+    python testbake.py refini write|restore <ProjectDir>                                  ->  WEBSHIP_REFINI <what was done>
 
 Why numbered runs: Serre_GRP01, 2026-12-10/11: every bake setting (quality, lightmap resolution, compression) was judged
 by eye in the headset after a 30-minute Production bake, and "better" was never written down. A run keeps what the
@@ -228,7 +229,68 @@ def compare(project_dir: str, a: int, b: int) -> str:
     return text
 
 
+# ------------------------------------------------------------------------------------------------ the reference bake's ini
+# The CPU Lightmass reference bake (Docs/PLAN_BLENDER_BAKE.md 6b; intake "lighting" "bake": "reference", lighting.py
+# "reference_lightmass") also raises Lightmass's PER-PROJECT sample scales, which only Config/DefaultLightmass.ini holds
+# (no world setting reaches them). Engine defaults (BaseLightmass.ini, 5.9): NumHemisphereSamplesScale 8,
+# NumShadowRaysScale 8, NumPenumbraShadowRaysScale 32 in the Production section; photon densities 600 / 300.
+# tm-step writes the file for the bake of the test copy only and restores the project's own after it (a file that was
+# there is kept aside as DefaultLightmass.ini.webship-ref-backup and put back; none = the file is deleted), so no other
+# bake of the project ever runs with these numbers.
+REFERENCE_LIGHTMASS_INI = {
+    "DevOptions.StaticLightingProductionQuality": {"NumHemisphereSamplesScale": "16", "NumShadowRaysScale": "16",
+                                                   "NumPenumbraShadowRaysScale": "64"},
+    "DevOptions.PhotonMapping": {"IndirectPhotonDensity": "2400", "IndirectIrradiancePhotonDensity": "1200"},
+}
+REFINI_MARK = "; webship-reference-bake: written by tm-step testbake for the reference bake; removed after it"
+REFINI_BACKUP = ".webship-ref-backup"
+
+
+def reference_ini_text(sections: dict | None = None) -> str:
+    sections = REFERENCE_LIGHTMASS_INI if sections is None else sections
+    lines = [REFINI_MARK]
+    for sec, keys in sections.items():
+        lines += ["", f"[{sec}]"] + [f"{k}={v}" for k, v in keys.items()]
+    return "\n".join(lines) + "\n"
+
+
+def write_reference_ini(project_dir: str) -> str:
+    """Config/DefaultLightmass.ini := the reference values (the project's own file, if any, kept aside first)."""
+    ini = os.path.join(os.path.normpath(project_dir), "Config", "DefaultLightmass.ini")
+    os.makedirs(os.path.dirname(ini), exist_ok=True)
+    kept = ""
+    if os.path.isfile(ini):
+        with open(ini, encoding="utf-8-sig") as f:
+            own = f.read()
+        if REFINI_MARK not in own:                       # a leftover of an interrupted reference bake is not "own"
+            os.replace(ini, ini + REFINI_BACKUP)
+            kept = f"; the project's own kept as {os.path.basename(ini)}{REFINI_BACKUP}"
+    with open(ini, "w", encoding="utf-8") as f:
+        f.write(reference_ini_text())
+    return f"wrote {ini}{kept}"
+
+
+def restore_reference_ini(project_dir: str) -> str:
+    """Undo write_reference_ini: the project's own file back, or none (only a file WE wrote is deleted)."""
+    ini = os.path.join(os.path.normpath(project_dir), "Config", "DefaultLightmass.ini")
+    done = []
+    if os.path.isfile(ini):
+        with open(ini, encoding="utf-8-sig") as f:
+            ours = REFINI_MARK in f.read()
+        if ours:
+            os.remove(ini)
+            done.append("removed the reference ini")
+    if os.path.isfile(ini + REFINI_BACKUP):
+        os.replace(ini + REFINI_BACKUP, ini)
+        done.append("the project's own DefaultLightmass.ini restored")
+    return "; ".join(done) or "nothing to restore"
+
+
 def _main(argv: list[str]) -> int:
+    if len(argv) >= 3 and argv[0] == "refini" and argv[1] in ("write", "restore"):
+        fn = write_reference_ini if argv[1] == "write" else restore_reference_ini
+        print("WEBSHIP_REFINI " + fn(os.path.abspath(argv[2])))
+        return 0
     if len(argv) < 3 or argv[0] not in ("finish", "compare", "next"):
         print(__doc__)
         return 2

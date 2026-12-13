@@ -69,6 +69,21 @@ DEFAULTS = {
                         "indirect_lighting_smoothness": 0.75, "num_indirect_lighting_bounces": 4,
                         "num_sky_lighting_bounces": 3, "use_ambient_occlusion": True,
                         "volumetric_lightmap_detail_cell_size": 50.0},
+    # "bake": "reference" (Docs/PLAN_BLENDER_BAKE.md 6b): the CPU Lightmass reference bake, the highest quality this
+    # machine affords, to judge every other bake against (never delivered). final_lightmass pushed further: level scale
+    # 0.25 (finer photon / irradiance-cache detail; Epic keeps level scale x indirect quality ~1), indirect quality 4
+    # with smoothness 0.7 (Epic: lower it a little when raising quality; lower keeps contact detail), 10 bounces and 5
+    # sky bounces (cheap after the first, interiors need them), NO ambient occlusion (Cycles has none: the comparison
+    # must not add darkening it does not have), lightmaps uncompressed (the web export reads raw ones). The lightmap
+    # resolutions are the scene's own (the imported lightmap UVs and sizes: Blender's WSLightmap) x reference_lightmap_x,
+    # NOT the bake rules' sizes (the comparison needs the same UVs as the Cycles bake). tm-step testbake also writes
+    # the per-project sample scales into Config/DefaultLightmass.ini for that bake (testbake.REFERENCE_LIGHTMASS_INI).
+    # Bake it at Production on CPU (intake "lighting" "backend": "cpu"): GPU Lightmass ignores these settings.
+    "reference_lightmass": {"static_lighting_level_scale": 0.25, "indirect_lighting_quality": 4.0,
+                            "indirect_lighting_smoothness": 0.7, "num_indirect_lighting_bounces": 10,
+                            "num_sky_lighting_bounces": 5, "use_ambient_occlusion": False,
+                            "compress_lightmaps": False, "volumetric_lightmap_detail_cell_size": 50.0},
+    "reference_lightmap_x": 2,
     # Lightmass Portals (hdri.py) are OFF unless "portals": true: the auto-placed ones were wrong on SUITE_1 (the owner
     # deleted them by hand, Docs/HANDOFF.md). Turn on for a single building whose windows the sky light must pass.
     "portals": False,
@@ -309,6 +324,9 @@ def _lightmass(world, kind, cfg, zones, report):
     report.append(f"Lightmass ({kind}): " + ", ".join(f"{k}={v}" for k, v in preset.items()))
     if kind in ("quest", "final"):
         return                                       # lightmap sizes: _lightmap_density
+    if kind == "reference":
+        _lightmap_scale(world, int(cfg.get("reference_lightmap_x", 2)), report)
+        return
     # lightmap resolution: play-zone meshes >= big_mesh_m get x2 (cap max_lightmap); huge ground meshes crossing the
     # play zone get ground_lightmap (they span kilometres: their texels are coarse anyway)
     changed = 0
@@ -334,6 +352,97 @@ def _lightmass(world, kind, cfg, zones, report):
             c.set_editor_property("overridden_light_map_res", target)
             changed += 1
     report.append(f"{changed} play-zone components got a higher lightmap resolution")
+
+
+def _lightmap_scale(world, factor: int, report):
+    """bake "reference": every lit static mesh component at factor x its own lightmap resolution (the mesh's, or the
+    component's override), as a component override: the mesh assets, shared with the real map, are not touched. Run
+    on a COPY (tm-step testbake): from the copy's current value, so a second run on the same copy doubles again."""
+    if factor <= 1:
+        return
+    n = 0
+    for actor in _actors(world, unreal.Actor):
+        for c in actor.get_components_by_class(unreal.StaticMeshComponent):
+            m = c.static_mesh
+            if not m or isinstance(c, unreal.InstancedStaticMeshComponent) or \
+                    c.get_editor_property("mobility") != unreal.ComponentMobility.STATIC:
+                continue
+            base = c.get_editor_property("overridden_light_map_res") if c.get_editor_property("override_light_map_res") \
+                else m.get_editor_property("light_map_resolution")
+            c.modify()
+            c.set_editor_property("override_light_map_res", True)
+            c.set_editor_property("overridden_light_map_res", int(base) * factor)
+            n += 1
+    report.append(f"reference bake: {n} static components at {factor} x their own lightmap resolution "
+                  f"(the imported lightmap UVs kept)")
+
+
+def _keep_blender_lights(world, report):
+    """keep_blender_sun (Docs/PLAN_BLENDER_BAKE.md 6c, "same lights"): the scene's own sun and sky lights (not WS_*)
+    Static like WebShip's, so their direct light is baked into the lightmaps as Cycles bakes it (_lights makes them
+    Stationary: direct light at runtime, which the lightmap comparison and the web viewer's lightmaps do not hold)."""
+    n = 0
+    for a in _actors(world, unreal.DirectionalLight) + _actors(world, unreal.SkyLight):
+        if a.get_actor_label().startswith("WS_"):
+            continue
+        comp = a.get_component_by_class(unreal.SkyLightComponent) if isinstance(a, unreal.SkyLight) \
+            else a.get_component_by_class(unreal.LightComponent)
+        if comp.get_editor_property("mobility") == unreal.ComponentMobility.STATIC:
+            continue
+        a.modify()
+        comp.set_editor_property("mobility", unreal.ComponentMobility.STATIC)
+        a.root_component.set_editor_property("mobility", unreal.ComponentMobility.STATIC)
+        n += 1
+    report.append(f"keep_blender_sun: Blender's sun / sky as the artist set them (not re-aimed), Static "
+                  f"({n} changed from Stationary): fully baked, like WebShip's")
+
+
+def _apply_blender_sky(world, cfg, sky, report, portals: bool):
+    """keep_blender_sun with a known Blender world (usd_intake.blender_sky): the sky light is Blender's, not a preset's.
+    "none" (black world): no sky light lights the bake, no dome. "color" / "hdri": hdri.apply with that image (a colour is
+    written as a constant .hdr in WebShip/hdri), no visible dome (the camera sees Blender's world the way Cycles does,
+    not through a WebShip dome), suns kept, the turn from the world itself; then every sky light Static at
+    sky["intensity"] (strength x per_watt), lower hemisphere from the image (not black: a Blender world has one).
+    portals: Lightmass portals on the openings (hdri.wall_openings). Returns nothing; lines go to report."""
+    from pathlib import Path
+    from webship import hdri, usd_intake
+    report.append("Blender sky: " + sky["why"])
+    eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
+    if sky["kind"] == "none":
+        for a in _actors(world, unreal.Actor):
+            if a.get_actor_label() in (hdri.DOME_LABEL,):
+                eas.destroy_actor(a)
+        for a in _actors(world, unreal.SkyLight):
+            a.modify()
+            a.get_component_by_class(unreal.SkyLightComponent).set_editor_property("intensity", 0.0)
+            report.append(f"{a.get_actor_label()}: intensity 0 (Blender's world is black)")
+        cfg["sky_intensity"] = 0.0
+        return
+    if sky["kind"] == "hdri":
+        hdr = hdri.resolve_hdr(sky["hdri"])
+    else:
+        d = Path(_intake._project_dir()) / "WebShip" / "hdri"
+        d.mkdir(parents=True, exist_ok=True)
+        tag = "".join(f"{min(255, int(round(c * 255))):02x}" for c in sky["color"])
+        hdr = str(d / f"blender_world_{tag}.hdr")
+        Path(hdr).write_bytes(usd_intake.constant_hdr(sky["color"]))
+    boxes = usd_intake.portal_boxes_cm(sky.get("portal_boxes_m")) if portals else []
+    report.extend(hdri.apply(world, hdr_path=hdr, exposure_bias=float(cfg.get("hdri_exposure", 2.0)) + cfg.get("look_ev", 0.0),
+                             portals=portals and not boxes, backdrop=None, rotation_deg=sky["rotation_deg"], keep_suns=True,
+                             dome=False))
+    if boxes:                                        # Blender's own portal planes: the Lightmass portals go exactly there
+        hdri.place_portals(world, boxes, report)
+    for a in _actors(world, unreal.SkyLight):
+        c = a.get_component_by_class(unreal.SkyLightComponent)
+        a.modify()
+        c.set_editor_property("mobility", unreal.ComponentMobility.STATIC)
+        a.root_component.set_editor_property("mobility", unreal.ComponentMobility.STATIC)
+        c.set_editor_property("intensity", float(sky["intensity"]))
+        c.set_editor_property("lower_hemisphere_is_black", False)
+        c.recapture_sky()
+        report.append(f"{a.get_actor_label()}: Blender's sky, Static, intensity {sky['intensity']:g}, lower hemisphere "
+                      f"from the image")
+    cfg["sky_intensity"] = float(sky["intensity"])
 
 
 def _fast_bake(world, zones, report, lamps_off: bool = True):
@@ -582,7 +691,8 @@ def _apply_hdri(world, cfg, report, portals: bool):
     from webship import hdri
     hdr = hdri.resolve_hdr(cfg["hdri"]) if isinstance(cfg["hdri"], str) else None
     report.extend(hdri.apply(world, hdr_path=hdr, exposure_bias=float(cfg.get("hdri_exposure", 2.0)) + cfg.get("look_ev", 0.0),
-                             portals=portals, backdrop=_backdrop(world, cfg, report), **sky_turn_args(cfg)))
+                             portals=portals, backdrop=_backdrop(world, cfg, report),
+                             keep_suns=bool(cfg.get("keep_blender_sun")), **sky_turn_args(cfg)))
     _sun_sky(world, cfg, report)
     return hdri.rotation_for(hdr, **sky_turn_args(cfg))[0]
 
@@ -743,6 +853,13 @@ def setup(world=None) -> dict:
     with unreal.ScopedEditorTransaction("WebShip: lighting setup"):
         _post_process(world, cfg, report)
         kind = _lights(world, cfg, report)
+        from webship import usd_intake
+        bsky = usd_intake.blender_sky(cfg, _intake.load_intake().get("blender_lights"))
+        if cfg.get("keep_blender_sun"):
+            _keep_blender_lights(world, report)
+            if bsky is None:
+                report.append("keep_blender_sun: Blender's world is not known (no sidecar \"world\" at import, no "
+                              "lighting.blender_sky): WebShip's sky lights the bake")
         # the scene profile (AutoPrep, intake.json "profile") decides; without one, the old guess from the lights
         profile = _intake.load_intake().get("profile")
         mode = None
@@ -764,7 +881,7 @@ def setup(world=None) -> dict:
             _volumes(world, zones, report)
             bake = cfg.get("bake")
             fast = bake in ("fast", "quest", "final")
-            _lightmass(world, bake if fast else kind, cfg, zones, report)
+            _lightmass(world, bake if (fast or bake == "reference") else kind, cfg, zones, report)
             # instanced vegetation Movable, lit by the volumetric lightmap: decided by bake_rules.rule_vegetation
             # (the bake audit's rule; evidence there: Desert 809 MB, Serre_GRP01's 8192 x 8192 grass atlases). Same
             # components as the old _vegetation_volumetric (ISMs outside BP_WebShipInstances not already Force
@@ -787,7 +904,10 @@ def setup(world=None) -> dict:
                 _lightmap_density(world, zones, cfg, report)
             if lamps_on:
                 _lamps_back_on(world, report)
-            if hdri_applies(cfg, dynamic=False):
+            if bsky is not None:                         # keep_blender_sun + Blender's world: its sky, not a preset's
+                _apply_blender_sky(world, cfg, bsky, report, portals=bool(
+                    cfg.get("portals", False) if bsky.get("portals") is None else bsky["portals"]))
+            elif hdri_applies(cfg, dynamic=False):
                 sky_turn = _apply_hdri(world, cfg, report, portals=bool(cfg.get("portals", False)))
             else:
                 _engine_sky(world, cfg, report)

@@ -206,7 +206,7 @@ Any mismatch = FAIL with a screenshot of the Twinmotion window attached to the r
 
 **Status (2026-12-12).** Built: **S1** done. **S2** done: the template builds headless; a project made from it loads WebShip from the engine; the plugin-template warning tile was replaced by a template in the engine's `Templates`; a Fab build mismatch (launcher-updated Fab vs the engine) was found and handled (installer warning, Fab off in the template). **W2** installer merged. **W3** driver merged (tested against a fake desktop; the live checklist is still pending). **W4** batch merged. First-run import (W1) merged. Operator docs (manual EN/FR, chapters 4, 14, 15) written.
 
-End-to-end batch on Serre: (result to be filled in)
+End-to-end batch on Serre (2026-12-13, job e2e3, one RTX build node, profile interior, Production, GPU Lightmass forced): every stage done in 1 h 22 min - import 2 min, prepare 64 min (412 audit fixes), bake 6 min (GPU Lightmass 50 s, 251 lightmapped meshes, 24 atlases, no UV warnings), web 9 min (glTF 509 MB, site 356 MB), Quest APK 1 min (404 MB). Two earlier runs found three merge bugs, fixed in 5c5be7f, 59792b6 and 77ffbd2. Open: the interior profile web budgets are exceeded (download 355/250 MB, 794/120 Mpix); the Twinmotion export stage was not part of this run (driver not yet tested live).
 
 | # | Step | Size | Gate (who checks) |
 | --- | --- | --- | --- |

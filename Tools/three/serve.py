@@ -21,7 +21,7 @@ with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "publish_file
     _PF = json.load(_f)
 FALLBACK = {f["name"]: f["fallback"] for f in _PF["scene"]["files"] if f.get("fallback")}
 OPTIONAL = [f["name"] for f in _PF["scene"]["files"] if not f.get("required")] + \
-    [f["name"] for f in _PF["page"]["files"]] + ["impostors.json", "layers.json"]
+    [f["name"] for f in _PF["page"]["files"]] + ["impostors.json", "layers.json", "audio.json"]
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):

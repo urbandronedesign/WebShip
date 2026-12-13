@@ -27,7 +27,7 @@
 param(
     [Parameter(Mandatory = $true)] [string] $Project,
     [string] $Map,
-    [string[]] $Only,                    # collision, gltf, denoise, audit, probes, lights, tour, compress, impostors, shots
+    [string[]] $Only,                    # collision, gltf, denoise, audit, probes, lights, tour, audio, compress, impostors, shots
                                          # (default: all but impostors, which runs by default only with intake.json "web" impostors true)
     [switch] $Serve,                     # after the export: serve and open the browser
     [switch] $ServeOnly,                 # no export: serve the last one
@@ -138,7 +138,7 @@ function Start-Viewer {
 if ($ServeOnly) { Start-Viewer; exit 0 }
 
 # ---------------------------------------------------------------------------------------------- export
-$AllSteps = @("collision", "gltf", "denoise", "audit", "probes", "lights", "tour", "compress", "impostors", "shots")
+$AllSteps = @("collision", "gltf", "denoise", "audit", "probes", "lights", "tour", "audio", "compress", "impostors", "shots")
 # impostors (Docs/VEGETATION.md plan item 7) is opt-in until the viewer draws them: it adds ~19 MB to Serre_GRP01's scene_c
 $steps = $AllSteps | Where-Object { $_ -ne "impostors" }
 $intakeFile = Join-Path $ProjectDir "WebShip\intake.json"
@@ -239,6 +239,27 @@ foreach ($s in $steps) {
         $report.steps["audit"] = [ordered]@{ ok = [bool]$ok; seconds = $secs; result = $text; log = $log }
         if (-not $ok) { $failed += "audit" }
     }
+    elseif ($s -eq "audio") {
+        # the ambient sounds of effects.json (Twinmotion sound anchors): each referenced WAV encoded once to mono Ogg Opus through
+        # ffmpeg (PATH, $env:FFMPEG or a known install; without it the WAVs ship as they are, with a WARN) into three\audio\ +
+        # audio.json (audio_export.mjs). No sounds = SKIP (and a stale audio folder is removed). A FAIL stops nothing else.
+        $log = Join-Path $LogDir ("three-audio-{0:yyyyMMdd-HHmmss}.log" -f (Get-Date))
+        Write-Host ""
+        Write-Host "== audio  (log: $log)"
+        $t0 = Get-Date
+        Push-Location $ThreeTools
+        cmd /c "node audio_export.mjs `"$ProjectDir`" > `"$log`" 2>&1"
+        $code = $LASTEXITCODE
+        Pop-Location
+        $secs = [int]((Get-Date) - $t0).TotalSeconds
+        $line = Select-String -Path $log -Pattern "WEBSHIP_AUDIO (PASS|SKIP|FAIL)" | Select-Object -Last 1
+        $ok = ($code -eq 0) -and $line -and ($line.Line -match "WEBSHIP_AUDIO (PASS|SKIP)")
+        $skip = $line -and ($line.Line -match "WEBSHIP_AUDIO SKIP")
+        $text = if ($line) { ($line.Line -replace "^.*?WEBSHIP_AUDIO (PASS|SKIP|FAIL) ", '') } else { "exit code ${code}: " + ((Get-Content $log -Tail 3) -join " | ") }
+        Write-Host ("   {0} in {1} s: {2}" -f $(if (-not $ok) { "FAIL" } elseif ($skip) { "SKIP" } else { "PASS" }), $secs, $text)
+        $report.steps["audio"] = [ordered]@{ ok = [bool]$ok; seconds = $secs; result = $text; log = $log }
+        if (-not $ok) { $failed += "audio" }
+    }
     elseif ($s -eq "compress") {
         if (-not (Test-Path (Join-Path $Out "scene.glb"))) { Write-Host "== compress: no scene.glb, skipped"; continue }
         $log = Join-Path $LogDir ("three-compress-{0:yyyyMMdd-HHmmss}.log" -f (Get-Date))
@@ -331,7 +352,7 @@ foreach ($s in $steps) {
         $report.steps["shots"] = [ordered]@{ ok = [bool]$ok; seconds = $secs; result = $text; log = $log }
         if (-not $ok) { $failed += "shots" }
     }
-    else { throw "Unknown step '$s' (collision, gltf, denoise, audit, probes, lights, tour, compress, impostors, shots)" }
+    else { throw "Unknown step '$s' (collision, gltf, denoise, audit, probes, lights, tour, audio, compress, impostors, shots)" }
 }
 
 # effects.json (tm-step effects: Twinmotion particle + sound anchors) travels with the export, next to lights.json. It is
@@ -350,6 +371,11 @@ $report.files = [ordered]@{}
 foreach ($f in "collision.glb", "scene.glb", "scene_raw.glb", "scene_c.glb", "probes.json", "lights.json", "effects.json", "tour.json", "credits.json") {
     $p = Join-Path $Out $f
     if (Test-Path $p) { $report.files[$f] = [ordered]@{ mb = [math]::Round((Get-Item $p).Length / 1MB, 1); time = (Get-Item $p).LastWriteTime.ToString("s") } }
+}
+$au = Join-Path $Out "audio"
+if (Test-Path (Join-Path $au "audio.json")) {
+    $sum = (Get-ChildItem $au -Recurse -File | Measure-Object Length -Sum).Sum
+    $report.files["audio"] = [ordered]@{ mb = [math]::Round($sum / 1MB, 1); time = (Get-Item (Join-Path $au "audio.json")).LastWriteTime.ToString("s") }
 }
 $sc = Join-Path $Out "scene_c"
 if (Test-Path (Join-Path $sc "scene.gltf")) {

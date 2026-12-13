@@ -23,7 +23,8 @@ def test_lists_come_from_the_manifest():
     pf = json.loads((ROOT / "Tools" / "three" / "publish_files.json").read_text(encoding="utf-8"))
     assert [n for n, _ in three.SCENE_FILES] == [f["name"] for f in pf["scene"]["files"]]
     assert dict(three.SCENE_FILES)["variants.json"] == "../variants.json"
-    assert three.SCENE_DIRS == ("scene_c", "scene_c_hd")
+    assert three.SCENE_DIRS == ("scene_c", "scene_c_hd", "audio")
+    assert three.SCENE_DIR_MARKERS["audio"] == "audio.json"
     assert "scene.glb" in three.NEVER_PUBLISH
 
 
@@ -32,15 +33,16 @@ def test_make_site_copies_what_the_viewer_reads():
         proj = os.path.join(tmp, "Proj_A")
         src = os.path.join(proj, "WebShip", "three")
         os.makedirs(os.path.join(src, "scene_c", "layers"))
+        os.makedirs(os.path.join(src, "audio"))
         for f in ("collision.glb", "collision.json", "lights.json", "tour.json", "glass_presets.json", "credits.json",
-                  "scene.glb", "scene_c/scene.gltf", "scene_c/layers/base.json"):
+                  "scene.glb", "scene_c/scene.gltf", "scene_c/layers/base.json", "audio/audio.json", "audio/fountain.ogg"):
             Path(src, f).write_text(f, encoding="utf-8")
         Path(proj, "WebShip", "variants.json").write_text('{"project": 1}', encoding="utf-8")
         site = os.path.join(tmp, "site")
         three.make_site(proj, site)
         scene = Path(site, "scene")
         for f in ("collision.glb", "lights.json", "tour.json", "glass_presets.json", "credits.json", "variants.json",
-                  "scene_c/layers/base.json"):
+                  "scene_c/layers/base.json", "audio/audio.json", "audio/fountain.ogg"):
             assert (scene / f).is_file(), f
         assert not (scene / "scene.glb").exists()
         assert json.loads((scene / "variants.json").read_text(encoding="utf-8")) == {"project": 1}

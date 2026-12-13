@@ -61,6 +61,8 @@ SCENE_FILES = tuple((f["name"], f.get("fallback")) for f in _PF["scene"]["files"
 # compress.mjs: scene.gltf + scene_<n>.bin + tex/ (no file near the 100 MB limit); scene_c_hd = the desktop tier (opt-in,
 # shares its geometry with scene_c via ../scene_c/ URIs)
 SCENE_DIRS = tuple(d["name"] for d in _PF["scene"]["dirs"])
+# a folder is published only when its marker file exists (scene_c/scene.gltf; audio/audio.json: the sounds)
+SCENE_DIR_MARKERS = {d["name"]: d.get("marker", "scene.gltf") for d in _PF["scene"]["dirs"]}
 NEVER_PUBLISH = tuple(_PF["scene"]["never"])            # uncompressed / test files
 
 
@@ -213,7 +215,7 @@ def make_site(project_dir: str, site_dir: str | None = None) -> dict:
             shutil.copy2(p, os.path.join(site, "scene", f))
             copied.append(f)
     for d in SCENE_DIRS:
-        if os.path.isfile(os.path.join(src, d, "scene.gltf")):
+        if os.path.isfile(os.path.join(src, d, SCENE_DIR_MARKERS[d])):
             shutil.copytree(os.path.join(src, d), os.path.join(site, "scene", d))
             copied.append(d + "/")
     # the loading screen (viewer/loading.js): the title (intake.json "name") and the thumbnail when there is one

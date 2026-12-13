@@ -13,6 +13,10 @@ SIDECAR_NAME = "webship_blender.json"
 ROLES = ("hide", "glass", "vegetation", "people", "grabbable", "backdrop")
 ROLE_NONE = "none"
 ROLE_PROPERTY = "webship_role"
+# A mirrored placement (negative scale) is a warning for the intake unless the artist says it is meant:
+# this custom property on the object or on one of its collections (nearest wins), or "mirror_ok" in a collection name.
+MIRROR_OK_PROPERTY = "webship_mirror_ok"
+MIRROR_OK_WORD = "mirror_ok"
 
 
 def role_from_names(names):
@@ -32,6 +36,51 @@ def normalize_role(value):
     """A custom property value -> a known role, or None when it is not one."""
     low = str(value or "").strip().lower()
     return low if low in ROLES or low == ROLE_NONE else None
+
+
+def normalize_flag(value):
+    """A custom property value -> True / False, or None when the property is not set (or means nothing)."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        low = value.strip().lower()
+        if low in ("1", "true", "yes", "on", "ok"):
+            return True
+        if low in ("0", "false", "no", "off"):
+            return False
+        return None
+    try:
+        return bool(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def mirror_ok_from_names(names):
+    """True when a collection name carries the word `mirror_ok` (case-insensitive)."""
+    return any(MIRROR_OK_WORD in (n or "").lower() for n in names)
+
+
+def opacity_entry(constant=None, texture=None, vmin=None, vmean=None):
+    """A material row's `opacity`: {"constant": v} (a single value), or {"texture": rel, "min": a, "mean": b}
+    (opacity comes from a map; min / mean over the pixels it covers).  1.0 = opaque."""
+    if texture:
+        return {"texture": texture, "min": round(float(vmin), 4), "mean": round(float(vmean), 4)}
+    return {"constant": round(float(1.0 if constant is None else constant), 4)}
+
+
+def opacity_value(op, constants=None):
+    """The opacity a reader should judge a material by: constant, else the texture's mean, else the legacy
+    constants.opacity, else 1.0 (opaque).  Never raises on a malformed row."""
+    try:
+        if isinstance(op, dict):
+            if op.get("constant") is not None:
+                return float(op["constant"])
+            if op.get("mean") is not None:
+                return float(op["mean"])
+        legacy = (constants or {}).get("opacity")
+        return float(legacy) if legacy is not None else 1.0
+    except (TypeError, ValueError):
+        return 1.0
 
 
 def safe_prim_name(name, mode="replace"):
@@ -113,8 +162,8 @@ def light_entry(kind, energy, color, size=None, spread_deg=None, prim=None, blen
 
 
 def build_sidecar(*, blender, scene, units, exported_at, usd, objects, lights, materials,
-                  cameras, sounds):
-    return {
+                  cameras, sounds, stats=None):
+    out = {
         "schema": SCHEMA,
         "blender": blender,
         "scene": scene,
@@ -127,6 +176,9 @@ def build_sidecar(*, blender, scene, units, exported_at, usd, objects, lights, m
         "cameras": cameras,
         "sounds": sounds,
     }
+    if stats is not None:
+        out["stats"] = stats
+    return out
 
 
 # `materials` kinds: principled (exported as it is), baked (a texture set written under
@@ -140,11 +192,54 @@ def _rel_path_ok(p):
     return isinstance(p, str) and p and not p.startswith("/") and "\\" not in p and ":" not in p
 
 
+def _is_num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _vec3(v):
+    return isinstance(v, (list, tuple)) and len(v) == 3 and all(_is_num(x) for x in v)
+
+
+def _validate_opacity(name, op):
+    """`opacity` is optional (added after schema 1 shipped); when there it is {constant} or {texture, min, mean}."""
+    if op is None:
+        return []
+    if not isinstance(op, dict):
+        return ["material %s: opacity must be an object" % name]
+    if "constant" in op:
+        ok = _is_num(op["constant"]) and 0.0 <= op["constant"] <= 1.0
+        return [] if ok else ["material %s: opacity.constant must be a number in 0..1" % name]
+    errs = []
+    if not _rel_path_ok(op.get("texture")):
+        errs.append("material %s: opacity needs constant, or a relative texture path" % name)
+    for k in ("min", "mean"):
+        if not (_is_num(op.get(k)) and 0.0 <= op[k] <= 1.0):
+            errs.append("material %s: opacity.%s must be a number in 0..1" % (name, k))
+    return errs
+
+
+def validate_stats(stats):
+    """`stats` is optional; the counts a reader needs to skip the stage."""
+    if not isinstance(stats, dict):
+        return ["stats must be an object"]
+    errs = []
+    for k in ("meshes_unique", "triangles_unique", "triangles_placed", "placed_copies"):
+        if not (isinstance(stats.get(k), int) and not isinstance(stats.get(k), bool) and stats[k] >= 0):
+            errs.append("stats.%s must be a non-negative integer" % k)
+    for name, b in (stats.get("blocks") or {}).items():
+        if not (isinstance(b, dict) and isinstance(b.get("triangles"), int) and isinstance(b.get("copies"), int)):
+            errs.append("stats.blocks[%s] needs integer triangles and copies" % name)
+    return errs
+
+
 def validate_material(name, m):
     errs = []
     kind = m.get("kind")
     if kind not in MATERIAL_KINDS:
         return ["material %s: kind must be one of %s, got %r" % (name, "|".join(MATERIAL_KINDS), kind)]
+    errs.extend(_validate_opacity(name, m.get("opacity")))
+    for v in m.get("variants") or []:
+        errs.extend(_validate_opacity(name, v.get("opacity")))
     if kind == "fallback" and not m.get("reason"):
         errs.append("material %s: a fallback needs a reason" % name)
     if kind == "baked":
@@ -183,6 +278,19 @@ def validate_sidecar(sc):
             errs.append("object %s: unknown role %r" % (path, o.get("role")))
         if not isinstance(o.get("frozen_from_rig"), bool):
             errs.append("object %s: frozen_from_rig must be a bool" % path)
+        for k in ("mirrored", "mirror_ok"):
+            if k in o and not isinstance(o[k], bool):
+                errs.append("object %s: %s must be a bool" % (path, k))
+        for k in ("position_m", "bounds_m"):
+            if k in o and not _vec3(o[k]):
+                errs.append("object %s: %s must be 3 numbers" % (path, k))
+        for i, part in enumerate(o.get("parts") or []):
+            if not (isinstance(part, dict) and isinstance(part.get("triangles"), int) and _vec3(part.get("position_m"))
+                    and _vec3(part.get("bounds_m")) and isinstance(part.get("prim"), str)):
+                errs.append("object %s: parts[%d] needs prim, triangles, position_m, bounds_m" % (path, i))
+        if "triangles" in o and not (isinstance(o["triangles"], int) and not isinstance(o["triangles"], bool)
+                                     and o["triangles"] >= 0):
+            errs.append("object %s: triangles must be a non-negative integer" % path)
     for name, l in sc["lights"].items():
         if l.get("type") not in ("SUN", "POINT", "SPOT", "AREA"):
             errs.append("light %s: unknown type %r" % (name, l.get("type")))
@@ -202,9 +310,15 @@ def validate_sidecar(sc):
     if not isinstance(sc["cameras"], list):
         errs.append("cameras must be a list")
     else:
+        for c in sc["cameras"]:
+            for k in ("position_m", "rotation_deg"):
+                if k in c and not _vec3(c[k]):
+                    errs.append("camera %s: %s must be 3 numbers" % (c.get("name"), k))
         actives = [c for c in sc["cameras"] if c.get("active")]
         if sc["cameras"] and (len(actives) > 1 or (actives and not sc["cameras"][0].get("active"))):
             errs.append("the active camera must come first, and only once")
+    if "stats" in sc:
+        errs.extend(validate_stats(sc["stats"]))
     if not isinstance(sc["sounds"], list):
         errs.append("sounds must be a list")
     else:

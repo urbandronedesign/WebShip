@@ -107,6 +107,42 @@ errs = sc.validate_sidecar(dict(good, material_atlases=[{"mesh": "A", "textures"
 check(errs, "atlas with an absolute path is caught")
 check(sc.validate_material("x", {"kind": "baked", "variants": [{"textures": {}}]}) == [],
       "variants alone are a texture set")
+# --- optional additions (after schema 1 shipped): stats, per-object numbers, camera pose, material opacity
+check(sc.normalize_flag(1) is True and sc.normalize_flag("Yes") is True and sc.normalize_flag("off") is False
+      and sc.normalize_flag(None) is None and sc.normalize_flag("maybe") is None, "mirror_ok flag values")
+check(sc.mirror_ok_from_names(["Props", "Mirror_OK pairs"]) and not sc.mirror_ok_from_names(["Props"]), "mirror_ok in a collection name")
+check(sc.opacity_entry(0.4) == {"constant": 0.4} and sc.opacity_entry() == {"constant": 1.0}
+      and sc.opacity_entry(texture="textures/a.png", vmin=0.0, vmean=0.5) == {"texture": "textures/a.png", "min": 0.0, "mean": 0.5},
+      "opacity_entry shapes")
+check(sc.opacity_value({"constant": 0.2}) == 0.2 and sc.opacity_value({"texture": "t.png", "min": 0, "mean": 0.6}) == 0.6
+      and sc.opacity_value(None, {"opacity": 0.5}) == 0.5 and sc.opacity_value(None) == 1.0 and sc.opacity_value("junk") == 1.0,
+      "opacity_value: constant, map mean, legacy constants, opaque")
+rich = sc.build_sidecar(
+    blender="5.3.0", scene="S", units={"system": "METRIC", "scale_length": 1.0},
+    exported_at="2026-12-13T00:00:00Z", usd="S.usdc",
+    objects={"/root/Cube": {"role": "none", "frozen_from_rig": False, "mirrored": True, "mirror_ok": True,
+                            "triangles": 12, "position_m": [1, 2, 3], "bounds_m": [2, 2, 2]}},
+    lights={}, materials={"glass": {"kind": "baked", "textures": {}, "opacity": {"constant": 0.3}},
+                          "leaf": {"kind": "baked", "textures": {"opacity": "textures/leaf_opacity.png"},
+                                   "opacity": {"texture": "textures/leaf_opacity.png", "min": 0.0, "mean": 0.6}}},
+    cameras=[{"name": "c", "active": True, "prim": None, "position_m": [0, -8, 2], "rotation_deg": [80, 0, 15]}], sounds=[],
+    stats={"meshes_unique": 1, "triangles_unique": 12, "triangles_placed": 12, "placed_copies": 1,
+           "blocks": {"Cube": {"kind": "mesh", "triangles": 12, "copies": 1}}})
+check(sc.validate_sidecar(rich) == [], "a sidecar with every new optional field validates: %s" % sc.validate_sidecar(rich))
+check(sc.validate_sidecar(good) == [] and "stats" not in good, "an old sidecar (none of them) still validates")
+import copy
+for label, edit in (("mirrored not a bool", lambda d: d["objects"]["/root/Cube"].update(mirrored="yes")),
+                    ("position_m of two numbers", lambda d: d["objects"]["/root/Cube"].update(position_m=[1, 2])),
+                    ("negative triangles", lambda d: d["objects"]["/root/Cube"].update(triangles=-1)),
+                    ("camera rotation_deg of strings", lambda d: d["cameras"][0].update(rotation_deg=["a", 0, 0])),
+                    ("opacity out of range", lambda d: d["materials"]["glass"].update(opacity={"constant": 2})),
+                    ("opacity map with an absolute path", lambda d: d["materials"]["leaf"].update(
+                        opacity={"texture": "/abs.png", "min": 0, "mean": 0})),
+                    ("stats without a count", lambda d: d["stats"].pop("triangles_placed"))):
+    d = copy.deepcopy(rich)
+    edit(d)
+    check(sc.validate_sidecar(d), "%s is caught" % label)
+
 bad = {k: v for k, v in good.items() if k != "units"}
 check(any("units" in e for e in sc.validate_sidecar(bad)), "missing key caught")
 

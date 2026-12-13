@@ -183,6 +183,20 @@ mat_glass, nt, out = fresh_material("MatGlass")
 gl = nt.nodes.new("ShaderNodeBsdfGlass")
 nt.links.new(gl.outputs[0], out.inputs["Surface"])
 
+# a cut-out: a checker decides where the surface is there (opacity comes out as a MAP in UV mode)
+mat_cut, nt, out = fresh_material("MatCutout")
+d = nt.nodes.new("ShaderNodeBsdfDiffuse")
+tr = nt.nodes.new("ShaderNodeBsdfTransparent")
+ms = nt.nodes.new("ShaderNodeMixShader")
+ck = nt.nodes.new("ShaderNodeTexChecker")
+ck.inputs["Scale"].default_value = 4.0
+tc = nt.nodes.new("ShaderNodeTexCoord")
+nt.links.new(tc.outputs["UV"], ck.inputs["Vector"])
+nt.links.new(ck.outputs["Fac"], ms.inputs[0])
+nt.links.new(tr.outputs[0], ms.inputs[1])
+nt.links.new(d.outputs[0], ms.inputs[2])
+nt.links.new(ms.outputs[0], out.inputs["Surface"])
+
 img = bpy.data.images.new("checker_src", 64, 64)
 img.generated_type = "COLOR_GRID"
 img.filepath_raw = os.path.join(tmp, "checker_src.png")
@@ -221,6 +235,7 @@ add("sphere", "BlackGlossyBall", mat_black, (15, 0, 1))
 add("sphere", "ChromeBall", mat_chrome, (18, 0, 1))
 flat = add("plane", "UniformPlane", mat_flat, (21, 0, 1))
 add("plane", "GlossyCheckerPlane", mat_gtex, (24, 0, 1))
+add("plane", "CutoutPlane", mat_cut, (30, 0, 1))
 mat_uv2 = mat_uv.copy()                              # the same look under another name: one file
 mat_uv2.name = "MatNoiseUV2"
 add("plane", "UvPlane2", mat_uv2, (27, 0, 1))
@@ -428,6 +443,18 @@ check(ec is not None and abs(ec[0] - 5.0) < 0.05 and abs(ec[1] - 2.5) < 0.05,
 glass = M.get("MatGlass", {})
 check(glass.get("glass") and "opacity" in (glass.get("textures") or {}),
       "glass: flagged, see-through opacity as a texture (the exporter drops a constant): %s" % glass)
+
+# opacity (sidecar.opacity_entry): a constant for a uniform bake, a map's min / mean for a cut-out, in UV and mesh mode
+op_glass = glass.get("opacity") or {}
+check(0.0 < op_glass.get("constant", 1.0) < 0.99, "glass: opacity constant below 0.99: %s" % op_glass)
+cut = (M.get("MatCutout") or {}).get("opacity") or {}
+check("texture" in cut and cut.get("min", 1.0) < 0.05 and 0.3 < cut.get("mean", 0.0) < 0.7
+      and (cut.get("texture") or "").startswith("textures/"), "cut-out: an opacity map with min ~0 and mean ~0.5: %s" % cut)
+mo = (M.get("MatUniformGenerated") or {}).get("opacity") or {}
+check(M.get("MatUniformGenerated", {}).get("mode") == "mesh" and abs(mo.get("constant", -1) - 0.5) < 0.02,
+      "mesh-mode material: opacity from its atlas (uniform 0.5): %s" % M.get("MatUniformGenerated"))
+check(M["MatNoiseUV"].get("opacity") == {"constant": 1.0}, "an opaque bake says so: %s" % M["MatNoiseUV"].get("opacity"))
+check(all("opacity" in m for m in M.values() if m["kind"] in ("baked", "fallback")), "every baked / fallback row has an opacity")
 
 # USD: every material's preview surface has a texture or a constant; baked textures exist
 from pxr import Usd, UsdShade  # noqa: E402

@@ -100,7 +100,7 @@ try:
 except Exception:  # Blender always ships numpy; the guard keeps the import error readable
     np = None
 
-BAKE_VERSION = 3                        # part of every cache key: bump it when the rewrite rules change
+BAKE_VERSION = 4                        # part of every cache key: bump it when the rewrite rules change
 GLASS_OPACITY = 0.2                     # glass has no preview-surface equivalent: a see-through tint
 BAKED_DIR = "textures"                  # relative to the USD (= the exporter's own textures folder)
 UV_ATLAS = "WSBake"
@@ -1243,6 +1243,7 @@ class _Session:
         """results -> {'textures': {ch: relpath}, 'constants': {ch: value}, 'emission_strength': x}"""
         textures, consts = {}, {}
         strength = 1.0
+        op_stats = None                       # (min, mean) of an opacity MAP, over the pixels it covers
         for ch, (kind, val) in results.items():
             if kind == "c":
                 if val is not None:
@@ -1282,6 +1283,8 @@ class _Session:
             rel = "%s/%s_%s.png" % (BAKED_DIR, stem, ch)
             _write_png(os.path.join(self.out_dir, *rel.split("/")), enc.astype(np.float32), res)
             textures[ch] = self.dedupe(rel)
+            if ch == "opacity":
+                op_stats = (float(enc[cover][:, 0].min()), float(enc[cover][:, 0].mean()))
         uniform = not textures                # every channel constant (before the opacity tile)
         # Blender's USD exporter writes opacity 1 for an UNLINKED Alpha (5.1-5.3), so a
         # constant partial opacity (glass) goes out as a tiny texture it does follow.
@@ -1292,7 +1295,12 @@ class _Session:
                        np.full((8 * 8, 3), float(op), np.float32), 8)
             textures["opacity"] = self.dedupe(rel)
             del consts["opacity"]
-        return {"textures": textures, "constants": consts, "uniform": uniform,
+            opacity = {"constant": round(float(op), 4)}      # uniform: the tile only makes Blender's exporter follow it
+        elif "opacity" in textures and op_stats is not None:
+            opacity = {"texture": textures["opacity"], "min": round(op_stats[0], 4), "mean": round(op_stats[1], 4)}
+        else:
+            opacity = {"constant": round(float(op if op is not None else 1.0), 4)}
+        return {"textures": textures, "constants": consts, "uniform": uniform, "opacity": opacity,
                 "emission_strength": round(strength, 6) if "emission" in textures else None}
 
 
@@ -1875,6 +1883,8 @@ def _bake_all(sess, info, keyname, mat_users, atlas_meshes, result, opts, made, 
             if chans.get("glass"):
                 entry["glass"] = True
             v = {"textures": chans["textures"], "constants": chans["constants"]}
+            if chans.get("opacity"):
+                v["opacity"] = chans["opacity"]
             if chans.get("emission_strength"):
                 v["emission_strength"] = chans["emission_strength"]
             if multi_i:
@@ -1969,6 +1979,8 @@ def _bake_all(sess, info, keyname, mat_users, atlas_meshes, result, opts, made, 
             if chans is not None:
                 rec["textures"] = chans["textures"]
                 rec["constants"] = chans["constants"]
+                if chans.get("opacity"):
+                    rec["opacity"] = chans["opacity"]
                 if chans.get("emission_strength"):
                     rec["emission_strength"] = chans["emission_strength"]
                 if chans.get("glass"):
@@ -2261,6 +2273,24 @@ def _prim(root, name):
     return root + "/_materials/" + re.sub(r"[^A-Za-z0-9_]", "_", name)
 
 
+def _material_opacity(e, atlases):
+    """The row's `opacity` (sidecar.opacity_entry): a UV bake's own (the most transparent variant), a mesh-mode
+    material's from the atlases that carry it (the most transparent: an atlas mixes the mesh's slots), a fallback's
+    constant 1.  None for `principled` (the exporter reads the node) and for a bake that never produced one."""
+    if e["kind"] == "fallback":
+        return {"constant": float((e.get("constants") or {}).get("opacity", 1.0))}
+    if e["kind"] != "baked":
+        return None
+    if e.get("mode") == "mesh":
+        ops = [r["opacity"] for r in atlases if r.get("mesh") in (e.get("atlases") or []) and not r.get("error")
+               and r.get("opacity")]
+    else:
+        ops = [x["opacity"] for x in ([e] + list(e.get("variants") or [])) if x.get("opacity")]
+    if not ops:
+        return {"constant": float((e.get("constants") or {}).get("opacity", 1.0))}
+    return min(ops, key=lambda o: o["constant"] if "constant" in o else o["mean"])
+
+
 def apply_to_sidecar(sidecar, result, root_prim="/root"):
     """Replace the sidecar's `materials` with the bake result (keyed on the ORIGINAL names):
     kind principled | baked (texture set, constants, or per-mesh atlases) | fallback (reason)."""
@@ -2279,6 +2309,9 @@ def apply_to_sidecar(sidecar, result, root_prim="/root"):
                 row[k] = e[k]
         if e["kind"] == "baked" and "textures" not in row and e.get("mode") == "uv":
             row["textures"] = {}
+        op = _material_opacity(e, result.get("atlases", []))
+        if op is not None:
+            row["opacity"] = op
         if e.get("variants"):
             row["variants"] = [dict({k: x for k, x in v.items() if k != "suffix"},
                                     prim=_prim(root_prim, v.get("material", ""))) for v in e["variants"]]
@@ -2288,7 +2321,7 @@ def apply_to_sidecar(sidecar, result, root_prim="/root"):
     for r in result.get("atlases", []):
         a = {k: r[k] for k in ("mesh", "mesh_exported", "resolution", "objects", "materials", "textures",
                                "constants", "emission_strength", "glass", "error", "notes", "seconds",
-                               "variant", "values", "constant")
+                               "variant", "values", "constant", "opacity")
              if k in r}
         a["prims"] = [_prim(root_prim, n) for n in r.get("material_names", [])]
         atl.append(a)

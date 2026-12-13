@@ -41,6 +41,7 @@ import { nearFirst } from './viewer/loading.js';
 import { nodeKeys } from './extract_layer.mjs';
 import { packCollisionFile } from './collision_pack.mjs';
 import { coverageMipChain, cutoffFor } from './alpha_mips.mjs';
+import { toksvigCandidates, encodeToksvigKtx } from './toksvig_mips.mjs';
 import { encodeLightmapKtx } from './lightmap_ktx.mjs';
 import { classifyTextures, materialExtents, mipFilter, ktx2Info, CLASSES, POLICY_DEFAULTS } from './texture_policy.mjs';
 import { planMerge, applyMerge, unsharePrimitives, variantsNamesOf, MERGE_DEFAULTS } from './merge_static.mjs';
@@ -393,6 +394,50 @@ const coverageMipsStep = (pol, colourCap, stats) => async doc => {
     await Promise.all(Array.from({ length: Math.min(4, jobs.length) }, work));
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 };
+// Toksvig roughness mips (toksvig_mips.mjs; Docs/PLAN_BLENDER_BAKE.md 6e item 7): a metallicRoughness texture paired with
+// exactly one normal map (same UV set, no transform, same aspect, roughnessFactor 1; toksvigCandidates) gets its own chain,
+// green widened per level by the normal map's averaged-normal length, encoded as its policy says (ETC1S or UASTC) but
+// linear; toktx then skips it (already KTX2). The rest keep toktx's chain and are listed. OFF by default until it has
+// been through a full compress run and measured on Serre (2026-12-13): "web" toksvig_mips true or --toksvig turns it on.
+const toksvigMips = (webCfg.toksvig_mips === true || args.includes('--toksvig')) && !args.includes('--no-toksvig');
+const toksvigStep = (pol, colourCap, stats) => async doc => {
+  const mats = [];
+  for (const m of doc.getRoot().listMaterials()) {
+    const mr = m.getMetallicRoughnessTexture();
+    if (!mr) continue;
+    const n = m.getNormalTexture(), mi = m.getMetallicRoughnessTextureInfo(), ni = m.getNormalTextureInfo();
+    mats.push({ mr, normal: n, mrTexCoord: mi.getTexCoord(), nTexCoord: n ? ni.getTexCoord() : -1,
+      mrTransform: !!mi.getExtension('KHR_texture_transform'), nTransform: !!(n && ni.getExtension('KHR_texture_transform')),
+      roughnessFactor: m.getRoughnessFactor(), mrSize: mr.getSize(), nSize: n ? n.getSize() : null });
+  }
+  const cand = toksvigCandidates(mats);
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-toksvig-'));
+  try {
+    for (const [t, c] of cand) {
+      const p = pol.get(t), name = t.getName() || t.getURI();
+      if (c.skip) { stats.push({ name, skip: c.skip }); continue; }
+      if (!p || p.reuse || !['image/png', 'image/jpeg'].includes(t.getMimeType()) || !['image/png', 'image/jpeg'].includes(c.normal.getMimeType())) {
+        stats.push({ name, skip: 'not a source image here (reused or already encoded)' }); continue;
+      }
+      const sz = t.getSize();
+      const [fw, fh] = fitWithin(sz, [colourCap, colourCap]);
+      const r = await encodeToksvigKtx({ sharp, runKtx, fs, path, tmp, tag: String(stats.length), mrImage: t.getImage(), normalImage: c.normal.getImage(),
+        size: [ceil4(fw), ceil4(fh)], mode: p.mode, rdoLambda, etc1sQ, threads: Math.max(2, Math.round(os.cpus().length / 4)) });
+      if (r.error) { console.warn(`WARN toksvig mips: ktx failed on ${name} (toktx's own mips instead): ${r.error}`); stats.push({ name, skip: 'ktx failed' }); continue; }
+      t.setImage(r.ktx2).setMimeType('image/ktx2');
+      if (t.getURI()) t.setURI(path.basename(t.getURI()) + '.ktx2');
+      const far = r.stats[Math.min(3, r.stats.length - 1)];
+      stats.push({ name, mode: p.mode, levels: r.stats.length + 1, roughL3: far && [+far.meanRoughPlain.toFixed(3), +far.meanRough.toFixed(3)] });
+    }
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+};
+const logToksvig = (stats, label = '') => {
+  if (!stats.length) return;
+  const done = stats.filter(s => !s.skip), skip = stats.filter(s => s.skip);
+  console.log(`${label}toksvig roughness mips: ${done.length} metallicRoughness textures` +
+    (done.length ? ` (level 3 mean roughness plain -> adjusted: ${done.map(s => `${s.name} ${s.roughL3 ? s.roughL3.join(' -> ') : '-'}`).join('; ')})` : '') +
+    (skip.length ? `; ${skip.length} kept toktx's chain: ${skip.map(s => `${s.name} (${s.skip})`).join(', ')}` : ''));
+};
 // Lightmaps: their own step (lightmap_ktx.mjs): the exported RGB is sRGB-encoded, so the KTX2 is an sRGB format and the mips
 // are filtered in linear light; toktx would tag it linear (a lightmap has no material slot) and average the codes.
 const lightmapStep = pol => async doc => {
@@ -417,7 +462,7 @@ const logCoverage = (stats, label = '') => {
     `largest gap to the top on levels >= 16x16: ${pct(Math.max(...stats.map(s => s.worst)))}` +
     (stats.some(s => s.mixed) ? `; ${stats.filter(s => s.mixed).length} shared by materials with different cutoffs (the most common used)` : ''));
 };
-const ktxSteps = (pol, colourCap, stats = []) => {
+const ktxSteps = (pol, colourCap, stats = [], tkStats = []) => {
   const sizeCap = [colourCap, colourCap];
   const common = { encoder: sharp, mipmaps: true, filter };
   const uastc = (cls, extra) => toktx({ ...common, mode: Mode.UASTC, level: 2, zstd: 18, pattern: new RegExp(`^${TAG}${cls}_uastc_`), ...extra });
@@ -425,6 +470,7 @@ const ktxSteps = (pol, colourCap, stats = []) => {
   const normalCaps = [...new Set([...pol.values()].filter(p => /^normal/.test(p.cls)).map(p => p.cap || 0))];
   return [
     ...(coverageMips ? [coverageMipsStep(pol, colourCap, stats)] : []),
+    ...(toksvigMips ? [toksvigStep(pol, colourCap, tkStats)] : []),
     lightmapStep(pol),
     ...normalCaps.map(c => uastc(`normal_(near|far)_uastc_c${c}`, { rdo: true, rdoLambda: 1, resize: c ? [c, c] : sizeCap,
       pattern: new RegExp(`^${TAG}normal_(near|far)_uastc_c${c}_`) })),
@@ -440,8 +486,8 @@ const questKeys = new Map();
 if (tiers) for (const [t, p] of policy) questKeys.set(t, encodingKey(p, originals.get(t).size, cap));
 const tagged = tagPolicy(policy);
 const steps = [];
-const covStats = [];
-if (doKtx) steps.push(...ktxSteps(policy, cap, covStats));
+const covStats = [], tkStats = [];
+if (doKtx) steps.push(...ktxSteps(policy, cap, covStats, tkStats));
 // quantizeGeneric 16: the merged meshes' per-vertex lightmap entries (_LM_*, merge_static.mjs) inside [-1, 1] are
 // quantized as generic attributes (12 bits by default: coordinateScaleBias off by a texel of a 4096 atlas)
 // quantize() needs every primitive in one mesh (merge_static.mjs unsharePrimitives: a shared one is rescaled for its first
@@ -457,6 +503,7 @@ doc.setLogger(new (class extends Logger {
 await doc.transform(...steps);
 doc.setLogger(docLogger);
 logCoverage(covStats);
+logToksvig(tkStats);
 if (quiet.n) console.log(`quantize: ${quiet.n} per-vertex lightmap attributes outside [-1, 1] kept as float (merged meshes)`);
 
 // per-class report: count and MB after compression, plus mips and codec read back from the KTX2 headers
@@ -613,8 +660,10 @@ if (tiers) {
   console.log(`HD tier: colour cap ${hdCaps.colour}, normals ${hdCaps.normal}, UASTC colour ~${policyHd.nearUastcMB.toFixed(0)} MB estimated (near_colour_mb_hd ${hdCaps.nearColourMB}); ` +
     `${policyHd.demoted.length} textures demoted to ETC1S; ${reused} of ${policyHd.size} textures reuse the Quest encoding`);
   const covStatsHd = [];
-  if (doKtx) await doc.transform(...ktxSteps(policyHd, hdCaps.colour, covStatsHd));
+  const tkStatsHd = [];
+  if (doKtx) await doc.transform(...ktxSteps(policyHd, hdCaps.colour, covStatsHd, tkStatsHd));
   logCoverage(covStatsHd, 'HD ');
+  logToksvig(tkStatsHd, 'HD ');
   const { textureClasses: hdClasses } = classReport(policyHd, taggedHd, 'HD ');
   const isNearHd = t => { const p = policyHd.get(t); return !p || !/_far$/.test(p.cls); };
   [...doc.getRoot().listTextures()].sort((a, b) => Number(isNearHd(b)) - Number(isNearHd(a))).forEach((t, i) =>

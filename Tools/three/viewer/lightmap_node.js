@@ -7,11 +7,13 @@
 //  - envNode = the probe's cube (PMREM'd by pmremTexture), box-projected; with a lightmap the environment is used
 //    for reflections only (its diffuse part would add to the lightmap).
 // Use: applyEpicLightmaps(gltf, makeNodeMaterial) (lightmap.js), then assignMaterials(..., makeNodeMaterial).
-import { MeshStandardNodeMaterial, EnvironmentNode, IrradianceNode, Vector4 } from 'three/webgpu';
+import { MeshStandardNodeMaterial, EnvironmentNode, IrradianceNode, Vector4, Vector3, Vector2 } from 'three/webgpu';
 import { texture, uv, uniform, vec2, vec3, vec4, exp2, max, min, dot, normalize, pmremTexture, reflectVector, positionWorld,
   Fn, attribute, normalWorld, uniformArray, getShIrradianceAt, normalView, positionViewDirection, roughness, saturate, pow, float,
-  ivec2, int, varying, instanceIndex } from 'three/tsl';
-import { LOG_BLACK_POINT, DIRECTIONALITY_OFF, hasDirectional, coef1, LM_OPTS, SPEC_OCC, specOccUniforms } from './lightmap_decode.js';
+  ivec2, int, varying, instanceIndex, clamp, smoothstep, mix, select, materialRoughness, sqrt } from 'three/tsl';
+import { LOG_BLACK_POINT, DIRECTIONALITY_OFF, hasDirectional, coef1, LM_OPTS, SPEC_OCC, specOccUniforms, PROBE_NORM, probeNormVec,
+  SPEC_AA } from './lightmap_decode.js';
+import { probeShUniform } from './probes.js';
 import { layerRoom } from './light_layers_plan.js';
 
 class SpecularOnlyEnvironmentNode extends EnvironmentNode {
@@ -29,11 +31,37 @@ class SpecularOnlyEnvironmentNode extends EnvironmentNode {
 // setSpecOcclusion; `irradiance` = the diffuse indirect node of the material
 const soRef = uniform(specOccUniforms().ref), soK = uniform(specOccUniforms().k);
 SPEC_OCC.listeners.add(({ k, ref }) => { soRef.value = ref; soK.value = k; });
-const specOcc = irradiance => {
-  const ao = saturate(dot(irradiance, vec3(0.2126, 0.7152, 0.0722)).div(soRef));
+const LUM = vec3(0.2126, 0.7152, 0.0722);
+const specOcc = (irradiance, aoIn = null) => {
+  const ao = aoIn || saturate(dot(irradiance, LUM).div(soRef));
   const ndv = saturate(dot(normalView, positionViewDirection));
   const so = saturate(pow(ao.add(ndv), exp2(roughness.mul(-16).sub(1))).sub(1).add(ao));
   return saturate(float(1).sub(soK.mul(float(1).sub(so))));
+};
+
+// probe normalisation (lightmap_decode.js PROBE_NORM / PROBE_NORM_GLSL, the same expression): -> { f, ao } nodes; f = the
+// probe radiance's factor, ao = the occlusion left for specOcc. The probe's SH zero (not read yet): f 1, ao as before.
+const pnA = uniform(new Vector3(...probeNormVec()[0])), pnR = uniform(new Vector2(...probeNormVec()[1]));
+export function setProbeNormNodeUniforms() { const [a, b] = probeNormVec(PROBE_NORM); pnA.value.set(...a); pnR.value.set(...b); }
+const probeNorm = (irradiance, sh) => {
+  const pr = dot(getShIrradianceAt(normalWorld, sh), LUM).toVar();
+  const ok = pr.greaterThan(1e-6);
+  const raw = max(dot(irradiance, LUM), 0).div(max(pr, 1e-6)).toVar();
+  const w = mix(pnA.x, float(1), smoothstep(pnR.x, pnR.y, roughness));
+  const f = select(ok, pow(clamp(raw, pnA.y, pnA.z), w), float(1)).toVar();
+  const ao = select(ok, saturate(raw.div(f)), saturate(dot(irradiance, LUM).div(soRef)));
+  return { f, ao };
+};
+
+// geometric specular AA (lightmap_decode.js SPEC_AA / SPEC_AA_GLSL): Tokuyoshi-Kaplanyan from the shading normal's
+// screen-space variance, in place of three's getRoughness geometric term (0.0525 floor kept)
+const saaU = uniform(new Vector2(SPEC_AA.sigma2, SPEC_AA.kappa));
+export function setSpecAANodeUniforms() { saaU.value.set(SPEC_AA.sigma2, SPEC_AA.kappa); }
+const specAA = r => {
+  const dx = normalView.dFdx(), dy = normalView.dFdy();
+  const variance = saaU.x.mul(dot(dx, dx).add(dot(dy, dy)));
+  const a = r.mul(r);
+  return sqrt(sqrt(saturate(a.mul(a).add(min(variance.mul(2), saaU.y))))).min(1);
 };
 
 // direction from the capture point to where the reflection ray leaves the probe box (world space)
@@ -109,6 +137,8 @@ export class LightmappedMaterial extends MeshStandardNodeMaterial {
     }
     // normalWorld in the fragment stage = the shading normal (normal map applied)
     if (!lmTexture && irr) this.irrSh = uniformArray(irr.sh);
+    // probe normalisation: lightmapped + a probe (the probe's SH, a uniform array updated in place by probes.js)
+    if (probe && lmTexture && PROBE_NORM.on) this.probeSh = uniformArray(probeShUniform(probe));
     if (probe) {
       const dir = boxProject(reflectVector, uniform(probe.box.min.clone()), uniform(probe.box.max.clone()),
                              uniform(probe.position.clone()));
@@ -123,6 +153,12 @@ export class LightmappedMaterial extends MeshStandardNodeMaterial {
     this._irr = this.lmTexture ? this.decodeLightMap()
       : this.irrSh ? max(getShIrradianceAt(normalWorld, this.irrSh), vec3(0)) : null;
     return this._irr;
+  }
+
+  // the roughness: three's (0.0525 floor + its geometric term), or with specular AA the floor + Tokuyoshi-Kaplanyan
+  setupVariants(builder) {
+    super.setupVariants(builder);
+    if (SPEC_AA.on) roughness.assign(specAA((this.roughnessNode ? float(this.roughnessNode) : materialRoughness).max(0.0525)));
   }
 
   setupLightMap() {
@@ -158,7 +194,9 @@ export class LightmappedMaterial extends MeshStandardNodeMaterial {
     if (!env || !(this.lmTexture || this.irrSh)) return env;  // no lightmap, no SH: the environment is the ambient too
     // the probe radiance x specular occlusion (a texture node stays one when there is no probe: left as is)
     const irr = this.indirectIrradiance();
-    return new SpecularOnlyEnvironmentNode(this.envNode && irr ? env.envNode.mul(specOcc(irr)) : env.envNode);
+    if (!(this.envNode && irr)) return new SpecularOnlyEnvironmentNode(env.envNode);
+    const pn = this.probeSh ? probeNorm(irr, this.probeSh) : null;
+    return new SpecularOnlyEnvironmentNode(pn ? env.envNode.mul(pn.f).mul(specOcc(irr, pn.ao)) : env.envNode.mul(specOcc(irr)));
   }
 }
 
@@ -173,4 +211,65 @@ export function makeNodeMaterial(src, tex, lm, lmIndex, probe, irr = null) {
     cache.set(key, m);
   }
   return cache.get(key);
+}
+
+// The floor read-back of probe normalisation's calibration (probes.js calibrateProbeNorm) on the WebGPU path: the same
+// decode as plant_ambient.js readFloorIrradiance (one point per hit into a float target, read back once), in TSL. Each
+// point writes its index + 1 into alpha, so the read-back needs no assumption on the framebuffer's row order.
+// Returns Float32Array(n * 3) (NaN for a null hit).
+export async function readFloorIrradianceNode(renderer, hits, { width = 256 } = {}) {
+  const T = await import('three/webgpu');
+  const n = hits.length, out = new Float32Array(n * 3).fill(NaN);
+  if (!n) return out;
+  const W = Math.min(width, n), H = Math.ceil(n / W);
+  const rt = new T.RenderTarget(W, H, { type: T.FloatType, depthBuffer: false, minFilter: T.NearestFilter, magFilter: T.NearestFilter, generateMipmaps: false });
+  const scene = new T.Scene(), cam = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1), made = [];   // WebGPU needs a projection (vertexNode ignores it)
+  const byTex = new Map();
+  hits.forEach((h, i) => { if (h) { if (!byTex.has(h.tex)) byTex.set(h.tex, []); byTex.get(h.tex).push(i); } });
+  for (const [tex, idx] of byTex) {
+    const k = idx.length, f = s => new Float32Array(k * s);
+    const pos = f(3), uvs = f(2), sc = f(4), ad = f(4), sc1 = f(4), ad1 = f(4), nn = f(4);
+    idx.forEach((i, j) => {
+      const h = hits[i];
+      pos.set([((i % W) + 0.5) / W * 2 - 1, (Math.floor(i / W) + 0.5) / H * 2 - 1, i + 1], 3 * j);
+      uvs.set(h.uv, 2 * j); sc.set(h.sc, 4 * j); ad.set(h.ad, 4 * j);
+      if (h.sc1 && h.ad1) { sc1.set(h.sc1, 4 * j); ad1.set(h.ad1, 4 * j); }
+      nn.set([h.normal.x, h.normal.y, h.normal.z, h.sc1 && h.ad1 ? 1 : 0], 4 * j);
+    });
+    const g = new T.BufferGeometry();
+    g.setAttribute('position', new T.BufferAttribute(pos, 3)); g.setAttribute('aUv', new T.BufferAttribute(uvs, 2));
+    g.setAttribute('aSc', new T.BufferAttribute(sc, 4)); g.setAttribute('aAd', new T.BufferAttribute(ad, 4));
+    g.setAttribute('aSc1', new T.BufferAttribute(sc1, 4)); g.setAttribute('aAd1', new T.BufferAttribute(ad1, 4));
+    g.setAttribute('aN', new T.BufferAttribute(nn, 4));
+    const p = attribute('position', 'vec3'), a = n => attribute(n, 'vec4');
+    const uv0 = attribute('aUv', 'vec2');
+    const l0 = texture(tex, uv0).level(0), l1 = texture(tex, uv0.add(vec2(0, 0.5))).level(0);
+    const logL = l0.a.add(l1.a.mul(1 / 255)).sub(0.5 / 255).mul(a('aSc').w).add(a('aAd').w);
+    const L = max(exp2(logL).sub(LOG_BLACK_POINT), 0);
+    const nv = a('aN');
+    const d = select(nv.w.greaterThan(0.5), max(dot(l1.mul(a('aSc1')).add(a('aAd1')), vec4(nv.zyx, 1)), 0), float(DIRECTIONALITY_OFF));
+    const irr = l0.rgb.mul(l0.rgb).mul(a('aSc').xyz).add(a('aAd').xyz).mul(L).mul(d).mul(Math.PI);
+    const mat = new T.MeshBasicNodeMaterial({ depthTest: false, depthWrite: false });
+    mat.vertexNode = vec4(p.xy, 0, 1);
+    mat.outputNode = vec4(irr, varying(p.z));
+    mat.toneMapped = false;
+    const pts = new T.Points(g, mat);
+    pts.frustumCulled = false;
+    scene.add(pts); made.push(g, mat);
+  }
+  const prev = renderer.getRenderTarget(), cc = renderer.getClearColor(new T.Color()), ca = renderer.getClearAlpha();
+  try {
+    renderer.setRenderTarget(rt);
+    renderer.setClearColor(0x000000, 0); renderer.clear(true, false, false);
+    renderer.render(scene, cam);
+    const buf = await renderer.readRenderTargetPixelsAsync(rt, 0, 0, W, H);
+    for (let px = 0; px < W * H; px++) {
+      const i = Math.round(buf[4 * px + 3]) - 1;
+      if (i >= 0 && i < n && hits[i]) out.set([buf[4 * px], buf[4 * px + 1], buf[4 * px + 2]], 3 * i);
+    }
+  } finally {
+    renderer.setRenderTarget(prev); renderer.setClearColor(cc, ca);
+    rt.dispose(); made.forEach(x => x.dispose());
+  }
+  return out;
 }

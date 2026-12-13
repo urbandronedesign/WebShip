@@ -165,3 +165,107 @@ export const SPEC_OCC_GLSL = /* glsl */`
 #endif
 `;
 
+
+// ---- probe normalisation by the lightmap's irradiance (Docs/PLAN_BLENDER_BAKE.md 6e item 4) --------------------------
+// Call of Duty's recipe (Black Ops II, Infinite Warfare: Lazarov / Drobot): a probe's cube is one point of view per
+// room, at one level of light; the lightmap knows the level at every texel. The probe's specular radiance is scaled by
+//   ratio = lum( the lightmap's irradiance at the shading normal ) / lum( the probe's OWN SH irradiance at that normal )
+// clamped to [lo, hi], so a desk in a dark corner reflects a dimmer room and a floor in a sun streak a brighter one,
+// and two neighbouring probes captured at different levels meet at the same level (no seam). The probe's SH is the
+// one probes.js probeSH already computes for the meshes without a lightmap (p.sh, three's LightProbeGenerator, the same
+// irradiance units as the decoded lightmap), times the probe's calibration (probes.js calibrateProbeNorm: the lightmap
+// holds the baked lamps' and the sun's direct light, the capture does not see the lamps, so the raw ratio is biased: 10-20
+// on the Classroom's floor), passed to the material as uniform wsProbeSh[9] (no sampler; zero = uncalibrated = no-op).
+// hi 1 (it only darkens), not CoD's 4: the lightmap's direct sun is in the ratio too, and a sun streak on a floor does not
+// make the room it reflects any brighter. Measured: at 4 / 2 the Classroom's sunlit floor reflected the streaks and the
+// regions under the desks overshot; on Serre_GRP01 the sunlit gravel and the trunks went 0.12-0.18 stop further from UE.
+// At 1 Serre's shaded floor moves 0.19 stop toward UE and nothing sunlit moves. ?probenorm=0.25,2 brightens too.
+// Mirror-like surfaces get less of it: their reflection is the box-projected CONTENT of the probe (a window, a lamp),
+// whose level matters less than its parallax; the exponent on the clamped ratio ramps from `glossy` at roughness
+// rough[0] to 1 at rough[1].
+// Specular occlusion with it (SPEC_OCC_GLSL's `soAo`): Lagarde's ao came from the lightmap's level over the exposure's
+// middle grey, i.e. the SAME quantity normalisation now applies, so keeping both darkened a dim corner twice (ao x ratio,
+// 0.1 x 0.1) and darkened every reflection in a uniformly dim room the probe had already captured dim. With
+// normalisation on, ao is what the normalisation has NOT applied: ratio / factor (the part cut by the clamp, or by the
+// glossy exponent), so a rough surface ends at exactly the ratio and a glossy one at ratio^w x Lagarde's cone term on
+// the rest. Meshes without a lightmap are lit by the probes' SH already (ratio 1): no-op, not compiled in.
+// ?probenorm=0 off (materials compile to the text they had before); ?probenorm=lo,hi[,glossy] tunes.
+export const PROBE_NORM = { on: true, lo: 0.25, hi: 1, glossy: 0.3, rough: [0.05, 0.35] };
+export function probeNormOptions(param) {
+  const o = { on: true, lo: 0.25, hi: 1, glossy: 0.3, rough: [0.05, 0.35] };
+  if (param === '0' || param === 'off') return { ...o, on: false };
+  const v = String(param || '').split(',').map(Number);
+  if (v.length >= 2 && v.slice(0, 2).every(x => x > 0) && v[0] <= v[1]) { o.lo = v[0]; o.hi = v[1]; }
+  if (v.length >= 3 && v[2] >= 0 && v[2] <= 1) o.glossy = v[2];
+  return o;
+}
+const sat01 = x => Math.min(Math.max(x, 0), 1);
+const smooth = (a, b, x) => { const t = sat01((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+// JS twin of PROBE_NORM_GLSL: lmLum / probeLum = the two irradiances' luminance at the shading normal ->
+// { f: the probe radiance's factor, ao: the occlusion left for Lagarde's term }; probeLum 0 (SH not read yet): no-op
+export function probeNorm(lmLum, probeLum, rough, o = PROBE_NORM) {
+  if (!(probeLum > 1e-6)) return { f: 1, ao: null };
+  const raw = Math.max(lmLum, 0) / probeLum;
+  const w = o.glossy + (1 - o.glossy) * smooth(o.rough[0], o.rough[1], rough);
+  const f = Math.pow(Math.min(Math.max(raw, o.lo), o.hi), w);
+  return { f, ao: sat01(raw / f) };
+}
+// shared uniform values: (glossy, lo, hi), (rough0, rough1)
+export const probeNormVec = (o = PROBE_NORM) => [[o.glossy, o.lo, o.hi], [o.rough[0], o.rough[1]]];
+// GLSL, inside SPEC_OCC_GLSL right after soAo (a lightmapped material with a probe, patchProbeNorm). geometryNormal = the
+// shading normal (view space); wsProbeSh = the material's probe's SH; uWsPn = (glossy, lo, hi), uWsPnR = (rough0, rough1)
+export const PROBE_NORM_GLSL = /* glsl */`
+		{
+			float pnPr = dot( shGetIrradianceAt( inverseTransformDirection( geometryNormal, viewMatrix ), wsProbeSh ), vec3( 0.2126, 0.7152, 0.0722 ) );
+			if ( pnPr > 1e-6 ) {
+				float pnRaw = max( dot( irradiance, vec3( 0.2126, 0.7152, 0.0722 ) ), 0.0 ) / pnPr;
+				float pnW = mix( uWsPn.x, 1.0, smoothstep( uWsPnR.x, uWsPnR.y, material.roughness ) );
+				float pnF = pow( clamp( pnRaw, uWsPn.y, uWsPn.z ), pnW );
+				iblRadiance *= pnF;
+				soAo = saturate( pnRaw / pnF );
+			}
+		}
+`;
+// the line of SPEC_OCC_GLSL that PROBE_NORM_GLSL follows (lightmap.js inserts it there, for those materials only)
+export const SO_AO_LINE = 'float soAo = saturate( dot( irradiance, vec3( 0.2126, 0.7152, 0.0722 ) ) / uWsSoRef );';
+export function patchProbeNorm(fragmentShader) {
+  if (fragmentShader.split(SO_AO_LINE).length !== 2) throw new Error('lightmap_decode.js: the specular-occlusion ao line changed: update PROBE_NORM');
+  return fragmentShader.replace(SO_AO_LINE, SO_AO_LINE + PROBE_NORM_GLSL);
+}
+
+// ---- geometric specular anti-aliasing (6e item 7) ------------------------------------------------------------------
+// A glossy surface whose normal changes faster than a pixel (a chrome tube, a bevel, a normal map's bumps seen from afar)
+// samples a different highlight in each pixel and each frame: shimmer, and the WebXR path has no TAA to hide it.
+// Tokuyoshi & Kaplanyan (2019, "Improved Geometric Specular Antialiasing"), as Filament ships it (specularAntiAliasing):
+// the screen-space variance of the SHADING normal (after the normal map) widens the GGX lobe:
+//   variance = sigma2 * ( |dN/dx|^2 + |dN/dy|^2 );  alpha'^2 = saturate( alpha^2 + min( 2 variance, kappa ) )
+// with alpha = roughness^2 (three's roughness is perceptual). It replaces three's own geometric term (the largest
+// derivative of the NON-perturbed normal added to the perceptual roughness), which saw the mesh's curvature but never a
+// normal map; three's 0.0525 floor stays. ?specaa=0 off (three's term, the text as before); ?specaa=<sigma2>[,<kappa>].
+export const SPEC_AA = { on: true, sigma2: 0.5, kappa: 0.3 };   // Filament ships 0.15 / 0.2: too weak here (measured, THREE_VIEWER.md)
+export function specAAOptions(param) {
+  if (param === '0' || param === 'off') return { on: false, sigma2: 0.5, kappa: 0.3 };
+  const v = String(param || '').split(',').map(Number);
+  return { on: true, sigma2: v[0] > 0 ? v[0] : 0.5, kappa: v.length > 1 && v[1] > 0 ? v[1] : 0.3 };
+}
+// JS twin: perceptual roughness (after three's 0.0525 floor), the shading normal's per-pixel differences dx / dy (vec3)
+export function specAARoughness(rough, dx, dy, o = SPEC_AA) {
+  const variance = o.sigma2 * (dx[0] ** 2 + dx[1] ** 2 + dx[2] ** 2 + dy[0] ** 2 + dy[1] ** 2 + dy[2] ** 2);
+  const a = rough * rough;
+  return Math.min(Math.pow(sat01(a * a + Math.min(2 * variance, o.kappa)), 0.25), 1);
+}
+// three's line in lights_physical_fragment (r186) and what replaces it (uWsSpecAA = (sigma2, kappa))
+export const SPEC_AA_THREE = 'material.roughness += geometryRoughness;';
+export const SPEC_AA_GLSL = /* glsl */`
+	{
+		vec3 saaDx = dFdx( normal ), saaDy = dFdy( normal );
+		float saaVar = uWsSpecAA.x * ( dot( saaDx, saaDx ) + dot( saaDy, saaDy ) );
+		float saaA = material.roughness * material.roughness;
+		material.roughness = sqrt( sqrt( saturate( saaA * saaA + min( 2.0 * saaVar, uWsSpecAA.y ) ) ) );
+	}
+`;
+// lights_physical_fragment with SPEC_AA_GLSL in place of three's geometric term (lightmap.js, only when on)
+export function specAAChunk(physical) {
+  if (physical.split(SPEC_AA_THREE).length !== 2) throw new Error('three.js lights_physical_fragment changed: update SPEC_AA');
+  return physical.replace(SPEC_AA_THREE, SPEC_AA_GLSL);
+}

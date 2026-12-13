@@ -89,7 +89,7 @@ def build_sidecar(*, blender, scene, units, exported_at, usd, objects, lights, m
 
 
 # `materials` kinds: principled (exported as it is), baked (a texture set written under
-# textures/baked/, or per-mesh atlases), fallback (could not bake: base colour only, and why),
+# textures/, or per-mesh atlases), fallback (could not bake: base colour only, and why),
 # other (not Principled, export run with the bake off).
 MATERIAL_KINDS = ("principled", "baked", "fallback", "other")
 TEXTURE_CHANNELS = ("base_color", "roughness", "metallic", "normal", "emission", "opacity")

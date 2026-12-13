@@ -1,7 +1,7 @@
 """Headless WebShip export:
 
     blender -b -Y <file.blend> --python Tools/blender/export_blend.py -- --out <dir> [--scene name]
-        [--no-bake] [--bake-cache <dir>] [--bake-device AUTO|GPU|CPU]
+        [--no-bake] [--bake-cache <dir>] [--bake-device AUTO|GPU|CPU] [--bake-variants N]
 
 Non-Principled materials are baked to textures (material_bake.py) unless --no-bake.
 
@@ -33,6 +33,10 @@ def _args():
             if bake is not False:
                 bake["device"] = argv[i + 1]
             i += 2
+        elif argv[i] == "--bake-variants" and i + 1 < len(argv):
+            if bake is not False:
+                bake["variants"] = int(argv[i + 1])
+            i += 2
         else:
             i += 1
     return out, scene, bake
@@ -63,10 +67,11 @@ def main():
         mb = rep.get("material_bake") or {}
         if mb.get("enabled"):
             mc = mb.get("counts") or {}
-            print("WEBSHIP_BLENDER_BAKE principled=%s baked=%s (uv=%s mesh=%s atlases=%s) fallback=%s "
-                  "seconds=%s bakes=%s cache_hits=%s device=%s"
+            print("WEBSHIP_BLENDER_BAKE principled=%s baked=%s (uv=%s mesh=%s atlases=%s constant=%s) fallback=%s "
+                  "variant_sets=%s collection_copies=%s seconds=%s bakes=%s cache_hits=%s device=%s"
                   % (mc.get("principled"), mc.get("baked"), mc.get("baked_uv"), mc.get("baked_mesh"),
-                     mc.get("atlases"), mc.get("fallback"), mb.get("seconds"), mb.get("bakes"),
+                     mc.get("atlases"), mc.get("atlases_constant"), mc.get("fallback"), mc.get("variant_sets"),
+                     mb.get("collection_copies"), mb.get("seconds"), mb.get("bakes"),
                      mb.get("cache_hits"), mb.get("device")))
         return 0
     print("WEBSHIP_BLENDER_EXPORT FAIL " + " | ".join(rep["errors"])[:1500])

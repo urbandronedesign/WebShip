@@ -64,8 +64,8 @@ check(any("kind" in e for e in sc.validate_sidecar(bad)), "unknown material kind
 mats = {
     "keep": {"kind": "principled", "prim": "/root/_materials/keep"},
     "wall": {"kind": "baked", "mode": "uv", "prim": "/root/_materials/wall",
-             "textures": {"base_color": "textures/baked/wall_0123456789_base_color.png",
-                          "normal": "textures/baked/wall_0123456789_normal.png"},
+             "textures": {"base_color": "textures/wall_0123456789_base_color.png",
+                          "normal": "textures/wall_0123456789_normal.png"},
              "constants": {"metallic": 0.0, "roughness": 1.0}},
     "flat": {"kind": "baked", "mode": "uv", "prim": "/root/_materials/flat", "textures": {},
              "constants": {"base_color": [0.5, 0.5, 0.5]}},
@@ -77,7 +77,7 @@ mats = {
               "constants": {"base_color": [0.8, 0.8, 0.8]}},
     "nobake": {"kind": "other", "prim": "/root/_materials/nobake"},
 }
-atl = [{"mesh": "Box21", "resolution": 1024, "textures": {"base_color": "textures/baked/Box21_ab_base_color.png"}},
+atl = [{"mesh": "Box21", "resolution": 1024, "textures": {"base_color": "textures/Box21_ab_base_color.png"}},
        {"mesh": "Broken", "error": "RuntimeError: x"}]
 ok = dict(good, materials=mats, material_atlases=atl)
 check(sc.validate_sidecar(ok) == [], "baked / fallback / atlases pass: %s" % sc.validate_sidecar(ok))
@@ -85,7 +85,7 @@ for label, m in (("fallback without a reason", {"kind": "fallback"}),
                  ("baked with nothing", {"kind": "baked", "mode": "uv"}),
                  ("absolute texture path", {"kind": "baked", "textures": {"base_color": "C:/x/y.png"}}),
                  ("backslash texture path", {"kind": "baked", "textures": {"base_color": "textures\\baked\\y.png"}}),
-                 ("unknown channel", {"kind": "baked", "textures": {"sheen": "textures/baked/y.png"}})):
+                 ("unknown channel", {"kind": "baked", "textures": {"sheen": "textures/y.png"}})):
     errs = sc.validate_sidecar(dict(good, materials={"m": m}))
     check(errs, "%s is caught" % label)
 errs = sc.validate_sidecar(dict(good, material_atlases=[{"mesh": "A", "textures": {"base_color": "/abs.png"}}]))

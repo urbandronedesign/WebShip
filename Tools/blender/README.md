@@ -1,7 +1,8 @@
 # WebShip Export for Blender
 
 Turns the open Blender scene into a USD file plus a sidecar (`webship_blender.json`) that WebShip's
-Unreal intake reads. Plan and contract: `Docs/PLAN_BLENDER.md`. Blender 4.2 and newer (tested on 5.1, 5.2, 5.3).
+Unreal intake reads. Plan and contract: `Docs/PLAN_BLENDER.md`. Blender 4.2 and newer (tested on 4.2 LTS, 5.1, 5.2, 5.3; on 4.2 the USD
+exporter writes collection instances as plain copies: no prototypes).
 
 What it does, in memory (it never saves your `.blend`, and puts back what it touched):
 
@@ -14,7 +15,19 @@ What it does, in memory (it never saves your `.blend`, and puts back what it tou
   against the running Blender's operator; arguments it does not have are listed in the report;
 - writes `webship_blender.json` (roles, lights, materials, cameras, speakers), `export_report.json` / `.md`.
 
-Materials are not baked yet: every material is listed as `principled` or `other`.
+Materials: a Principled BSDF fed by image textures goes out as it is; every other material is baked in
+Cycles to plain textures (base colour, roughness, metallic, normal, emission, opacity) on a Principled
+duplicate (`webship_export/material_bake.py`, rules in its docstring):
+
+- a Glossy closure is a metal when its colour is bright (linear luminance above 0.08-0.12, the real
+  dielectrics' F0 being 0.02-0.08): a black glossy plastic stays plastic, chrome is metal;
+- per-object variation (Object Info Random / Location / Color, Object or Instancer attributes) is kept in
+  at most N variants per instanced collection or per group of objects (`--bake-variants`, default 4):
+  each variant is baked once and an instanced collection gets one local copy per variant;
+- the PNGs are written into `textures/` next to the USD, where the USD exporter looks: each baked image
+  exists once (identical bakes share one file); `<stem>.json` next to them is the bake cache;
+- an atlas that comes out uniform is dropped (the mesh keeps its UVs, with a constant material), and
+  atlas meshes lose their colour attributes (baked in).
 
 ## Install in Blender
 
@@ -27,6 +40,7 @@ Materials are not baked yet: every material is listed as `principled` or `other`
 
 ```
 blender -b -Y <file.blend> --python Tools/blender/export_blend.py -- --out <dir> [--scene <name>]
+        [--no-bake] [--bake-cache <dir>] [--bake-device AUTO|GPU|CPU] [--bake-variants N]
 ```
 
 `-Y` keeps auto-run scripts off: a downloaded `.blend` can carry Python. The last line printed is
@@ -41,6 +55,7 @@ blender -b -Y <file.blend> --python Tools/blender/export_blend.py -- --out <dir>
 ```
 python Tools/blender/tests/test_sidecar.py                                              # no Blender needed
 blender -b -Y --factory-startup --python Tools/blender/tests/test_export.py             # builds a scene in code
+blender -b -Y --factory-startup --python Tools/blender/tests/test_material_bake.py      # the material bake
 ```
 
 ## Prim paths

@@ -1,6 +1,6 @@
 # Plan: baking Blender scenes in Cycles, headless, triggered from WebShip
 
-Status: **proposed 2026-12-13**, decisions BC1–BC8 open (section 8). Spike SB2 (Cycles lightmaps + Unreal preview on
+Status: **decided 2026-12-13** (section 8): the owner chose baking in Blender with Cycles and a Blender plugin for that workflow, after the six-way comparison (6c results); the other decisions follow the recommendations. Spike SB2 (Cycles lightmaps + Unreal preview on
 the Classroom, `E:\UE5Projects\BlendCycles`) is done: section 2. Builds on [PLAN_BLENDER.md](PLAN_BLENDER.md) (USD intake, WebShip Export add-on, sidecar, material bake).
 
 ## 1. Goal
@@ -267,9 +267,11 @@ scenes (C8).
 - **Two bakers to maintain.** The contract (`bake.json` = the same lightmap model as Unreal's) keeps the viewer, layers
   and checks shared; only the producer differs.
 
-## 8. Decisions to take
+## 8. Decisions (owner, 2026-12-13)
 
-| # | Decision | Recommendation |
+The owner: "we should have the baking done in Blender and a plugin to help that workflow" (BC2, BC6), BC1 as recommended, BC3–BC8 as recommended. The Lightmass fallback is GPU Production, not PathTraced (6c results).
+
+| # | Decision | Decided |
 | --- | --- | --- |
 | BC1 | Where Cycles lightmaps go | Web export + native Quest app + an Unreal preview map; the Unreal level and the WebShipXR app keep Lightmass |
 | BC2 | Default baker for Blender scenes | Lightmass until C3's gate passes on the three scenes, then **Cycles by default** for Blender scenes (intake `lighting.baker`) |

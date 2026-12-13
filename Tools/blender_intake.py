@@ -151,6 +151,19 @@ def resolve_project(p: str) -> Path:
     return found[0]
 
 
+def sidecar_counts(result: dict) -> dict:
+    """steps.import: what the sidecar brought (lights converted, roles tagged, sounds), None-free: zeros when there was
+    no sidecar."""
+    li, ro, so = result.get("lights") or {}, result.get("roles") or {}, result.get("sounds") or {}
+    return {"sidecar": result.get("sidecar"),
+            "lights": li.get("converted", 0), "light_units": li.get("units"),
+            "light_per_watt": (li.get("scale") or {}).get("per_watt"), "lights_dropped": li.get("dropped") or [],
+            "lights_unmatched": len(li.get("actors_without_row") or []) + len(li.get("rows_without_actor") or []),
+            "roles": sum(v for k, v in (ro.get("by_role") or {}).items()), "roles_by_kind": ro.get("by_role") or {},
+            "roles_no_consumer": ro.get("no_consumer") or [], "hidden_deleted": ro.get("destroyed", 0),
+            "sounds": so.get("speakers", 0), "sounds_missing": len(so.get("missing") or [])}
+
+
 def write_intake(uproject: Path, source: Path, usd: Path, result: dict, proof: dict, profile: str | None,
                  blend: Path | None) -> Path:
     """intake.json: what the import made (the steps after it read "map"); an existing profile is kept unless one is
@@ -171,7 +184,8 @@ def write_intake(uproject: Path, source: Path, usd: Path, result: dict, proof: d
         "static_mesh_actors": c.get("static_mesh_actors"), "meshes": c.get("meshes"),
         "lightmap_ready": c.get("lightmap_ready"), "lightmap_from_uv0": lm.get("from_uv0"),
         "lightmap_from_geometry": lm.get("from_geometry"), "lightmap_left_to_audit": lm.get("left_to_audit"),
-        "skeletal": len(result.get("flatten", {}).get("skeletal", [])), "map_bytes": proof.get("bytes")}
+        "skeletal": len(result.get("flatten", {}).get("skeletal", [])), "map_bytes": proof.get("bytes"),
+        **sidecar_counts(result)}
     f.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     return f
 
@@ -224,6 +238,10 @@ def main(argv: list[str] | None = None) -> int:
             say(f"  replaced: deleted {p}")
     result = run_import(uproject, usd, map_path, content)
     fl, lm = result["flatten"], result["lightmap"]
+    if result.get("lights"):
+        li = result["lights"]
+        say(f"  lights: {li['converted']} converted ({li['units']}), unmatched actors {li['actors_without_row']}, "
+            f"rows {li['rows_without_actor']}, dome removed {li['removed']['dome']}, sun removed {li['removed']['sun']}")
     say(f"  {result['import']['imported']} imported actors -> {fl['static_mesh_actors']} StaticMeshActors; "
         f"lightmap UVs: {lm['from_uv0']} from UV0, {lm['from_geometry']} from geometry, {lm['already']} already, "
         f"{lm['left_to_audit']} left to the audit; skeletal left: {len(fl['skeletal'])}")
@@ -237,9 +255,11 @@ def main(argv: list[str] | None = None) -> int:
             os.startfile(result["report"])  # noqa: S606
         except OSError:
             pass
+    sc = sidecar_counts(result)
     say(f"{TAG} PASS {map_path}: {c['static_mesh_actors']} StaticMeshActors, {c['meshes']} meshes, "
         f"{c['lightmap_ready']} with lightmap UVs ({usd_intake.share(c['lightmap_ready'], c['meshes']):.0%}), "
-        f"{c['skeletal']} skeletal, {proof['bytes'] // 1024} KB on disk")
+        f"{c['skeletal']} skeletal, {proof['bytes'] // 1024} KB on disk; sidecar: {sc['lights']} lights "
+        f"({sc['light_units']}), {sc['roles']} roles, {sc['sounds']} sounds")
     return 0
 
 

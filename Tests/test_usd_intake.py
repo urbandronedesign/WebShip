@@ -118,6 +118,222 @@ def test_cli_blend_hook():
         raise AssertionError("export_from_blender returned")
 
 
+# ---------------------------------------------------------------- the sidecar: lights, roles, sounds
+
+import json  # noqa: E402
+import math  # noqa: E402
+import tempfile  # noqa: E402
+
+
+def near(a, b, tol=1e-6):
+    return abs(a - b) <= tol * max(1.0, abs(b))
+
+
+def test_light_table_scene():
+    """LIGHT TABLE, 'scene' units: Blender watts as lumens (glTF-IO COMPAT: W / 4pi candela), W/m2 as lux."""
+    p = ui.convert_light({"type": "POINT", "power_w": 60.0, "color": [1.0, 0.88878, 0.755245], "size": 0.08})
+    assert p["kind"] == "point" and p["units"] == "lumens" and near(p["intensity"], 60.0)
+    assert near(p["peak_cd"], 60 / (4 * math.pi)) and near(p["source_radius_cm"], 8.0)
+    assert p["color"] == [255, 242, 225], p["color"]            # the byte values Unreal's own importer wrote for it
+    assert 100.0 <= p["attenuation_cm"] <= 10000.0
+    s = ui.convert_light({"type": "SUN", "power_w": 3.0, "color": [1, 1, 1], "size": 0.5})
+    assert s["kind"] == "sun" and s["units"] == "lux" and near(s["intensity"], 3.0) and near(s["source_angle_deg"], 0.5)
+    r = ui.convert_light({"type": "AREA", "power_w": 1963.495361, "color": [1, 1, 1], "size": [0.75, 8.3]})
+    assert r["kind"] == "rect" and near(r["intensity"], 1963.495361) and near(r["width_cm"], 75.0) \
+        and near(r["height_cm"], 830.0)
+    sq = ui.convert_light({"type": "AREA", "power_w": 10, "color": [1, 1, 1], "size": 0.5})
+    assert near(sq["width_cm"], 50.0) and near(sq["height_cm"], 50.0), "a square / disk light has one size"
+
+
+def test_light_table_spec():
+    """'spec' = x683 (glTF-IO PBR_WATTS_TO_LUMENS): 1 W/m2 -> 683 lux, a 60 W point -> 40 980 lm = 3 261 cd."""
+    assert ui.WATTS_TO_LUMENS == {"scene": 1.0, "spec": 683.0}
+    s = ui.convert_light({"type": "SUN", "power_w": 1.0, "color": [1, 1, 1], "size": 0.5}, "spec")
+    assert near(s["intensity"], 683.0)
+    p = ui.convert_light({"type": "POINT", "power_w": 60.0, "color": [1, 1, 1], "size": 0.08}, "spec")
+    assert near(p["intensity"], 60 * 683) and near(p["peak_cd"], 60 * 683 / (4 * math.pi))
+    assert p["attenuation_cm"] == 10000.0, "a 3 000 cd lamp's radius is capped"
+    try:
+        ui.convert_light({"type": "POINT", "power_w": 1, "color": [1, 1, 1]}, "photometric")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("an unknown convention was accepted")
+
+
+def test_light_spot_keeps_the_candela():
+    """Unreal spreads a spot's lumens over its cone, Blender does not: the lumens are scaled so the candela matches."""
+    row = {"type": "SPOT", "power_w": 100.0, "color": [1, 1, 1], "size": 0.05, "spread_deg": 90.0, "spot_blend": 0.0}
+    for units, k in (("scene", 1.0), ("spec", 683.0)):
+        c = ui.convert_light(row, units)
+        half = 45.0
+        ue_cd = c["intensity"] / (2 * math.pi * (1 - math.cos(math.radians(half))))   # Unreal's lumens -> candela
+        assert near(ue_cd, 100 * k / (4 * math.pi)), (units, ue_cd)
+        assert near(c["outer_cone_deg"], 45.0) and near(c["inner_cone_deg"], 45.0), "no blend = a hard edge"
+    soft = ui.convert_light({**row, "spot_blend": 0.5})
+    # Blender's smooth edge: cosine of the angle from cos(half) up by (1 - cos(half)) x blend
+    assert near(math.cos(math.radians(soft["inner_cone_deg"])), math.cos(math.radians(45)) + (1 - math.cos(math.radians(45))) / 2)
+    wide = ui.convert_light({**row, "spread_deg": 179.0})
+    assert wide["outer_cone_deg"] == 80.0, "Unreal's outer cone stops at 80 degrees"
+
+
+def test_light_scale_sun_matched():
+    """sun_matched: lumens = W x webship_sun / blender_sun; Blender's sun lands on WebShip's sun, every lamp keeps its ratio."""
+    rows = {"sun": {"type": "SUN", "power_w": 1.0}, "lamp": {"type": "POINT", "power_w": 60.0}}
+    sc = ui.light_scale("sun_matched", rows, 3.14)
+    assert near(sc["per_watt"], 3.14) and sc["blender_sun_w_m2"] == 1.0 and sc["fallback"] is None
+    sun = ui.convert_light(rows["sun"] | {"color": [1, 1, 1], "size": 0.5}, "sun_matched", sc["per_watt"])
+    assert near(sun["intensity"], 3.14), "Blender's sun is WebShip's sun"
+    lamp = ui.convert_light(rows["lamp"] | {"color": [1, 1, 1], "size": 0.1}, "sun_matched", sc["per_watt"])
+    assert near(lamp["intensity"], 60 * 3.14)
+    # the ratio lamp : sun is the SPEC (683) one, whatever the scale
+    spec_sun = ui.convert_light(rows["sun"] | {"color": [1, 1, 1], "size": 0.5}, "spec")["intensity"]
+    spec_lamp = ui.convert_light(rows["lamp"] | {"color": [1, 1, 1], "size": 0.1}, "spec")["intensity"]
+    assert near(lamp["intensity"] / sun["intensity"], spec_lamp / spec_sun)
+    # a brighter Blender sun dims the lamps against it: lumens = W x 3.14 / S
+    sc4 = ui.light_scale("sun_matched", {"sun": {"type": "SUN", "power_w": 4.0}}, 3.14)
+    assert near(sc4["per_watt"], 3.14 / 4.0)
+    assert ui.light_scale("sun_matched", {"a": {"type": "SUN", "power_w": 2.0}, "b": {"type": "SUN", "power_w": 5.0}}, 3.14)["blender_sun_w_m2"] == 5.0
+    # no sun in the .blend: the documented reference (3 W/m2), reported
+    nos = ui.light_scale("sun_matched", {"lamp": rows["lamp"]}, 3.14)
+    assert nos["fallback"] == "no_sun" and nos["blender_sun_w_m2"] == ui.REFERENCE_SUN_W_M2 and near(nos["per_watt"], 3.14 / 3.0)
+    # a preset with no sun (night, 0): WebShip's default sun, not a zero that would switch every lamp off
+    night = ui.light_scale("sun_matched", rows, 0.0)
+    assert near(night["per_watt"], ui.WEBSHIP_SUN_LUX) and night["fallback"] == "no_webship_sun"
+    # the explicit options
+    assert ui.light_scale("spec", rows, 3.14)["per_watt"] == 683.0 and ui.light_scale("scene", rows, 3.14)["per_watt"] == 1.0
+    assert ui.LIGHT_UNITS_DEFAULT == "sun_matched"
+    try:
+        ui.light_scale("lumens", rows)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("an unknown convention was accepted")
+    try:
+        ui.convert_light(rows["lamp"] | {"color": [1, 1, 1]}, "sun_matched")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("sun_matched converted without its scale")
+
+
+def test_light_colour_over_one_goes_into_the_intensity():
+    c = ui.convert_light({"type": "POINT", "power_w": 10.0, "color": [2.0, 1.0, 0.5], "size": 0.1})
+    assert c["color"][0] == 255 and near(c["intensity"], 20.0), c
+    assert ui.srgb8(0) == 0 and ui.srgb8(1) == 255 and ui.srgb8(0.5) == 188 and ui.srgb8(7) == 255
+
+
+def test_prim_candidates_and_light_match():
+    """The importer files a light under Blender/<stage>/<ancestor prims> with the DATA prim as its label."""
+    parts = ["classroom", "root", "ceilingLamp_005", "Point_001_9"]
+    assert ui.match_prim(parts, "Point", {"/root/ceilingLamp_005/Point_001_9/Point"}) == "/root/ceilingLamp_005/Point_001_9/Point"
+    # a counter the importer added on a component name ('blackBoard_light_0' is the prim 'blackBoard_light')
+    assert ui.match_prim(["classroom", "root", "blackBoard_light_0"], "Area_003", {"/root/blackBoard_light/Area_003"}) \
+        == "/root/blackBoard_light/Area_003"
+    assert ui.match_prim(["classroom", "root", "x"], "Y", {"/root/other/Y"}) is None
+    # the real counter of a prim is not stripped when the raw name matches
+    assert ui.match_prim(["s", "root", "lamp_2"], "L", {"/root/lamp_2/L", "/root/lamp/L"}) == "/root/lamp_2/L"
+    rows = {f"ceilingLamp{sfx}/Point.001": {"prim": f"/root/ceilingLamp{sfx}/Point_001_9/Point",
+                                           "xform": f"/root/ceilingLamp{sfx}/Point_001_9"} for sfx in ("", "_001", "_002")}
+    rows["sun"] = {"prim": "/root/sun/sun", "xform": "/root/sun"}
+    rows["ghost"] = {"prim": "/root/ghost/ghost", "xform": "/root/ghost"}
+    actors = [(f"a{i}", ["classroom", "root", f"ceilingLamp{sfx}", "Point_001_9"], "Point")
+              for i, sfx in enumerate(("", "_001", "_002"))]
+    actors.append(("sunA", ["classroom", "root", "sun_0"], "sun"))
+    actors.append(("stray", ["classroom", "root", "mystery"], "Spot"))
+    m = ui.match_lights(actors, rows)
+    assert m["pairs"] == {"a0": "ceilingLamp/Point.001", "a1": "ceilingLamp_001/Point.001",
+                          "a2": "ceilingLamp_002/Point.001", "sunA": "sun"}, m["pairs"]
+    assert m["actors_without_row"] == ["stray"] and m["rows_without_actor"] == ["ghost"], m
+
+
+def test_role_for_parts():
+    objects = {"/root/desk": {"role": "grabbable"}, "/root/trees": {"role": "vegetation"},
+               "/root/trees/leaf": {"role": "none"}, "/root/hall": {"role": "none"}}
+    assert ui.role_for_parts(["classroom", "root", "desk"], objects) == ("grabbable", "/root/desk")
+    # a mesh prim below the object's Xform takes the object's role
+    assert ui.role_for_parts(["classroom", "root", "desk", "Cube_001"], objects) == ("grabbable", "/root/desk")
+    # the nearest object wins (the longer path)
+    assert ui.role_for_parts(["classroom", "root", "trees", "leaf", "m"], objects) == ("none", "/root/trees/leaf")
+    assert ui.role_for_parts(["classroom", "root", "trees_0", "m"], objects)[0] == "vegetation", "importer counter"
+    assert ui.role_for_parts(["classroom", "root", "desk_0"], objects) == ("grabbable", "/root/desk"), "a mesh named desk_0"
+    assert ui.role_for_parts(["classroom", "root", "ceilingLamp", "Circle_006_3"], {"/root/ceilingLamp": {"role": "glass"}}) \
+        == ("glass", "/root/ceilingLamp"), "an instance's mesh takes the placement's role"
+    assert ui.role_for_parts(["classroom", "root", "unknown"], objects) == (None, None)
+    assert set(ui.ROLES) == {"hide", "glass", "vegetation", "people", "grabbable", "backdrop"}
+
+
+def test_sound_plan():
+    sounds = [{"name": "Rain", "file": "audio/rain.wav", "volume": 0.5, "distance_max": 12.0,
+               "position": [100, 100, 100], "position_m": [1.0, 2.0, 3.0], "pitch": 1.0},
+              {"name": "Rain2", "file": "audio/rain.wav", "volume": 1.0, "distance_max": 3.4e38,
+               "position_m": [0, 0, 0]},
+              {"name": "Bell", "file": "audio/Rain.WAV.mp3", "volume": 2.0, "distance_max": 2000,
+               "position_m": [-1, -2, 0.5]},
+              {"name": "Mute", "file": None, "volume": 1.0, "distance_max": 5, "position_m": [0, 0, 0]}]
+    rows = ui.sound_plan(sounds)
+    assert [r["id"] for r in rows] == ["rain", "rain", "Rain_WAV", None], [r["id"] for r in rows]
+    assert rows[0]["file"] == "audio/rain.wav" and rows[1]["file"] == "audio/rain.wav", "one copy for two speakers"
+    assert rows[2]["file"] == "audio/Rain_WAV.mp3" and rows[3]["file"] is None
+    assert rows[0]["position_cm"] == [100.0, -200.0, 300.0], "metres -> cm, Blender Y flips to Unreal's"
+    assert rows[0]["volume"] == 0.5 and rows[0]["radius_m"] == 12.0
+    assert rows[1]["radius_m"] == 15.0, "Blender's unset distance_max (3.4e38): the viewer's default radius"
+    assert rows[2]["radius_m"] == 15.0, "beyond 1 km is not a radius"
+    assert ui.blender_to_ue_cm([2.576, -4.466, 1.094]) == [257.6, 446.6, 109.4]
+
+
+def test_sound_rows_are_effects_rows():
+    """The speaker anchor goes through the same audio_row as Twinmotion's emitters, in the glTF frame the viewer uses."""
+    from webship import effects, tmsounds
+    row = ui.sound_plan([{"name": "Rain", "file": "audio/rain.wav", "volume": 0.5, "distance_max": 12.0,
+                          "position_m": [1.0, 2.0, 3.0]}])[0]
+    a = effects.blender_anchor(row)
+    assert a["kind"] == "audio" and a["source"] == "blender" and a["loc"] == [100.0, -200.0, 300.0]
+    j = tmsounds.audio_row(a, a["sound_row"], effects.to_gltf(*a["loc"]), 0.0)
+    assert j["position"] == [1.0, 3.0, -2.0], j["position"]       # (X, Z, Y)/100 of the Unreal point, as every anchor
+    assert j["file"] == "audio/rain.wav" and j["volume"] == 0.5 and j["radius_m"] == 12.0 and j["loop"] is True
+    assert j["source"] == "blender" and j["name"] == "Rain" and j["sound"] == "rain"
+    # attach_sounds leaves a speaker alone: no .tm, no Twinmotion cache
+    with tempfile.TemporaryDirectory() as d:
+        out = effects.attach_sounds([a], {}, d)
+        assert a["sound_row"]["file"] == "audio/rain.wav" and out["no_asset"] == [] and out["missing"] == []
+    # write_json keeps it; a speaker with no sound stays in the file with file null
+    mute = effects.blender_anchor(ui.sound_plan([{"name": "Mute", "file": None, "position_m": [0, 0, 0]}])[0])
+    with tempfile.TemporaryDirectory() as d:
+        path = effects.write_json(d, [a, mute], {"entries": {}})
+        data = json.load(open(path))
+        assert [x["name"] for x in data["audio"]] == ["Rain", "Mute"] and data["audio"][1]["file"] is None
+
+
+def test_load_sidecar():
+    with tempfile.TemporaryDirectory() as d:
+        usd = os.path.join(d, "scene.usdc")
+        assert ui.load_sidecar(usd) == (None, None)
+        with open(os.path.join(d, ui.SIDECAR_NAME), "w") as f:
+            json.dump({"schema": 1, "lights": {}}, f)
+        path, data = ui.load_sidecar(usd)
+        assert path.endswith(ui.SIDECAR_NAME) and data["schema"] == 1
+        with open(os.path.join(d, ui.SIDECAR_NAME), "w") as f:
+            json.dump({"schema": 2}, f)
+        try:
+            ui.load_sidecar(usd)
+        except ValueError as e:
+            assert "schema" in str(e)
+        else:
+            raise AssertionError("a newer schema was read")
+
+
+def test_sidecar_counts():
+    import blender_intake
+    c = blender_intake.sidecar_counts({})
+    assert c["lights"] == 0 and c["roles"] == 0 and c["sounds"] == 0 and c["sidecar"] is None
+    c = blender_intake.sidecar_counts({"sidecar": "x", "lights": {"converted": 4, "units": "scene", "actors_without_row": ["a"],
+                                                                  "rows_without_actor": []},
+                                       "roles": {"by_role": {"glass": 2, "grabbable": 1}, "no_consumer": ["glass"], "destroyed": 1},
+                                       "sounds": {"speakers": 2, "missing": ["m"]}})
+    assert (c["lights"], c["lights_unmatched"], c["roles"], c["sounds"], c["sounds_missing"], c["hidden_deleted"]) == (4, 1, 3, 2, 1, 1)
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in list(globals().items()):

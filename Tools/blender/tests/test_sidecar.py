@@ -38,6 +38,21 @@ check(sc.safe_prim_name("3dChair", "prefix") == "_3dChair", "leading digit prefi
 check(sc.prim_path("/root", ["A.1", "B"]) == "/root/A_1/B", "chain path")
 check(sc.prim_path("/root", ["A"], "Mesh.002") == "/root/A/Mesh_002", "data prim")
 
+# --- lamps inside instanced collections: which prim is which lamp, per placement
+cands = [("/root/ceilingLamp_005/Point_001_9", "/root/ceilingLamp_005/Point_001_9/Point"),
+         ("/root/ceilingLamp_005/Point_9", "/root/ceilingLamp_005/Point_9/Point")]
+claimed = set()
+m = sc.match_instance_lights([("Point.001", "Point"), ("Point", "Point")], cands, "/root/ceilingLamp_005", claimed)
+check(m[0] == ("/root/ceilingLamp_005/Point_001_9", "/root/ceilingLamp_005/Point_001_9/Point", True),
+      "numeric suffix of the USD writer matched: %s" % (m[0],))
+check(m[1] == ("/root/ceilingLamp_005/Point_9", "/root/ceilingLamp_005/Point_9/Point", True),
+      "a sibling named 'Point' takes the other prim, not Point.001's: %s" % (m[1],))
+check(len(claimed) == 2, "each prim given once")
+m = sc.match_instance_lights([("Lamp", "LampData")], [], "/root/inst", set())
+check(m == [("/root/inst/Lamp", "/root/inst/Lamp/LampData", False)], "no candidate: the predicted path, found False: %s" % m)
+m = sc.match_instance_lights([("A", "D")], [("/root/i/Other", "/root/i/Other/D")], "/root/i", set())
+check(m[0][2] and m[0][1] == "/root/i/Other/D", "data-name-only match is the last resort")
+
 # --- schema
 good = sc.build_sidecar(
     blender="5.3.0", scene="S", units={"system": "METRIC", "scale_length": 1.0},

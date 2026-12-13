@@ -328,6 +328,17 @@ def _merge_geometry_script(actors: list, asset_path: str) -> tuple:
             unreal.GeometryScript_UVs.set_num_uv_sets(part, 2)
             unreal.GeometryScript_UVs.copy_uv_set(part, 0, 1)
         gs_edit.append_mesh(target, part, comp.get_world_transform())
+    # Slots = sections, one to one, each with a material. GPU Lightmass builds one ray-tracing command per section and
+    # asserts (GeometrySegmentIndex == RayTracingMeshCommand.GeometrySegmentIndex, FullyCachedRayTracingMeshCommand-
+    # Context) on a merged mesh with an EMPTY slot or a slot no triangle uses (Serre as an interior, 2026-12-13: most
+    # cells had both). An empty source slot drew the engine's default material: it gets it explicitly; then the IDs are
+    # compacted (unused ones dropped, the rest renumbered 0..N-1).
+    n_empty = sum(m is None for m in cell_mats)
+    if n_empty:
+        default_mat = unreal.load_asset("/Engine/EngineMaterials/DefaultMaterial.DefaultMaterial")
+        cell_mats = [m if m is not None else default_mat for m in cell_mats]
+    target, compacted = gs_mat.compact_material_i_ds(target, cell_mats)
+    cell_mats = list(compacted)
     # Lightmap UVs: each part brings its own (channel 1, made by the Datasmith import), all in 0-1, so they overlap
     # once appended. Regenerating them from UV0 at build (first version) gave 63-99% overlap on SUITE_1: SketchUp's UV0
     # is a tiled texture layout. Repack the parts' channel-1 islands into one atlas instead (no overlap by design).
@@ -351,7 +362,7 @@ def _merge_geometry_script(actors: list, asset_path: str) -> tuple:
     if outcome != unreal.GeometryScriptOutcomePins.SUCCESS or mesh is None:
         raise RuntimeError(f"Geometry Script could not create {asset_path} ({outcome})")
     # slot i = material ID i (array elements can't be edited in place from Python: build a new list)
-    n_slots = max(len(mesh.get_editor_property("static_materials")), len(cell_mats))
+    n_slots = len(cell_mats)                          # compacted: exactly one slot per section
     slots = [unreal.StaticMaterial(material_interface=cell_mats[i] if i < len(cell_mats) else None,
                                    material_slot_name=(cell_mats[i].get_name() if i < len(cell_mats) and cell_mats[i]
                                                        else f"Slot{i}") + f"_{i}")
@@ -370,9 +381,9 @@ def _merge_geometry_script(actors: list, asset_path: str) -> tuple:
     if lost:
         unreal.EditorAssetLibrary.delete_asset(asset_path)     # nothing uses it yet: the cell stays unmerged
         raise MergeRefused(f"{asset_path}: materials not kept ({len(cell_mats)} expected, slots {[g.get_name() if g else None for g in got]})")
-    if any(m is None for m in cell_mats):
-        unreal.log_warning(f"WebShip prep: {asset_path}: {sum(m is None for m in cell_mats)} slot(s) had no material in the "
-                           "source scene (kept empty: the default material, as before the merge)")
+    if n_empty:
+        unreal.log_warning(f"WebShip prep: {asset_path}: {n_empty} slot(s) had no material in the source scene: given "
+                           "the engine's default material (what they showed before the merge)")
     return mesh, tris_in
 
 

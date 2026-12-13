@@ -75,8 +75,18 @@ def import_cube(hdr_path: Path, report: list, reuse: bool = False):
     return cube
 
 
+def hdri_dir() -> Path:
+    """The bundled skies: the plugin's Templates/HDRI. WEBSHIP_HDRI_DIR overrides it and is used AS GIVEN (not resolved):
+    Tools/template/build_template.py points it at a substituted drive, because Unreal records the absolute source path
+    of an imported texture inside the asset (and in its Interchange factory node id), and that asset ships in the public
+    template. Resolving would undo the substitution and record the build machine's folders again."""
+    import os
+    d = os.environ.get("WEBSHIP_HDRI_DIR")
+    return Path(d) if d else Path(__file__).resolve().parents[3] / "Templates" / "HDRI"
+
+
 def default_hdr() -> Path:
-    return Path(__file__).resolve().parents[3] / "Templates" / "HDRI" / "kloofendal_48d_partly_cloudy_puresky_2k.hdr"
+    return hdri_dir() / "kloofendal_48d_partly_cloudy_puresky_2k.hdr"
 
 
 def resolve_hdr(hdr, project_dir: str | None = None):
@@ -92,7 +102,7 @@ def resolve_hdr(hdr, project_dir: str | None = None):
         from webship import intake
         project_dir = intake._project_dir()
     mine = os.path.join(project_dir, hdr)
-    return mine if os.path.isfile(mine) else str(default_hdr().parent / hdr)
+    return mine if os.path.isfile(mine) else str(hdri_dir() / hdr)
 
 
 def sidecar(hdr_path: str | Path | None = None) -> dict:

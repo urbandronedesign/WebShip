@@ -382,6 +382,93 @@ def test_constant_hdr():
     assert abs(r * f - 0.5) < 0.01 and abs(g * f - 0.25) < 0.01 and abs(b * f - 2.0) < 0.02, (r * f, g * f, b * f)
     assert ui.constant_hdr([0, 0, 0], 1, 1).endswith(bytes(4))
 
+def _lightmap_uv():
+    """The add-on's lightmap_uv.py, loaded by path (it imports bpy only inside Blender)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("ws_lightmap_uv", ROOT / "Tools" / "blender" / "webship_export" /
+                                                  "lightmap_uv.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_lightmap_sizing_matches_the_lighting_step():
+    """The add-on sizes wsLightmap with bake_budget's band rule, mirrored (it cannot import the plugin): the two must
+    give the same resolution, or the lighting step resizes the lightmap and the margin planned for it is wrong."""
+    from webship import bake_budget
+    L = _lightmap_uv()
+    cfg = {"lightmap_min": 32, "lightmap_max": 1024}
+    for band in ((16, 40), (8, 20), (2, 6), (1, 2), (0.5, 1), (32, 80)):
+        for side in (0.05, 0.3, 1.0, 2.7, 6.0, 10.0, 33.0, 120.0):
+            for res in (16, 32, 64, 128, 256, 512, 1024):
+                a = L.band_res(res, side, band, 32, 1024)
+                b = bake_budget.band_res(res, side, band, cfg)
+                assert a == b, (band, side, res, a, b)
+    assert L.pow2s(32, 1024) == bake_budget._pow2s(cfg)
+    lt = L.DEFAULT_SETTINGS
+    assert (lt["lightmap_density"], lt["lightmap_min"], lt["lightmap_max"]) == \
+        (bake_budget.LIGHTMAP_DENSITY, bake_budget.LIGHTMAP_MIN, bake_budget.LIGHTMAP_MAX)
+
+
+def test_lightmap_profile_bands_match_the_profiles():
+    import json
+    L = _lightmap_uv()
+    for name, bands in L.PROFILE_BANDS.items():
+        prof = json.loads((ROOT / "Plugins" / "WebShip" / "Templates" / "Profiles" / f"{name}.json").read_text(
+            encoding="utf-8-sig"))
+        want = {k: v for k, v in prof["bake"]["density_texels_per_m"].items() if v is not None}
+        assert bands == want, (name, bands, want)
+        assert L.settings_from(prof)["lightmap_min"] == prof["bake"]["min_lightmap_resolution"]
+
+
+def test_blender_lightmap_rows():
+    row = {"res": 64, "res_min": 32, "uv_area": 0.4, "channel": 1, "uv_sets": ["wsLightmap", "st"]}
+    side = {"lightmaps": {"uv_set": "wsLightmap", "meshes": {"Cube_001": row, "bad": {"uv_area": 0.1}}}}
+    assert ui.blender_lightmap_rows(side) == {"Cube_001": row}
+    assert ui.blender_lightmap_rows(side, enabled=False) == {}          # intake lighting blender_lightmap_uvs false
+    assert ui.blender_lightmap_rows({}) == {} and ui.blender_lightmap_rows(None) == {}
+    assert ui.blender_lightmap_rows({"lightmaps": {"uv_set": "Other", "meshes": {"a": row}}}) == {}
+    rows = {"Cube_001": row, "chair": dict(row)}
+    assert ui.lightmap_row_for(["/root/desk/Cube_001"], "SM_x", rows) == ("Cube_001", row, None)
+    assert ui.lightmap_row_for([], "SM_chair", rows)[0] == "chair"       # no user data: the importer's asset name
+    assert ui.lightmap_row_for([], "chair", rows)[0] == "chair"
+    assert ui.lightmap_row_for(["/root/a/b"], "SM_table", rows) == (None, None, None)
+    # the importer names the asset after the Xform it collapsed the mesh into: found through the rows' prim paths
+    rows = {"Cylinder_043_frozen": dict(row, prims=["/root/Cylinder_043", "/root/Cylinder_043/Cylinder_043_frozen"]),
+            "seat": dict(row, prims=["/root/chair_003/seat_2", "/root/chair_003/seat_2/seat"]),
+            "leg": dict(row, prims=["/root/chair_003/leg_1", "/root/chair_003/leg_1/leg"])}
+    idx = ui.lightmap_path_index(rows)
+    assert ui.lightmap_row_for(["/root/Cylinder_043"], "SM_Cylinder_043", rows, idx)[0] == "Cylinder_043_frozen"
+    assert ui.lightmap_row_for(["/root/chair_003/seat_2"], "SM_seat", rows, idx)[0] == "seat"
+    # one asset from two Blender meshes (the importer merged a collection): their layouts overlap, no row
+    rows["leg"]["uv_area"] = 0.3
+    k, r, why = ui.lightmap_row_for(["/root/chair_003/seat_2", "/root/chair_003/leg_1"], "SM_chair", rows, idx)
+    assert k is None and r is None and "2 Blender meshes" in why, why
+    # ... but identical meshes the importer shares as one asset (same layout): one row, largest res, smallest res_min
+    rows["leg"].update(uv_area=0.4, res=128, res_min=16)
+    k, r, why = ui.lightmap_row_for(["/root/chair_003/seat_2", "/root/chair_003/leg_1"], "SM_x", rows, idx)
+    assert k == "leg" and r["res"] == 128 and r["res_min"] == 16 and why is None, (k, r, why)
+
+
+def test_pick_lightmap_channel():
+    row = {"uv_area": 0.40, "channel": 1}
+    st = ui.uv_stats([(0.1, 0.1, 0.9, 0.1, 0.9, 0.9)])                  # area 0.32
+    assert abs(st["area"] - 0.32) < 1e-9 and st["lo"] == [0.1, 0.1] and st["hi"] == [0.9, 0.9]
+    tex = {"area": 3.5, "lo": [-1.0, 0.0], "hi": [4.0, 2.0]}             # a tiled texture UV
+    lm = {"area": 0.401, "lo": [0.01, 0.01], "hi": [0.99, 0.99]}
+    assert ui.pick_lightmap_channel([tex, lm], row) == (1, None)
+    # the prediction is checked, not trusted: wsLightmap came in as channel 2
+    ch, why = ui.pick_lightmap_channel([tex, {"area": 0.2, "lo": [0, 0], "hi": [1, 1]}, lm], row)
+    assert ch == 2 and "not the predicted 1" in why, (ch, why)
+    # never channel 0 (the texture UVs), even when it has the area
+    assert ui.pick_lightmap_channel([lm], row)[0] is None
+    # outside 0..1, or another area: no channel (the mesh is generated as before)
+    ch, why = ui.pick_lightmap_channel([tex, dict(lm, hi=[1.2, 0.9])], row)
+    assert ch is None and "0.4" in why
+    assert ui.pick_lightmap_channel([tex, dict(lm, area=0.3)], row)[0] is None
+    assert ui.uv_matches({"area": 0.0, "lo": [0, 0], "hi": [0, 0]}, {"uv_area": 0}) is False
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in list(globals().items()):

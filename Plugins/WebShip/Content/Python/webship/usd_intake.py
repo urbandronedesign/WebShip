@@ -7,8 +7,9 @@ project, in the shape the rest of WebShip expects of a Datasmith import.
                                                   StaticMeshActor (one per instance for an instanced component); the
                                                   USD hierarchy becomes World Outliner folders; lights, cameras and
                                                   skeletal meshes stay their own actors (the rig is listed, not baked)
-    lightmap_uvs(meshes)                          a lightmap UV channel on every static mesh, as the Datasmith import
-                                                  makes it (Unreal's USD importer makes none)
+    lightmap_uvs(meshes, blender_rows)            a lightmap UV channel on every static mesh: the add-on's wsLightmap
+                                                  when the sidecar has it (Docs/PLAN_BLENDER_BAKE.md C1), else as the
+                                                  Datasmith import makes it (Unreal's USD importer makes none)
     save(map_path)                                the level AND the importer's packages written to disk
     prove(map_path, expected)                     the map loaded from disk in a FRESH editor process and counted
 
@@ -179,6 +180,107 @@ def lightmap_channel(n_source_uv_sets: int) -> int:
 
 def share(part: int, whole: int) -> float:
     return round(part / whole, 4) if whole else 0.0
+
+
+# Lightmap UVs made in Blender (Docs/PLAN_BLENDER_BAKE.md C1): the add-on's wsLightmap UV set, recorded per mesh prim
+# name in the sidecar's "lightmaps" block (Tools/blender/webship_export/lightmap_uv.py). The intake then USES that
+# channel (no generation), with the add-on's resolution, so Lightmass, Cycles and the web export bake one layout.
+LM_UV_SET = "wsLightmap"
+LM_AREA_TOL = 0.02               # the channel's UV area against the sidecar's (relative), plus LM_AREA_ABS
+LM_AREA_ABS = 1e-4
+LM_RANGE_TOL = 1e-3
+LM_FLOOR_TAG = "WebShip.LightmapMin"   # asset metadata: the smallest resolution the layout was packed for (its margins);
+                                       # lighting._lightmap_density never lights the mesh under it
+
+
+def blender_lightmap_rows(sidecar: dict | None, enabled: bool = True) -> dict:
+    """The sidecar's lightmap rows {mesh prim name: row} (empty without the block, or when intake lighting
+    blender_lightmap_uvs is false: then every mesh is generated as before C1)."""
+    lm = (sidecar or {}).get("lightmaps") if enabled else None
+    if not isinstance(lm, dict) or lm.get("uv_set", LM_UV_SET) != LM_UV_SET:
+        return {}
+    return {k: v for k, v in (lm.get("meshes") or {}).items() if isinstance(v, dict) and v.get("res")}
+
+
+def lightmap_path_index(rows: dict) -> dict:
+    """{prim path: row key} from the rows' "prims" (every path that shows the mesh: the mesh prim, its Xform, instance
+    proxies included; Tools/blender/webship_export/lightmap_uv.check_stage)."""
+    out: dict = {}
+    for k, r in rows.items():
+        for p in r.get("prims") or ():
+            out[p] = k
+    return out
+
+
+def lightmap_row_for(prim_paths: list, asset_name: str, rows: dict, index: dict | None = None) -> tuple:
+    """(row key, row, why) of the sidecar row of an imported mesh, else (None, None, why). By the prim paths the
+    importer records in the asset's UsdMeshAssetUserData (the Xform it collapsed the mesh into, or the mesh prim)
+    through the rows' path index; then by the paths' last part (a mesh prim's name is the Blender mesh's, sanitised),
+    then by the asset name (the importer's "SM_<prim name>"). Paths that lead to TWO rows: the importer merged two
+    Blender meshes into one asset, whose wsLightmap layouts overlap: no row (generated as before)."""
+    index = lightmap_path_index(rows) if index is None else index
+    keys = {index[p] for p in prim_paths or () if p in index}
+    if len(keys) > 1:
+        # the importer reuses ONE asset for identical mesh prims (its hash covers the UVs too): eight frozen copies of
+        # a blind with the same layout are fine (one row for all: the largest res, the smallest res_min); different
+        # layouts would mean merged meshes, whose layouts overlap
+        rs = [rows[k] for k in sorted(keys)]
+        a0 = float(rs[0].get("uv_area") or 0)
+        if a0 > 0 and all(abs(float(r.get("uv_area") or 0) - a0) <= max(LM_AREA_TOL * a0, LM_AREA_ABS) for r in rs):
+            k = sorted(keys)[0]
+            return k, dict(rs[0], res=max(int(r["res"]) for r in rs),
+                           res_min=min(int(r.get("res_min") or r["res"]) for r in rs)), None
+        return None, None, f"one asset from {len(keys)} Blender meshes ({sorted(keys)[:4]}): their layouts overlap"
+    if keys:
+        k = keys.pop()
+        return k, rows[k], None
+    for p in prim_paths or ():
+        name = str(p).rsplit("/", 1)[-1]
+        if name in rows:
+            return name, rows[name], None
+    n = asset_name or ""
+    for cand in (n, n[3:] if n.startswith("SM_") else None):
+        if cand and cand in rows:
+            return cand, rows[cand], None
+    return None, None, None
+
+
+def uv_stats(uvs: list) -> dict:
+    """{"area", "lo", "hi"} of a UV channel's triangles ((u0, v0, u1, v1, u2, v2) each): the total UV area and the
+    bounds. Unreal flips V on import (v -> 1 - v): neither changes."""
+    area, lo, hi = 0.0, [math.inf, math.inf], [-math.inf, -math.inf]
+    for q in uvs:
+        area += _uv_tri_area(q)
+        for k in (0, 2, 4):
+            lo = [min(lo[0], q[k]), min(lo[1], q[k + 1])]
+            hi = [max(hi[0], q[k]), max(hi[1], q[k + 1])]
+    if not uvs:
+        lo, hi = [0.0, 0.0], [0.0, 0.0]
+    return {"area": area, "lo": lo, "hi": hi}
+
+
+def uv_matches(st: dict, row: dict) -> bool:
+    """Is this channel the add-on's lightmap layout? Inside 0..1 and the UV area the add-on measured."""
+    a, want = st.get("area", 0.0), float(row.get("uv_area") or 0.0)
+    in_range = min(st["lo"]) >= -LM_RANGE_TOL and max(st["hi"]) <= 1 + LM_RANGE_TOL
+    return in_range and want > 0 and abs(a - want) <= max(LM_AREA_TOL * want, LM_AREA_ABS)
+
+
+def pick_lightmap_channel(stats: list, row: dict) -> tuple:
+    """(channel, why) of the wsLightmap layout among a mesh's source UV channels (stats: uv_stats per channel). The
+    add-on predicts the channel (row "channel": Unreal's importer sorts the UV primvars by name, so `st` is 0 and
+    wsLightmap after it); the prediction is used only when that channel's area and range match, else
+    the matching channel closest in area; never channel 0 (the texture UVs). (None, why) when none matches: the mesh is
+    then generated as before."""
+    cands = [i for i, st in enumerate(stats) if i >= 1 and uv_matches(st, row)]
+    if not cands:
+        seen = ", ".join(f"{i}: {st['area']:.4f}" for i, st in enumerate(stats))
+        return None, f"no UV channel with the {LM_UV_SET} area {row.get('uv_area')} inside 0..1 (channels {seen})"
+    want = row.get("channel")
+    if want in cands:
+        return want, None
+    best = min(cands, key=lambda i: abs(stats[i]["area"] - float(row["uv_area"])))
+    return best, f"channel {best}, not the predicted {want}"
 
 
 def proof_problems(expected: dict, got: dict) -> list:
@@ -580,12 +682,15 @@ def _world():
     return unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
 
 
-def import_usd(usd_path: str, map_path: str, content_path: str) -> dict:
+def import_usd(usd_path: str, map_path: str, content_path: str, collapse: bool = True) -> dict:
     """The stage into a NEW level map_path, assets under content_path. An existing map is refused: a re-run deletes
     the map and the content folder ON DISK with the editor closed first (blender_intake --replace, replace_files):
     deleting them from inside the editor loads every mesh, and new_level then still found the map ("An asset already
     exists at this location", 2026-12-13). Returns {"map", "content", "seconds", "actors": [the imported actors],
-    "imported": n, "assets": n}."""
+    "imported": n, "assets": n}. collapse False: no collapsing by prim kind (use_prim_kinds_for_collapsing): every
+    Blender mesh stays its own asset. The importer otherwise merges the meshes of a collection instance into ONE static
+    mesh (the Classroom's chairs, desks, books), whose wsLightmap layouts, each over the whole square, then overlap
+    (Docs/PLAN_BLENDER_BAKE.md C1)."""
     if not os.path.isfile(usd_path):
         raise FileNotFoundError(usd_path)
     if unreal.EditorAssetLibrary.does_asset_exist(map_path):
@@ -601,7 +706,8 @@ def import_usd(usd_path: str, map_path: str, content_path: str) -> dict:
     opts = unreal.UsdStageImportOptions()
     for prop, value in (("import_actors", True), ("import_geometry", True), ("import_materials", True),
                         ("import_skeletal_animations", False), ("import_level_sequences", False),
-                        ("merge_identical_material_slots", True), ("prim_path_folder_structure", False)):
+                        ("merge_identical_material_slots", True), ("prim_path_folder_structure", False),
+                        ("use_prim_kinds_for_collapsing", bool(collapse))):
         opts.set_editor_property(prop, value)
         if opts.get_editor_property(prop) != value:
             raise RuntimeError(f"USD import option {prop} did not take")
@@ -617,7 +723,7 @@ def import_usd(usd_path: str, map_path: str, content_path: str) -> dict:
     if not imported:
         raise RuntimeError(f"the USD import spawned no actor ({len(assets)} assets): see the Output Log")
     return {"map": map_path, "content": content_path, "seconds": round(time.time() - t0, 1),
-            "imported": len(imported), "assets": len(assets), "actors": imported}
+            "imported": len(imported), "assets": len(assets), "collapse": bool(collapse), "actors": imported}
 
 
 def _chain(comp) -> list:
@@ -1009,8 +1115,86 @@ def _render_state(mesh) -> dict:
     return {"lm_channel": ch, "n_uv_sets": n, "state": state}
 
 
-def lightmap_uvs(meshes: list) -> dict:
+def _prim_paths(mesh) -> list:
+    """The USD prim paths the importer recorded on a static mesh (UsdMeshAssetUserData), [] when it has none."""
+    ud = None
+    try:
+        ud = mesh.get_asset_user_data_of_class(unreal.UsdMeshAssetUserData)
+    except Exception:  # noqa: BLE001 - older API: the property list
+        try:
+            ud = next((x for x in (mesh.get_editor_property("asset_user_data") or [])
+                       if isinstance(x, unreal.UsdMeshAssetUserData)), None)
+        except Exception:  # noqa: BLE001
+            ud = None
+    if ud is None:
+        return []
+    try:
+        return [str(p) for p in (ud.get_editor_property("prim_paths") or [])]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _render_uv_stats(mesh, ch: int) -> dict | None:
+    """uv_stats of the RENDER data's channel ch (what Lightmass is sent), None when it cannot be read."""
+    from webship import bake_rules
+    mf = bake_rules.MeshFacts(mesh.get_path_name(), mesh)
+    try:
+        dm = mf._dynamic_mesh()
+        if dm is None or ch >= unreal.GeometryScript_MeshQueries.get_num_uv_sets(dm):
+            return None
+        return uv_stats(bake_rules.read_lightmap_triangles(dm, ch)[0])
+    finally:
+        mf.release()
+
+
+def _from_blender(mesh, row: dict, lib) -> dict:
+    """The add-on's wsLightmap as the mesh's lightmap channel: generation OFF, light_map_coordinate_index = the
+    channel found by its UV area (pick_lightmap_channel), light_map_resolution = the add-on's resolution, the build's
+    min_lightmap_resolution = the smallest one its placements get (the density step keeps that floor), and the same
+    number as the asset's LM_FLOOR_TAG metadata (the lighting step's quest / final sizing keeps it). Every setting
+    read back, and the RENDER data's channel must still be the add-on's layout (a build that regenerated it would
+    not). Returns the row's fields; raises when a setting did not take; {"how": None, "why"} when no channel matches
+    (the caller generates instead)."""
+    from webship import bake_rules
+    dm = bake_rules._read_source_lod0(mesh)
+    n = unreal.GeometryScript_MeshQueries.get_num_uv_sets(dm)
+    stats = [uv_stats(bake_rules.read_lightmap_triangles(dm, c)[0]) for c in range(n)]
+    ch, why = pick_lightmap_channel(stats, row)
+    out = {"uv_sets": n, "uv0": "blender", "res": int(row["res"]), "res_min": int(row.get("res_min") or row["res"])}
+    if ch is None:
+        return {**out, "how": None, "why": why}
+    if why:
+        out["note"] = why
+    s = lib.get_lod_build_settings(mesh, 0)
+    s.set_editor_property("generate_lightmap_u_vs", False)
+    s.set_editor_property("min_lightmap_resolution", out["res_min"])
+    lib.set_lod_build_settings(mesh, 0, s)
+    mesh.set_editor_property("light_map_coordinate_index", ch)
+    mesh.set_editor_property("light_map_resolution", out["res"])
+    eal = unreal.EditorAssetLibrary
+    eal.set_metadata_tag(mesh, LM_FLOOR_TAG, str(out["res_min"]))
+    if eal.get_metadata_tag(mesh, LM_FLOOR_TAG) != str(out["res_min"]):
+        raise RuntimeError(f"the {LM_FLOOR_TAG} tag did not take")
+    got = lib.get_lod_build_settings(mesh, 0)
+    if got.get_editor_property("generate_lightmap_u_vs") or \
+            mesh.get_editor_property("light_map_coordinate_index") != ch or \
+            mesh.get_editor_property("light_map_resolution") != out["res"]:
+        raise RuntimeError(f"the {LM_UV_SET} settings did not take (generate "
+                           f"{got.get_editor_property('generate_lightmap_u_vs')}, index "
+                           f"{mesh.get_editor_property('light_map_coordinate_index')}, res "
+                           f"{mesh.get_editor_property('light_map_resolution')})")
+    rs = _render_uv_stats(mesh, ch)
+    if rs is None or not uv_matches(rs, row):
+        raise RuntimeError(f"the render data's channel {ch} is not the {LM_UV_SET} layout after the build "
+                           f"({rs and round(rs['area'], 4)} vs {row.get('uv_area')})")
+    return {**out, "how": "from_blender", "channel": ch}
+
+
+def lightmap_uvs(meshes: list, blender_rows: dict | None = None) -> dict:
     """A lightmap UV channel on every static mesh, the effect checked on the render data the bake reads.
+    - A mesh the sidecar gives a wsLightmap layout (blender_rows, Docs/PLAN_BLENDER_BAKE.md C1): that channel is the
+      lightmap channel, nothing is generated, the add-on's resolution (_from_blender). Found by the asset's USD prim
+      paths, then its name (lightmap_row_for); a mesh whose channel cannot be found falls back to the rules below.
     - UV0 with a layout: Unreal generates the lightmap UVs from it at build, as the Datasmith import does (LOD0 build
       settings generate_lightmap_u_vs, src 0, dst = after the source's UV sets (1 normally), min_lightmap_resolution
       LM_MIN_RES), the asset's light_map_coordinate_index = dst, light_map_resolution from its surface.
@@ -1022,14 +1206,40 @@ def lightmap_uvs(meshes: list) -> dict:
     from webship import bake_rules, prep
     lib = prep._mesh_lib()                 # synchronous builds: the re-read sees the rebuilt mesh
     rows, failed = [], []
-    counts = {"from_uv0": 0, "from_geometry": 0, "already": 0, "left_to_audit": 0}
+    counts = {"from_blender": 0, "from_uv0": 0, "from_geometry": 0, "already": 0, "left_to_audit": 0}
+    blender_rows = blender_rows or {}
+    matched = set()                        # sidecar rows some imported mesh found
+    index = lightmap_path_index(blender_rows)
     for mesh in meshes:
         name = mesh.get_name()
         try:
+            key, brow, fell_back = lightmap_row_for(_prim_paths(mesh), name, blender_rows, index) \
+                if blender_rows else (None, None, None)
+            if brow is not None:
+                matched.add(key)
+                got = _from_blender(mesh, brow, lib)
+                if got["how"] == "from_blender":
+                    row = {"mesh": name, "prim": key, **got}
+                    row.update(_render_state(mesh))
+                    if row["lm_channel"] != got["channel"]:
+                        raise RuntimeError(f"{LM_UV_SET} channel {got['channel']} is not the lightmap index after the "
+                                           f"build ({row['lm_channel']})")
+                    if row["state"] == "ok":
+                        counts["from_blender"] += 1
+                        rows.append(row)
+                        continue
+                    # the layout is there but uv0_state calls it collapsed (most triangles with no UV area: text
+                    # glyphs, thousands of slivers): the bake audit and count() would not take it, so it is generated
+                    # as before; the floor tag goes with it
+                    unreal.EditorAssetLibrary.remove_metadata_tag(mesh, LM_FLOOR_TAG)
+                    got["why"] = f"{LM_UV_SET} channel {got['channel']} reads as {row['state']} after the build"
+                fell_back = got["why"]
             n_src, uvs, pos = _source_uv0(mesh)
             uv0 = uv0_state(uvs, pos)
             res = lightmap_res(surface_m2(pos))
             row = {"mesh": name, "uv_sets": n_src, "uv0": uv0, "res": res}
+            if fell_back:
+                row["blender"] = fell_back         # the sidecar had a layout the import did not carry: generated
             s = lib.get_lod_build_settings(mesh, 0)
             if uv0 == "ok":
                 dst = lightmap_channel(n_src)
@@ -1085,7 +1295,10 @@ def lightmap_uvs(meshes: list) -> dict:
         rows.append(row)
     unreal.EditorAssetLibrary.save_loaded_assets([m for m in meshes], False)
     ready = sum(1 for r in rows if r.get("state") == "ok" and (r.get("lm_channel") or 0) >= 1)
-    out = {"meshes": rows, "total": len(meshes), "lightmap_ready": ready, **counts, "failed": failed}
+    out = {"meshes": rows, "total": len(meshes), "lightmap_ready": ready, **counts, "failed": failed,
+           "blender_rows": len(blender_rows),
+           "blender_fallback": [r["mesh"] for r in rows if r.get("blender")],
+           "blender_unmatched": sorted(set(blender_rows) - matched)}
     if failed:
         raise RuntimeError(f"lightmap UVs not applied on {len(failed)} of {len(meshes)} meshes: {failed[:12]} "
                            f"(first: {next(r['why'] for r in rows if r['how'] == 'failed')})")
@@ -1174,7 +1387,9 @@ def run(usd_path: str, map_path: str, content_path: str) -> dict:
     cfg = intake.load_intake().get("lighting") or {}
     units = cfg.get("blender_light_units") or LIGHT_UNITS_DEFAULT
     keep_sun = bool(cfg.get("keep_blender_sun") or (sidecar or {}).get("keep_blender_sun"))
-    imp = import_usd(usd_path, map_path, content_path)
+    # intake lighting "blender_lightmap_uvs": false = generate every lightmap channel in Unreal (as before C1)
+    lm_rows = blender_lightmap_rows(sidecar, cfg.get("blender_lightmap_uvs", True) is not False)
+    imp = import_usd(usd_path, map_path, content_path, collapse=not lm_rows)
     world = _world()
     fl = flatten(world, imp.pop("actors"))
     placements, kept = fl.pop("placements"), fl.pop("kept_actors")
@@ -1184,7 +1399,7 @@ def run(usd_path: str, map_path: str, content_path: str) -> dict:
     fl["actors"] = roles.pop("kept")
     sounds = apply_sounds(sidecar, os.path.dirname(side_path) if side_path else None, project_dir)
     meshes = level_meshes(fl["actors"])
-    lm = lightmap_uvs(meshes)
+    lm = lightmap_uvs(meshes, lm_rows)
     saved = save(map_path)
     counts = count(world)
     seconds = round(time.time() - t0, 1)
@@ -1241,14 +1456,18 @@ def to_markdown(report: dict, mesh_rows: list) -> str:
              f"{fl['destroyed']} source actors removed, {fl['hidden_skipped']} hidden components skipped",
              f"- kept as their own actors: {len(fl['kept'])} ({', '.join(fl['kept'][:20])})",
              f"- skeletal meshes left (the rig; frozen by the Blender add-on later): {len(fl['skeletal'])}",
-             f"- lightmap UVs: {lm['from_uv0']} from UV0, {lm['from_geometry']} from the geometry (no UV map), "
-             f"{lm['already']} already set, {lm['left_to_audit']} left to the audit",
+             f"- lightmap UVs: {lm.get('from_blender', 0)} from Blender ({LM_UV_SET}; the sidecar had "
+             f"{lm.get('blender_rows', 0)}, {len(lm.get('blender_unmatched') or [])} matched no mesh, "
+             f"{len(lm.get('blender_fallback') or [])} generated instead), {lm['from_uv0']} from UV0, "
+             f"{lm['from_geometry']} from the geometry (no UV map), {lm['already']} already set, "
+             f"{lm['left_to_audit']} left to the audit",
              f"- level: {c['static_mesh_actors']} StaticMeshActors, {c['meshes']} meshes, {c['lightmap_ready']} with a "
              f"lightmap UV channel ({report['lightmap_share']:.0%}), {c['lights']} lights, {c['cameras']} cameras",
              "", "| Mesh | UV sets | UV0 | Lightmap UVs | Res | Channel |", "|---|---|---|---|---|---|"]
     for r in mesh_rows:
+        extra = r.get("generator") or r.get("blender") or r.get("note")
         lines.append(f"| {r['mesh']} | {r.get('uv_sets', '')} | {r.get('uv0', '')} | {r['how']}"
-                     f"{' (' + r['generator'] + ')' if r.get('generator') else ''} | {r.get('res', '')} | "
+                     f"{' (' + extra + ')' if extra else ''} | {r.get('res', '')} | "
                      f"{r.get('lm_channel', '')} |")
     for s in fl["skeletal"]:
         lines.append(f"\nSkeletal: {s['actor']} / {s['component']} ({s['mesh']})")

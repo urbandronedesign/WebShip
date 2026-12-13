@@ -1,0 +1,727 @@
+"""WebShip for Blender: lightmap UVs (Docs/PLAN_BLENDER_BAKE.md, workstream C1).
+
+One lightmap UV layer, `wsLightmap`, per mesh DATA BLOCK, made in Blender so that every baker bakes into the same
+layout: Unreal's Lightmass (the USD intake uses it as the lightmap channel instead of generating one), Cycles (C2) and
+the web export (the textures swap, the geometry does not).  Shared meshes keep ONE layout (BC4: instances share
+geometry; each placement's atlas tile comes later, in C2, as a scale / bias).
+
+How a mesh gets its layout and its resolution:
+  1. resolution: the texel density band of its class, the same rules as the Unreal side (bake_budget.band_res,
+     mirrored here: the add-on cannot import the plugin; Tests/test_usd_intake.py holds the two equal).  Class from
+     the placed size (structure >= 2 m, else prop), side = sqrt(surface x scale_area), the mesh's resolution =
+     the smallest power of two reaching the band's low end at its LARGEST placement.  Smaller placements of the same
+     mesh are lowered by the lighting step (band_res: over the band's high end -> lowered), so `res_min` is the
+     smallest resolution any placement will get, and the margin is planned for it.
+  2. layout: Smart UV Project (66 degrees) then Pack Islands (bounding boxes, rotation), margin = MARGIN_TEXELS
+     texels at res_min.  Not the exact-shape packer: it searched 1-40 s per small mesh for the same coverage
+     (Suzanne, a sphere, a torus: 0-2 % more UV area; a box 15 %), AABB is instant.  Lightmass pads every mapping
+     with one texel on each side (bPadMappings), so the UVs 0..1 cover res - 2 texels: the margin and the check use
+     that.
+  3. check (texel_check): every island rasterised CONSERVATIVELY (every texel a triangle touches, as Lightmass
+     does) at res_min; a texel two islands touch is an overlap, a texel next to another island's is "tight"; a
+     sample covered twice by one island is a fold (sampled finer, FOLD_GRID: stacked duplicate faces).  Retry with
+     a wider margin, then Lightmap Pack; when the margins eat the square (UV area under MIN_FILL: the Classroom's
+     54-island baseboard at 32 texels packed to dust), res_min is doubled (up to RAISE_MAX x res) and the mesh is
+     lit at that at least (the intake tags the asset; the lighting step keeps the floor).  A mesh no attempt lays out
+     cleanly gets NO wsLightmap (the intake then generates one as before) and is reported.
+
+The pure part (resolution, islands, the texel check, Unreal's UV order) runs without Blender
+(Tools/blender/tests/test_lightmap_uv.py).  The bpy part (make_lightmap_uvs, check_stage) runs in Blender 4.2+:
+exporter.py calls it after the material bake, on the meshes the USD will hold (undone afterwards), and the panel's
+"Make lightmap UVs" button on the open file (kept: the artist may save it and edit the layout; the export then keeps
+a wsLightmap that still bakes cleanly).
+"""
+import math
+
+LM_UV = "wsLightmap"         # lower-case first letter: Unreal puts it after `st` (unreal_uv_order)
+MARGIN_TEXELS = 2            # padding between islands, in texels at the smallest resolution the mesh will get
+UNREAL_PAD = 2               # Lightmass pads each mapping by one texel per side: UV 0..1 spans res - 2 texels
+MAX_UV_LAYERS = 8            # Blender's limit (and Unreal's MAX_MESH_TEXTURE_COORDS)
+SMART_ANGLE = 66.0           # degrees: the angle limit the exporter's own UV maps use
+MARGIN_STEPS = (1.0, 1.5, 2.25)   # retries: the margin grows by these factors before Lightmap Pack is tried
+AREA_EPS = 1e-12
+FOLD_GRID = 256              # folds / stacked faces are sampled at least this fine (a 30-texel grid misses text glyphs)
+MIN_FILL = 0.1               # UV area under this: the margins ate the square (54 islands at 32 texels packed to dust)
+RAISE_MAX = 4                # ... then res_min is doubled, up to this factor of the planned resolution
+
+# The interior profile's "bake" values (Plugins/WebShip/Templates/Profiles/interior.json) and lighting.DEFAULTS'
+# lightmap_min / max: the defaults when the export is given no profile.
+DEFAULT_SETTINGS = {
+    "density_texels_per_m": {"structure": [16, 40], "prop": [8, 20], "mid": [2, 6], "far": [1, 2]},
+    "lightmap_min": 32,
+    "lightmap_max": 1024,
+    "lightmap_density": 10.0,
+    "structure_min_m": 2.0,
+}
+BAND_CLASSES = ("structure", "prop", "mid", "far")
+# The four scene profiles' density bands (Plugins/WebShip/Templates/Profiles/<name>.json "bake"
+# density_texels_per_m), so the panel can size lightmaps without the plugin installed; Tests/test_usd_intake.py holds
+# them equal to the profile files.
+PROFILE_BANDS = {
+    "interior": {"structure": [16, 40], "prop": [8, 20], "mid": [2, 6], "far": [1, 2]},
+    "exterior": {"structure": [8, 40], "prop": [4, 16], "mid": [1, 4], "far": [0.5, 1]},
+    "large_site": {"structure": [4, 32], "prop": [2, 12], "mid": [0.5, 2], "far": [0.25, 1]},
+    "product": {"structure": [32, 80], "prop": [24, 64], "mid": [4, 8], "far": [1, 2]},
+}
+
+# Modifiers that cannot make a mesh's UVs overlap after evaluation: deformers, subdivision (it interpolates inside
+# the islands), normals, triangulation, edge split.  Any OTHER modifier shown in renders (array, mirror, solidify,
+# boolean, geometry nodes, screw, ...) can duplicate faces with their UVs, so its object is frozen before the lightmap
+# UVs are made (exporter.py) and the UVs are made on the frozen mesh.
+SAFE_MODIFIERS = {
+    "SUBSURF", "TRIANGULATE", "WEIGHTED_NORMAL", "NORMAL_EDIT", "EDGE_SPLIT", "SMOOTH", "CORRECTIVE_SMOOTH",
+    "LAPLACIANSMOOTH", "DISPLACE", "CAST", "SIMPLE_DEFORM", "WAVE", "WARP", "SHRINKWRAP", "ARMATURE", "HOOK",
+    "LATTICE", "MESH_DEFORM", "SURFACE_DEFORM", "CURVE", "LAPLACIANDEFORM", "MESH_CACHE", "MESH_SEQUENCE_CACHE",
+    "SUBSURF", "MULTIRES",
+}
+
+
+# =============================================================================================== pure: resolution
+
+def settings_from(data=None):
+    """The lightmap settings from a profile name (PROFILE_BANDS), a profile's "bake" block, a whole profile (its "bake"
+    key), or a dict of overrides; missing keys from DEFAULT_SETTINGS.  lightmap_min: the profile's
+    min_lightmap_resolution when it has one."""
+    out = {k: (dict(v) if isinstance(v, dict) else v) for k, v in DEFAULT_SETTINGS.items()}
+    if isinstance(data, str):
+        if data not in PROFILE_BANDS:
+            raise ValueError("lightmap profile %r: one of %s" % (data, sorted(PROFILE_BANDS)))
+        data = {"density_texels_per_m": PROFILE_BANDS[data]}
+    if not data:
+        return out
+    src = data.get("bake") if isinstance(data.get("bake"), dict) else data
+    if isinstance(src.get("density_texels_per_m"), dict):
+        out["density_texels_per_m"] = {k: v for k, v in src["density_texels_per_m"].items() if k in BAND_CLASSES}
+    if src.get("min_lightmap_resolution"):
+        out["lightmap_min"] = int(src["min_lightmap_resolution"])
+    for k in ("lightmap_min", "lightmap_max", "lightmap_density", "structure_min_m"):
+        if src.get(k) is not None:
+            out[k] = type(DEFAULT_SETTINGS[k])(src[k])
+    return out
+
+
+def pow2s(lo, hi):
+    """The powers of two in [lo, hi] (bake_budget._pow2s)."""
+    out, p = [], 1
+    while p <= hi:
+        if p >= lo:
+            out.append(p)
+        p *= 2
+    return out or [int(lo)]
+
+
+def _pow2(x):
+    """Nearest power of two (bake_budget._pow2)."""
+    return 2 ** max(0, round(math.log2(max(x, 1.0))))
+
+
+def band_res(res, side, band, lo, hi):
+    """= webship.bake_budget.band_res: the resolution a band asks of a component of this side (m) now at `res`.
+    Inside the band: res.  Under it: the smallest power of two in [lo, hi] reaching the low end (hi if none).  Over it:
+    the largest power of two whose density stays under the high end, never under the low end and never under lo."""
+    blo, bhi = band
+    d = res / side
+    pows = pow2s(lo, hi)
+    reach = next((p for p in pows if p / side >= blo), pows[-1])
+    if d < blo:
+        return reach
+    if d > bhi:
+        fit = max((p for p in pows if p / side <= bhi), default=pows[0])
+        return max(fit, reach) if fit / side < blo else fit
+    return res
+
+
+def scale_area(sx, sy, sz):
+    """bake_rules.comp_facts' scale_area: the factor a component's scale puts on its mesh's surface."""
+    return abs(sx * sy + sy * sz + sx * sz) / 3.0
+
+
+def class_of(size_m, cfg):
+    """structure / prop by the placed size (bake_rules.component_class: zones are unknown in Blender, so play)."""
+    return "structure" if size_m >= float(cfg.get("structure_min_m", 2.0)) else "prop"
+
+
+def plan_resolution(surface_m2, placements, cfg=None):
+    """The mesh's lightmap resolution and the smallest one its placements will get.
+    surface_m2: the mesh's own surface (local, metres); placements: [{"scale_area", "size_m"}] (at least the mesh at
+    scale 1 when empty).  Returns {"res", "res_min", "class", "density", "side_m", "placements"}: res for the largest
+    placement (its band's low end, a power of two), res_min the lowest the lighting step's band_res gives any placement
+    starting from res; density = res / side of the largest placement (texels per metre)."""
+    cfg = cfg or DEFAULT_SETTINGS
+    lo, hi = int(cfg["lightmap_min"]), int(cfg["lightmap_max"])
+    bands = cfg.get("density_texels_per_m") or {}
+    pl = list(placements) or [{"scale_area": 1.0, "size_m": 0.0}]
+    sides = [math.sqrt(max(surface_m2, 0.0) * max(p.get("scale_area", 1.0), 0.0)) for p in pl]
+    big = max(range(len(pl)), key=lambda i: (sides[i], pl[i].get("size_m", 0.0)))
+    cls = class_of(pl[big].get("size_m", 0.0), cfg)
+    band = bands.get(cls)
+    side = sides[big]
+    if not side or side <= 0:
+        return {"res": lo, "res_min": lo, "class": cls, "density": None, "side_m": 0.0, "placements": len(pl)}
+    if band:
+        res = band_res(pow2s(lo, hi)[0], side, (float(band[0]), float(band[1])), lo, hi)
+    else:                                         # no band for the class: lighting's legacy density
+        res = min(hi, max(lo, _pow2(side * float(cfg.get("lightmap_density", 10.0)))))
+    res_min = res
+    for p, s in zip(pl, sides):
+        b = bands.get(class_of(p.get("size_m", 0.0), cfg))
+        if b and s > 0:
+            res_min = min(res_min, band_res(res, s, (float(b[0]), float(b[1])), lo, hi))
+    return {"res": int(res), "res_min": int(res_min), "class": cls, "density": round(res / side, 3),
+            "side_m": round(side, 4), "placements": len(pl)}
+
+
+def texels_across(res):
+    """Texels the UV square spans in Lightmass at `res` (the padded border left out), at least 1."""
+    return max(1, int(res) - UNREAL_PAD)
+
+
+def margin_fraction(res_min, texels=MARGIN_TEXELS):
+    """Pack Islands' FRACTION margin for `texels` texels at res_min."""
+    return float(texels) / texels_across(res_min)
+
+
+# =============================================================================================== pure: the check
+
+def islands(tri_vids, tri_uvs, key=6):
+    """Island id per triangle: triangles joined through an edge with the same two vertices AND the same UVs at both
+    ends (a UV seam splits; two copies of a face never join: they are different vertices).
+    tri_vids: [(v0, v1, v2)], tri_uvs: [(u0, v0, u1, v1, u2, v2)]."""
+    par = list(range(len(tri_uvs)))
+
+    def find(x):
+        while par[x] != x:
+            par[x] = par[par[x]]
+            x = par[x]
+        return x
+    owner = {}
+    for t, (vs, q) in enumerate(zip(tri_vids, tri_uvs)):
+        ks = [(vs[i], round(q[2 * i], key), round(q[2 * i + 1], key)) for i in range(3)]
+        for i in range(3):
+            a, b = ks[i], ks[(i + 1) % 3]
+            e = (a, b) if a < b else (b, a)
+            o = owner.setdefault(e, t)
+            if o != t:
+                ra, rb = find(o), find(t)
+                if ra != rb:
+                    par[ra] = rb
+    return [find(t) for t in range(len(tri_uvs))]
+
+
+def uv_area(tri_uvs):
+    """Sum of the triangles' UV areas (the intake finds the wsLightmap channel by it)."""
+    return sum(abs((q[2] - q[0]) * (q[5] - q[1]) - (q[4] - q[0]) * (q[3] - q[1])) * 0.5 for q in tri_uvs)
+
+
+def _cells(ax, ay, bx, by, cx, cy, g):
+    """Texels (ix, iy) of a g x g grid a triangle (in texel units) touches with positive area: its box, then the
+    three edge half-planes (separating-axis test of the triangle against each texel square)."""
+    x0, x1 = math.floor(min(ax, bx, cx)), math.floor(max(ax, bx, cx))
+    y0, y1 = math.floor(min(ay, by, cy)), math.floor(max(ay, by, cy))
+    # a corner exactly on a texel line touches the texel below / left only by a line: not that texel
+    if x1 == max(ax, bx, cx) and x1 > x0:
+        x1 -= 1
+    if y1 == max(ay, by, cy) and y1 > y0:
+        y1 -= 1
+    x0, y0 = max(x0, 0), max(y0, 0)
+    x1, y1 = min(x1, g - 1), min(y1, g - 1)
+    if x0 > x1 or y0 > y1:
+        return
+    if x0 == x1 and y0 == y1:
+        yield x0, y0
+        return
+    d = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+    s = 1.0 if d >= 0 else -1.0
+    edges = []
+    for px, py, qx, qy in ((ax, ay, bx, by), (bx, by, cx, cy), (cx, cy, ax, ay)):
+        ex, ey = qx - px, qy - py
+        edges.append((ex * s, ey * s, px, py))
+    for iy in range(y0, y1 + 1):
+        for ix in range(x0, x1 + 1):
+            inside = True
+            for ex, ey, px, py in edges:
+                # max over the texel's corners of cross(e, corner - p): the corner furthest to the inner side
+                cxm = ix + (0.0 if ey > 0 else 1.0)       # -ey * x is largest at x = ix when ey > 0
+                cym = iy + (1.0 if ex > 0 else 0.0)       # ex * y is largest at y = iy + 1 when ex > 0
+                if ex * (cym - py) - ey * (cxm - px) <= 1e-9:
+                    inside = False
+                    break
+            if inside:
+                yield ix, iy
+
+
+def _centres(ax, ay, bx, by, cx, cy, g):
+    """Sample centres (ix + 0.5, iy + 0.5) inside the triangle, half-open (bake_rules.uv_raster's rule): a sample on
+    an edge two triangles share belongs to one of them."""
+    edges = [(x0, e0, x1, e1) if (e0, x0) <= (e1, x1) else (x1, e1, x0, e0)
+             for x0, e0, x1, e1 in ((ax, ay, bx, by), (bx, by, cx, cy), (cx, cy, ax, ay))]
+    ylo = max(0, math.ceil(min(ay, by, cy) - 0.5))
+    yhi = min(g - 1, math.ceil(max(ay, by, cy) - 0.5) - 1)
+    for gy in range(ylo, yhi + 1):
+        py = gy + 0.5
+        xs = [x0 + (py - e0) * (x1 - x0) / (e1 - e0) for x0, e0, x1, e1 in edges if e0 <= py < e1]
+        if len(xs) < 2:
+            continue
+        g0 = max(0, math.ceil(min(xs) - 0.5))
+        g1 = min(g - 1, math.ceil(max(xs) - 0.5) - 1)
+        for gx in range(g0, g1 + 1):
+            yield gx, gy
+
+
+def texel_check(tri_uvs, tri_island, res, gap_texels=MARGIN_TEXELS):
+    """Does this lightmap layout bake cleanly at `res`?  Rasterised on the texels Lightmass bakes (res - 2 across):
+      overlap      texels touched by two islands (conservative raster: Lightmass' texel ownership)
+      tight        texels of one island within gap_texels - 1 texels of another island's (closer than the margin)
+      folds        sample centres covered twice by ONE island (a layout folded over itself, stacked duplicate faces),
+                   sampled on a grid at least FOLD_GRID across
+      out_of_range triangles with a UV outside 0..1
+      degenerate   triangles with no UV area (they bake nothing)
+      covered      texels touched at all; islands; uv_area (over 1 = something is stacked)
+    ok = no overlap, no fold, nothing out of range, UV area at most 1."""
+    g = texels_across(res)
+    gf = max(g, FOLD_GRID)
+    area = 0.0
+    own = {}
+    over = set()
+    hits = {}
+    folds = out = degen = 0
+    tol = 1e-6
+    for q, isl in zip(tri_uvs, tri_island):
+        if any(x != x or x < -tol or x > 1 + tol for x in q):
+            out += 1
+            continue
+        ax, ay, bx, by, cx, cy = (x * g for x in q)
+        d2 = abs((bx - ax) * (cy - ay) - (by - ay) * (cx - ax))
+        if d2 <= AREA_EPS:
+            degen += 1
+            continue
+        area += d2 / (2.0 * g * g)
+        for c in _cells(ax, ay, bx, by, cx, cy, g):
+            o = own.get(c)
+            if o is None:
+                own[c] = isl
+            elif o != isl:
+                over.add(c)
+        for c in _centres(*(x * gf for x in q), gf):
+            h = hits.get(c)
+            if h is None:
+                hits[c] = isl
+            elif h == isl:
+                folds += 1
+    tight = 0
+    r = max(0, int(gap_texels) - 1)
+    if r:
+        for (ix, iy), isl in own.items():
+            hit = False
+            for dy in range(-r, r + 1):
+                for dx in range(-r, r + 1):
+                    o = own.get((ix + dx, iy + dy))
+                    if o is not None and o != isl:
+                        hit = True
+                        break
+                if hit:
+                    break
+            tight += hit
+    return {"res": int(res), "texels": g, "overlap": len(over), "tight": tight, "folds": folds, "out_of_range": out,
+            "degenerate": degen, "covered": len(own), "islands": len(set(tri_island)), "uv_area": area,
+            "ok": not over and not folds and not out and area <= 1.0 + 1e-3}
+
+
+def fan_triangles(counts, indices, uvs_per_corner):
+    """USD faces (faceVertexCounts / faceVertexIndices, one UV per face corner) -> (tri_vids, tri_uvs) as a fan per
+    face (Blender's USD export writes the polygons as they are)."""
+    vids, quv = [], []
+    k = 0
+    for n in counts:
+        n = int(n)
+        for i in range(1, n - 1):
+            a, b, c = k, k + i, k + i + 1
+            vids.append((int(indices[a]), int(indices[b]), int(indices[c])))
+            ua, ub, uc = uvs_per_corner[a], uvs_per_corner[b], uvs_per_corner[c]
+            quv.append((float(ua[0]), float(ua[1]), float(ub[0]), float(ub[1]), float(uc[0]), float(uc[1])))
+        k += n
+    return vids, quv
+
+
+def unreal_uv_order(names):
+    """The UV channel order Unreal's USD importer gives a mesh's UV primvars: a mesh imported on its own
+    (UsdUtils::GetUVSetPrimvars) sorts them by TfToken, case-SENSITIVE; meshes collapsed into one asset
+    (CombinePrimvarsIntoUVSets) by FString, case-INSENSITIVE.  That is why the layer is `wsLightmap` and not the
+    spike's `WSLightmap`: upper case sorts before `st` case-sensitively, and the Classroom's lightmap UVs came in as
+    channel 0 with the texture UVs on 1 (2026-12-13).  `wsLightmap` comes after `st` both ways.  A prediction only:
+    the intake checks the channel by its UV area before using it."""
+    return sorted(names)
+
+
+def finish_row(row, uv_sets, prims=None):
+    """A make_lightmap_uvs row completed with what the USD holds: the mesh's UV primvar names, the channel Unreal
+    is predicted to give wsLightmap (unreal_uv_order) and the prim paths that show it (check_stage)."""
+    out = dict(row)
+    if prims is not None:
+        out["prims"] = list(prims)
+    out["uv_sets"] = list(uv_sets)
+    out["channel"] = unreal_uv_order(uv_sets).index(LM_UV) if LM_UV in uv_sets else None
+    return out
+
+
+def section(meshes, failed, cfg, stats=None):
+    """The sidecar's `lightmaps` block."""
+    return {"uv_set": LM_UV, "margin_texels": MARGIN_TEXELS, "unreal_padding_texels": UNREAL_PAD,
+            "settings": {k: cfg[k] for k in ("density_texels_per_m", "lightmap_min", "lightmap_max", "structure_min_m")},
+            "meshes": meshes, "failed": failed, "stats": stats or {}}
+
+
+# =============================================================================================== bpy
+
+try:
+    import bpy
+except ImportError:          # the pure part is tested without Blender
+    bpy = None
+
+
+def needs_freeze(ob):
+    """True when a modifier shown in renders can duplicate faces with their UVs (array, mirror, solidify, ...):
+    the object is frozen first, so its lightmap UVs are made on what the USD will hold."""
+    return any(m.show_render and m.type not in SAFE_MODIFIERS for m in getattr(ob, "modifiers", ()))
+
+
+def _loop_tris(me, layer_name):
+    """(tri_vids, tri_uvs) of a mesh's loop triangles on one UV layer."""
+    me.calc_loop_triangles()
+    lt = me.loop_triangles
+    n = len(lt)
+    loops = [0] * (3 * n)
+    verts = [0] * (3 * n)
+    lt.foreach_get("loops", loops)
+    lt.foreach_get("vertices", verts)
+    uv = [0.0] * (2 * len(me.loops))
+    me.uv_layers[layer_name].data.foreach_get("uv", uv)
+    vids = [(verts[3 * i], verts[3 * i + 1], verts[3 * i + 2]) for i in range(n)]
+    quv = []
+    for i in range(n):
+        a, b, c = loops[3 * i], loops[3 * i + 1], loops[3 * i + 2]
+        quv.append((uv[2 * a], uv[2 * a + 1], uv[2 * b], uv[2 * b + 1], uv[2 * c], uv[2 * c + 1]))
+    return vids, quv
+
+
+def measure(me, res, layer_name=LM_UV):
+    """texel_check of a mesh's layer at res, plus its UV area."""
+    vids, quv = _loop_tris(me, layer_name)
+    return texel_check(quv, islands(vids, quv), res)
+
+
+def _mesh_surface_m2(me, unit):
+    return sum(p.area for p in me.polygons) * unit * unit
+
+
+def placements_of(scene, vl, unit=1.0):
+    """{mesh pointer: (mesh, [{"scale_area", "size_m"}])} for every render-visible placement of a mesh object in the
+    evaluated scene, collection instances (nested) included."""
+    import mathutils
+    with bpy.context.temp_override(scene=scene, view_layer=vl):
+        dg = bpy.context.evaluated_depsgraph_get()
+        dg.update()
+    boxes = {}
+    out = {}
+    for inst in dg.object_instances:
+        ob = inst.object
+        if ob is None or ob.type != "MESH":
+            continue
+        orig = ob.original
+        if orig.type != "MESH":                   # a curve / text evaluates to a mesh: the exporter freezes those
+            continue
+        if orig.hide_render or (inst.is_instance and inst.parent is not None and inst.parent.original.hide_render):
+            continue
+        me = orig.data
+        if me is None or not len(me.polygons):
+            continue
+        key = me.as_pointer()
+        if key not in boxes:
+            co = [0.0] * (3 * len(me.vertices))
+            me.vertices.foreach_get("co", co)
+            xs, ys, zs = co[0::3], co[1::3], co[2::3]
+            boxes[key] = [(x, y, z) for x in (min(xs), max(xs)) for y in (min(ys), max(ys)) for z in (min(zs), max(zs))]
+        M = inst.matrix_world
+        sx, sy, sz = M.to_scale()
+        pts = [M @ mathutils.Vector(c) for c in boxes[key]]
+        size = max(max(p[i] for p in pts) - min(p[i] for p in pts) for i in range(3)) * unit
+        out.setdefault(key, (me, []))[1].append({"scale_area": scale_area(sx, sy, sz), "size_m": size})
+    return out
+
+
+def _uv_ops(scene, vl, me, method, margin, ops_props):
+    """Run the UV operators on `me`'s active UV layer through a temporary object (its own objects may be hidden or
+    in excluded collections)."""
+    tmp = bpy.data.objects.new("_ws_lm_tmp", me)
+    scene.collection.objects.link(tmp)
+    prev = vl.objects.active
+    try:
+        with bpy.context.temp_override(scene=scene, view_layer=vl, active_object=tmp, object=tmp,
+                                       selected_objects=[tmp], selected_editable_objects=[tmp]):
+            vl.objects.active = tmp
+            for x in vl.objects:
+                if x.select_get() != (x == tmp):
+                    x.select_set(x == tmp)
+            bpy.ops.object.mode_set(mode="EDIT")
+            try:
+                bpy.ops.mesh.reveal()
+                bpy.ops.mesh.select_all(action="SELECT")
+                if method == "smart_project":
+                    kw = {"angle_limit": math.radians(SMART_ANGLE), "island_margin": margin, "area_weight": 0.0,
+                          "correct_aspect": True, "scale_to_bounds": False}
+                    if "margin_method" in ops_props["smart"]:
+                        kw["margin_method"] = "FRACTION"
+                    bpy.ops.uv.smart_project(**kw)
+                elif method == "lightmap_pack":
+                    # every face its own island: no stretch, many seams, the last resort
+                    bpy.ops.uv.lightmap_pack(PREF_CONTEXT="ALL_FACES", PREF_PACK_IN_ONE=True, PREF_NEW_UVLAYER=False,
+                                             PREF_BOX_DIV=12, PREF_MARGIN_DIV=max(0.001, margin * 100.0))
+                bpy.ops.uv.select_all(action="SELECT")
+                kw = {"margin": margin, "rotate": True, "scale": True}
+                for k, v in (("margin_method", "FRACTION"), ("shape_method", "AABB"), ("merge_overlap", False),
+                             ("udim_source", "CLOSEST_UDIM")):
+                    if k in ops_props["pack"]:
+                        kw[k] = v
+                bpy.ops.uv.pack_islands(**kw)
+            finally:
+                bpy.ops.object.mode_set(mode="OBJECT")
+    finally:
+        scene.collection.objects.unlink(tmp)
+        bpy.data.objects.remove(tmp)
+        try:
+            vl.objects.active = prev
+        except Exception:
+            pass
+
+
+def _ops_props():
+    return {"smart": set(bpy.ops.uv.smart_project.get_rna_type().properties.keys()),
+            "pack": set(bpy.ops.uv.pack_islands.get_rna_type().properties.keys())}
+
+
+def _save_uv(me, name):
+    lay = me.uv_layers.get(name)
+    if lay is None:
+        return None
+    buf = [0.0] * (2 * len(me.loops))
+    lay.data.foreach_get("uv", buf)
+    return buf
+
+
+def _restore_maps(me, render0, active0):
+    """The render UV map and the active one as they were (wsLightmap must never be the render UV: it would become
+    `st`, the texture UV, in the USD)."""
+    if render0 and me.uv_layers.get(render0) is not None:
+        me.uv_layers[render0].active_render = True
+    keep = active0 if active0 and active0 != LM_UV and me.uv_layers.get(active0) is not None else render0
+    if keep and me.uv_layers.get(keep) is not None:
+        me.uv_layers.active = me.uv_layers[keep]
+
+
+def raise_levels(plan, cfg):
+    """The res_min values the ladder tries: the plan's, then doubled while the margins eat the square (MIN_FILL), up
+    to RAISE_MAX x the planned resolution and lightmap_max.  A raised mesh is lit at that resolution at least (the
+    intake writes it as the mesh's min_lightmap_resolution, which the lighting step keeps as a floor)."""
+    cap = min(int(cfg.get("lightmap_max", 1024)), int(plan["res"]) * RAISE_MAX)
+    out, r = [], int(plan["res_min"])
+    while True:
+        out.append(r)
+        r *= 2
+        if r > cap:
+            return out
+
+
+def layout_mesh(scene, vl, me, plan, ops_props=None, log=None, cfg=None):
+    """Make wsLightmap on `me` for its plan: the retry ladder.  At each res_min of raise_levels: Smart UV Project with
+    the margin grown by MARGIN_STEPS, then Lightmap Pack.  The first layout with no overlap, fold or tight texel and a
+    UV area of at least MIN_FILL wins; else the first clean one seen (overlap-free) is laid out again and kept.
+    Returns (check, method, margin, res_min); method None when no layout baked cleanly (the caller removes or restores
+    the layer).  A mesh with no UV map at all gets `UVMap` as a copy of the layout (its texture UV, kept apart from
+    wsLightmap).  Render / active UV maps are put back."""
+    ops_props = ops_props or _ops_props()
+    cfg = cfg or DEFAULT_SETTINGS
+    render0 = next((l.name for l in me.uv_layers if l.active_render), None)
+    active0 = me.uv_layers.active.name if me.uv_layers.active else None
+    no_uv = not len(me.uv_layers)
+    if me.uv_layers.get(LM_UV) is None:
+        if len(me.uv_layers) >= MAX_UV_LAYERS:
+            return {"ok": False, "why": "already %d UV maps" % len(me.uv_layers)}, None, 0.0, plan["res_min"]
+        me.uv_layers.new(name=LM_UV, do_init=True)
+    me.uv_layers.active = me.uv_layers[LM_UV]
+    chosen = clean = None
+    chk = {"ok": False}
+    last = (None, 0.0, plan["res_min"])
+    for rm in raise_levels(plan, cfg):
+        base = margin_fraction(rm)
+        tries = [("smart_project", base * f) for f in MARGIN_STEPS] + [("lightmap_pack", base * MARGIN_STEPS[-1])]
+        tries = [t for t in tries if t[1] < 0.25] or [("smart_project", 0.2)]   # a margin eating the square
+        for method, margin in tries:
+            _uv_ops(scene, vl, me, method, margin, ops_props)
+            chk = measure(me, rm)
+            last = (method, margin, rm)
+            if log:
+                log("  %s %s margin %.4f at %d: overlap %d tight %d folds %d out %d area %.3f islands %d"
+                    % (me.name, method, margin, rm, chk["overlap"], chk["tight"], chk["folds"], chk["out_of_range"],
+                       chk["uv_area"], chk["islands"]))
+            if chk["ok"] and chk["tight"] == 0 and chk["uv_area"] >= MIN_FILL:
+                chosen = (chk, method, margin, rm)
+                break
+            if chk["ok"] and clean is None:
+                clean = (method, margin, rm)
+        if chosen is not None:
+            break
+    if chosen is None and clean is not None:
+        if clean != last:                                    # deterministic: the same layout again
+            _uv_ops(scene, vl, me, clean[0], clean[1], ops_props)
+        chk = measure(me, clean[2])
+        if chk["ok"]:
+            chosen = (chk,) + clean
+    if chosen is not None and no_uv:
+        lay = me.uv_layers.new(name="UVMap", do_init=False)
+        buf = [0.0] * (2 * len(me.loops))
+        me.uv_layers[LM_UV].data.foreach_get("uv", buf)
+        lay.data.foreach_set("uv", buf)
+        render0 = active0 = "UVMap"
+    _restore_maps(me, render0, active0)
+    if chosen is None:
+        return chk, None, last[1], last[2]
+    return chosen
+
+
+def make_lightmap_uvs(scene=None, cfg=None, mode="auto", undo=None, report=None, log=None, meshes=None):
+    """wsLightmap on every mesh data block the scene renders (instances included).  mode "auto": a mesh whose
+    wsLightmap already bakes cleanly at its res_min is kept (an artist's hand-made layout survives); "refresh": every
+    one is made again.  undo: a list to append restore callables to (the export's), None = the change stays (the
+    panel's button).  Returns {"meshes": {mesh name: row}, "failed": {mesh name: why}, "stats": {...}}; a row's keys
+    are those of entry() minus the USD names (exporter.py adds them)."""
+    import time
+    scene = scene or bpy.context.scene
+    vl = scene.view_layers[0]
+    vl.update()
+    cfg = cfg or settings_from(None)
+    unit = scene.unit_settings.scale_length or 1.0
+    t0 = time.time()
+    users = placements_of(scene, vl, unit)
+    ops_props = _ops_props()
+    rows, failed = {}, {}
+    counts = {"made": 0, "kept": 0, "failed": 0, "linked": 0, "texels": 0}
+    want = None if meshes is None else {m.as_pointer() for m in meshes}
+    for key, (me, pl) in sorted(users.items(), key=lambda kv: kv[1][0].name):
+        if want is not None and key not in want:
+            continue
+        if me.library is not None or me.override_library is not None:
+            failed[me.name] = "linked mesh (read-only): instance it from a local copy"
+            counts["linked"] += 1
+            continue
+        plan = plan_resolution(_mesh_surface_m2(me, unit), pl, cfg)
+        had = me.uv_layers.get(LM_UV) is not None
+        if had and mode == "auto":
+            chk = measure(me, plan["res_min"])
+            if chk["ok"]:
+                rows[me.name] = dict(plan, method="kept", margin=None, uv_area=round(chk["uv_area"], 6),
+                                     islands=chk["islands"], tight=chk["tight"])
+                counts["kept"] += 1
+                counts["texels"] += plan["res"] ** 2
+                continue
+        saved = _save_uv(me, LM_UV)
+        added_uvmap = not len(me.uv_layers)
+        chk, method, margin, rm = layout_mesh(scene, vl, me, plan, ops_props, log, cfg)
+        if undo is not None:
+            def _back(me=me, saved=saved, added_uvmap=added_uvmap):
+                lay = me.uv_layers.get(LM_UV)
+                if saved is None:
+                    if lay is not None:
+                        me.uv_layers.remove(lay)
+                elif lay is not None:
+                    lay.data.foreach_set("uv", saved)
+                if added_uvmap and me.uv_layers.get("UVMap") is not None:
+                    me.uv_layers.remove(me.uv_layers["UVMap"])
+            undo.append(_back)
+        if method is None:
+            lay = me.uv_layers.get(LM_UV)
+            if lay is not None and saved is None:
+                me.uv_layers.remove(lay)
+            elif lay is not None:
+                lay.data.foreach_set("uv", saved)
+            failed[me.name] = chk.get("why") or ("no clean layout up to %d (overlap %s, folds %s, out of range %s, "
+                                                 "UV area %.3f)" % (rm, chk.get("overlap"), chk.get("folds"),
+                                                                    chk.get("out_of_range"), chk.get("uv_area", 0)))
+            counts["failed"] += 1
+            continue
+        if rm > plan["res_min"]:                  # the margins needed more texels: lit at rm at least
+            plan = dict(plan, raised_from=plan["res_min"], res_min=rm, res=max(plan["res"], rm))
+            if plan.get("side_m"):
+                plan["density"] = round(plan["res"] / plan["side_m"], 3)
+            counts["raised"] = counts.get("raised", 0) + 1
+        rows[me.name] = dict(plan, method=method, margin=round(margin, 6), uv_area=round(chk["uv_area"], 6),
+                             islands=chk["islands"], tight=chk["tight"])
+        counts["made"] += 1
+        counts["texels"] += plan["res"] ** 2
+    counts["seconds"] = round(time.time() - t0, 1)
+    counts["meshes"] = len(rows)
+    if report is not None:
+        report["lightmap_uvs"] = {"counts": counts, "failed": failed}
+    return {"meshes": rows, "failed": failed, "stats": counts}
+
+
+# ------------------------------------------------------------------------------- the written stage (check the effect)
+
+def check_stage(usd_path, rows, log=None):
+    """Read wsLightmap back from the written USD (pxr, Blender's own) and run the texel check on every mesh prim at
+    its row's res_min: what Unreal will import, modifiers evaluated and instancing applied.  rows: {mesh prim name:
+    row}.  Also records, per mesh, every prim path that shows it (the mesh prim and its parent Xform, instance proxies
+    included): Unreal's importer names an asset after the Xform it collapses the mesh into and records THOSE paths in
+    the asset's user data, so the intake finds the row through them.  Returns {"checked", "missing": [names], "bad":
+    {name: why}, "uv_sets": {name: [primvar names]}, "prims": {name: [paths]}}; None when pxr is not importable."""
+    try:
+        from pxr import Usd, UsdGeom
+    except Exception:
+        return None
+    st = Usd.Stage.Open(usd_path)
+    seen, bad, sets, prims = set(), {}, {}, {}
+    for p in Usd.PrimRange(st.GetPseudoRoot(), Usd.TraverseInstanceProxies()):
+        if not p.IsA(UsdGeom.Mesh) or p.GetName() not in rows:
+            continue
+        name = p.GetName()
+        ps = prims.setdefault(name, set())
+        ps.add(str(p.GetPath()))
+        ps.add(str(p.GetParent().GetPath()))
+    roots = [st.GetPseudoRoot()] + list(st.GetPrototypes() if hasattr(st, "GetPrototypes") else st.GetMasters())
+    for root in roots:
+        for p in Usd.PrimRange(root):
+            if not p.IsA(UsdGeom.Mesh) or p.IsInstanceProxy():
+                continue
+            name = p.GetName()
+            if name not in rows or name in seen:
+                continue
+            seen.add(name)
+            api = UsdGeom.PrimvarsAPI(p)
+            names = sorted(str(pv.GetPrimvarName()) for pv in api.GetPrimvars()
+                           if pv.HasValue() and str(pv.GetTypeName()) in ("texCoord2f[]", "float2[]"))
+            sets[name] = names
+            pv = api.GetPrimvar(LM_UV)
+            if not pv or not pv.HasValue():
+                bad[name] = "no %s primvar in the stage" % LM_UV
+                continue
+            mesh = UsdGeom.Mesh(p)
+            counts = mesh.GetFaceVertexCountsAttr().Get() or []
+            idx = mesh.GetFaceVertexIndicesAttr().Get() or []
+            vals = pv.ComputeFlattened()
+            interp = pv.GetInterpolation()
+            if interp == UsdGeom.Tokens.vertex:
+                vals = [vals[i] for i in idx]
+            elif interp != UsdGeom.Tokens.faceVarying:
+                bad[name] = "%s interpolation %s" % (LM_UV, interp)
+                continue
+            if len(vals) != len(idx):
+                bad[name] = "%d UVs for %d face corners" % (len(vals), len(idx))
+                continue
+            vids, quv = fan_triangles(counts, idx, vals)
+            chk = texel_check(quv, islands(vids, quv), rows[name]["res_min"])
+            if not chk["ok"]:
+                bad[name] = "in the stage: overlap %d texels, folds %d, out of range %d at %d" % (
+                    chk["overlap"], chk["folds"], chk["out_of_range"], rows[name]["res_min"])
+                if log:
+                    log("  stage check %s: %s" % (name, bad[name]))
+    return {"checked": len(seen), "missing": sorted(n for n in rows if n not in seen), "bad": bad, "uv_sets": sets,
+            "prims": {k: sorted(v) for k, v in prims.items()}}

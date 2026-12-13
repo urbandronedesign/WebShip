@@ -75,7 +75,7 @@ DEFAULTS = {
     # with smoothness 0.7 (Epic: lower it a little when raising quality; lower keeps contact detail), 10 bounces and 5
     # sky bounces (cheap after the first, interiors need them), NO ambient occlusion (Cycles has none: the comparison
     # must not add darkening it does not have), lightmaps uncompressed (the web export reads raw ones). The lightmap
-    # resolutions are the scene's own (the imported lightmap UVs and sizes: Blender's WSLightmap) x reference_lightmap_x,
+    # resolutions are the scene's own (the imported lightmap UVs and sizes: Blender's wsLightmap) x reference_lightmap_x,
     # NOT the bake rules' sizes (the comparison needs the same UVs as the Cycles bake). tm-step testbake also writes
     # the per-project sample scales into Config/DefaultLightmass.ini for that bake (testbake.REFERENCE_LIGHTMASS_INI).
     # Bake it at Production on CPU (intake "lighting" "backend": "cpu"): GPU Lightmass ignores these settings.
@@ -542,6 +542,27 @@ def _expand_instancers(world, report):
                       f"lightmap (the web export instances them again)")
 
 
+def usd_intake_floor_tag() -> str:
+    from webship import usd_intake
+    return usd_intake.LM_FLOOR_TAG
+
+
+def _layout_floor(mesh, cache: dict) -> int:
+    """The smallest resolution a mesh's lightmap layout was packed for (Blender's wsLightmap: the USD intake writes
+    it as the asset's metadata, Docs/PLAN_BLENDER_BAKE.md C1), 0 for any other mesh. Lit under it, the 2-texel
+    margins between its islands shrink under a texel and Lightmass reports overlapping UVs."""
+    if mesh is None:
+        return 0
+    key = mesh.get_path_name()
+    if key not in cache:
+        try:
+            v = unreal.EditorAssetLibrary.get_metadata_tag(mesh, usd_intake_floor_tag())
+            cache[key] = int(v) if v else 0
+        except Exception:  # noqa: BLE001 - no tag, or not a number: no floor
+            cache[key] = 0
+    return cache[key]
+
+
 def _lightmap_density(world, zones, cfg, report):
     """bake "quest": each play-zone component's lightmap from its surface (see DEFAULTS). Plants (M_WS_Foliage) and
     small objects: volumetric lightmap (trees' lightmap UVs overlapped up to 83%; a can doesn't need its own map).
@@ -597,8 +618,13 @@ def _lightmap_density(world, zones, cfg, report):
             comps.append(cf if banded else {**cf, "res": res_by[i]})
         plan = bake_budget.plan_texel_budget(bake_rules.Ctx(scfg, components=comps, deep=False), "web")
         res_by.update(plan["final_res"])
+    floors: dict = {}
+    raised = 0
     for i, (c, _cf, res0) in enumerate(todo):
         res = int(res_by[i])
+        floor = _layout_floor(c.static_mesh, floors)
+        if res < floor:                              # a Blender wsLightmap packed for `floor`: its margins need it
+            res, raised = floor, raised + 1
         after += res * res
         if res != res0 or not c.get_editor_property("override_light_map_res"):
             c.modify()
@@ -608,6 +634,9 @@ def _lightmap_density(world, zones, cfg, report):
     how = ("kept as the density step set them (density_sizing view)" if view else
            f"{cfg['lightmap_density']} texels/m" if not profile else "density bands " + ", ".join(
         f"{k} {v[0]:g}-{v[1]:g}" for k, v in (plan or {}).get("bands", {}).items()) + " texels/m")
+    if raised:
+        report.append(f"{raised} components kept at their Blender lightmap layout's smallest resolution "
+                      f"({usd_intake_floor_tag()} metadata: the margins were packed for it)")
     report.append(f"lightmaps by surface ({how}, {cfg['lightmap_min']}-"
                   f"{cfg['lightmap_max']}): {sized} resized ({detailed} detailed objects, e.g. people, volumetric), "
                   f"{vol} plants/small objects on the volumetric lightmap; "

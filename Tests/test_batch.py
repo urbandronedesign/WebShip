@@ -592,6 +592,14 @@ def test_blend_job(tmp: Path):
     check("blender_intake: ALWAYS -b -Y, the script after --, options passed through",
           cmd[:4] == ["C:/B/blender.exe", "-b", "-Y", "a.blend"] and cmd[cmd.index("--") + 1:] ==
           ["--out", "out", "--scene", "S", "--bake-variants", "2", "--no-bake", "--bake-cache", "c"], str(cmd))
+    cmd = bi.blender_command("C:/B/blender.exe", Path("a.blend"), Path("out"), lightmap_settings="P/interior.json")
+    check("blender_intake: the profile's bands size the wsLightmap UVs (C1)",
+          cmd[cmd.index("--") + 1:] == ["--out", "out", "--lightmap-settings", "P/interior.json"], str(cmd))
+    cmd = bi.blender_command("C:/B/blender.exe", Path("a.blend"), Path("out"), lightmap_settings="x", no_lightmap_uvs=True)
+    check("blender_intake: --no-lightmap-uvs wins over the settings", cmd[-1] == "--no-lightmap-uvs" and "x" not in cmd,
+          str(cmd))
+    check("blender_intake: a profile name -> its Templates/Profiles .json",
+          bi.lightmap_settings_arg("exterior").endswith("exterior.json") and bi.lightmap_settings_arg("nope") is None)
     out_dir = tmp / "exp"
     out_dir.mkdir()
     (out_dir / "Scene.usdc").write_text("x")

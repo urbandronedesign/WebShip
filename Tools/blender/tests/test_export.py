@@ -174,6 +174,19 @@ cam.rotation_euler = (math.radians(80), 0, math.radians(15))
 # custom property role on the sphere
 sphere["webship_role"] = "glass"
 
+# 10. lightmap UVs (Docs/PLAN_BLENDER_BAKE.md C1): an array modifier would stack copies of one island (frozen first);
+#     a big wall (structure band); the lamp shade above is one mesh placed twice (one layout, two placements)
+bpy.ops.mesh.primitive_cube_add(size=1, location=(0, 6, 0.5))
+arr = bpy.context.active_object
+arr.name = "ArrayCube"
+am = arr.modifiers.new("Array", "ARRAY")
+am.count = 3
+bpy.ops.mesh.primitive_cube_add(size=1, location=(0, -6, 1.5))
+wall = bpy.context.active_object
+wall.name = "Wall"
+wall.scale = (8.0, 0.2, 3.0)
+uvnames_before = {o.name: [l.name for l in o.data.uv_layers] for o in scene.objects if o.type == "MESH"}
+
 dirty_before = bpy.data.is_dirty
 rep = exporter.export(out, scene)
 print(json.dumps({k: rep[k] for k in ("ok", "errors", "warnings", "counts", "stage", "uv_skipped", "uv_maps_added", "frozen_objects")}, indent=1, default=str))
@@ -244,6 +257,29 @@ check("transmission" not in mt_["MatAlpha"] and "transmission" not in mt_["MatPr
       "no transmission on a plain Principled: %s" % mt_["MatAlpha"])
 check(mt_["MatPrincipled"].get("opacity") == {"constant": 1.0}, "an opaque Principled says 1.0: %s" % mt_["MatPrincipled"].get("opacity"))
 
+# --- lightmap UVs (C1)
+lm = sd.get("lightmaps") or {}
+lmm = lm.get("meshes") or {}
+check(lm.get("uv_set") == "wsLightmap" and sidecar.validate_lightmaps(lm) == [], "lightmaps block: %s" % sidecar.validate_lightmaps(lm))
+cube_prim = objs["/root/PrincipledCube"]["mesh_prim"].rsplit("/", 1)[-1]
+row = lmm.get(cube_prim) or {}
+check(row.get("res", 0) >= 32 and row.get("res_min", 0) >= 32 and "st" in row.get("uv_sets", []) and row.get("channel") == 1,
+      "the cube's lightmap row (res, uv_sets, channel 1 after st): %s" % row)
+shade = [r for r in lmm.values() if r.get("mesh") == bpy.data.objects["LampShade"].data.name]
+check(len(shade) == 1 and shade[0].get("placements") == 2, "the instanced shade: ONE layout, its two placements: %s" % shade)
+wall_row = lmm.get(objs["/root/Wall"]["mesh_prim"].rsplit("/", 1)[-1]) or {}
+check(wall_row.get("class") == "structure" and wall_row.get("res", 0) >= 128 and 16 <= wall_row.get("density", 0) <= 40,
+      "an 8 x 3 m wall: structure band, 16-40 texels/m: %s" % wall_row)
+check(any(f["name"] == "ArrayCube" and f["reason"] == "lightmap" for f in rep["frozen_objects"]),
+      "the array object is frozen for its lightmap UVs: %s" % rep["frozen_objects"])
+arr_row = lmm.get(objs.get("/root/ArrayCube", {}).get("mesh_prim", "/x").rsplit("/", 1)[-1]) or {}
+check(arr_row.get("islands", 0) > 6 and arr_row.get("mesh", "").endswith("_frozen"), "the frozen array: more than one cube's islands, laid out apart: %s" % arr_row)
+check(not lm.get("failed"), "no mesh failed its lightmap UVs: %s" % lm.get("failed"))
+check(lm.get("stats", {}).get("stage_checked") == len(lmm), "every row read back from the stage: %s" % lm.get("stats"))
+uvnames_after = {o.name: [l.name for l in o.data.uv_layers] for o in scene.objects if o.type == "MESH" and o.name in uvnames_before}
+check(uvnames_after == uvnames_before, "the open file's UV maps are as they were: %s" % {k: v for k, v in uvnames_after.items() if uvnames_before.get(k) != v})
+check(bpy.data.objects["ArrayCube"].modifiers["Array"].show_viewport, "the array modifier is back")
+
 # the stage, independently of the exporter's own check
 from pxr import Usd, UsdGeom  # noqa: E402
 st = Usd.Stage.Open(os.path.join(out, "TestScene.usdc"))
@@ -253,6 +289,22 @@ check("Camera" in types and "SphereLight" in types, "camera and light exported")
 nost = [str(p.GetPath()) for p in st.Traverse()
         if p.GetTypeName() == "Mesh" and not UsdGeom.PrimvarsAPI(p).GetPrimvar("st").IsDefined()]
 check(not nost, "every mesh has primvar st: %s" % nost)
+nolm = [str(p.GetPath()) for p in st.Traverse()
+        if p.GetTypeName() == "Mesh" and not UsdGeom.PrimvarsAPI(p).GetPrimvar("wsLightmap").IsDefined()]
+check(not nolm, "every mesh has primvar wsLightmap: %s" % nolm)
+
+nouv_layers_after_export = len(nouv.data.uv_layers)
+
+# the panel's button: the layer stays on the open file, and a second export keeps it (mode auto)
+from webship_export import lightmap_uv  # noqa: E402
+res_btn = lightmap_uv.make_lightmap_uvs(scene, mode="refresh")
+check(bpy.data.objects["Wall"].data.uv_layers.get("wsLightmap") is not None and not res_btn["failed"],
+      "Make lightmap UVs leaves wsLightmap on the file: %s" % res_btn["failed"])
+check(not bpy.data.objects["Wall"].data.uv_layers["wsLightmap"].active_render, "wsLightmap is never the render UV")
+rep2 = exporter.export(os.path.join(tmp, "out2"), scene, bake=False)
+lm2 = json.load(open(os.path.join(tmp, "out2", "webship_blender.json")))["lightmaps"]
+check(rep2["ok"] and any(r.get("method") == "kept" for r in lm2["meshes"].values()), "an export keeps a clean artist layout (method kept)")
+check(bpy.data.objects["Wall"].data.uv_layers.get("wsLightmap") is not None, "the export leaves the artist's wsLightmap in place")
 for path in list(objs) + [l["prim"] for l in sd["lights"].values()] + [c["prim"] for c in sd["cameras"]]:
     check(st.GetPrimAtPath(path).IsValid(), "sidecar prim exists in stage: " + path)
 # the sidecar's numbers are the stage's own: triangles of every object, from the stage read independently
@@ -271,7 +323,7 @@ check(bpy.data.objects.get("SkinnedCube") is not None and not bpy.data.objects["
       "original rigged mesh is visible again")
 check(not any(o.name.endswith("__ws_src") or o.name == "_ws_uv_tmp" for o in bpy.data.objects),
       "no leftover helper objects")
-check(len(nouv.data.uv_layers) == 0, "UV map added for export was removed again")
+check(nouv_layers_after_export == 0, "UV map added for export was removed again")
 
 print("WEBSHIP_BLENDER_TEST", "FAIL (%d) %s" % (len(fails), fails[:3]) if fails else "PASS", "out=" + out)
 sys.stdout.flush()

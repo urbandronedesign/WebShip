@@ -128,6 +128,37 @@ batch stage "cyclesbake" (slot gpu)    ─┘        (the same runner pattern as
 | C7 | Pipeline: `tm-step -Step cyclesbake`, batch stage, intake option `lighting.baker: "cycles" | "lightmass"`, installer checks, docs (manual EN/FR) | 1 d | a `.blend` batch job baked by Cycles end to end |
 | C8 | Validation on three scenes (Classroom, an Archiviz-type Principled interior, an exterior), Lightmass vs Cycles | 1 d | one report, the owner's look on desktop and headset |
 
+### C1 progress (2026-12-13): lightmap UVs made in Blender, used by the Unreal intake
+
+**Gate met on the Classroom (Blender 5.3; Blender 4.2 not run this time, the code keeps to the 4.2 API):** CPU
+Lightmass Preview from Blender's UVs reports **no "Lightmap UV are overlapping" line on any mesh carrying the add-on's
+layout** (224 of 233 meshes). Two warnings remain, both on meshes the add-on could not lay out and left to Unreal
+(`coat 1`, 36.5 %, and `Loft01`, 1.7 %). Before, with the old import (meshes collapsed, lightmap UVs generated from
+UV0): **42 overlap lines on 36 meshes, the worst 64.4 %**. Lightmass 17.9 s / 40.3 MB of lightmaps (252 actors) then,
+5.4 s / 16.5 MB (838 actors) now. Scratch project `<projects_root>\BlendC1`, maps `ClassroomGen` (before) and
+`ClassroomC1` (after).
+
+- **Add-on** (`webship_export/lightmap_uv.py`, button **Make lightmap UVs** + headless in the export): one layer per mesh
+  data block, named **`wsLightmap`**, not the spike's `WSLightmap`: with collapsing off, Unreal sorts UV primvars
+  case-sensitively, so `WSLightmap` became channel 0 and the texture UVs channel 1. Resolution from the profile's
+  density bands (bake_budget.band_res mirrored, held equal by a test), Smart UV Project + AABB pack, 2-texel margin
+  at the smallest resolution any placement gets (res - 2: Lightmass' padding), conservative texel check, retries,
+  then res_min doubled when the margins eat the square (130 of 244 meshes). The exact-shape packer took 1-40 s a mesh
+  for nothing. Objects with face-duplicating modifiers are frozen first (26), and linked meshes are copied locally.
+  The written USD is read back and checked again. Classroom: 244 meshes laid out, 2 not, in 126 s.
+- **Sidecar** `lightmaps` block (schema still 1): per mesh prim name: res, res_min, uv_area, uv_sets, the predicted
+  channel and every prim path showing the mesh.
+- **Intake**: when the sidecar has the block, the USD is imported with **kind collapsing off**. Collapsing merged a
+  collection instance's meshes (a chair) into one asset, whose layouts overlap. Each asset finds its row through the
+  importer's prim paths (UsdMeshAssetUserData). The channel is picked by UV area and range, never 0. Generation off,
+  the add-on's resolution, min_lightmap_resolution = res_min plus a `WebShip.LightmapMin` tag (the quest / final
+  sizing in `lighting._lightmap_density` keeps that floor). The render data's channel is re-read. Any mismatch
+  falls back to the old generation (9 meshes: 3 area off by 2-4 %, 4 read as "collapsed" by `uv0_state`, 2 left by
+  the add-on). `lighting.blender_lightmap_uvs: false` turns it off.
+- Open: the import shape changes (838 actors / 233 meshes instead of 252 / 155) whenever the sidecar has lightmaps;
+  `lighting.py`'s floor is untested in a quest / final bake; the 2-4 % area mismatches are unexplained (likely
+  triangles Unreal drops); the old test_export failure on 4.2 (instanced lamp prims) predates C1.
+
 About 12 days after the spike, one opus agent per hard step (C1, C2, C4, C6), sonnet for wiring and docs, orchestrated
 as before; Blender runs can go in parallel, Unreal runs are serialised per project.
 

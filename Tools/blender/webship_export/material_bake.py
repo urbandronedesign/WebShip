@@ -2009,7 +2009,8 @@ def _bake_all(sess, info, keyname, mat_users, atlas_meshes, result, opts, made, 
             # they are baked in, the USD has no use for them
             # by NAME, fetched again each time: on 4.2 removing a layer leaves the other
             # Python references pointing at shifted layers (a held list removes the wrong ones)
-            for name in [x.name for x in mcopy.uv_layers if x.name != UV_ATLAS]:
+            # wsLightmap stays: an artist's lightmap layout (lightmap_uv.py keeps one that still bakes cleanly)
+            for name in [x.name for x in mcopy.uv_layers if x.name not in (UV_ATLAS, "wsLightmap")]:
                 l = mcopy.uv_layers.get(name)
                 if l is not None:
                     mcopy.uv_layers.remove(l)

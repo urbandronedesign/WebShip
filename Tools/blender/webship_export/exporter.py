@@ -9,8 +9,13 @@ and puts back what it changed in `finally`):
   3. gives every mesh that has no UV map one (smart UV project);
   3b. bakes every non-Principled material to plain PBR textures and swaps Principled
      duplicates in (material_bake.py; the swaps are undone with the rest);
+  3c. lightmap UVs (lightmap_uv.py, Docs/PLAN_BLENDER_BAKE.md C1): a `wsLightmap` UV layer on every
+     mesh the USD will hold, sized by the profile's texel density bands and checked texel by texel.
+     For that, linked meshes are instanced from local copies and objects whose modifiers can
+     duplicate faces with their UVs (array, mirror, solidify, ...) are frozen first (step 2);
   4. wm.usd_export, every argument checked against the operator's own properties;
-  5. checks the written stage (no SkelRoot, UVs, instancing, lights, cameras);
+  5. checks the written stage (no SkelRoot, UVs, instancing, lights, cameras; wsLightmap read back
+     and checked again on every mesh prim);
   6. writes webship_blender.json, export_report.json and export_report.md.
 """
 import datetime
@@ -21,6 +26,7 @@ import shutil
 
 import bpy
 
+from . import lightmap_uv as lmu
 from . import material_bake as mb
 from . import sidecar as sc
 
@@ -202,11 +208,14 @@ def _eval_mesh_stats(ob, dg):
 
 # --------------------------------------------------------------------------- the export
 
-def export(out_dir, scene=None, restore=True, bake=None):
+def export(out_dir, scene=None, restore=True, bake=None, lightmaps=None):
     """Export `scene` (default: the current one) to `out_dir`.  Returns the report dict;
     `report["ok"]` is False (and `report["errors"]` says why) when it stopped.
     `bake`: None = bake non-Principled materials with the defaults, False = do not,
-    a dict = options for material_bake (density_uv, max_res, cache_dir, device, ...)."""
+    a dict = options for material_bake (density_uv, max_res, cache_dir, device, ...).
+    `lightmaps`: None = wsLightmap UVs with the defaults (interior bands, mode auto), False = none
+    (the intake then generates lightmap UVs in Unreal, as before C1), a dict = {"mode": "auto" |
+    "refresh", "settings": a profile name, a profile dict or its "bake" block}."""
     scene = scene or bpy.context.scene
     out_dir = os.path.abspath(out_dir)
     os.makedirs(out_dir, exist_ok=True)
@@ -248,7 +257,8 @@ def export(out_dir, scene=None, restore=True, bake=None):
     undo = []          # callables, run in reverse by `finally` when restore=True
     try:
         bake_opts = {"enabled": False} if bake is False else dict(bake or {})
-        _export_inner(out_dir, scene, report, undo, bake_opts)
+        lm_opts = {"enabled": False} if lightmaps is False else dict(lightmaps or {})
+        _export_inner(out_dir, scene, report, undo, bake_opts, lm_opts)
     except ExportError as e:
         report["errors"].append(str(e))
     except Exception as e:  # keep the report even when something unexpected breaks
@@ -268,7 +278,59 @@ def export(out_dir, scene=None, restore=True, bake=None):
     return report
 
 
-def _export_inner(out_dir, scene, report, undo, bake_opts=None):
+def _sync_render_modifiers(objs, undo):
+    """Python only has the VIEWPORT depsgraph, the USD export evaluates for RENDER: an object about to be frozen gets
+    its modifiers' render settings in the viewport (shown in renders = shown, render subdivision levels), undone after,
+    so the frozen mesh is the one the USD would have held (the Classroom has render-only subdivisions and solidify)."""
+    for o in objs:
+        for m in o.modifiers:
+            if m.show_viewport != m.show_render:
+                v = m.show_viewport
+                m.show_viewport = m.show_render
+                undo.append(lambda m=m, v=v: setattr(m, "show_viewport", v))
+            if hasattr(m, "render_levels") and hasattr(m, "levels") and m.levels != m.render_levels:
+                v = m.levels
+                m.levels = m.render_levels
+                undo.append(lambda m=m, v=v: setattr(m, "levels", v))
+
+
+def _instanced_collections(objs):
+    """Every collection instanced by these objects, and by the objects inside those (nested), each once."""
+    out, seen, todo = [], set(), [o for o in objs if o.instance_type == "COLLECTION" and o.instance_collection]
+    while todo:
+        o = todo.pop()
+        c = o.instance_collection
+        if c is None or c.name_full in seen:
+            continue
+        seen.add(c.name_full)
+        out.append(c)
+        todo.extend(x for x in c.all_objects if x.instance_type == "COLLECTION" and x.instance_collection)
+    return out
+
+
+def _localize_meshes(objs, undo, report):
+    """Objects placed in the scene with a LINKED (or overridden) mesh: they get a local copy (one per mesh, shared by
+    its objects), so the lightmap UVs can be added; undone after."""
+    copies = {}
+    for o in objs:
+        me0 = o.data if o.type == "MESH" else None
+        if me0 is None or (me0.library is None and me0.override_library is None) or not len(me0.polygons):
+            continue
+        if o.library is not None:
+            report["warnings"].append("object %s is linked: its mesh %s gets no lightmap UVs" % (o.name, me0.name))
+            continue
+        key = me0.as_pointer()
+        if key not in copies:
+            copies[key] = me0.copy()
+            undo.append(lambda me=copies[key]: bpy.data.meshes.remove(me))
+        o.data = copies[key]
+        undo.append(lambda o=o, me0=me0: setattr(o, "data", me0))
+    return len(copies)
+
+
+def _export_inner(out_dir, scene, report, undo, bake_opts=None, lm_opts=None):
+    lm_opts = lm_opts or {}
+    lm_on = lm_opts.get("enabled", True)
     vl = scene.view_layers[0]
     vl.update()              # objects just created in code are not in the layer until it syncs
     ctx_override = dict(scene=scene, view_layer=vl)
@@ -282,6 +344,11 @@ def _export_inner(out_dir, scene, report, undo, bake_opts=None):
 
     in_layer = set(vl.objects.keys())
     objs = [o for o in scene.objects if o.name in in_layer and not o.hide_render]
+
+    # lightmap UVs are made on the base mesh: a modifier that can duplicate faces (array, mirror, solidify, ...) would
+    # stack copies of one island in the USD, so such an object is frozen (its render evaluation) like a rig
+    lm_freeze = [o for o in objs if lm_on and o.type == "MESH" and not _is_deformed(o) and lmu.needs_freeze(o)]
+    _sync_render_modifiers(lm_freeze, undo)
 
     dg = depsgraph()
 
@@ -335,6 +402,10 @@ def _export_inner(out_dir, scene, report, undo, bake_opts=None):
             if make_static(o, "rig"):
                 report["frozen_objects"].append({"name": o.name.replace("__ws_src", ""), "reason": "rig",
                                                  "modifiers": [m.type for m in o.modifiers]})
+        elif o in lm_freeze:
+            if make_static(o, "lightmap"):
+                report["frozen_objects"].append({"name": o.name.replace("__ws_src", ""), "reason": "lightmap",
+                                                 "modifiers": [m.type for m in o.modifiers if m.show_render]})
         elif o.type in GEOMETRY_TYPES:
             _, npoly = _eval_mesh_stats(o, dg)
             if npoly:
@@ -354,7 +425,7 @@ def _export_inner(out_dir, scene, report, undo, bake_opts=None):
         if col is None or col.library is None:
             continue
         if col.name not in localized:
-            localized[col.name] = _localize_collection(col, scene, undo, report)
+            localized[col.name] = _localize_collection(col, scene, undo, report, all_meshes=lm_on)
         if localized[col.name] is not None:
             e.instance_collection = localized[col.name]
             undo.append(lambda e=e, col=col: setattr(e, "instance_collection", col))
@@ -374,6 +445,28 @@ def _export_inner(out_dir, scene, report, undo, bake_opts=None):
             undo.append(_back)
 
     dg = depsgraph()
+
+    if lm_on:
+        # the objects INSIDE instanced collections (local now, or local copies of linked ones): the same freeze, the
+        # frozen copy joins the collection so every instance shows it; and scene objects with a linked mesh get a
+        # local copy (a linked mesh cannot take a UV layer)
+        inner = [x for c in _instanced_collections(objs) if c.library is None for x in c.all_objects
+                 if x.type == "MESH" and not x.hide_render and x.library is None and not _is_deformed(x)
+                 and lmu.needs_freeze(x)]
+        inner = list({x.as_pointer(): x for x in inner}.values())
+        if inner:
+            _sync_render_modifiers(inner, undo)
+            dg = depsgraph()
+            for x in inner:
+                if make_static(x, "lightmap"):
+                    report["frozen_objects"].append({"name": x.name.replace("__ws_src", ""), "reason": "lightmap",
+                                                     "modifiers": [m.type for m in x.modifiers if m.show_render]})
+        n_local = _localize_meshes([o for o in scene.objects if o.name in in_layer and not o.hide_render], undo,
+                                   report)
+        if n_local:
+            report["warnings"].append("%d linked meshes placed in the scene: exported from local copies (lightmap UVs)"
+                                      % n_local)
+        dg = depsgraph()
 
     # --- (3) UV maps --------------------------------------------------------------------
     uv_done = set()
@@ -419,6 +512,12 @@ def _export_inner(out_dir, scene, report, undo, bake_opts=None):
     # --- (3b) material bake: Principled duplicates swapped in, undone in `finally` ----------
     mb.bake_materials(scene, vl, out_dir, report, undo, bake_opts)
 
+    # --- (3c) lightmap UVs on the meshes the USD will hold (after the bake: its atlas meshes are those) ----
+    lm_res = lm_cfg = None
+    if lm_on:
+        lm_cfg = lmu.settings_from(lm_opts.get("settings"))
+        lm_res = lmu.make_lightmap_uvs(scene, lm_cfg, lm_opts.get("mode") or "auto", undo=undo, report=report)
+
     # --- (4) the USD export -------------------------------------------------------------
     usd_name = sc.safe_prim_name(scene.name) + ".usdc"
     usd_path = os.path.join(out_dir, usd_name)
@@ -456,6 +555,8 @@ def _export_inner(out_dir, scene, report, undo, bake_opts=None):
     sidecar_dict = _build_sidecar(scene, vl, in_layer, parents, mapping, frozen, usd_name, stage,
                                   out_dir, report)
     mb.apply_to_sidecar(sidecar_dict, report.get("material_bake"), ROOT_PRIM)
+    if lm_res is not None:
+        sidecar_dict["lightmaps"] = _lightmap_section(lm_res, lm_cfg, usd_path, report)
     for name, row in sidecar_dict["materials"].items():      # the bake leaves untouched materials without an opacity
         if row.get("kind") == "principled" and bpy.data.materials.get(name):
             if "opacity" not in row:
@@ -494,6 +595,9 @@ def _export_inner(out_dir, scene, report, undo, bake_opts=None):
         "sounds": len(sidecar_dict["sounds"]),
         "materials": len(sidecar_dict["materials"]),
     }
+    if "lightmaps" in sidecar_dict:
+        report["counts"]["lightmap_uvs"] = len(sidecar_dict["lightmaps"]["meshes"])
+        report["counts"]["lightmap_uvs_failed"] = len(sidecar_dict["lightmaps"]["failed"])
     for k, bad in (("skel_roots", "a SkelRoot is left in the stage"),
                    ("skeletons", "a Skeleton is left in the stage")):
         if stage.get(k):
@@ -506,11 +610,12 @@ def _export_inner(out_dir, scene, report, undo, bake_opts=None):
                                   % (len(report["sidecar_paths_missing"]), report["sidecar_paths_missing"][:5]))
 
 
-def _localize_collection(col, scene, undo, report):
-    """Local copy of a linked collection tree; meshes that have faces but no UV map are copied
-    (local) and given one.  Returns the new collection, or None when nothing needed it."""
+def _localize_collection(col, scene, undo, report, all_meshes=False):
+    """Local copy of a linked collection tree; meshes that have faces but no UV map (every mesh with
+    faces when all_meshes: the lightmap UVs need them all writable) are copied (local) and given
+    one.  Returns the new collection, or None when nothing needed it."""
     need = [o for o in col.all_objects if o.type == "MESH" and o.data is not None
-            and o.data.library is not None and not o.data.uv_layers and len(o.data.polygons)]
+            and o.data.library is not None and (all_meshes or not o.data.uv_layers) and len(o.data.polygons)]
     if not need:
         return None
     mesh_copy = {}
@@ -555,9 +660,48 @@ def _localize_collection(col, scene, undo, report):
     undo.append(_drop)
     # the new meshes still need their UV map: the UV pass picks them up through this list
     report.setdefault("_local_meshes", []).extend(mesh_copy.values())
-    report["warnings"].append("collection %s is linked and has %d meshes without UV: instanced from a "
-                              "local copy" % (col.name, len(need)))
+    report["warnings"].append("collection %s is linked and has %d meshes %s: instanced from a local copy"
+                              % (col.name, len(need), "to give lightmap UVs" if all_meshes else "without UV"))
     return newcol
+
+
+def _lightmap_section(lm_res, cfg, usd_path, report):
+    """The sidecar's `lightmaps` block: make_lightmap_uvs' rows re-keyed by the mesh's USD prim NAME (the data
+    block's name, sanitised: what Unreal's importer names the asset after and records in its user data), each row's
+    UV primvar names as the STAGE has them, and every mesh read back from the written stage and checked again
+    (lightmap_uv.check_stage): a mesh whose wsLightmap overlaps there, or that is not there, moves to `failed` and
+    the intake generates its lightmap UVs instead."""
+    rows, failed = {}, dict(lm_res["failed"])
+    by_prim = {}
+    for name in lm_res["meshes"]:
+        by_prim.setdefault(sc.safe_prim_name(name), []).append(name)
+    for prim, names in by_prim.items():
+        if len(names) > 1:                       # "a.b" and "a_b": one prim name, two layouts: neither is trusted
+            for n in names:
+                failed[n] = "prim name %s shared with %s" % (prim, [x for x in names if x != n])
+            continue
+        rows[prim] = dict(lm_res["meshes"][names[0]], mesh=names[0])
+    chk = lmu.check_stage(usd_path, rows)
+    if chk is None:
+        report["warnings"].append("pxr not importable: wsLightmap was not read back from the stage")
+        for prim, r in rows.items():
+            me = bpy.data.meshes.get(r["mesh"])
+            names = ["st" if l.active_render else sc.safe_prim_name(l.name) for l in me.uv_layers] if me else []
+            rows[prim] = lmu.finish_row(r, names or ["st", lmu.LM_UV])
+    else:
+        for prim in list(rows):
+            why = chk["bad"].get(prim) or ("not in the stage" if prim in chk["missing"] else None)
+            if why:
+                failed[rows.pop(prim)["mesh"]] = why
+            else:
+                rows[prim] = lmu.finish_row(rows[prim], chk["uv_sets"].get(prim) or [], chk["prims"].get(prim) or [])
+        if chk["bad"]:
+            report["warnings"].append("%d meshes: wsLightmap not clean in the written stage (lightmap UVs generated "
+                                      "in Unreal instead): %s" % (len(chk["bad"]), sorted(chk["bad"])[:8]))
+    st = dict(lm_res["stats"], in_sidecar=len(rows), failed=len(failed),
+              stage_checked=None if chk is None else chk["checked"], texels=sum(r["res"] ** 2 for r in rows.values()))
+    report["lightmap_uvs"] = {"counts": st, "failed": failed}
+    return lmu.section(rows, failed, cfg, st)
 
 
 def _try_add_uv(scene, vl, ctx_override, me, undo, report):
@@ -1087,6 +1231,14 @@ def _write_reports(out_dir, report):
     if report["uv_skipped"]:
         L += ["## UV maps NOT added"] + ["- %s: %s" % (u["mesh"], u["reason"]) for u in report["uv_skipped"]] + [""]
     L += mb.report_lines(report.get("material_bake"))
+    lmr = report.get("lightmap_uvs")
+    if lmr:
+        c = lmr["counts"]
+        L += ["## Lightmap UVs (wsLightmap)",
+              "- %s meshes in the sidecar (%s made, %s kept), %s M texels at their resolution, %s s; read back from the "
+              "stage: %s" % (c.get("in_sidecar", c.get("meshes")), c.get("made"), c.get("kept"),
+                             round((c.get("texels") or 0) / 1e6, 2), c.get("seconds"), c.get("stage_checked"))]
+        L += ["- NOT given (Unreal generates them): %s: %s" % kv for kv in sorted(lmr["failed"].items())] + [""]
     L += ["## USD arguments the operator does not have (%d)" % len(report["unknown_usd_args"])]
     L += ["- `%s` = %r: %s" % (u["arg"], u["wanted"], u["why"]) for u in report["unknown_usd_args"]] + [""]
     with open(os.path.join(out_dir, "export_report.md"), "w", encoding="utf-8") as f:

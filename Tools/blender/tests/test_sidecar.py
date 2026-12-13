@@ -165,5 +165,18 @@ try:
 except ValueError:
     pass
 
+# --- lightmaps (optional, Docs/PLAN_BLENDER_BAKE.md C1): the wsLightmap rows the intake uses as lightmap channels
+lmrow = {"mesh": "Cube.001", "res": 64, "res_min": 32, "uv_area": 0.41, "uv_sets": ["wsLightmap", "st"], "channel": 1}
+lmb = {"uv_set": "wsLightmap", "margin_texels": 2, "meshes": {"Cube_001": lmrow}, "failed": {"Plane": "why"}}
+check(sc.validate_sidecar(dict(good, lightmaps=lmb)) == [], "a sidecar with lightmaps validates: %s"
+      % sc.validate_sidecar(dict(good, lightmaps=lmb)))
+check(sc.validate_sidecar(good) == [], "a sidecar without lightmaps still validates (schema 1 readers)")
+for label, bad_row in (("res_min over res", dict(lmrow, res_min=128)), ("res not an int", dict(lmrow, res="64")),
+                       ("no area", dict(lmrow, uv_area=0)), ("uv_sets without wsLightmap", dict(lmrow, uv_sets=["st"]))):
+    check(sc.validate_lightmaps(dict(lmb, meshes={"Cube_001": bad_row})), "lightmaps: %s is caught" % label)
+check(sc.validate_lightmaps({"uv_set": "wsLightmap", "meshes": []}), "lightmaps: meshes must be an object")
+check(sc.build_sidecar(blender="5.3", scene="S", units={}, exported_at="t", usd="S.usdc", objects={}, lights={},
+                       materials={}, cameras=[], sounds=[], lightmaps=lmb)["lightmaps"] is lmb, "build_sidecar carries it")
+
 print("WEBSHIP_SIDECAR_TEST", "FAIL %d" % len(fails) if fails else "PASS")
 sys.exit(1 if fails else 0)

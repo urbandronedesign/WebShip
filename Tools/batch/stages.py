@@ -127,7 +127,22 @@ def build_export(ctx: Context, ps) -> StagePlan:
     if job["source"] == "udatasmith":
         plan.skip = "the job gives a .udatasmith: no Twinmotion export"
         return plan
+    if job["source"] == "usd":
+        plan.skip = "the job gives a USD file: no Blender export"
+        return plan
     out = export_dir(ps)
+    if job["source"] == "blend":
+        # Blender headless (-b -Y) through blender_intake.py --export-only: its own slot (one Blender at a time: the
+        # export is CPU / GPU heavy) and its own timeout (timeout_min.export). The result file carries the reason.
+        plan.resource = "blender"
+        argv = [ctx.python, "-I", "-B", str(ctx.webship_root / "Tools" / "blender_intake.py"), job["tm"],
+                "--export-only", "--out", str(out), "--result", str(out / "result.json"), "--engine", ctx.engine_dir]
+        blender = ctx.settings.get("blender_exe")
+        if blender:
+            argv += ["--blender", str(blender)]
+        plan.cmds.append(Cmd("export", "Blender export (headless, blender_intake.py --export-only)", argv,
+                             no_retry_codes=(EXIT_NO_RETRY,)))
+        return plan
     # the driver gets the stage's time minus 2 min, so it can stop Twinmotion and say why before the runner kills it
     plan.cmds.append(Cmd("export", "Twinmotion export (driver)",
                          helper(ctx, "export", "--tm", job["tm"], "--out", str(out),
@@ -143,11 +158,28 @@ def udatasmith_for(ps) -> str:
     return ps.data.get("udatasmith") or str(export_dir(ps) / f"{ps.name}.udatasmith")
 
 
+def usd_for(ps) -> str:
+    """The USD a Blender job imports: the .usd/.usdc the job gave, or the export stage's result."""
+    job = ps.data["job"]
+    if job["source"] == "usd":
+        return job["tm"]
+    return ps.data.get("usd") or str(export_dir(ps) / f"{Path(job['tm']).stem}.usdc")
+
+
 def build_import(ctx: Context, ps) -> StagePlan:
     job = ps.data["job"]
     pdir = ctx.projects_root / ps.name
     plan = StagePlan("import", resource=RESOURCE["import"], timeout_s=timeout_s("import", ps),
                      uproject=str(pdir / f"{ps.name}.uproject"))
+    if job["source"] in ("blend", "usd"):
+        # The scene is imported from USD (USDImporter in the new project), flattened and given lightmap UVs; a .blend
+        # job names the .blend as the source and hands over the USD its export stage wrote (--usd: no second Blender run)
+        argv = [ctx.python, "-I", "-B", str(ctx.webship_root / "Tools" / "blender_intake.py"), job["tm"]]
+        if job["source"] == "blend":
+            argv += ["--usd", usd_for(ps)]
+        argv += ["--name", ps.name, "--projects", str(ctx.projects_root), "--engine", ctx.engine_dir, "--no-open"]
+        plan.cmds.append(Cmd("intake", "new project + headless USD import (blender_intake.py)", argv))
+        return plan
     argv = [ctx.python, "-I", "-B", str(ctx.webship_root / "Tools" / "tm_intake.py")]
     if job["source"] == "tm":
         argv.append(job["tm"])           # with --udatasmith: no Twinmotion, but the .tm feeds the fidelity inventory

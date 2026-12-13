@@ -17,7 +17,7 @@ function Get-WebShipMachine {
     $m = @{
         role = "workstation"; webship_root = $null
         engine_dir = "C:\Program Files\Epic Games\UE_5.9\Engine"
-        twinmotion_exe = $null; twinmotion_version = "2026.2"
+        twinmotion_exe = $null; twinmotion_version = "2026.2"; blender_exe = $null
         projects_root = "C:\WebShipProjects"; data_root = "C:\WebShipData"
         max_editors = 2; gpus = 1; webhook_url = $null
     }

@@ -10,7 +10,9 @@
     0  checks      Windows 11, NVIDIA GPU + driver + VRAM, free disk (changes nothing)
     1  Unreal 5.9 + Twinmotion   CHECK ONLY: found in the Epic launcher's list and the standard folders; when missing
                    the line says what to install (Epic gives no silent install: this script never installs them)
-    2  winget      Git.Git, OpenJS.NodeJS.LTS, 7zip.7zip, Google.Chrome, Google.PlatformTools, Gyan.FFmpeg (--exact ids)
+    2  winget      Git.Git, OpenJS.NodeJS.LTS, 7zip.7zip, Google.Chrome, Google.PlatformTools, Gyan.FFmpeg,
+                   BlenderFoundation.Blender (--exact ids; Chrome, platform-tools, FFmpeg and Blender are optional), then the
+                   WebShip Export add-on into every Blender 4.2+ found (blender --command extension install-file)
     3  toolkit     already in place (this script runs from it): Tools\webship.ps1 verified
     4  engine plugin + template   <toolkit>\Plugins\WebShip -> <EngineDir>\Plugins\Marketplace\WebShip, only from a
                    release toolkit (compiled DLL present); .webship-version records the version for -Update
@@ -18,7 +20,7 @@
     6  GPU Lightmass patch   checked (webship\gpu_bake.py's stamp); copied from <DataRoot>\gpulightmass when the studio
                           shared a prebuilt one (decision D4), else built on the first GPU bake
     7  build node only   Docker Desktop (check), the auto-logon account (documented steps printed, nothing changed)
-    8  machine.json (%ProgramData%\WebShip), <DataRoot>\{inbox,jobs,out,machines}, then the machine report
+    8  machine.json (%ProgramData%\WebShip; blender_exe = the newest Blender 4.2+), <DataRoot>\{inbox,jobs,out,machines}, then the machine report
                    (doctor.py --machine -> <DataRoot>\machines\<host>.json, .html, index.html)
 
   -CheckOnly changes nothing (no copy, no winget, no folder, no machine.json, no transcript unless the machines folder
@@ -109,6 +111,31 @@ function Get-VersionObject([string] $Text) {
     $t = $m.Value
     if ($t -notmatch "\.") { $t += ".0" }
     try { return [version]$t } catch { return $null }
+}
+
+function Get-BlenderInstalls {
+    # Every Blender 4.2+ in the standard folder (<Program Files>\Blender Foundation\Blender X.Y), newest first. The same
+    # rule as webship\machine.py find_blender (the version comes from the folder name: no Blender is started).
+    $out = @()
+    foreach ($root in @($env:ProgramFiles, $env:ProgramW6432) | Where-Object { $_ } | Select-Object -Unique) {
+        $base = Join-Path $root "Blender Foundation"
+        if (-not (Test-Path -LiteralPath $base)) { continue }
+        foreach ($d in Get-ChildItem -LiteralPath $base -Directory -Filter "Blender *" -ErrorAction SilentlyContinue) {
+            $exe = Join-Path $d.FullName "blender.exe"
+            $v = [regex]::Match($d.Name, "Blender\s+(\d+)\.(\d+)")
+            if ((Test-Path -LiteralPath $exe) -and $v.Success) {
+                $ver = [version]("{0}.{1}" -f $v.Groups[1].Value, $v.Groups[2].Value)
+                if ($ver -ge [version]"4.2") { $out += [pscustomobject]@{ Exe = $exe; Version = $ver } }
+            }
+        }
+    }
+    return @($out | Sort-Object Version -Descending)
+}
+
+function Get-ManifestVersion([string] $ManifestFile) {
+    if (-not (Test-Path -LiteralPath $ManifestFile)) { return $null }
+    $m = [regex]::Match((Get-Content -LiteralPath $ManifestFile -Raw), '(?m)^\s*version\s*=\s*"([^"]+)"')
+    if ($m.Success) { return $m.Groups[1].Value } else { return $null }
 }
 
 function Get-JsonFile([string] $Path) {
@@ -274,7 +301,11 @@ $packages = @(
     # the web export's audio step encodes the Twinmotion sounds to Ogg Opus with it (6.3 -> 0.7 MB on Serre); without it
     # the WAVs ship as they are, with a WARN. Same places audio_export.mjs looks (winget's per-user Links folder included).
     @{ Id = "Gyan.FFmpeg"; Label = "FFmpeg (sound encoding)"; Required = $false
-       Find = { Find-Command @("ffmpeg") @("$env:LOCALAPPDATA\Microsoft\WinGet\Links\ffmpeg.exe", "C:\ffmpeg\bin\ffmpeg.exe", "$PF\ffmpeg\bin\ffmpeg.exe", "C:\ProgramData\chocolatey\bin\ffmpeg.exe") } }
+       Find = { Find-Command @("ffmpeg") @("$env:LOCALAPPDATA\Microsoft\WinGet\Links\ffmpeg.exe", "C:\ffmpeg\bin\ffmpeg.exe", "$PF\ffmpeg\bin\ffmpeg.exe", "C:\ProgramData\chocolatey\bin\ffmpeg.exe") } },
+    # a .blend scene is exported by Blender headless (Tools\blender_intake.py, Docs\PLAN_BLENDER.md B4); Blender 4.2 is the
+    # oldest the add-on supports. Optional: a machine that only takes Twinmotion / Datasmith scenes does not need it.
+    @{ Id = "BlenderFoundation.Blender"; Label = "Blender 4.2+ (for .blend scenes)"; Required = $false
+       Find = { $b = @(Get-BlenderInstalls) | Select-Object -First 1; if ($b) { "$($b.Version) ($($b.Exe))" } else { $null } } }
 )
 if (-not $winget -and -not $CheckOnly -and -not $SkipWinget) { Say WARN "winget" "not found (App Installer from the Microsoft Store): install the tools below by hand" }
 foreach ($p in $packages) {
@@ -292,6 +323,40 @@ foreach ($p in $packages) {
                else { "still missing after winget install --id $($p.Id) (a new PowerShell may be needed to see it)" }
         if ($p.Required) { Say FAIL $p.Label $why } else { Say WARN $p.Label $why }
     }
+}
+
+# The WebShip Export add-on goes into every Blender 4.2+ found, as an extension of the user repository
+# (blender --command extension install-file -r user_default -e <zip>); the zip is built from Tools\blender\webship_export
+# with Blender's own "extension build". -CheckOnly only reports. Skipped when no Blender is there.
+$blenders = @(Get-BlenderInstalls)
+$addonSrc = Join-Path $Toolkit "Tools\blender\webship_export"
+$addonVer = Get-ManifestVersion (Join-Path $addonSrc "blender_manifest.toml")
+if ($blenders.Count -eq 0) { Say WARN "WebShip Export add-on" "no Blender 4.2+ found: only a .blend scene needs it (see Blender above)" }
+elseif (-not $addonVer) { Say WARN "WebShip Export add-on" "$addonSrc has no blender_manifest.toml in this toolkit" }
+else {
+    $zip = $null
+    foreach ($b in $blenders) {
+        $mm = "{0}.{1}" -f $b.Version.Major, $b.Version.Minor
+        $dest = Join-Path $env:APPDATA "Blender Foundation\Blender\$mm\extensions\user_default\webship_export"
+        $have = Get-ManifestVersion (Join-Path $dest "blender_manifest.toml")
+        $label = "WebShip Export add-on (Blender $mm)"
+        if ($have -eq $addonVer) { Say OK $label "version $have in $dest"; continue }
+        $why = if ($have) { "version $have installed, the toolkit has $addonVer" } else { "not installed" }
+        if ($CheckOnly) { Say WARN $label "$why (a real run installs it: blender --command extension install-file -r user_default)"; continue }
+        if (-not $zip) {
+            $zip = Join-Path ([IO.Path]::GetTempPath()) ("webship_export-" + [guid]::NewGuid().ToString("N") + ".zip")
+            $prev = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+            $bo = @(& $b.Exe -b --command extension build --source-dir $addonSrc --output-filepath $zip 2>&1 | ForEach-Object { "$_" })
+            $ErrorActionPreference = $prev
+            if (-not (Test-Path -LiteralPath $zip)) { Say WARN $label "could not build the add-on package: $(($bo | Select-Object -Last 2) -join ' | ')"; $zip = $null; continue }
+        }
+        $prev = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+        $io = @(& $b.Exe -b --command extension install-file -r user_default -e $zip 2>&1 | ForEach-Object { "$_" })
+        $ErrorActionPreference = $prev
+        if ((Get-ManifestVersion (Join-Path $dest "blender_manifest.toml")) -eq $addonVer) { Say OK $label "$why -> version $addonVer installed in $dest" }
+        else { Say WARN $label "install-file did not install it: $(($io | Select-Object -Last 2) -join ' | '). Install the zip by hand: Blender > Edit > Preferences > Get Extensions > Install from Disk" }
+    }
+    if ($zip -and (Test-Path -LiteralPath $zip)) { Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue }
 }
 
 # ---------------------------------------------------------------- 3. toolkit
@@ -434,6 +499,7 @@ elseif (-not (Test-Path -LiteralPath $Python)) {
 else {
     $setArgs = @("set", "role=$roleKey", "webship_root=$Toolkit", "engine_dir=$EngineDir", "projects_root=$ProjectsRoot", "data_root=$DataRoot")
     if ($tmExe) { $setArgs += @("twinmotion_exe=$tmExe") }
+    if ($blenders.Count -gt 0 -and -not $M.blender_exe) { $setArgs += @("blender_exe=$($blenders[0].Exe)") }   # a pinned one stays
     $mpy = Join-Path $pluginSrc "Content\Python\webship\machine.py"
     $env:WEBSHIP_MACHINE = $MachineFile
     & $Python -I -B $mpy @setArgs | Out-Null

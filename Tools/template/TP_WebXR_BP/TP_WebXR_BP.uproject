@@ -2,7 +2,7 @@
 	"FileVersion": 3,
 	"EngineAssociation": "",
 	"Category": "",
-	"Description": "WebXR (WebShip): a Twinmotion or Datasmith scene baked and exported to the web and the Quest.",
+	"Description": "WebXR (WebShip): a Twinmotion, Datasmith or Blender scene baked and exported to the web and the Quest.",
 	"Plugins": [
 		{
 			"Name": "WebShip",
@@ -13,6 +13,13 @@
 		},
 		{
 			"Name": "DatasmithImporter",
+			"Enabled": true,
+			"TargetAllowList": [
+				"Editor"
+			]
+		},
+		{
+			"Name": "USDImporter",
 			"Enabled": true,
 			"TargetAllowList": [
 				"Editor"

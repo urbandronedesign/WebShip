@@ -181,6 +181,21 @@ def collect(settings: dict | None = None, engine_dir: str | None = None, run=Non
     else:
         checks.append(_check("Twinmotion", "ok", f"{tm['version']} ({tm['folder']})"))
 
+    # Blender (optional: only a .blend job needs it) and the WebShip Export add-on in it
+    bl = _machine.find_blender(s)
+    versions["blender"] = ".".join(map(str, bl["version"])) if bl and bl.get("version") else None
+    if bl is None:
+        checks.append(_check("Blender", "warn", "not found (4.2 or newer): only a .blend scene needs it. "
+                             "Install-WebShip.ps1 installs it (winget BlenderFoundation.Blender), or set blender_exe in machine.json"))
+    else:
+        checks.append(_check("Blender", "ok", f"{versions['blender'] or '?'} ({bl['exe']}, from {bl['source']})"))
+        if bl.get("version"):
+            ext = Path(os.environ.get("APPDATA", "")) / "Blender Foundation" / "Blender" / f"{bl['version'][0]}.{bl['version'][1]}" \
+                / "extensions" / "user_default" / "webship_export"
+            checks.append(_check("WebShip Export add-on", "ok" if ext.is_dir() else "warn",
+                                 str(ext) if ext.is_dir() else "not installed in this Blender (the batch and the intake export "
+                                 "without it; the panel button needs it): Install-WebShip.ps1 installs it"))
+
     # GPU
     gpus = []
     out = runner(["nvidia-smi", "--query-gpu=name,memory.total,driver_version", "--format=csv,noheader,nounits"])

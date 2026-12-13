@@ -535,10 +535,103 @@ def test_watch(tmp: Path):
     check("watch: its batch.json is a valid job", len(norm["projects"]) == 2 and norm["projects"][0]["quality"] == "Medium")
 
 
+def test_blend_job(tmp: Path):
+    """A .blend (or exported USD) job: validated, planned with the right stages and slots. No Blender is run."""
+    sys.path.insert(0, str(ROOT / "Tools"))
+    import blender_intake as bi
+    spec = make_spec(tmp, ["Classroom"], kind=".blend",
+                     extra={"Classroom": {"intake": {"lighting": {"drop_blender_lights": ["exterior_fillLight"]}},
+                                          "timeout_min": {"export": 90}}})
+    job = spec["projects"][0]
+    check("blend: source kind and name", job["source"] == "blend" and job["name"] == "Classroom")
+    check("blend: intake override kept", job["intake"]["lighting"]["drop_blender_lights"] == ["exterior_fillLight"])
+    for kind in (".usdc", ".usd", ".usda", ".usdz"):
+        check(f"usd: {kind} accepted as a source", make_spec(tmp, ["Hall"], kind=kind)["projects"][0]["source"] == "usd")
+    e = spec_error({"projects": [{"tm": "a.blend", "source_tm": "x.tm"}]})
+    check("blend: source_tm is for a .udatasmith job only", e and "source_tm" in e, e)
+    settings = settings_for(tmp)
+    ctx = ctx_for(settings, spec)
+    ps = state.ProjectState(tmp / "x" / "Classroom", job, "B1")
+    plan = stagemod.build("export", ctx, ps)
+    cmd = plan.cmds[0].argv if plan.cmds else []
+    check("blend: export stage runs blender_intake.py --export-only on the 'blender' slot, own timeout",
+          plan.resource == "blender" and plan.timeout_s == 90 * 60 and "blender_intake.py" in " ".join(cmd)
+          and "--export-only" in cmd and "--result" in cmd and job["tm"] in cmd, str(cmd))
+    check("blend: blender slot is capped at 1", runner.Runner(spec, settings, ctx=ctx, dry_run=True).caps["blender"] == 1)
+    plan = stagemod.build("import", ctx, ps)
+    argv = plan.cmds[0].argv
+    check("blend: import stage = blender_intake.py <blend> --usd <export> --name, on an editor slot",
+          plan.resource == "editor" and "blender_intake.py" in " ".join(argv) and "tm_intake.py" not in " ".join(argv)
+          and argv[argv.index("--usd") + 1].endswith(".usdc") and "--name" in argv and plan.uproject, str(argv))
+    ps.data["usd"] = str(tmp / "exp" / "scene.usdc")
+    check("blend: import takes the export stage's usd", stagemod.build("import", ctx, ps).cmds[0].argv[
+        stagemod.build("import", ctx, ps).cmds[0].argv.index("--usd") + 1] == ps.data["usd"])
+    check("blend: later stages are the usual ones", stagemod.build("prepare", ctx, ps).cmds[1].argv[-6:][0:1] != [])
+    uspec = make_spec(tmp, ["Hall"], kind=".usdc")
+    ups = state.ProjectState(tmp / "x" / "Hall", uspec["projects"][0], "B1")
+    uctx = ctx_for(settings, uspec)
+    uplan = stagemod.build("export", uctx, ups)
+    uimp = stagemod.build("import", uctx, ups).cmds[0].argv
+    check("usd: no export stage; import gets the file itself, no --usd",
+          uplan.skip and "USD" in uplan.skip and uspec["projects"][0]["tm"] in uimp and "--usd" not in uimp, str(uimp))
+    # the dry run prints the whole plan
+    r = runner.Runner(spec, settings, ctx=ctx, dry_run=True)
+    rc, out = run_quiet(r)
+    check("blend: dry-run prints the Blender export and the USD import", rc == 0 and "slot=blender" in out
+          and "--export-only" in out and "--usd" in out and "tm-step.ps1" in out, out[:600])
+    # the inbox takes a .blend and a .usdc
+    inbox = machine.data_dir("inbox", settings)
+    inbox.mkdir(parents=True)
+    (inbox / "Barcelona Pavilion.blend").write_text("x")
+    (inbox / "hall.usdc").write_text("x")
+    names = sorted(i[0].name for i in runner.inbox_items(inbox))
+    check("watch: .blend and .usdc dropped in the inbox are picked up", names == ["Barcelona Pavilion.blend", "hall.usdc"], str(names))
+    # blender_intake, no Blender: the command and the result parser
+    cmd = bi.blender_command("C:/B/blender.exe", Path("a.blend"), Path("out"), scene="S", bake_variants="2", no_bake=True,
+                             bake_cache="c")
+    check("blender_intake: ALWAYS -b -Y, the script after --, options passed through",
+          cmd[:4] == ["C:/B/blender.exe", "-b", "-Y", "a.blend"] and cmd[cmd.index("--") + 1:] ==
+          ["--out", "out", "--scene", "S", "--bake-variants", "2", "--no-bake", "--bake-cache", "c"], str(cmd))
+    out_dir = tmp / "exp"
+    out_dir.mkdir()
+    (out_dir / "Scene.usdc").write_text("x")
+    got = bi.export_result(["noise", "WEBSHIP_BLENDER_BAKE variants=2", "WEBSHIP_BLENDER_EXPORT PASS scene=Scene objects=3"],
+                           out_dir, 0)
+    check("blender_intake: PASS line -> the .usdc and the BAKE lines", got["usd"] == out_dir / "Scene.usdc" and len(got["bake"]) == 1)
+    try:
+        bi.export_result(["WEBSHIP_BLENDER_EXPORT FAIL linked library missing"], out_dir, 1)
+        e = None
+    except RuntimeError as x:
+        e = str(x)
+    check("blender_intake: FAIL line is the error", e and "linked library missing" in e, e)
+    try:
+        bi.export_result(["Blender quit"], out_dir, 1)
+        e = None
+    except RuntimeError as x:
+        e = str(x)
+    check("blender_intake: no export line at all is still an error", e and "no WEBSHIP_BLENDER_EXPORT" in e, e)
+    fake = tmp / "m.json"
+    fake.write_text(json.dumps({"blender_exe": str(tmp / "nope.exe")}))
+    check("machine: blender_exe is a known key", machine.load(fake)["blender_exe"] == str(tmp / "nope.exe"))
+    root = tmp / "pf" / "Blender Foundation"
+    for v in ("4.1", "4.2", "5.3"):
+        (root / f"Blender {v}").mkdir(parents=True)
+        (root / f"Blender {v}" / "blender.exe").write_text("x")
+    f = machine.find_blender({"blender_exe": None}, roots=[str(tmp / "pf")])
+    check("machine: find_blender = the newest 4.2+", f and f["version"] == (5, 3) and f["source"] == "program files", str(f))
+    (root / "Blender 5.3" / "blender.exe").unlink()
+    (root / "Blender 4.2" / "blender.exe").unlink()
+    check("machine: Blender older than 4.2 is not used", machine.find_blender({"blender_exe": None}, roots=[str(tmp / "pf")]) is None)
+    pinned = tmp / "Blender 4.2" / "blender.exe"
+    pinned.parent.mkdir()
+    pinned.write_text("x")
+    check("machine: blender_exe wins when it is a file", machine.find_blender({"blender_exe": str(pinned)})["source"] == "machine.json")
+
+
 def main():
     t0 = time.time()
     for fn in (test_jobspec, test_state, test_scheduler, test_failures, test_resume_inside_stage, test_import_guard,
-               test_killed_runner, test_dry_run, test_export_driver, test_helpers, test_watch):
+               test_killed_runner, test_dry_run, test_export_driver, test_helpers, test_watch, test_blend_job):
         with tempfile.TemporaryDirectory() as tmp:
             print(f"-- {fn.__name__}", flush=True)
             fn(Path(tmp))

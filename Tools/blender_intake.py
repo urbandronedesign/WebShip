@@ -4,9 +4,15 @@ Run with the engine Python:
 
     python blender_intake.py <scene.usdc> [--name Name] [--project <folder or .uproject>] [--projects <dir>]
                              [--map /Game/Maps/Name] [--content /Game/Blender/Name] [--profile interior] [--replace]
+    python blender_intake.py <scene.blend> [--out <export folder>] [--blender <blender.exe>] [--scene <name>]
+                             [--bake-variants ...] [--no-bake] [--bake-cache <dir>] [--drop-blender-light <light>]
+    python blender_intake.py <scene.blend> --export-only --result <result.json> --out <export folder>   (batch)
 
 What happens:
-  1. A .blend is exported to USD first (export_from_blender: the WebShip Export add-on, step 2; not here yet).
+  1. A .blend is exported to USD first (export_from_blender: Blender headless, -b -Y, with Tools/blender/export_blend.py;
+     the WEBSHIP_BLENDER_EXPORT / WEBSHIP_BLENDER_BAKE lines are echoed). Blender: --blender, else machine.json
+     blender_exe, else the newest 4.2+ in Program Files. The export goes to <data_root>\\exports\\<Name>\\ unless --out.
+     --usd <file> reuses an export already made (the batch: its export stage ran Blender).
   2. --project: that project (it must be closed: one Unreal per project). Else <projects>\\<Name>, created from the
      WebXR (WebShip) template like tm_intake (USDImporter enabled in its .uproject).
   3. Headless editor (Tools/editor/usd_import.py): the stage into a NEW map (default /Game/Maps/<Name>, assets under
@@ -23,8 +29,10 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -40,11 +48,98 @@ USD_SUFFIXES = (".usd", ".usda", ".usdc", ".usdz")
 say = tm_intake.say
 
 
-def export_from_blender(blend: str | Path) -> Path:
-    """The .blend route (step 2, Docs/PLAN_BLENDER.md B2): Blender headless (-b -Y) with the WebShip Export add-on
-    writes <export folder>/<name>.usdc, its textures and webship_blender.json; returns the .usdc."""
-    raise NotImplementedError("a .blend needs the WebShip Export add-on (Docs/PLAN_BLENDER.md step 2): export the scene "
-                              "to USD from Blender and give the .usdc")
+EXPORT_SCRIPT = WEBSHIP / "Tools" / "blender" / "export_blend.py"
+EXPORT_TIMEOUT_S = 3 * 3600
+ECHO_TAGS = ("WEBSHIP_BLENDER_EXPORT", "WEBSHIP_BLENDER_BAKE")
+
+
+def blender_command(blender_exe: str | Path, blend: Path, out_dir: Path, scene: str | None = None,
+                    bake_variants: str | None = None, no_bake: bool = False, bake_cache: str | None = None) -> list[str]:
+    """The headless export command. ALWAYS -b (no window) and -Y (auto-run scripts off: a downloaded .blend can carry
+    Python); the export script's own options come after "--"."""
+    cmd = [str(blender_exe), "-b", "-Y", str(blend), "--python", str(EXPORT_SCRIPT), "--", "--out", str(out_dir)]
+    if scene:
+        cmd += ["--scene", scene]
+    if bake_variants:
+        cmd += ["--bake-variants", bake_variants]
+    if no_bake:
+        cmd += ["--no-bake"]
+    if bake_cache:
+        cmd += ["--bake-cache", str(bake_cache)]
+    return cmd
+
+
+def run_blender_export(blend: str | Path, out_dir: str | Path, blender_exe: str | Path | None = None,
+                       timeout_s: int = EXPORT_TIMEOUT_S, **options) -> dict:
+    """Blender headless on the .blend: {"usd": Path, "export": <PASS line>, "bake": [<BAKE lines>], "lines": [...]}.
+    Raises RuntimeError with Blender's own FAIL line (or why there is none). options: scene, bake_variants, no_bake,
+    bake_cache (passed to Tools/blender/export_blend.py)."""
+    blend, out_dir = Path(blend), Path(out_dir)
+    if blender_exe is None:
+        found = machine.find_blender()
+        if not found:
+            raise RuntimeError("Blender 4.2 or newer not found: install it (Install-WebShip.ps1 does, winget "
+                               "BlenderFoundation.Blender) or set blender_exe in machine.json / pass --blender")
+        blender_exe = found["exe"]
+    if not Path(blender_exe).is_file():
+        raise FileNotFoundError(f"Blender not found: {blender_exe}")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    cmd = blender_command(blender_exe, blend, out_dir, **options)
+    say(f"Blender export: {blend.name} -> {out_dir} ({Path(blender_exe).parent.name}, headless)")
+    t0 = time.time()
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                            errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    timer = threading.Timer(timeout_s, proc.kill)
+    timer.start()
+    lines = []
+    try:
+        for raw in proc.stdout:
+            line = raw.rstrip()
+            lines.append(line)
+            if line.startswith(ECHO_TAGS):
+                say("  " + line)
+        proc.wait()
+    finally:
+        timer.cancel()
+        if proc.poll() is None:
+            proc.kill()
+    say(f"  {time.time() - t0:.0f} s")
+    return export_result(lines, out_dir, proc.returncode, time.time() - t0 >= timeout_s)
+
+
+def export_result(lines: list[str], out_dir: Path, returncode: int, timed_out: bool = False) -> dict:
+    """The WEBSHIP_BLENDER_EXPORT / _BAKE lines of a Blender run -> {"usd", "export", "bake", "lines"} or a RuntimeError.
+    (Split from the run so a test can feed it lines without Blender.)"""
+    export = [l for l in lines if l.startswith("WEBSHIP_BLENDER_EXPORT")]
+    bake = [l for l in lines if l.startswith("WEBSHIP_BLENDER_BAKE")]
+    last = export[-1] if export else ""
+    if timed_out:
+        raise RuntimeError(f"Blender did not finish in the time allowed and was stopped (exit {returncode})")
+    if not last.startswith("WEBSHIP_BLENDER_EXPORT PASS"):
+        why = last or "no WEBSHIP_BLENDER_EXPORT line (Blender failed before the export script: " + \
+            " | ".join(l for l in lines[-6:] if l.strip())[:600] + ")"
+        raise RuntimeError(f"Blender export failed (exit {returncode}): {why}")
+    scene = re.search(r"\bscene=(\S+)", last)
+    usd = out_dir / f"{scene.group(1)}.usdc" if scene else None
+    if not (usd and usd.is_file()):
+        cands = sorted(out_dir.glob("*.usdc"), key=lambda p: p.stat().st_mtime, reverse=True)
+        if not cands:
+            raise RuntimeError(f"Blender reported PASS but there is no .usdc in {out_dir}")
+        usd = cands[0]
+    return {"usd": usd, "export": last, "bake": bake, "lines": lines}
+
+
+def export_from_blender(blend: str | Path, out_dir: str | Path, blender_exe: str | Path | None = None,
+                        **options) -> Path:
+    """The .blend route (Docs/PLAN_BLENDER.md B2/B4): Blender headless (-b -Y) with the WebShip export script writes
+    <out_dir>/<scene>.usdc, its textures and webship_blender.json; returns the .usdc. options: scene, bake_variants,
+    no_bake, bake_cache, timeout_s."""
+    return run_blender_export(blend, out_dir, blender_exe, **options)["usd"]
+
+
+def default_export_dir(name: str, data_root: str | None = None) -> Path:
+    """<data_root>\\exports\\<name>: where a .blend's export goes unless --out says otherwise."""
+    return Path(data_root or machine.load()["data_root"]) / "exports" / name
 
 
 def ensure_usd_plugin(uproject: Path) -> bool:
@@ -141,6 +236,13 @@ def run_prove(uproject: Path, map_path: str, expected: dict) -> dict:
     return _result(lines, "WEBSHIP_USD_PROVE", f"{uproject.parent / 'Saved' / 'Logs'}")
 
 
+def write_result(path: str | Path, data: dict) -> None:
+    """The batch export stage's result file (UTF-8, no BOM)."""
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
 def resolve_project(p: str) -> Path:
     path = Path(p)
     if path.suffix.lower() == ".uproject":
@@ -152,7 +254,7 @@ def resolve_project(p: str) -> Path:
 
 
 def write_intake(uproject: Path, source: Path, usd: Path, result: dict, proof: dict, profile: str | None,
-                 blend: Path | None) -> Path:
+                 blend: Path | None, drop_lights: list[str] | None = None) -> Path:
     """intake.json: what the import made (the steps after it read "map"); an existing profile is kept unless one is
     asked for (default interior when there is none)."""
     f = uproject.parent / "WebShip" / "intake.json"
@@ -165,6 +267,9 @@ def write_intake(uproject: Path, source: Path, usd: Path, result: dict, proof: d
         data["source_blend"] = str(blend)
         data["source_usd"] = str(usd)
     data["profile"] = profile or data.get("profile") or "interior"
+    if drop_lights:                                  # lighting.drop_blender_lights: Blender lights the lighting step removes
+        lt = data.setdefault("lighting", {})
+        lt["drop_blender_lights"] = sorted(set(lt.get("drop_blender_lights") or []) | set(drop_lights))
     c, lm = proof.get("counts", {}), result.get("lightmap", {})
     data.setdefault("steps", {})["import"] = {
         "done": now, "report": result.get("report"), "importer": "usd", "seconds": result.get("seconds"),
@@ -189,6 +294,17 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--replace", action="store_true", help="delete an existing map and content folder of that name first")
     ap.add_argument("--engine", help="the Engine folder (default: machine.json engine_dir)")
     ap.add_argument("--cpp", action="store_true", help="a C++ project instead of the WebXR template")
+    ap.add_argument("--out", help="a .blend: the export folder (default <data_root>\\\\exports\\\\<Name>)")
+    ap.add_argument("--blender", help="a .blend: blender.exe (default: machine.json blender_exe, else the newest 4.2+)")
+    ap.add_argument("--scene", help="a .blend: the Blender scene to export (default: the active one)")
+    ap.add_argument("--bake-variants", help="a .blend: passed to the export script (material bake variants)")
+    ap.add_argument("--no-bake", action="store_true", help="a .blend: no material bake")
+    ap.add_argument("--bake-cache", help="a .blend: the export script's bake cache folder")
+    ap.add_argument("--usd", help="a .blend whose export already exists: import this .usdc, run no Blender (the batch)")
+    ap.add_argument("--export-only", action="store_true", help="a .blend: export and stop (the batch's export stage)")
+    ap.add_argument("--result", help="with --export-only: write {ok, usd, reason} here (the batch reads it)")
+    ap.add_argument("--drop-blender-light", action="append", default=[], metavar="LIGHT",
+                    help="intake lighting.drop_blender_lights: a Blender light the lighting step removes (repeatable)")
     ap.add_argument("--no-open", action="store_true", help="don't open the import report at the end (batch runs)")
     args = ap.parse_args(argv)
     if args.engine:
@@ -199,7 +315,25 @@ def main(argv: list[str] | None = None) -> int:
         raise FileNotFoundError(source)
     blend = None
     if source.suffix.lower() == ".blend":
-        blend, usd = source, export_from_blender(source)
+        blend = source
+        if args.usd:
+            usd = Path(args.usd).resolve()
+            if not usd.is_file():
+                raise FileNotFoundError(usd)
+        else:
+            out = Path(args.out) if args.out else default_export_dir(args.name or usd_intake.name_for(str(source)))
+            try:
+                usd = export_from_blender(source, out, args.blender, scene=args.scene, bake_variants=args.bake_variants,
+                                          no_bake=args.no_bake, bake_cache=args.bake_cache)
+            except Exception as e:  # noqa: BLE001 - the batch reads the reason from the result file
+                if args.result:
+                    write_result(args.result, {"ok": False, "usd": None, "udatasmith": None, "reason": str(e)[:1500]})
+                raise
+        if args.export_only:
+            if args.result:
+                write_result(args.result, {"ok": True, "usd": str(usd), "udatasmith": None, "reason": None})
+            say(f"{TAG} EXPORT {usd}")
+            return 0
     elif source.suffix.lower() in USD_SUFFIXES:
         usd = source
     else:
@@ -229,7 +363,7 @@ def main(argv: list[str] | None = None) -> int:
         f"{lm['left_to_audit']} left to the audit; skeletal left: {len(fl['skeletal'])}")
     proof = run_prove(uproject, map_path, {k: result["counts"][k] for k in ("static_mesh_actors", "lightmap_ready")})
     c = proof["counts"]
-    intake_file = write_intake(uproject, blend or usd, usd, result, proof, args.profile, blend)
+    intake_file = write_intake(uproject, blend or usd, usd, result, proof, args.profile, blend, args.drop_blender_light)
     say(f"intake: {intake_file}")
     say(f"Next: {WEBSHIP / 'Tools' / 'tm-step.ps1'} -Project {uproject.parent} -Step all -From lighting")
     if not args.no_open and result.get("report"):

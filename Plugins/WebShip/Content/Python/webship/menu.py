@@ -721,6 +721,14 @@ def import_datasmith_here():
 
 
 @_guard
+def import_blender_here():
+    """Import a Blender scene (.blend, exported headless by Blender) or an exported .usd/.usdc into THIS project: flattened to
+    static meshes with lightmap UVs, saved. Needs Blender 4.2 or newer for a .blend."""
+    from webship import firstrun
+    firstrun.import_blender_here()
+
+
+@_guard
 def build_web_development():
     """Build the web version (Development: console and stats) and open it in the browser."""
     _build("Web", "Development", "-Serve")
@@ -849,6 +857,7 @@ ENTRIES = [
     ("Setup", "New project from Twinmotion / SketchUp...", new_from_twinmotion),
     ("Setup", "Import Twinmotion project into this project...", import_twinmotion_here),
     ("Setup", "Import Datasmith file into this project...", import_datasmith_here),
+    ("Setup", "Import Blender scene into this project...", import_blender_here),
     ("Setup", "Check setup (doctor)", run_doctor),
     ("Setup", "Rebuild panel (reset design)", rebuild_panel),
     ("Setup", "Rebuild Niagara library", rebuild_fx_library),
@@ -891,7 +900,7 @@ ICONS = {
     "grab_add_selected": "Icons.Plus", "grab_remove_selected": "Icons.Delete", "variant_add_from_selection": "Icons.Link",
     "variants_undo": "Icons.Refresh", "edit_variants": "Icons.Edit",
     "open_panel": "Icons.Details", "new_from_twinmotion": "Icons.Import",
-    "import_twinmotion_here": "Icons.Import", "import_datasmith_here": "Icons.Import", "run_doctor": "Icons.Tools",
+    "import_twinmotion_here": "Icons.Import", "import_datasmith_here": "Icons.Import", "import_blender_here": "Icons.Import", "run_doctor": "Icons.Tools",
     "rebuild_panel": "Icons.Refresh", "rebuild_fx_library": "Icons.Refresh",
     "bake_audit": "Icons.Audit", "bake_audit_apply": "Icons.Check", "bake_audit_report": "Icons.Documentation",
     "density_equalise": "Icons.Adjust",

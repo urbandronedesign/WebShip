@@ -10,6 +10,7 @@ section 3). Every key is optional: a missing file or key falls back to DEFAULTS,
       "engine_dir": "C:\\\\Program Files\\\\Epic Games\\\\UE_5.9\\\\Engine",
       "twinmotion_exe": "...\\\\TwinmotionCookedEditor-Win64-Shipping.exe",
       "twinmotion_version": "2026.2",
+      "blender_exe": "C:\\\\Program Files\\\\Blender Foundation\\\\Blender 5.3\\\\blender.exe",   # Blender 4.2+ for .blend scenes
       "projects_root": "C:\\\\WebShipProjects",              # new projects go here
       "data_root": "C:\\\\WebShipData",                      # inbox\\ jobs\\ out\\ machines\\ (a NAS share works too)
       "max_editors": 2,                                   # headless editors at once (RAM)
@@ -24,6 +25,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 
 SCHEMA = 1
@@ -35,6 +37,7 @@ DEFAULTS: dict = {
     "engine_dir": ENGINE_DEFAULT,
     "twinmotion_exe": None,           # None: the .tm file association (tmfile.twinmotion_command)
     "twinmotion_version": "2026.2",
+    "blender_exe": None,              # None: the newest Blender 4.2+ in Program Files (find_blender)
     "projects_root": r"C:\WebShipProjects",
     "data_root": r"C:\WebShipData",
     "max_editors": 2,
@@ -90,6 +93,45 @@ def save(data: dict, file: str | Path | None = None) -> Path:
         json.dump(full, f, indent=2)
         f.write("\n")
     return p
+
+
+BLENDER_MIN = (4, 2)                  # the extension format and the USD exporter the add-on needs (Docs/PLAN_BLENDER.md BD4)
+
+
+def blender_version(exe: str | Path) -> tuple[int, int] | None:
+    """(major, minor) of the Blender installed in <...>\\Blender X.Y\\blender.exe, from the folder name (no process
+    started); None when the folder does not say."""
+    m = re.search(r"Blender\s+(\d+)\.(\d+)", str(Path(exe).parent.name))
+    return (int(m.group(1)), int(m.group(2))) if m else None
+
+
+def blender_installs(roots: list[str] | None = None) -> list[dict]:
+    """Every Blender in the standard folders (<ProgramFiles>\\Blender Foundation\\Blender X.Y), newest first:
+    [{"exe", "version": (4, 2)}]. roots: a test hook standing for the Program Files folders."""
+    if roots is None:
+        roots = [os.environ.get("ProgramFiles", r"C:\Program Files"), os.environ.get("ProgramW6432", "")]
+    found: dict[str, dict] = {}
+    for r in roots:
+        if not r:
+            continue
+        for exe in Path(r).glob("Blender Foundation/Blender */blender.exe"):
+            v = blender_version(exe)
+            if v:
+                found[os.path.normcase(str(exe))] = {"exe": str(exe), "version": v}
+    return sorted(found.values(), key=lambda d: d["version"], reverse=True)
+
+
+def find_blender(settings: dict | None = None, roots: list[str] | None = None) -> dict | None:
+    """The Blender to run headless: machine.json blender_exe when it is a file, else the newest 4.2+ in the standard
+    folder. {"exe", "version" (maj, min) or None, "source": "machine.json" | "program files"}; None when there is none."""
+    s = settings if settings is not None else load()
+    hint = s.get("blender_exe")
+    if hint and Path(hint).is_file():
+        return {"exe": str(hint), "version": blender_version(hint), "source": "machine.json"}
+    for b in blender_installs(roots):
+        if b["version"] >= BLENDER_MIN:
+            return {**b, "source": "program files"}
+    return None
 
 
 def _is_toolkit(root: Path) -> bool:

@@ -443,8 +443,8 @@ continuer à travailler, et la barre d'état montre l'avancement. Le résultat v
 | Qualité | Échantillons | Pour |
 | --- | --- | --- |
 | Preview | 64 | un coup d'œil, juger la taille des lightmaps (quelques minutes) |
-| Production | 512 | la cuisson livrée |
-| Final | 2048 | la meilleure qualité (le terme directionnel, qui fait réagir les normal maps à la lumière cuite, viendra ensuite) |
+| Production | 512 | la cuisson livrée, avec la direction de la lumière (ci-dessous) |
+| Final | 2048 | la meilleure qualité, avec la direction de la lumière |
 
 Ce qu'elle fait : chaque placement d'un objet reçoit son propre carré dans l'atlas, même quand vingt chaises partagent un
 maillage et une disposition ; Cycles cuit la lumière reçue par chaque surface (sans la couleur de la surface : les
@@ -452,6 +452,13 @@ textures restent nettes) ; le résultat est débruité, les marges autour de cha
 n'apparaisse sur les bords, et les texels enfouis dans d'autres objets (un pied de table dans le sol) sont remplis par
 leurs voisins. Le verre, les lampes et les portails ne reçoivent pas de lightmap mais éclairent et ombrent toujours la
 pièce. Les normal maps sont laissées de côté dans cette cuisson.
+
+Production et Final enregistrent aussi **d'où vient la lumière** en chaque texel : Cycles cuit la lumière trois fois de
+plus avec la surface un peu tournée (45 degrés) dans trois directions, et la différence dit de quel côté la lumière
+penche. Sur la page web, un mur, un sol ou un bureau à normal map prend alors plus de lumière sur les reliefs tournés
+vers elle et moins sur les autres, et les surfaces mates reçoivent un reflet doux venu de cette direction. La cuisson
+prend environ trois fois plus de temps que la lumière seule (la salle de classe : 85 s au lieu de 28 s) et ajoute
+environ 1 Mo au téléchargement.
 
 Chaque partie d'un objet (chaque îlot de sa disposition de lightmap) est débruitée seule : aucune partie ne prend la
 lumière de sa voisine dans l'atlas.
@@ -462,7 +469,8 @@ elle vient ; ils restent éclairés par le haut et plus sombres dessous, et l'at
 surfaces.
 
 Le dossier `cycles` reçoit `lightmaps\WSLM_<n>.exr` (les atlas, linéaires), `WSLM_<n>_preview.png` (une version
-visible), `WSLM_<n>_mask.png` (les texels couverts par une surface) et `bake.json` (le carré de chaque placement, les
+visible), `WSLM_<n>_mask.png` (les texels couverts par une surface), `WSLM_<n>_dir.exr` (la direction de la lumière, en
+Production et Final) et `bake.json` (le carré de chaque placement, les
 réglages, les temps, le périphérique, les scores de qualité et les avertissements).
 
 Sans ouvrir Blender :
@@ -505,8 +513,8 @@ de lightmap (chacun a son propre carré Cycles) ; il les liste toujours. L'expor
 `scene_lightmass.glb` ; remettez le cuiseur à `"lightmass"` et relancez l'étape (ou tout l'export) pour revenir en arrière. Les lightmaps Cycles sont déjà débruitées :
 le débruiteur de lightmaps de l'export est sauté, sauf avec `"web": {"denoise": true}`.
 
-Pas encore : le terme directionnel (les normal maps ne réagissent pas à la lumière Cycles) et les interrupteurs de
-lumière.
+Pas encore : les interrupteurs de lumière. Pour comparer sans la direction de la lumière sur la page web, ajoutez
+`?lmdir=0` à l'adresse de la page (`?shspec=0` n'enlève que le reflet doux qu'elle donne aux surfaces mates).
 
 ### Les reflets venus de Blender
 

@@ -122,7 +122,7 @@ batch stage "cyclesbake" (slot gpu)    ─┘        (the same runner pattern as
 | C1 | Lightmap UVs in Blender (`WSLightmap`, density bands, packing, per-placement tiles) + Unreal intake uses them | 1.5 d | Lightmass on the Classroom bakes from Blender's UVs with no overlap warnings |
 | C2 | `light_bake` core: bake job, realise, irradiance bake, denoise, dilate, stitch, `bake.json`, the runner and its PASS line | 2 d | Classroom bake within budget; lightmap audit black share ≤ 0.03, noise below Lightmass's |
 | C3 | Encode to Unreal HQ format (coefficient 0) + `export-all` step `cyclesmaps` | 1 d | viewer shows the Cycles bake; luminance within a third of a stop of the Cycles render |
-| C4 | Directional term (3 basis bakes, coefficient 1) | 1.5 d | normal-mapped walls and floor react like Unreal's directional lightmaps |
+| C4 | Directional term (3 basis bakes, coefficient 1) **(built 2026-12-14 as MonoSH, see C4 progress)** | 1.5 d | normal-mapped walls and floor react like Unreal's directional lightmaps |
 | C5 | Unreal preview map (unlit material, per-object instances) + panel button + progress | 1 d | owner reviews the preview in the editor |
 | C6 | Light layers by light linking + Cycles-rendered probes | 2 d | Lights menu works on a Cycles bake; reflections match |
 | C7 | Pipeline: `tm-step -Step cyclesbake`, batch stage, intake option `lighting.baker: "cycles" | "lightmass"`, installer checks, docs (manual EN/FR) | 1 d | a `.blend` batch job baked by Cycles end to end |
@@ -713,6 +713,93 @@ desk tops' diffuse level (-0.21 stop: the lightmap's, C4), the reference's depth
 per-probe calibration's spread. Open: a set per lighting scenario when a Blender scene gets scenarios; the WebGPU path
 (`?post=`) loads the panoramas but its calibration median reads 33 (300 without them: the floor read-back there is off,
 not L5's) and the desks' metal pipelines exceed 8 vertex buffers (both before L5).
+
+### C4 progress (2026-12-14): Cycles lightmaps as MonoSH (6e item 6)
+
+**Built.** (1) **Bake** (`light_bake.py`, presets Production and Final; job `directional`, `dir_tilt` 45): after the main
+DIFFUSE bake, a NORMAL bake of every atlas, then three more DIFFUSE bakes with each BSDF's (and each group's) Normal input
+fed by a node group (`_tilt_group`) that tilts the geometric normal 45 degrees at azimuths 0 / 120 / 240 in the texel's
+tangent frame (T = cross(ref, n), ref Z when |n.z| < 0.9 else X; the same frame in numpy, `tangent_frame`) on CAMERA
+rays only (`Is Camera Ray`: a bake path starts as a camera ray, so the room's bounce light stays the untilted scene's;
+checked on a lit plane: the tilt toward the sun gives 0.310 against cos 5 deg x 0.318). The four are cleaned alike
+(fill, RT per chart with the one inputScale, fill, stitch) and `solve_monosh` fits E(n) = A + B . n per texel through
+them (one constant 4 x 4 inverse in the tangent frame). Written: `WSLM_<n>_dir.exr` (rgb = d, Blender world frame; a =
+k = 1 + d . n0), dilated into the gutters, NOT stitched (a seam's two sides are often two normals). The tiny props' fit
+(`fit_tiny`) now also takes the three tilted bakes' texels with their normals. (2) **Encode** (`cycles_lightmaps.mjs`
+`encodeDirAtlas`): UE's HQ coefficient 1 exactly as Lightmass lays it out (GPULightmass `ConvertToLightSample`: the
+luminance SH's L1 over its L0, the colour carrying L0; decode `max(0, dot(SH, (N.yzx, 1)))` with SH.w forced to SH_DC):
+colour = E(n0) gain / (SH_DC k), SH.xyz = SH_DC x d in glTF's (z, y, x), per-atlas `lightmapScale1` / `lightmapAdd1`
+from the 0.1 / 99.9th percentiles of the lit texels (1.6 % clamp), sRGB-encoded like both halves of UE's export;
+`--no-dir` keeps C3's. Round trip against the viewer's decode at the geometric normal and tilted
+(`tests/cycles_monosh.test.mjs`; on the real atlas with the bake's normals: median 0.00 stop, 0.06-2 % of texels off by
+more than 0.1 stop). `cyclesmaps.py`: BAKE_REV "C4", a missing `dir_file` makes the bake stale, match passes `dir_file`.
+(3) **Viewer** (`lightmap_decode.js` / `lightmap.js` / `lightmap_node.js`, both renderers, bicubic too): Cycles scenes
+(`asset.extras.webship_cycles` -> `LM_OPTS.cycles`) always decode coefficient 1; `?lmdir=1` (default) UE's linear term at
+the shading normal, `?lmdir=0` at the geometric normal (`nonPerturbedNormal`, the A/B baseline), `?lmdir=nl` Geomerics /
+Hazel's non-linear L1 rescaled to the linear value at the geometric normal; **SH specular** (`?shspec=k,r0,r1,share`):
+the L1 as one light, direction n0 + d, A |d|, three's `BRDF_GGX`, weight smoothstep(0.4, 0.7, roughness), the probe
+lowered by weight x |d| / (1 + |d|). WebGPU: merged / instanced Cycles copies use the constant SH_DC instead of the
+per-vertex coefficient 1 (two more attributes took normal-mapped merged meshes past 8 vertex buffers: the `?post=` path
+failed on the walls; now no pipeline error at all, the desks' metal included).
+
+**The finding that shaped the format.** The first version stored the full L1 (u_n capped at 0.6, then 0.5): on the
+Classroom u_n = B_n / E(n0) is above 0.6 on half the texels (the tilted bakes are darker than the lamp-lit centre), so k
+reached 2.5, and the decode at n0, E(n0) (1 + d . n0) / k, is exact only when d is read against its own texel's normal.
+Anything that mixes texels of different normals (bilinear / bicubic taps around a chair tube, mips of a thin window frame,
+the seam stitch) averaged d's normal part away: whole frame -0.11 stop, window wall -0.32, chair legs -0.08 against the
+same bake without a direction (the CPU decode at the bake's own normals was exact, so it was not the encode). Stitching d
+across hard edges was a second, smaller cause (dark lines on every edge). **Decision: store only the tangential gradient**
+(DIR_UN_RANGE 0, k = 1). The level at n0 then does not depend on d, a mixed d reads within a few hundredths of a stop,
+and what is lost is only the second-order term u_n (cos(tilt) - 1): under 2 % at 15 degrees of normal-map tilt, 7 % at
+30. The format is still UE's (an L1 that happens to be tangent to the surface); the main checkout's viewer reads it as
+any directional Lightmass entry.
+
+**Measured, Classroom** (BlendC1 / ClassroomC3b, the L5 export + a C4 Production bake, renderCam vs the Cycles render,
+`score_regions.mjs` with the C3b front / left wall boxes added: `<data_root>\exports\ClassroomC4\regions_c4.json`; side
+by sides and sheets in `<data_root>\exports\ClassroomC4\`):
+
+| desktop | whole | floor | desk tops | front wall | left wall | window wall | chrome legs | chrome frames | crops mean |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| L5 baseline | -0.149 / 0.7747 | -0.148 / 0.6755 | -0.208 / 0.8031 | -0.262 / 0.8701 | -0.061 / 0.8606 | -0.015 / 0.7356 | +0.269 / 0.5158 | -0.087 / 0.6736 | 0.7349 |
+| C4 data, `?lmdir=0` (no response) | -0.144 / 0.7783 | -0.141 / 0.6802 | -0.240 / 0.8027 | -0.270 / 0.8662 | -0.064 / 0.8636 | -0.050 / 0.7479 | +0.310 / 0.5229 | -0.077 / 0.6791 | 0.7402 |
+| directional (linear) | -0.145 / 0.7780 | -0.140 / 0.6807 | -0.240 / 0.8026 | -0.270 / 0.8655 | -0.064 / 0.8634 | -0.050 / 0.7476 | +0.308 / 0.5227 | -0.077 / 0.6791 | 0.7399 |
+| + non-linear L1 | -0.145 / 0.7780 | -0.143 / 0.6805 | -0.240 / 0.8025 | -0.270 / 0.8654 | -0.064 / 0.8634 | -0.050 / 0.7476 | +0.308 / 0.5226 | -0.077 / 0.6791 | 0.7398 |
+| **+ SH specular (default)** | **-0.094 / 0.7809** | -0.086 / 0.6653 | -0.236 / 0.8001 | **-0.188 / 0.8744** | -0.058 / 0.8631 | -0.042 / 0.7479 | +0.408 / 0.5172 | +0.058 / 0.6966 | **0.7423** |
+| non-linear + SH specular | -0.094 / 0.7808 | -0.087 / 0.6651 | -0.236 / 0.8000 | -0.188 / 0.8742 | -0.059 / 0.8631 | -0.042 / 0.7479 | +0.407 / 0.5171 | +0.058 / 0.6965 | 0.7422 |
+
+`?tier=quest` (SSR off, 128 px probe cubes): L5 -0.149 / 0.7747, `?lmdir=0` -0.144 / 0.7782, directional -0.146 / 0.7780,
++ SH specular -0.095 / 0.7808 (front wall -0.262 -> -0.188, desk tops -0.207 -> -0.232, crops 0.7350 -> 0.7423): the
+same moves. SH specular variants (desktop whole / floor / desk tops / front wall / chrome legs): rough 0.25-0.45 share 1
+-0.083 / -0.052 / -0.258 / -0.172 / +0.438 (SSIM 0.7809); share 0 (added on top, no energy split) -0.050 / +0.043 / -0.220
+/ -0.151 / +0.583 (0.7793: the doubling, the floor over the render and chrome +0.58); k 0.5 share 0 -0.093 / 0.7804; rough
+0.35-0.6 -0.081 / 0.7810; **0.4-0.7 (chosen)** -0.094 / 0.7809 with the best crops (0.7423) and chrome legs (0.5172). The
+direction n0 + d matters: with d / |d| alone (a light in the tangent plane) the floor went -0.22 stop and desk tops -0.27.
+
+**Gate**: whole SSIM 0.7809 >= 0.775 met (L5 0.7747); front wall median -0.262 -> -0.188, met; **desk tops not met**
+(-0.208 -> -0.236). The desk tops' level is not C4's to move: the same scene served uncompressed (`?raw=1`, scene.glb)
+reads desk tops -0.10 stop with L5's lightmaps and -0.11 with C4's; `compress.mjs`'s output costs them 0.11 stop in both
+(not investigated: albedo / lightmap compression or the KTX2 mips). Normal-mapped surfaces respond, faintly at this
+distance: `?lmdir=1` against `?lmdir=0` moves the floor planks' crop by 0.008 stop mean (0.33 max), the front wall 0.006,
+the left wall 0.003; the 2x sheet with the difference x8 (`C4_normalmap_response_2x.png`) shows the planks' and the desk
+sides' grain catching the light; the region scores do not move (+-0.001), and the 2x crop review shows no seam, blotch
+or dark edge. Non-linear L1: equal to linear within 0.0002 SSIM (the tilts are small next to where the linear lobe goes
+negative), kept as `?lmdir=nl`, not the default.
+
+**Cost.** Bake 28 s -> 84-88 s on the RTX 5090 (tilted bakes 11.7 s, normals 1.1 s; the post: four chart denoises
+17-20 s, chart crops 26 s, fills 8 s); `WSLM_0_dir.exr` 12.3 MB in the bake folder (not shipped); the HQ PNG 8.0 -> 12.6 MB (coefficient 1 now
+holds data), the KTX2 lightmaps 5.6 -> 6.4 MB, download 26.7 -> 27.6 MB (+ the L5 probes). GPU per frame (renderCam,
+300 frames, two runs): desktop 0.911 / 0.913 -> 0.910 / 0.925 ms, Quest tier 0.718 / 0.713 -> 0.728 / 0.772 ms (within
+the runs' spread). **Serre_GRP01** (Lightmass, copy of its export): start view before / after pixel-identical on both
+tiers (max difference 0 levels). RTLightmap for the L1 channels: not tried (L2 rejected it for blotches; the RT-per-chart
+denoise gives a smooth direction field: `dir_preview` in the sheets folder).
+
+**BlendC1 export updated** (`export-all -Only cyclesmaps,audit,compress`, the step re-baked on BAKE_REV C4 in 90 s):
+its renderCam scores reproduce the table's default row exactly (desktop -0.094 / 0.7809, Quest tier -0.094 / 0.7808);
+four walk views (`C4_walk_views.png`) show no seam or dark edge.
+
+Open: the desk tops' 0.11 stop in `compress.mjs`; the chart-crop step runs four times (cacheable: 26 s of the 84);
+light layers / scenarios keep the constant on their layers (Blender scenes have none yet); the SH specular is a
+single-light approximation tuned on one interior (chrome legs read brighter: +0.41 stop against +0.27).
 
 ### Exterior validation scene (owner, 2026-12-13)
 After the 6d workstreams the whole pipeline is redone on an exterior and everything that breaks is fixed; the goal is the

@@ -14,7 +14,8 @@ import { applyWind, noWindFor, isFoliage } from './wind.js';
 import { A2C, useA2C, A2C_ALPHATEST_GLSL, LEAF_THROUGH_GLSL, LEAF_SHADE, leafTransmittance, glslFloat, LEAF_VAR_OPTS, leafVarUniform, LEAF_VAR_VERT_DECL, LEAF_VAR_VERT_MAIN, LEAF_VAR_FRAG_DECL,
   LEAF_VAR_FRAG_COLOR, LEAF_VAR_FRAG_AO } from './foliage.js';
 import { DECODE_GLSL as DECODE, LIGHTMAP_COLOR_SPACE, SPEC_OCC_GLSL, SPEC_OCC, specOccUniforms, setSpecOcclusion, hasDirectional, coef1, LM_OPTS,
-  WS_LAYER_INST_GLSL, layerDeclGLSL, layerGLSL, PROBE_NORM, probeNormVec, patchProbeNorm, SPEC_AA, specAAChunk } from './lightmap_decode.js';
+  WS_LAYER_INST_GLSL, layerDeclGLSL, layerGLSL, PROBE_NORM, probeNormVec, patchProbeNorm, SPEC_AA, specAAChunk,
+  lmDirMode, SH_SPEC, SH_SPEC_GLSL, shSpecVec } from './lightmap_decode.js';
 import { probeShUniform } from './probes.js';
 import { layerRoom } from './light_layers_plan.js';
 import { BICUBIC, BICUBIC_GLSL, bicubicChunk } from './lightmap_bicubic.js';
@@ -47,7 +48,7 @@ function patchedChunks() {
   // specular occlusion (lightmap_decode.js): the probe radiance is added AFTER the diffuse indirect is known
   const RAD = 'radiance += iblRadiance;';
   if (maps.split(RAD).length !== 2) throw new Error('three.js lights_fragment_maps changed: update lightmap.js');
-  maps = maps.replace(RAD, '') + SPEC_OCC_GLSL;
+  maps = maps.replace(RAD, '') + SH_SPEC_GLSL + SPEC_OCC_GLSL;   // SH specular (C4): compiled only under WS_SH_SPEC
   const mapsT = maps;
   maps = mapsT.replace('__WS_DECODE__', DECODE);
   let env = THREE.ShaderChunk.envmap_physical_pars_fragment;
@@ -98,6 +99,9 @@ SPEC_OCC.listeners.add(({ k, ref }) => { SO_UNIFORMS.uWsSoRef.value = ref; SO_UN
 const PN_UNIFORMS = { uWsPn: { value: new THREE.Vector3() }, uWsPnR: { value: new THREE.Vector2() } };
 export function setProbeNormUniforms() { const [a, b] = probeNormVec(PROBE_NORM); PN_UNIFORMS.uWsPn.value.set(...a); PN_UNIFORMS.uWsPnR.value.set(...b); }
 const SAA_UNIFORMS = { uWsSpecAA: { value: new THREE.Vector2() } };
+// SH specular (lightmap_decode.js SH_SPEC, C4): one shared uniform (k, rough0, rough1, share)
+const SHS_UNIFORMS = { uWsShSpec: { value: new THREE.Vector4(...shSpecVec()) } };
+export function setShSpecUniforms() { SHS_UNIFORMS.uWsShSpec.value.set(...shSpecVec(SH_SPEC)); }
 export function setSpecAAUniforms() { SAA_UNIFORMS.uWsSpecAA.value.set(SPEC_AA.sigma2, SPEC_AA.kappa); }
 setProbeNormUniforms(); setSpecAAUniforms();
 
@@ -283,7 +287,7 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null) {
   const inst = !!(tex && lm.instanced && !layInst);
   // instanced copies carry coefficient 0's scale / add per instance only: they keep the constant; merged meshes carry
   // coefficient 1's too when their sources had it (lm.attrDirectional)
-  const dir = !!(tex && !layInst && LM_OPTS.directional && (inst ? lm.attrDirectional : hasDirectional(lm)));
+  const dir = !!(tex && !layInst && (LM_OPTS.directional || LM_OPTS.cycles) && (inst ? lm.attrDirectional : hasDirectional(lm)));
   const instDir = inst && dir;
   // as many layers as the material has texture units left (light_layers_plan.js layerRoom; brightest first)
   const nLay = lay ? Math.min(lay.slots.length, layerRoom(c, { instanced: layInst })) : 0;
@@ -331,6 +335,13 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null) {
     c.defines = Object.assign({}, c.defines, { WS_DIR_LM: '' });
   }
   if (instDir) c.defines = Object.assign({}, c.defines, { WS_DIR_LM: '' });
+  // C4: how the directional term is reconstructed (lightmap_decode.js LM_OPTS.dirMode: 'n' = UE's, the text as before),
+  // and SH specular on Cycles lightmaps (not under lighting layers: their decode adds its layers' light after the base's)
+  const dirMode = dir ? lmDirMode() : 'n';
+  if (dirMode === 'geo') c.defines = Object.assign({}, c.defines, { WS_LM_GEO: '' });
+  if (dirMode === 'nl') c.defines = Object.assign({}, c.defines, { WS_LM_NL: '' });
+  const shSpec = !!(dir && !lay && LM_OPTS.cycles && SH_SPEC.on);
+  if (shSpec) { c.defines = Object.assign({}, c.defines, { WS_SH_SPEC: '' }); Object.assign(u, SHS_UNIFORMS); }
   if (probe) {
     c.envMap = probe.envMap;
     c.envMapIntensity = 1;
@@ -419,6 +430,7 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null) {
       .replace('#include <lights_fragment_end>', canopy ? CHUNKS.canopy.end : '#include <lights_fragment_end>')
       .replace('#include <alphatest_fragment>', a2c ? A2C_ALPHATEST_GLSL : '#include <alphatest_fragment>')
       .replace('#include <opaque_fragment>', '#include <opaque_fragment>' + (glassF ? GLASS_FRESNEL_GLSL : glassM ? GLASS_MARKER_GLSL : ''));
+    if (shSpec) shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec4 uWsShSpec;');
     if (pn) shader.fragmentShader = patchProbeNorm(shader.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 wsProbeSh[ 9 ];\nuniform vec3 uWsPn;\nuniform vec2 uWsPnR;'));
     if (saa) shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec2 uWsSpecAA;')
       .replace('#include <lights_physical_fragment>', CHUNKS.physical);
@@ -427,7 +439,7 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null) {
   c.customProgramCacheKey = () => 'ws-lightmap' + (tex ? (inst ? '-lmi' : '-lm') : '') + (dir ? '-dir' : '') +
     (lay ? `-L${nLay}${layInst ? 'i' : ''}${dirLay ? 'd' : ''}` : '') + (probe ? '-box' : '') + (fill ? (irr ? '-irr' : '-fill') + c.defines.WS_WRAP : '') + (noDirect ? '-nd' : '') +
     (leaf ? '-leaf' : '') + (a2c ? '-a2c' : '') + (leafVar ? '-lv' : '') + (plantAmb ? (irr.ambInst ? '-pai' : '-pa') : '') + (canopy ? '-cn' : '') +
-    (glassF ? '-gf' : '') + (glassM ? '-gm' : '') + (pn ? '-pn' : '') + (saa ? '-saa' : '') + (bicubic ? '-bc' : '') + (ssr ? (SSR_OPTS.half ? '-ssrh' : '-ssr') + (ssrBaked ? 'b' : '') : '');
+    (glassF ? '-gf' : '') + (glassM ? '-gm' : '') + (pn ? '-pn' : '') + (saa ? '-saa' : '') + (dirMode !== 'n' ? `-d${dirMode}` : '') + (shSpec ? '-shs' : '') + (bicubic ? '-bc' : '') + (ssr ? (SSR_OPTS.half ? '-ssrh' : '-ssr') + (ssrBaked ? 'b' : '') : '');
   applyWind(c, src);   // foliage sway (wind.js): chains the onBeforeCompile and the cache key above
   if (glassHook && (c.userData.wsGlass || c.transmission > 0)) glassHook(c);   // glass.js: the chosen tint survives a rebuild
   materialCache.set(key, c);
@@ -485,9 +497,13 @@ export async function applyEpicLightmaps(gltf, make = makeMaterial) {
       } else lmOfMesh.set(mesh, { tex, lm, lmIndex: e.lightmap });
     }
   }
+  // C4: Cycles lightmaps (WebShip's bake, cycles_lightmaps.mjs marks the scene) carry a MonoSH direction made for the
+  // decode's reconstruction modes and SH specular; Lightmass scenes keep UE's decode untouched
+  LM_OPTS.cycles = !!(json.asset && json.asset.extras && json.asset.extras.webship_cycles);
   const withDir = (ext.lightmaps || []).filter(hasDirectional).length;
   console.log(`[webship] directional lightmaps: ${withDir} of ${(ext.lightmaps || []).length} entries carry coefficient 1's ` +
-              `scale / add` + (LM_OPTS.directional ? (withDir ? '' : ' (constant 0.6 for the rest)') : ', off (?dirlm=0)'));
+              `scale / add` + (LM_OPTS.directional ? (withDir ? '' : ' (constant 0.6 for the rest)') : ', off (?dirlm=0)') +
+              (LM_OPTS.cycles ? `; Cycles bake: reconstruction ${lmDirMode()}, SH specular ${SH_SPEC.on ? shSpecVec(SH_SPEC).join(',') : 'off'}` : ''));
   let lit = 0, skipped = 0;
   gltf.scene.traverse(mesh => {
     if (!mesh.isMesh) return;

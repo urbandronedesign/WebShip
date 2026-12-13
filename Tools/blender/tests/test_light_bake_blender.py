@@ -96,6 +96,23 @@ cf, df, err = B.fit_tiny(np.full((50, 3), 0.3), one)
 check(np.linalg.norm(df) < 0.3 and abs(cf[0] * (1 + df[2]) - 0.3) < 0.02, "fit_tiny: one side only keeps the mean: %s %s" % (cf, df))
 check(B.input_scale_of(np.full((4, 4, 3), 0.18, np.float32), np.ones((4, 4), bool)) > 0.99,
       "inputScale = 0.18 / geometric mean")
+# C4: the per-texel solve recovers E(n) = A + B . n from the four bakes, keeps the tangential gradient, drops the normal
+# part (DIR_UN_RANGE), and the frame matches the bake's node group (tilted_normals)
+Nt = rng.normal(size=(64, 3))
+Nt /= np.linalg.norm(Nt, axis=1, keepdims=True)
+Bt = rng.normal(size=(64, 3)) * 0.3
+At = 1.0 + rng.random(64)
+Ls = [At + np.sum(Bt * tn, axis=1) for tn in B.tilted_normals(Nt, 45.0)]
+dm, km = B.solve_monosh(Ls, Nt, 45.0)
+E0 = At + np.sum(Bt * Nt, axis=1)
+ut = Bt / E0[:, None] - np.sum(Bt * Nt, axis=1, keepdims=True) / E0[:, None] * Nt
+amb = B.tangent_frame(Nt)[3]
+check(np.allclose(dm[~amb], ut[~amb], atol=1e-9) and np.allclose(km, 1.0) and np.allclose(np.sum(dm * Nt, axis=1), 0, atol=1e-9),
+      "solve_monosh: d = the tangential gradient / E(n0), k = 1")
+tn = B.tilted_normals(np.array([[0.0, 0.0, 1.0], [1.0, 0.0, 0.0]]), 45.0)
+check(all(np.allclose(np.linalg.norm(t, axis=1), 1) for t in tn) and np.allclose(tn[0], [[0, 0, 1], [1, 0, 0]])
+      and np.allclose(tn[1][0], [0, -np.sqrt(0.5), np.sqrt(0.5)]) and np.allclose(tn[1][1], [np.sqrt(0.5), np.sqrt(0.5), 0]),
+      "the tangent frame: ref X for a floor (T = -Y), ref Z for a wall (T = +Y): %s" % tn[1])
 
 # --- the scene
 tmp = tempfile.mkdtemp(prefix="webship_lightbake_test_")
@@ -157,7 +174,7 @@ bpy.ops.wm.save_as_mainfile(filepath=blend)
 out = os.path.join(tmp, "bake")
 job = os.path.join(tmp, "job.json")
 with open(job, "w", encoding="utf-8") as f:
-    json.dump({"out_dir": out, "preset": "preview", "samples": 16, "atlas_max": 256, "blend": blend}, f)
+    json.dump({"out_dir": out, "preset": "preview", "samples": 16, "atlas_max": 256, "blend": blend, "directional": True}, f)
 runner = os.path.join(HERE, "..", "bake_blend.py")
 r = subprocess.run([bpy.app.binary_path, "-b", "-Y", "--factory-startup", blend, "--python", runner, "--", job],
                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900)
@@ -209,6 +226,20 @@ if os.path.isfile(os.path.join(out, B.BAKE_JSON)):
     check(float(tile.min()) > 0.0, "the floor's tile is dilated: no black texel in it (min %s)" % tile.min())
     check(os.path.isfile(os.path.join(out, a0["mask"])) and os.path.isfile(os.path.join(out, a0["preview"])),
           "mask + preview written")
+    # C4: the direction atlas, and the floor's direction leans toward the sun (tangent to the floor, k = 1)
+    check(d["directional"] and a0.get("dir_file") and d["settings"]["dir_tilt"] == B.DIR_TILT_DEG,
+          "directional bake recorded: %s" % {k: a0.get(k) for k in ("dir_file", "dir_norm_p50")})
+    img = oiio.ImageInput.open(os.path.join(out, a0["dir_file"]))
+    dpx = img.read_image("float")
+    dspec = img.spec()
+    img.close()
+    check(dspec.nchannels == 4 and dspec.width == a0["width"], "dir EXR: RGBA at the atlas size")
+    ft = dpx[y + h // 4:y + 3 * h // 4, x + w // 4:x + 3 * w // 4].reshape(-1, 4)
+    sun = next(o for o in bpy.data.objects if o.type == "LIGHT")
+    toward = np.array(sun.matrix_world.to_3x3() @ __import__("mathutils").Vector((0, 0, 1)))
+    lean = float(np.median(ft[:, :2] @ toward[:2])) if np.linalg.norm(toward[:2]) > 0.1 else 1.0
+    check(np.allclose(ft[:, 3], 1.0, atol=1e-3) and np.allclose(ft[:, 2], 0.0, atol=1e-2) and lean > 0.0,
+          "the floor's d is tangent (k 1) and leans toward the sun: lean %s, k %s" % (lean, ft[:4, 3]))
 
 print("WEBSHIP_LIGHT_BAKE_BLENDER_TEST", "FAIL %d" % len(fails) if fails else "PASS", tmp)
 sys.stdout.flush()

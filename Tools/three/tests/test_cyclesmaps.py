@@ -252,6 +252,17 @@ try:
     with open(intake, "w", encoding="utf-8") as f:
         json.dump(d, f)
     check(C.plan(proj)["stale"] == "the job changed", "the job changed: stale")
+    # C4: a bake.json naming a direction atlas it does not have is stale too
+    C.stamp(proj)
+    with open(os.path.join(p["bake_dir"], "bake.json"), "w") as f:
+        json.dump({"atlases": [{"index": 0, "file": "a.exr", "dir_file": "a_dir.exr"}]}, f)
+    with open(os.path.join(p["bake_dir"], "a.exr"), "w") as f:
+        f.write("x")
+    check(C.plan(proj)["stale"] == "direction a_dir.exr missing", "C4: the direction atlas missing: stale (%s)" % C.plan(proj)["stale"])
+    with open(os.path.join(p["bake_dir"], "a_dir.exr"), "w") as f:
+        f.write("x")
+    check(C.plan(proj)["stale"] is None, "C4: with its direction atlas: current")
+    check(C.BAKE_REV == "C4", "the bake revision moved with C4 (a Production bake made before re-bakes)")
     d["lighting"]["cycles"]["blend"] = os.path.join(tmp, "missing.blend")
     with open(intake, "w", encoding="utf-8") as f:
         json.dump(d, f)

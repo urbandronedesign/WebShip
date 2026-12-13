@@ -6,13 +6,20 @@
 // compress.mjs (KTX2), the audit and the Quest app take Cycles lightmaps with no new path.
 //
 // The encode (per atlas, one EPIC_lightmap_textures entry per node: shared texture + Scale / Add, its own scale / bias):
-//   colour c = EXR rgb x gain / 0.6
+//   colour c = EXR rgb x gain / 0.6                       (an atlas without a direction: C3)
+//            = EXR rgb x gain / (SH_DC x k)               (C4, MonoSH: the bake's WSLM_<n>_dir.exr, rgba = d, k)
 //     gain = intake blender_lights.per_watt: Unreal's units (the intake converted Blender's lights with it; the rest of
 //            the export, Lightmass fallbacks, probes, sky, is in those units; PLAN_BLENDER_BAKE 6c's unit rule)
-//     / 0.6: the viewer multiplies by DIRECTIONALITY_OFF when an entry has no coefficient 1 (lightmapScale1 / Add1):
-//            C4 brings the directional term; until then coefficient 1 is neutral (rgb 128, never read)
+//     / 0.6: the viewer multiplies by DIRECTIONALITY_OFF when an entry has no coefficient 1 (lightmapScale1 / Add1)
+//     C4: the bake gives E(n) = E(n0) (1 + d . n) / k per texel (light_bake.solve_monosh, k = 1 + d . n0, d in Blender's
+//         world frame); Unreal's decode is L UVW max(0, dot(SH, (N.yzx, 1))) with SH.w = SH_DC (GetLightMapColorHQ,
+//         GPULightmass ConvertToLightSample: coefficient 1 = the luminance SH's L1 over its L0, the colour carries L0),
+//         so SH.xyz = SH_DC x d in UE's (y, z, x) = glTF (z, y, x), and c = E(n0) / (SH_DC k): the decode at n0 is E(n0)
+//         exactly, a tilted normal reads E(n0) (1 + d . n) / k (encodeDirAtlas)
 //   top half    coefficient 0 = lightmap_codec.mjs encodeTexel(c, k = 1): sRGB byte of sqrt UVW, LogL high byte
-//   bottom half coefficient 1 = rgb 128, alpha = LogL low byte (encodeTexel's second return)
+//   bottom half coefficient 1 = rgb 128 (C3: never read) or SH.xyz through lightmapScale1 / Add1 (C4: per atlas, the
+//               0.1 / 99.9th percentiles of each component over the lit texels, as Lightmass' min / max; sRGB-encoded
+//               as Unreal's glTF exporter writes both halves), alpha = LogL low byte (encodeTexel's second return)
 //   Scale / Add per atlas from its texels: UVW in [0, s_c] (s_c = the 99.9th percentile of the channel, >= 1: a few
 //   saturated texels move L instead of clipping their hue, encodeTexel), LogL from the black point to the brightest.
 // Row 0 of the encoded image = the EXR's top row = glTF v 0, which is what bake.json's scale_bias (the viewer's
@@ -21,7 +28,8 @@
 // The source: scene.glb as Unreal exported it, kept as scene_lightmass.glb (asset.extras.webship_cycles marks the
 // swapped scene.glb; a re-run starts again from the kept copy, and a scene.glb denoised by an earlier run starts from
 // its scene_raw.glb). Unmatched nodes keep their Lightmass lightmap (listed in cyclesmaps.json): never left unlit.
-//   node cycles_lightmaps.mjs <ProjectDir> [--python <python.exe>] [--bake <dir>] [--restore] [--keep-png]
+//   node cycles_lightmaps.mjs <ProjectDir> [--python <python.exe>] [--bake <dir>] [--restore] [--keep-png] [--no-dir]
+// --no-dir: ignore the bake's direction (C3's encode, constant 0.6), for A/B.
 // --restore: the Unreal export back over a swapped scene.glb (the baker went back to Lightmass).
 // Last line: WEBSHIP_CYCLESMAPS PASS|FAIL <summary>.
 import fs from 'node:fs';
@@ -34,12 +42,29 @@ import { parseGlb, rebuildGlb } from './denoise_lightmaps.mjs';
 
 export const MARKER = 'webship_cycles';            // asset.extras key of a scene.glb carrying Cycles lightmaps
 export const EXT = 'EPIC_lightmap_textures';
-export const COEF1_NEUTRAL = 128;                   // coefficient 1's rgb until C4 (no lightmapScale1: never read)
+export const COEF1_NEUTRAL = 128;                   // coefficient 1's rgb of an atlas without a direction (never read)
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 // ------------------------------------------------------------------------------------------------ EXR in
 // three.js' EXRLoader (a devDependency, as for compress.mjs): any compression Blender writes. Returns rgb (3 floats a
 // texel) with row 0 = the EXR's TOP row (EXRLoader hands the rows bottom-up, for GL).
+// readExr4: all four channels (C4's WSLM_<n>_dir.exr: d.xyz, k), same row order.
+export async function readExr4(file) {
+  const { EXRLoader } = await import('three/examples/jsm/loaders/EXRLoader.js');
+  const { FloatType } = await import('three');
+  const l = new EXRLoader(); l.setDataType(FloatType);
+  const b = fs.readFileSync(file);
+  const r = l.parse(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
+  const W = r.width, H = r.height, n = r.data.length / (W * H), px = new Float32Array(W * H * 4);
+  for (let y = 0; y < H; y++) {
+    const src = (H - 1 - y) * W;
+    for (let x = 0; x < W; x++) {
+      const s = (src + x) * n, d = (y * W + x) * 4;
+      for (let c = 0; c < 4; c++) px[d + c] = c < n ? r.data[s + c] : 1;
+    }
+  }
+  return { W, H, px };
+}
 export async function readExr(file) {
   const { EXRLoader } = await import('three/examples/jsm/loaders/EXRLoader.js');
   const { FloatType } = await import('three');
@@ -113,6 +138,59 @@ export function encodeAtlas(rgb, W, H, gain = 1, opts = {}) {
   }
   return { px, width: W, height: 2 * H, entry, maxLuminance: range.maxLuminance,
     clip: { uvw: clipUvw / (W * H), logL: clipL / (W * H) } };
+}
+
+// C4 (MonoSH): rgb (W x H, Blender units, E(n0)) + dir (W x H x 4: d in Blender's world frame, k = 1 + d . n0) ->
+// { px, width W, height 2H, entry (+ lightmapScale1 / Add1), clip }. Coefficient 1's range per atlas: the 0.1 / 99.9th
+// percentiles of each SH component over texels brighter than 2 % of the median (Lightmass dampens dark texels' share of
+// the min / max the same way), widened to at least +-1e-3; components outside clamp.
+export function encodeDirAtlas(rgb, dir, W, H, gain = 1, opts = {}) {
+  const N = W * H, c = new Float32Array(N * 3), sh = new Float32Array(N * 3);
+  for (let t = 0; t < N; t++) {
+    const k = dir[4 * t + 3] > 1e-3 ? dir[4 * t + 3] : 1;
+    const g = gain / (SH_DC * k);
+    for (let ch = 0; ch < 3; ch++) c[3 * t + ch] = Math.max(0, rgb[3 * t + ch]) * g;
+    const d = blenderToGltf([dir[4 * t], dir[4 * t + 1], dir[4 * t + 2]]);
+    sh[3 * t] = SH_DC * d[2]; sh[3 * t + 1] = SH_DC * d[1]; sh[3 * t + 2] = SH_DC * d[0];
+  }
+  const range = atlasRange(c, opts);
+  // the SH range over the lit texels (the hue's floor rule: 2 % of the median luminance)
+  const step = Math.max(1, Math.floor(N / 400000)), Ls = [];
+  for (let t = 0; t < N; t += step) { const L = LUMA709[0] * c[3 * t] + LUMA709[1] * c[3 * t + 1] + LUMA709[2] * c[3 * t + 2]; if (L > 1e-6) Ls.push(L); }
+  const floor = Math.max(1e-6, 0.02 * quantile(Ls, 0.5));
+  const per = [[], [], []];
+  for (let t = 0; t < N; t += step) {
+    const L = LUMA709[0] * c[3 * t] + LUMA709[1] * c[3 * t + 1] + LUMA709[2] * c[3 * t + 2];
+    if (L > floor) for (let ch = 0; ch < 3; ch++) per[ch].push(sh[3 * t + ch]);
+  }
+  const lo = [], hi = [];
+  for (let ch = 0; ch < 3; ch++) {
+    let a = quantile(per[ch], 0.001), b = quantile(per[ch], 0.999);
+    if (!(b - a > 2e-3)) { const m = 0.5 * (a + b); a = m - 1e-3; b = m + 1e-3; }
+    lo.push(a); hi.push(b);
+  }
+  const entry = { lightmapScale: range.lightmapScale, lightmapAdd: range.lightmapAdd,
+    lightmapScale1: [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2], 0], lightmapAdd1: [lo[0], lo[1], lo[2], SH_DC] };
+  const px = new Uint8Array(W * 2 * H * 4), off = N * 4, v3 = [0, 0, 0];
+  let clipUvw = 0, clipL = 0, clipSh = 0;
+  for (let t = 0; t < N; t++) {
+    v3[0] = c[3 * t]; v3[1] = c[3 * t + 1]; v3[2] = c[3 * t + 2];
+    const cl = {};
+    const a1 = encodeTexel(v3, 1, entry, px, 4 * t, cl);
+    if (cl.uvw) clipUvw++;
+    if (cl.logL) clipL++;
+    const o1 = off + 4 * t;
+    let clipped = false;
+    for (let ch = 0; ch < 3; ch++) {
+      const lin = (sh[3 * t + ch] - lo[ch]) / (hi[ch] - lo[ch]);
+      if (lin < -1e-6 || lin > 1 + 1e-6) clipped = true;
+      px[o1 + ch] = Math.round(255 * linearToSrgb(Math.min(1, Math.max(0, lin))));
+    }
+    if (clipped) clipSh++;
+    px[o1 + 3] = a1;
+  }
+  return { px, width: W, height: 2 * H, entry, maxLuminance: range.maxLuminance,
+    clip: { uvw: clipUvw / N, logL: clipL / N, sh: clipSh / N } };
 }
 
 // ------------------------------------------------------------------------------------------------ tiny props (L2)
@@ -301,13 +379,22 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
     for (const a of match.atlases) {
       const { W, H, rgb } = await readExr(a.file);
       if (W !== a.width || H !== a.height) throw new Error(`${a.file}: ${W}x${H}, bake.json says ${a.width}x${a.height}`);
-      const enc = encodeAtlas(rgb, W, H, match.gain);
+      // C4: the bake's direction (MonoSH) when it wrote one, else C3's constant-directionality encode
+      let dir = null;
+      if (a.dir_file && !args.includes('--no-dir')) {
+        const dr = await readExr4(a.dir_file);
+        if (dr.W !== W || dr.H !== H) throw new Error(`${a.dir_file}: ${dr.W}x${dr.H}, the atlas is ${W}x${H}`);
+        dir = dr.px;
+      }
+      const enc = dir ? encodeDirAtlas(rgb, dir, W, H, match.gain) : encodeAtlas(rgb, W, H, match.gain);
       const png = await pngOf(enc.px, enc.width, enc.height);
       if (args.includes('--keep-png')) fs.writeFileSync(path.join(bakeDir, 'lightmaps', `WSLM_${a.index}_hq.png`), png);
       atlases[a.index] = { png, entry: enc.entry, clip: enc.clip, maxLuminance: enc.maxLuminance, W, H };
       console.log(`atlas ${a.index}: ${W}x${H} -> HQ ${enc.width}x${enc.height}, PNG ${(png.length / 1048576).toFixed(1)} MB, ` +
         `scale ${enc.entry.lightmapScale.map(v => +v.toFixed(3)).join('/')}, add w ${enc.entry.lightmapAdd[3].toFixed(3)}, ` +
-        `clipped hue ${(100 * enc.clip.uvw).toFixed(2)} %, level ${(100 * enc.clip.logL).toFixed(2)} %`);
+        `clipped hue ${(100 * enc.clip.uvw).toFixed(2)} %, level ${(100 * enc.clip.logL).toFixed(2)} %` +
+        (dir ? `; directional (C4): SH scale ${enc.entry.lightmapScale1.slice(0, 3).map(v => +v.toFixed(3)).join('/')}, ` +
+               `add ${enc.entry.lightmapAdd1.slice(0, 3).map(v => +v.toFixed(3)).join('/')}, clipped ${(100 * enc.clip.sh).toFixed(2)} %` : ', no direction (constant 0.6)'));
     }
     // 2b. tiny props (L2): one constant tile each in a small directional atlas, after the real ones
     const tinyRows = match.matched.filter(m => m.tiny);

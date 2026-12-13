@@ -22,7 +22,8 @@ def check(cond, what):
 
 # --- presets (BC5)
 check(B.PRESETS["preview"]["samples"] == 64 and B.PRESETS["production"]["samples"] == 512
-      and B.PRESETS["final"]["samples"] == 2048 and B.PRESETS["final"]["directional"], "BC5 presets")
+      and B.PRESETS["final"]["samples"] == 2048 and B.PRESETS["final"]["directional"]
+      and B.PRESETS["production"]["directional"] and not B.PRESETS["preview"]["directional"], "BC5 presets (C4)")
 
 # --- the job
 job, probs = B.job_from({"out_dir": "x", "preset": "Production"})
@@ -201,6 +202,28 @@ check(any("tiny needs" in p for p in B.validate_bake(d)), "a tiny placement need
 d["placements"][-1]["tiny"]["dir"] = [0, 0, 0]
 d["placements"][-1]["atlas"] = 0
 check(any("tiny, yet" in p for p in B.validate_bake(d)), "a tiny placement has no tile")
+# --- C4 (MonoSH): the job keys, the preset default, the tilt basis, the caps
+import math  # noqa: E402
+job, probs = B.job_from({"out_dir": "x", "preset": "production"})
+check(not probs and B.directional_of(job) and job["dir_tilt"] == B.DIR_TILT_DEG, "production bakes the direction")
+job, probs = B.job_from({"out_dir": "x", "preset": "preview"})
+check(not probs and not B.directional_of(job), "preview does not")
+job, probs = B.job_from({"out_dir": "x", "preset": "preview", "directional": True})
+check(not probs and B.directional_of(job), "the job's own choice wins")
+_, probs = B.job_from({"out_dir": "x", "directional": "yes", "dir_tilt": 5})
+check(any("directional must" in p for p in probs) and any("dir_tilt" in p for p in probs), "directional / dir_tilt checked")
+tn = B.tilt_normals_local(45.0)
+check(len(tn) == 4 and tn[0] == (0.0, 0.0, 1.0) and all(abs(math.hypot(*v) - 1) < 1e-12 for v in tn)
+      and all(abs(v[2] - math.cos(math.radians(45))) < 1e-12 for v in tn[1:])
+      and abs(sum(v[0] for v in tn[1:])) < 1e-12 and abs(sum(v[1] for v in tn[1:])) < 1e-12,
+      "four unit bake normals, three at 45 degrees around n0, balanced")
+d_, k_ = B.monosh_from_u(0.3, -0.2, 0.0)
+check(d_ == (0.3, -0.2, 0.0) and k_ == 1.0, "u_n 0: d = u, k = 1 (the colour does not depend on d)")
+d_, k_ = B.monosh_from_u(3.0, 4.0, 0.8)
+check(abs(math.hypot(d_[0], d_[1]) - B.DIR_UT_MAX * k_) < 1e-9 and
+      abs(k_ - 1.0 / (1.0 - B.DIR_UN_RANGE[1])) < 1e-12, "the tangential and normal caps: %s %s" % (d_, k_))
+check(abs((1 + d_[2]) - k_) < 1e-12, "k = 1 + d . n0")
+
 pf = os.path.join(HERE, "_pf")
 os.makedirs(os.path.join(pf, "Epic Games", "UE_5.7", "Engine", "Binaries", "Win64"), exist_ok=True)
 os.makedirs(os.path.join(pf, "Epic Games", "UE_5.10", "Engine", "Binaries", "Win64"), exist_ok=True)

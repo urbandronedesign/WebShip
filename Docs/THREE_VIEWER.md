@@ -868,8 +868,9 @@ sun on a floor). Coefficient 1's scale / add are per lightmap (the bake's min / 
 only coefficient 0's (`lightmapScale` / `lightmapAdd`); WebShip's export adds them afterwards through its
 `WebShipEditor` C++ module (section 7; without the module built, the export leaves them out). The viewer reads them as
 `lightmapScale1` / `lightmapAdd1` on the lightmap entry (w defaults to UE's forced 0 / 0.282095); entries without
-them, and instanced lightmapped copies (whose per-instance attributes carry coefficient 0 only), keep the constant.
-The console says how many entries carry them. `?dirlm=0` forces the constant everywhere.
+them keep the constant; instanced and merged copies carry them per instance / per vertex when every source entry has
+them (`compress.mjs`, `merge_static.mjs`). The console says how many entries carry them. `?dirlm=0` forces the constant
+everywhere (on a Cycles scene it means `?lmdir=0`: see below).
 
 **Bicubic lightmaps** (`viewer/lightmap_bicubic.js`, Docs/PLAN_BLENDER_BAKE.md L2). The lightmap is sampled with a cubic
 B-spline: 4 bilinear taps (Sigg & Hadwiger's fast filter) for each of the two coefficients, 8 fetches instead of 2. Each
@@ -891,6 +892,32 @@ direction rides on coefficient 1 (this atlas carries `lightmapScale1` / `lightma
 instead of / 0.6), so the viewer's own directional decode gives rgb x (1 + d . n); `compress.mjs` keeps coefficient 1 per
 instance when it instances such copies, and the lightmap audit reads them as constant entries. Nothing new in the
 viewer: they are ordinary lightmapped nodes.
+
+**Cycles lightmaps: MonoSH (Docs/PLAN_BLENDER_BAKE.md C4, 6e item 6; `?lmdir=`, `?shspec=`).** The Cycles bake
+(`light_bake.py`, presets Production and Final) bakes the irradiance against the surface normal n0 and against three
+normals tilted 45 degrees from it (azimuths 0 / 120 / 240 in the texel's tangent frame; a node group gives the BSDFs the
+tilted normal on camera rays only, so the bounce light is the untilted scene's), denoises the four alike, and solves per
+texel E(n) = A + B . n (the L1 cosine-convolved form). What is stored is u = the TANGENTIAL part of B / E(n0)
+(`WSLM_<n>_dir.exr`); the normal part is dropped on purpose: with it the colour would carry E(n0) / (1 + d . n0), and a
+texel read against another normal (bilinear and bicubic taps around a chair tube, mips of a thin frame) lost up to 0.3
+stop (measured: chair legs, window frames); without it the level at n0 does not depend on d at all, and only the
+second-order response u_n (cos(tilt) - 1) is lost (under 2 % at a 15-degree normal-map tilt). `cycles_lightmaps.mjs`
+`encodeDirAtlas` writes it as Unreal's HQ coefficient 1, exactly in Lightmass' layout: colour = E(n0) / SH_DC,
+SH.xyz = SH_DC x d (glTF (z, y, x)), per-atlas `lightmapScale1` / `lightmapAdd1` from the 0.1 / 99.9th percentiles,
+sRGB-encoded like the rest of the atlas; the viewer's existing decode then gives E(n0) (1 + d . n) (round trip:
+`tests/cycles_monosh.test.mjs`). The tiny-prop atlas was already this convention (its fit now also sees the tilted
+bakes). Reconstruction, `LM_OPTS.dirMode` (`lightmap_decode.js`): `?lmdir=1` (default) UE's linear term at the shading
+normal; `?lmdir=0` at the geometric normal (`nonPerturbedNormal`: the baked value, no normal-map response, the A/B
+baseline); `?lmdir=nl` Geomerics / Hazel's non-linear L1, scaled to the linear value at the geometric normal (no
+negative lobe; measured equal to linear here, so not the default). **SH specular** (`SH_SPEC`, Cycles scenes only,
+`asset.extras.webship_cycles`): the L1 as one directional light, direction n0 + d, irradiance A |d|, through three's
+`BRDF_GGX`, weight smoothstep(0.4, 0.7, roughness); the probe's radiance is lowered by the same weight x |d| / (1 + |d|)
+so the two keep the energy (`?shspec=k,rough0,rough1,share`; `?shspec=0` off). Lightmass scenes compile exactly the text
+they had (Serre_GRP01: pixel-identical). WebGPU (`?post=`): the same modes in TSL; merged / instanced copies of a Cycles
+scene take the constant SH_DC (their exact level at n0) instead of the per-vertex coefficient 1, because those two
+attributes take a normal-mapped merged mesh past WebGPU's 8 vertex buffers. Measured on the Classroom (renderCam vs the
+Cycles render, desktop; PLAN_BLENDER_BAKE C4): whole SSIM 0.7747 (L5) -> 0.7809, median -0.149 -> -0.094 stop, front wall
+-0.262 -> -0.188, floor -0.148 -> -0.086, desk tops -0.208 -> -0.236; GPU per frame +0.01 ms; download +0.9 MB.
 
 **Lightmap texels are sRGB-encoded.** UE's glTF exporter writes the lightmap atlas with its RGB (both coefficients)
 sRGB-encoded and its alpha (LogL) linear; the viewer therefore loads every lightmap and lighting-layer texture as an sRGB

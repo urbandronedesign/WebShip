@@ -35,7 +35,113 @@ export const SH_DC = 0.282095;               // LightMapAdd[1].w (the SH band-0 
 // leafLight: the baked sun through and onto both sides of foliage (lightmap.js WS_TRANSLUCENT; ?leaflight=0 off);
 // leafSpec: an override of the probe reflection's strength on foliage without a lightmap (?leafspec=<k>; null = the default,
 // plant_ambient.js leafSpecFor: 1 with the plant ambient's capture mixing, the old 0.25 stopgap under ?plantamb=0)
-export const LM_OPTS = { directional: true, leafLight: true, leafSpec: null };
+export const LM_OPTS = { directional: true, leafLight: true, leafSpec: null, dirMode: null, cycles: false };
+
+// ---- the directional term's reconstruction, and SH specular (Docs/PLAN_BLENDER_BAKE.md C4, 6e item 6) ---------------
+// Coefficient 1 holds a luminance L1 over its L0 (MonoSH). The decode above is UE's: linear, at the SHADING normal
+// (dir = SH.w + SH.xyz . n.zyx = SH.w (1 + d . n), d = SH.zyx / SH.w in glTF's frame). LM_OPTS.dirMode picks:
+//   'n'   linear at the shading normal (UE; every Lightmass scene, and the default)
+//   'geo' linear at the GEOMETRIC normal (three's nonPerturbedNormal): the baked value with no normal-map response,
+//         what the Cycles lightmaps gave before C4 (?lmdir=0, the A/B baseline)
+//   'nl'  Geomerics / Hazel's non-linear L1 (Enlighten; Bakery's shEvaluateDiffuseL1Geomerics), R0 = 1, R1 = d / 2:
+//         f(q) = a + (1 - a)(p + 1) q^p, q = (1 + dhat . n) / 2, p = 1 + 2 r, a = (1 - r) / (1 + r), r = |R1| (<= 1)
+//         -- no negative lobe -- scaled by the linear value at the geometric normal over f there, so an unperturbed
+//         surface reads exactly the baked value and only the normal map's response changes shape (?lmdir=nl)
+// LM_OPTS.cycles: the scene's lightmaps are WebShip's Cycles bake (asset.extras.webship_cycles, lightmap.js sets it);
+// null mode = 'n' everywhere (measured: THREE_VIEWER.md section 8, "Directional Cycles lightmaps").
+export const DIR_MODES = ['n', 'geo', 'nl'];
+// (?dirlm=0 on a Cycles scene: its colour was encoded for the directional decode, so the constant 0.6 would misread
+// its level; it means 'geo' there)
+export const lmDirMode = (o = LM_OPTS) => (o.cycles && !o.directional ? 'geo' : DIR_MODES.includes(o.dirMode) ? o.dirMode : 'n');
+export function lmDirParam(param) {
+  if (param === null || param === undefined || param === '') return null;
+  if (param === '0' || param === 'geo') return 'geo';
+  if (param === 'nl') return 'nl';
+  return 'n';
+}
+// JS twins (tests): sh = coefficient 1 decoded (4 values), n / n0 = shading / geometric world normal (glTF, unit)
+export function dirLinear(sh, n) { return Math.max(0, sh[0] * n[2] + sh[1] * n[1] + sh[2] * n[0] + sh[3]); }
+export function dirNonLinear(sh, n, n0) {
+  const w = Math.max(sh[3], 1e-6), d = [sh[2] / w, sh[1] / w, sh[0] / w];
+  const m = Math.hypot(...d), r = Math.min(0.5 * m, 0.999);
+  const p = 1 + 2 * r, a = (1 - r) / (1 + r);
+  const dh = m > 1e-6 ? d.map(v => v / m) : [0, 0, 1];
+  const f = v => { const q = Math.min(Math.max(0.5 + 0.5 * (dh[0] * v[0] + dh[1] * v[1] + dh[2] * v[2]), 0), 1); return a + (1 - a) * (p + 1) * q ** p; };
+  return dirLinear(sh, n0) * f(n) / Math.max(f(n0), 1e-4);
+}
+// GLSL of the three modes, inside DECODE_GLSL's WS_DIR_LM branch (lmSH, lmN = the shading normal in world space)
+const DIR_GLSL = /* glsl */`
+			#if defined( WS_LM_GEO )
+				float lmDir = max( 0.0, dot( lmSH, vec4( inverseTransformDirection( nonPerturbedNormal, viewMatrix ).zyx, 1.0 ) ) );
+			#elif defined( WS_LM_NL )
+				float lmDir;
+				{
+					vec3 nlN0 = inverseTransformDirection( nonPerturbedNormal, viewMatrix );
+					vec3 nlD = lmSH.zyx / max( lmSH.w, 1e-6 );
+					float nlM = length( nlD ), nlR = min( 0.5 * nlM, 0.999 );
+					float nlP = 1.0 + 2.0 * nlR, nlA = ( 1.0 - nlR ) / ( 1.0 + nlR );
+					vec3 nlH = nlM > 1e-6 ? nlD / nlM : vec3( 0.0, 0.0, 1.0 );
+					float nlF = nlA + ( 1.0 - nlA ) * ( nlP + 1.0 ) * pow( saturate( 0.5 + 0.5 * dot( nlH, lmN ) ), nlP );
+					float nlF0 = nlA + ( 1.0 - nlA ) * ( nlP + 1.0 ) * pow( saturate( 0.5 + 0.5 * dot( nlH, nlN0 ) ), nlP );
+					lmDir = max( 0.0, dot( lmSH, vec4( nlN0.zyx, 1.0 ) ) ) * nlF / max( nlF0, 1e-4 );
+				}
+			#else
+				float lmDir = max( 0.0, dot( lmSH, vec4( lmN.zyx, 1.0 ) ) );
+			#endif
+			#ifdef WS_SH_SPEC
+				vec3 wsShD = lmSH.zyx / max( lmSH.w, 1e-6 );
+				float wsShM = length( wsShD );
+				vec3 wsShL = normalize( nonPerturbedNormal + ( viewMatrix * vec4( wsShD, 0.0 ) ).xyz );
+				float wsShShare = wsShM / ( 1.0 + wsShM );
+			#endif
+`;
+
+// SH specular (C4, 6e item 6; Bakery's BAKERY_LMSPEC, Frostbite / CoD "SH specular"): the L1 direction treated as ONE
+// directional light, the directional part of the baked irradiance E(n) = A (1 + d . n). The Cycles bake stores d TANGENT
+// to the surface (light_bake.py DIR_UN_RANGE: the normal part is dropped so filtering cannot move the level), so the
+// light's direction is n0 + d (n0 = the geometric normal: the light above the surface, leaning by the measured
+// gradient), its irradiance at normal incidence A |d| (three's units: lmL x UVW x PI x SH.w x |d|), lit through three's
+// own BRDF_GGX. Rough surfaces
+// only: the weight w = k x smoothstep(rough0, rough1, roughness), so near-mirrors keep the probe (its parallax-corrected
+// content: windows, lamps) and a rough, normal-mapped desk or floor gets a highlight that follows its bumps (the probe's
+// prefiltered cube at that roughness is a blur). Energy: the probe's radiance already holds that light, so it is
+// lowered by w x share x |d| / (1 + |d|) (the directional part's share of the brightest irradiance A (1 + |d|)): the two
+// together keep the total; share 0 adds on top. Lightmass scenes: off (coefficient 1 there is UE's; LM_OPTS.cycles).
+// ?shspec=0 off; ?shspec=k[,rough0,rough1[,share]].
+// Defaults measured on the Classroom (THREE_VIEWER.md section 8, "Cycles lightmaps: MonoSH"): rough 0.4 -> 0.7, k 1, share 1.
+export const SH_SPEC = { on: true, k: 1, rough: [0.4, 0.7], share: 1 };
+export function shSpecOptions(param) {
+  const o = { on: true, k: 1, rough: [0.4, 0.7], share: 1 };
+  if (param === '0' || param === 'off') return { ...o, on: false };
+  const v = String(param ?? '').split(',').filter(x => x !== '').map(Number);
+  if (v.length >= 1 && v[0] >= 0) o.k = v[0];
+  if (v.length >= 3 && v[1] >= 0 && v[2] > v[1]) o.rough = [v[1], v[2]];
+  if (v.length >= 4 && v[3] >= 0) o.share = v[3];
+  if (!(o.k > 0)) o.on = false;
+  return o;
+}
+export const shSpecVec = (o = SH_SPEC) => [o.k, o.rough[0], o.rough[1], o.share];
+// GLSL, before SPEC_OCC_GLSL in the lightmapped chunk (lightmap.js; WS_SH_SPEC only with WS_DIR_LM). uWsShSpec = shSpecVec
+export const SH_SPEC_GLSL = /* glsl */`
+#ifdef WS_SH_SPEC
+	{
+		float shW = uWsShSpec.x * smoothstep( uWsShSpec.y, uWsShSpec.z, material.roughness );
+		if ( shW > 0.0 ) {
+			vec3 shI = lmL * lmUVW * PI * lightMapIntensity * lmSH.w * wsShM;
+			float shNL = saturate( dot( geometryNormal, wsShL ) );
+			reflectedLight.directSpecular += shW * shI * shNL * BRDF_GGX( wsShL, geometryViewDir, geometryNormal, material );
+			#if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )
+				iblRadiance *= saturate( 1.0 - min( shW, 1.0 ) * uWsShSpec.w * wsShShare );
+			#endif
+		}
+	}
+#endif
+`;
+// JS twin of the probe's factor (tests): rough = roughness, m = |d|
+export function shSpecProbeFactor(rough, m, o = SH_SPEC) {
+  const t = Math.min(Math.max((rough - o.rough[0]) / (o.rough[1] - o.rough[0]), 0), 1), w = o.k * t * t * (3 - 2 * t);
+  return w > 0 ? Math.min(Math.max(1 - Math.min(w, 1) * o.share * m / (1 + m), 0), 1) : 1;
+}
 
 export const hasDirectional = lm => !!(lm && Array.isArray(lm.lightmapScale1) && Array.isArray(lm.lightmapAdd1));
 
@@ -57,7 +163,7 @@ export const DECODE_GLSL = /* glsl */`
 		#ifdef WS_DIR_LM
 			vec4 lmSH = lm1 * uLmScale1 + uLmAdd1;
 			vec3 lmN = inverseTransformDirection( normal, viewMatrix );
-			float lmDir = max( 0.0, dot( lmSH, vec4( lmN.zyx, 1.0 ) ) );
+${DIR_GLSL}
 		#else
 			float lmDir = 0.6;
 		#endif

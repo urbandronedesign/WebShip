@@ -10,9 +10,10 @@
 import { MeshStandardNodeMaterial, EnvironmentNode, IrradianceNode, Vector4, Vector3, Vector2 } from 'three/webgpu';
 import { texture, uv, uniform, vec2, vec3, vec4, exp2, max, min, dot, normalize, pmremTexture, reflectVector, positionWorld,
   Fn, attribute, normalWorld, uniformArray, getShIrradianceAt, normalView, positionViewDirection, roughness, saturate, pow, float,
-  ivec2, int, varying, instanceIndex, clamp, smoothstep, mix, select, materialRoughness, sqrt } from 'three/tsl';
+  ivec2, int, varying, instanceIndex, clamp, smoothstep, mix, select, materialRoughness, sqrt, normalWorldGeometry, length,
+  cameraViewMatrix, BRDF_GGX, EnvironmentBRDF, specularColor, specularF90 } from 'three/tsl';
 import { LOG_BLACK_POINT, DIRECTIONALITY_OFF, hasDirectional, coef1, LM_OPTS, SPEC_OCC, specOccUniforms, PROBE_NORM, probeNormVec,
-  SPEC_AA } from './lightmap_decode.js';
+  SPEC_AA, lmDirMode, SH_SPEC, shSpecVec, SH_DC } from './lightmap_decode.js';
 import { probeShUniform } from './probes.js';
 import { layerRoom } from './light_layers_plan.js';
 import { BICUBIC } from './lightmap_bicubic.js';
@@ -65,6 +66,24 @@ const specAA = r => {
   const a = r.mul(r);
   return sqrt(sqrt(saturate(a.mul(a).add(min(variance.mul(2), saaU.y))))).min(1);
 };
+
+// C4: the directional term's reconstruction (lightmap_decode.js LM_OPTS.dirMode / DIR_GLSL, the same expressions):
+// sh = coefficient 1 decoded (vec4), UE's dot with the normal's (z, y, x)
+const dirLinearNode = (sh, n) => max(dot(sh, vec4(n.zyx, 1)), 0);
+const dirNode = sh => {
+  const mode = lmDirMode();
+  if (mode === 'geo') return dirLinearNode(sh, normalWorldGeometry);
+  if (mode !== 'nl') return dirLinearNode(sh, normalWorld);
+  const d = sh.xyz.zyx.div(max(sh.w, 1e-6)).toVar();
+  const m = length(d).toVar(), r = min(m.mul(0.5), 0.999).toVar();
+  const p = r.mul(2).add(1).toVar(), a = float(1).sub(r).div(r.add(1)).toVar();
+  const h = select(m.greaterThan(1e-6), d.div(max(m, 1e-6)), vec3(0, 0, 1)).toVar();
+  const f = n => a.add(float(1).sub(a).mul(p.add(1)).mul(pow(saturate(dot(h, n).mul(0.5).add(0.5)), p)));
+  return dirLinearNode(sh, normalWorldGeometry).mul(f(normalWorld)).div(max(f(normalWorldGeometry), 1e-4));
+};
+// SH specular (lightmap_decode.js SH_SPEC / SH_SPEC_GLSL): one shared uniform (k, rough0, rough1, share)
+const shsU = uniform(new Vector4(...shSpecVec()));
+export function setShSpecNodeUniforms() { shsU.value.set(...shSpecVec(SH_SPEC)); }
 
 // direction from the capture point to where the reflection ray leaves the probe box (world space)
 const boxProject = Fn(([dir, boxMin, boxMax, capturePos]) => {
@@ -126,17 +145,24 @@ export class LightmappedMaterial extends MeshStandardNodeMaterial {
       this.lmScaleBias = f ? f(0) : lm.instanced ? attribute('wsLmSB', 'vec4') : own(lm.coordinateScaleBias, lb && lb.sb);
       this.lmScale = f ? f(1) : lm.instanced ? attribute('wsLmScale', 'vec4') : own(lm.lightmapScale, lb && lb.s);
       this.lmAdd = f ? f(2) : lm.instanced ? attribute('wsLmAdd', 'vec4') : own(lm.lightmapAdd, lb && lb.a);
-      if (!f && !lm.instanced && LM_OPTS.directional && hasDirectional(lm)) {
+      if (!f && !lm.instanced && (LM_OPTS.directional || LM_OPTS.cycles) && hasDirectional(lm)) {
         const { scale, add } = coef1(lm);
         this.lmScale1 = own(scale, lb && lb.s1);
         this.lmAdd1 = own(add, lb && lb.a1);
       }
       // merged meshes (merge_static.mjs): coefficient 1's scale / add per vertex when the sources had it
-      if (lm.instanced && lm.attrDirectional && LM_OPTS.directional) {
+      // C4: not on Cycles lightmaps. WebGPU allows 8 vertex buffers, and a merged / instanced normal-mapped mesh already
+      // uses 8 without the two (position, normal, tangent, uv, lightmap uv, _LM_SB / _LM_SCALE / _LM_ADD: "Vertex
+      // buffer count (10) exceeds the maximum"). Their direction is tangent to the surface (light_bake.py
+      // DIR_UN_RANGE), so the constant SH_DC is their exact level at the geometric normal (no normal-map response)
+      if (lm.instanced && lm.attrDirectional && LM_OPTS.cycles) this.lmDirConst = SH_DC;
+      else if (lm.instanced && lm.attrDirectional && LM_OPTS.directional) {
         this.lmScale1 = attribute('wsLmScale1', 'vec4');
         this.lmAdd1 = attribute('wsLmAdd1', 'vec4');
       }
     }
+    // SH specular (C4): Cycles lightmaps with a direction, no lighting layers (lightmap.js's rule)
+    this.shSpecOn = !!(lmTexture && this.lmScale1 && !lay && LM_OPTS.cycles && SH_SPEC.on);
     // normalWorld in the fragment stage = the shading normal (normal map applied)
     if (!lmTexture && irr) this.irrSh = uniformArray(irr.sh);
     // probe normalisation: lightmapped + a probe (the probe's SH, a uniform array updated in place by probes.js)
@@ -175,18 +201,26 @@ export class LightmappedMaterial extends MeshStandardNodeMaterial {
     // swapped by a lighting scenario)
     const t = tex && tex.isNode ? tex : texture(tex);
     const uv0 = uv(this.lmChannel).mul(sb.xy).add(sb.zw).mul(vec2(1, 0.5)).toVar();
-    // UE: max(0, dot(SH, float4(WorldNormal.yzx, 1))); UE (X, Y, Z) = glTF (x, z, y)
-    const dirOf = lm1 => (s1 ? max(dot(lm1.mul(s1).add(a1), vec4(normalWorld.zyx, 1)), 0) : DIRECTIONALITY_OFF);
+    // UE: max(0, dot(SH, float4(WorldNormal.yzx, 1))); UE (X, Y, Z) = glTF (x, z, y); C4's modes (dirNode)
+    const dirOf = sh => (sh ? dirNode(sh) : this.lmDirConst || DIRECTIONALITY_OFF);
     // bicubic B-spline in linear light (lightmap_bicubic.js, ?bicubic=0 off): 4 decoded bilinear taps, clamped to the tile
+    let c, lm1;
     if (BICUBIC.on) {
-      const { c, c1 } = bicubicSampleNode(t, uv0, sb, sc, ad);
-      return c.mul(dirOf(c1)).mul(Math.PI);
+      const b = bicubicSampleNode(t, uv0, sb, sc, ad);
+      c = b.c; lm1 = b.c1;
+    } else {
+      const lm0 = t.sample(uv0);
+      lm1 = t.sample(uv0.add(vec2(0, 0.5)));
+      const logL = lm0.a.add(lm1.a.mul(1 / 255)).sub(0.5 / 255).mul(sc.w).add(ad.w);
+      c = lm0.rgb.mul(lm0.rgb).mul(sc.xyz).add(ad.xyz).mul(max(exp2(logL).sub(LOG_BLACK_POINT), 0));
     }
-    const lm0 = t.sample(uv0), lm1 = t.sample(uv0.add(vec2(0, 0.5)));
-    const logL = lm0.a.add(lm1.a.mul(1 / 255)).sub(0.5 / 255).mul(sc.w).add(ad.w);
-    const uvw = lm0.rgb.mul(lm0.rgb).mul(sc.xyz).add(ad.xyz);
-    const L = max(exp2(logL).sub(LOG_BLACK_POINT), 0);
-    return uvw.mul(L).mul(dirOf(lm1)).mul(Math.PI);
+    const sh = s1 ? lm1.mul(s1).add(a1).toVar() : null;
+    // SH specular (base decode only): the L1 direction as a light, A |d| at normal incidence (lightmap_decode.js SH_SPEC)
+    if (sh && !this._shSpec && this.shSpecOn) {
+      const d = sh.xyz.zyx.div(max(sh.w, 1e-6)).toVar(), m = length(d).toVar();
+      this._shSpec = { I: c.mul(sh.w).mul(m).mul(Math.PI), dir: normalize(normalWorldGeometry.add(d)), share: m.div(m.add(1)) };
+    }
+    return c.mul(dirOf(sh)).mul(Math.PI);
   }
 
   decodeLightMap() {
@@ -203,7 +237,20 @@ export class LightmappedMaterial extends MeshStandardNodeMaterial {
     const irr = this.indirectIrradiance();
     if (!(this.envNode && irr)) return new SpecularOnlyEnvironmentNode(env.envNode);
     const pn = this.probeSh ? probeNorm(irr, this.probeSh) : null;
-    return new SpecularOnlyEnvironmentNode(pn ? env.envNode.mul(pn.f).mul(specOcc(irr, pn.ao)) : env.envNode.mul(specOcc(irr)));
+    let rad = pn ? env.envNode.mul(pn.f).mul(specOcc(irr, pn.ao)) : env.envNode.mul(specOcc(irr));
+    // SH specular: the probe lowered by the light's share, the light added as the radiance that three's split-sum
+    // (EnvironmentBRDF) turns into I x N.L x BRDF_GGX (the same light as SH_SPEC_GLSL's, approximately)
+    const sh = this._shSpec;
+    if (sh) {
+      const w = shsU.x.mul(smoothstep(shsU.y, shsU.z, roughness)).toVar();
+      const lv = cameraViewMatrix.mul(vec4(sh.dir, 0)).xyz.normalize();
+      const nl = saturate(dot(normalView, lv));
+      const ggx = BRDF_GGX({ lightDirection: lv, f0: specularColor, f90: specularF90, roughness });
+      const fss = EnvironmentBRDF({ dotNV: saturate(dot(normalView, positionViewDirection)), specularColor, specularF90, roughness });
+      rad = rad.mul(saturate(float(1).sub(min(w, 1).mul(shsU.w).mul(sh.share))))
+        .add(sh.I.mul(nl).mul(ggx).div(max(fss, vec3(1e-3))).mul(w));
+    }
+    return new SpecularOnlyEnvironmentNode(rad);
   }
 }
 

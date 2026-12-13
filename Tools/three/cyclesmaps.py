@@ -64,7 +64,8 @@ POS_TOL = 1e-3           # metres
 LIN_TOL = 1e-3
 BBOX_TOL = 2e-3          # metres, plus BBOX_REL of the box's largest side: the box only tells apart the parts of one
 BBOX_REL = 0.1           # instance at one matrix; it differs by millimetres when the bake's and the USD's evaluation do
-JOB_IGNORE = ("uv_cache", "out_dir")   # job keys that do not change the bake's result
+JOB_IGNORE = ("uv_cache", "out_dir", "oidn_dir")   # job keys that do not change the bake's result
+BAKE_REV = "L2"          # the bake code's revision for the job (light_bake.py DEFAULT_JOB rev): a new one re-bakes
 
 
 # =============================================================================================== intake / plan
@@ -121,7 +122,25 @@ def job_for(intake: dict, out_dir: str) -> dict:
     c = uv_cache_of(intake)
     if c and "uv_cache" not in job:
         job["uv_cache"] = c
+    o = engine_oidn_dir()
+    if o and "oidn_dir" not in job:
+        job["oidn_dir"] = o
+    job.setdefault("rev", BAKE_REV)
     return job
+
+
+def engine_oidn_dir(exe=None) -> str | None:
+    """The OpenImageDenoise of the Unreal Engine running this step (Engine/Binaries/Win64; GPU Lightmass ships it WITH
+    the RTLightmap weights Blender's build lacks), when this is the engine's Python; else None (the bake then looks
+    for one itself, light_bake.oidn_candidates)."""
+    exe = os.path.abspath(exe or sys.executable)
+    parts = os.path.normpath(exe).split(os.sep)
+    low = [x.lower() for x in parts]
+    if "binaries" not in low:
+        return None
+    i = len(low) - 1 - low[::-1].index("binaries")
+    d = os.sep.join(parts[:i + 1] + ["Win64"])
+    return d if os.path.isfile(os.path.join(d, "OpenImageDenoise.dll")) else None
 
 
 def job_hash(job: dict) -> str:
@@ -420,6 +439,9 @@ def match(js, bin_, bake: dict, unit=1.0) -> dict:
                     sig_cache[(mi, ch)] = gltf_uv_signature(js, bin_, mi, ch)
                 g = sig_cache[(mi, ch)]
                 sok = sig_close(g, psig, row.get("res") or p.get("res"))[0] if psig else _area_only(g, row)
+                # a tiny placement (L2) reads ONE texel whatever its UVs: where it stands and its box decide
+                if not sok and p.get("tiny") and bbok:
+                    sok = True
             name = _base(n.get("name")) in (_base(p.get("mesh_prim")), _base((p.get("prim") or "").rsplit("/", 1)[-1]))
             err = max(abs(w[r][3] - G[k][r][3]) for r in range(3))
             pairs.append((sok, {True: 2, None: 1, False: 0}[bbok], name, -err, i, k, bbok))
@@ -437,9 +459,12 @@ def match(js, bin_, bake: dict, unit=1.0) -> dict:
         used_n.add(i)
         used_p.add(k)
         p, lm = pls[k], lm_nodes[i]
-        matched.append({"node": i, "name": js["nodes"][i].get("name"), "key": p["key"], "atlas": p["atlas"],
-                        "scale_bias": p["scale_bias"], "texCoord": lm["texture"].get("texCoord", 0),
-                        "by": "matrix+uv" + ("+bbox" if had_bb else "") + ("+name" if name else "")})
+        row = {"node": i, "name": js["nodes"][i].get("name"), "key": p["key"], "atlas": p["atlas"],
+               "scale_bias": p["scale_bias"], "texCoord": lm["texture"].get("texCoord", 0),
+               "by": "matrix+uv" + ("+bbox" if had_bb else "") + ("+name" if name else "")}
+        if p.get("tiny"):                         # off the atlas: cycles_lightmaps.mjs gives it a constant tile
+            row.update(tiny={"rgb": p["tiny"]["rgb"], "dir": p["tiny"]["dir"]}, by=row["by"] + "+tiny")
+        matched.append(row)
     unmatched = []
     refused = {i: k for i, k in refused.items() if i not in used_n}
     nrs = bake.get("non_receivers") or []
@@ -478,6 +503,7 @@ def match(js, bin_, bake: dict, unit=1.0) -> dict:
     return {"matched": matched, "unmatched_nodes": unmatched, "unused_placements": unused,
             "counts": {"mesh_nodes": len(nodes), "lightmapped_nodes": sum(1 for i in nodes if lm_nodes[i] is not None),
                        "matched": len(matched), "unmatched": len(unmatched),
+                       "tiny": sum(1 for m in matched if m.get("tiny")),
                        "fallback_lightmass": sum(1 for u in unmatched if u["fallback"] == "lightmass"),
                        "fallback_unlit": sum(1 for u in unmatched if u["fallback"] == "unlit fill"),
                        "non_receivers": sum(1 for u in unmatched if u["fallback"] == "none"),

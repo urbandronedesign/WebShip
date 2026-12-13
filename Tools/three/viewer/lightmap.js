@@ -17,6 +17,7 @@ import { DECODE_GLSL as DECODE, LIGHTMAP_COLOR_SPACE, SPEC_OCC_GLSL, SPEC_OCC, s
   WS_LAYER_INST_GLSL, layerDeclGLSL, layerGLSL, PROBE_NORM, probeNormVec, patchProbeNorm, SPEC_AA, specAAChunk } from './lightmap_decode.js';
 import { probeShUniform } from './probes.js';
 import { layerRoom } from './light_layers_plan.js';
+import { BICUBIC, BICUBIC_GLSL, bicubicChunk } from './lightmap_bicubic.js';
 import { PLANT_AMB_VERT_DECL, PLANT_AMB_VERT_MAIN, PLANT_AMB_FRAG_DECL, PLANT_AMB_MIX_GLSL, leafSpecFor } from './plant_ambient.js';
 import { CANOPY, CANOPY_OPTS, canopyWeight, canopyUp, CANOPY_VERT_DECL, CANOPY_VERT_MAIN, CANOPY_FRAG_DECL, CANOPY_BEGIN_GLSL, canopyReflection } from './canopy.js';
 import { SSR_OPTS, SSR_U, ssrDefines, ssrWanted, patchSsr } from './ssr.js';
@@ -318,6 +319,9 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null) {
   if (layInst) u.wsLayerData = { value: lay.data };
   const mapsChunk = !lay ? CHUNKS.maps : CHUNKS.mapsT.replace('__WS_DECODE__', (layInst ? WS_LAYER_INST_GLSL : '') + DECODE +
     slots.map((l, i) => layerGLSL(i, { inst: layInst, dir: dirLay })).join(''));
+  // bicubic lightmap sampling (lightmap_bicubic.js, ?bicubic=0 off): the decode's bilinear pairs rewritten
+  const bicubic = !!(tex && BICUBIC.on);
+  const mapsLm = bicubic ? bicubicChunk(mapsChunk) : mapsChunk;
   if (dir && !inst) {
     const { scale, add } = coef1(lm);
     Object.assign(u, lb && lb.s1 ? { uLmScale1: lb.s1, uLmAdd1: lb.a1 }
@@ -399,13 +403,14 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null) {
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWsPos;\nuniform vec3 uWsSunDir;\nuniform vec3 uWsSun;\nuniform vec3 uWsSky;\nuniform vec3 uWsGround;' + (glassM ? '\nuniform float uWsGlassFresnel;' : '') + (inst ? LM_INST_FRAG_DECL + (instDir ? LM_INST_DIR_FRAG_DECL : '') : layInst ? '' : LM_DECL) +
         (lay ? layerDeclGLSL(nLay, { inst: layInst, dir: dirLay }) : '') + '\nuniform vec3 uProbeMin;\nuniform vec3 uProbeMax;\nuniform vec3 uProbePos;\nuniform float uWsSoRef;\nuniform float uWsSoK;' + (irr ? '\nuniform vec3 wsSh[ 9 ];' : '') +
-        (leafVar ? LEAF_VAR_FRAG_DECL : '') + (leaf ? '\nuniform float uWsLeafT;' : '') + (plantAmb ? PLANT_AMB_FRAG_DECL : '') + (canopy ? CANOPY_FRAG_DECL : ''))
+        (leafVar ? LEAF_VAR_FRAG_DECL : '') + (leaf ? '\nuniform float uWsLeafT;' : '') + (plantAmb ? PLANT_AMB_FRAG_DECL : '') + (canopy ? CANOPY_FRAG_DECL : '') +
+        (bicubic ? BICUBIC_GLSL : ''))
       .replace('#include <map_fragment>', '#include <map_fragment>' + (leafVar ? LEAF_VAR_FRAG_COLOR : ''))
       .replace('#include <aomap_fragment>', '#include <aomap_fragment>' + (leafVar ? LEAF_VAR_FRAG_AO : ''))
       .replace('#include <envmap_physical_pars_fragment>', CHUNKS.env)
       // without a lightmap: the fill above (the probe's diffuse is then dropped: the fill holds the ambient), or,
       // when the bake had no Static sun, the environment's diffuse part as the only ambient light
-      .replace('#include <lights_fragment_maps>', tex ? mapsChunk : canopy ? CHUNKS.canopy[irr ? (plantAmb ? 'irrPlant' : 'irr') : 'fill']
+      .replace('#include <lights_fragment_maps>', tex ? mapsLm : canopy ? CHUNKS.canopy[irr ? (plantAmb ? 'irrPlant' : 'irr') : 'fill']
         : irr ? (plantAmb ? CHUNKS.irrPlant : CHUNKS.irr) : fill ? CHUNKS.fill : '#include <lights_fragment_maps>')
       .replace('#include <lights_fragment_begin>', canopy ? CHUNKS.canopy.begin : noDirect || leaf ? CHUNKS.begin : '#include <lights_fragment_begin>')
       .replace('#include <lights_fragment_end>', canopy ? CHUNKS.canopy.end : '#include <lights_fragment_end>')
@@ -419,7 +424,7 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null) {
   c.customProgramCacheKey = () => 'ws-lightmap' + (tex ? (inst ? '-lmi' : '-lm') : '') + (dir ? '-dir' : '') +
     (lay ? `-L${nLay}${layInst ? 'i' : ''}${dirLay ? 'd' : ''}` : '') + (probe ? '-box' : '') + (fill ? (irr ? '-irr' : '-fill') + c.defines.WS_WRAP : '') + (noDirect ? '-nd' : '') +
     (leaf ? '-leaf' : '') + (a2c ? '-a2c' : '') + (leafVar ? '-lv' : '') + (plantAmb ? (irr.ambInst ? '-pai' : '-pa') : '') + (canopy ? '-cn' : '') +
-    (glassF ? '-gf' : '') + (glassM ? '-gm' : '') + (pn ? '-pn' : '') + (saa ? '-saa' : '') + (ssr ? (SSR_OPTS.half ? '-ssrh' : '-ssr') : '');
+    (glassF ? '-gf' : '') + (glassM ? '-gm' : '') + (pn ? '-pn' : '') + (saa ? '-saa' : '') + (bicubic ? '-bc' : '') + (ssr ? (SSR_OPTS.half ? '-ssrh' : '-ssr') : '');
   applyWind(c, src);   // foliage sway (wind.js): chains the onBeforeCompile and the cache key above
   if (glassHook && (c.userData.wsGlass || c.transmission > 0)) glassHook(c);   // glass.js: the chosen tint survives a rebuild
   materialCache.set(key, c);

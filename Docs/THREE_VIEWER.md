@@ -376,6 +376,7 @@ Combine with `&`, e.g. `?xrscale=0.8&mirrors=0`.
 | `fill=0` | on | No sun / sky fill on the meshes without a lightmap (they get the probe's diffuse only) |
 | `irr=0` | on | The meshes without a lightmap keep the one sun / sky fill measured at the start point (default: each gets the reflection probes' irradiance at its own position, see 8) |
 | `dirlm=0` | on | UE's constant lightmap Directionality 0.6 instead of the directional term (A/B; the directional term needs coefficient 1's scale / add in the export, see 8) |
+| `bicubic=0` | on | Bilinear lightmap sampling. Default: a cubic B-spline (`lightmap_bicubic.js`, 4 bilinear taps per coefficient, each tap decoded and the taps weighted in linear light, taps clamped to the lightmap tile), WebGL, WebXR / Quest and the WebGPU path alike (see 8, "Bicubic lightmaps") |
 | `sunshadow=0` | on | The baked sun lights the meshes without a lightmap unshadowed (default: a real light with a static shadow map, for those meshes only; lightmapped materials skip directional lights) |
 | `leaflight=0` | on | Foliage under the shadowed baked sun: no light through the leaf (UE's two-sided foliage shape: a wrapped back face, a scatter lobe toward the sun, a transmittance per material class) and three's own shadow offset (a double-sided leaf whose front faces away from the sun then shadows itself); see [VEGETATION.md](VEGETATION.md) |
 | `leafvar=0\|<k>` | on (1) | Foliage without a lightmap: no per-plant colour variation (hue +-5.7 degrees, value +-8 %, from a hash of the plant's position) and no darkening of the indirect light toward the plant's base; a number scales both (2 = twice as strong) |
@@ -524,7 +525,7 @@ and the Lightmass bake already has the bounce and AO.
 | `impostor_bake.mjs <Project>` + `impostor_capture.js` | Foliage impostor atlases (section 1 table, "Impostors"); `impostor_capture.js` is the page half that runs in headless Chrome |
 | `inspect_textures.mjs <glb>` | Texture bytes by slot (base colour, normal, lightmap, ...) |
 | `denoise_lightmaps.mjs <Project>` + `lightmap_codec.mjs` | Denoises (Open Image Denoise) and dilates the lightmap atlases of `scene.glb` before compression (section 1); `lightmap_codec.mjs` is UE's HQ lightmap texel decode and its exact inverse |
-| `cycles_lightmaps.mjs <Project>` + `cyclesmaps.py` | Step `cyclesmaps` (Docs/PLAN_BLENDER_BAKE.md C3): `cyclesmaps.py plan` decides whether Blender bakes again (`<Project>\WebShip\cycles\`: job.json, bake.json, stamp.json), `cyclesmaps.py match` pairs bake.json placements with scene.glb nodes (world matrix, local box, lightmap UV signature), and the .mjs encodes each EXR atlas into UE's HQ lightmap format (coefficient 0 = colour x per_watt / 0.6; coefficient 1 neutral until C4: no `lightmapScale1`, the viewer's constant 0.6) and swaps it in. The Unreal export is kept as `scene_lightmass.glb`; nodes that do not match keep their Lightmass lightmap (`three\cyclesmaps.json` lists them and why); `--restore` puts the export back |
+| `cycles_lightmaps.mjs <Project>` + `cyclesmaps.py` | Step `cyclesmaps` (Docs/PLAN_BLENDER_BAKE.md C3): `cyclesmaps.py plan` decides whether Blender bakes again (`<Project>\WebShip\cycles\`: job.json, bake.json, stamp.json), `cyclesmaps.py match` pairs bake.json placements with scene.glb nodes (world matrix, local box, lightmap UV signature), and the .mjs encodes each EXR atlas into UE's HQ lightmap format (coefficient 0 = colour x per_watt / 0.6; coefficient 1 neutral until C4: no `lightmapScale1`, the viewer's constant 0.6) and swaps it in. The Unreal export is kept as `scene_lightmass.glb`; nodes that do not match keep their Lightmass lightmap (`three\cyclesmaps.json` lists them and why); tiny placements (L2) go into `Lightmap_Cycles_tiny` as constant directional tiles (see 8, "Tiny props"); `--restore` puts the export back |
 | `lightmap_audit.mjs <Project>` | Scores the baked lightmaps per lightmapped node and per atlas: waste (allocated texels no triangle uses), black share, noise, clipping, UV islands, seam texels and DXT blockiness. It rasterises each node's lightmap UVs into its atlas region (`coordinateScaleBias`) and decodes the texels like `viewer\lightmap.js` (UE `GetLightMapColorHQ`, directionality 0.6, no normal needed). The thresholds and definitions are in `THRESHOLDS` at the top of the file. Also run by `tm-step.ps1` (steps `bakereport`, `testbake`) |
 | `test_walk.mjs <Project> [collision\|collision_raw] [x,y,z]` | Headless walker test: settle, 16 directions x 8 s, wall-crossing check, teleport |
 | `compare_collision.mjs` | Gap between `collision.glb` and the unsimplified `collision_raw.glb` |
@@ -862,6 +863,27 @@ only coefficient 0's (`lightmapScale` / `lightmapAdd`); WebShip's export adds th
 `lightmapScale1` / `lightmapAdd1` on the lightmap entry (w defaults to UE's forced 0 / 0.282095); entries without
 them, and instanced lightmapped copies (whose per-instance attributes carry coefficient 0 only), keep the constant.
 The console says how many entries carry them. `?dirlm=0` forces the constant everywhere.
+
+**Bicubic lightmaps** (`viewer/lightmap_bicubic.js`, Docs/PLAN_BLENDER_BAKE.md L2). The lightmap is sampled with a cubic
+B-spline: 4 bilinear taps (Sigg & Hadwiger's fast filter) for each of the two coefficients, 8 fetches instead of 2. Each
+tap is decoded on its own (L x UVW) and the taps are weighted afterwards, in linear light: weighting the encoded texels
+(sqrt UVW, LogL) blurs in the log domain and darkened sun edges and contact shadows (Classroom: -0.05 stop over the
+frame, -0.19 stop on the alphabet strip). Taps are clamped to the lightmap tile (the entry's scale / bias plus the
+one-texel padding), so the next placement's tile is never read; inside a tile the B-spline reaches at most 1/48 of a
+texel two texels past a chart, and the bake fills each chart's gutter from the chart itself. The taps use the UV's own
+derivatives for the mip (`textureGrad`). The lightmap decode chunk is rewritten (`bicubicChunk`), not edited; the WebGPU
+path calls `bicubicSampleNode`. Cost measured on an RTX 5090 (WebGL2 / D3D11, a full-screen decode at a Quest 3 eye's
+2064 x 2208): 0.016 ms bilinear, 0.061-0.065 ms bicubic (about 4x the decode, not the whole material); on Quest it is 6
+more texture fetches and 3 more `exp2` per lightmapped pixel, not measured on the headset yet. `?bicubic=0` turns it off.
+
+**Tiny props (Cycles lightmaps, L2).** Placements under the bake's `tiny_m` (default 10 cm: thumbtacks, chair feet,
+paper balls) have no tile: bake.json gives each one colour and an L1 direction, and `cycles_lightmaps.mjs` writes them
+into one small atlas, `Lightmap_Cycles_tiny`, a 4 x 4 constant tile each (one UASTC / BC block), with
+`coordinateScaleBias` = [0, 0, the tile's centre]: every UV of the mesh reads that one point (mip 0 always). The
+direction rides on coefficient 1 (this atlas carries `lightmapScale1` / `lightmapAdd1`; the colour is encoded / SH_DC
+instead of / 0.6), so the viewer's own directional decode gives rgb x (1 + d . n); `compress.mjs` keeps coefficient 1 per
+instance when it instances such copies, and the lightmap audit reads them as constant entries. Nothing new in the
+viewer: they are ordinary lightmapped nodes.
 
 **Lightmap texels are sRGB-encoded.** UE's glTF exporter writes the lightmap atlas with its RGB (both coefficients)
 sRGB-encoded and its alpha (LogL) linear; the viewer therefore loads every lightmap and lighting-layer texture as an sRGB

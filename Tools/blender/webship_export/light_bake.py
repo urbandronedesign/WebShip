@@ -67,6 +67,12 @@ PRESETS = {
     "final": {"samples": 2048, "directional": True, "label": "Final"},
 }
 GPU_ORDER = ("OPTIX", "CUDA", "HIP", "ONEAPI", "METAL")
+DENOISERS = ("RT", "RTLightmap")
+DENOISE_GUARD = 8                 # texels of a chart's own extension around it in its denoise crop
+TINY_TILE = 4                     # texels a side of a tiny placement's constant tile in the web atlas (cycles_lightmaps.mjs:
+                                  # one UASTC / BC block, so block compression keeps the colour exact)
+TINY_RIDGE = 0.02                 # the L1 fit's ridge on d (x the texel count): a prop seen from one side keeps no direction
+TINY_DIR_MAX = 2.0                # |d| of E(n) = c (1 + d.n): 2 = a single distant light's clamped cosine
 
 DEFAULT_JOB = {
     "scene": None,                # None: the file's current scene
@@ -80,6 +86,16 @@ DEFAULT_JOB = {
     "device": "AUTO",             # AUTO | OPTIX | CUDA | HIP | ONEAPI | METAL | CPU
     "samples": None,              # None: the preset's
     "denoise": True,
+    "denoiser": "RT",             # RT (OIDN's camera filter, HDR, colour only) or RTLightmap (its lightmap filter, from a
+                                  # library that has the weights; missing everywhere = RT with a warning). L2 measured
+                                  # RTLightmap on the Classroom: smoother (audit noise 0.0019 vs 0.0047) but dark / tinted
+                                  # blotches on the front wall at any inputScale, so RT stays the default
+    "denoise_scope": "chart",     # chart: each UV chart denoised alone, inside its own extension (nothing bleeds
+                                  # between charts); atlas: the whole atlas at once (C2's way, for A/B)
+    "oidn_dir": None,             # a folder holding an OpenImageDenoise library WITH the RTLightmap weights (Blender's
+                                  # has none); None: WEBSHIP_OIDN_DIR, else the Unreal Engine installs are tried
+    "tiny_m": 0.1,                # placements smaller than this (metres, the box's largest side) leave the atlas: their
+                                  # light is one colour + an L1 direction (fitted to a scratch bake), 0 = off
     "stitch": True,
     "normal_maps": False,         # False: irradiance on the smooth normal (normal maps / bump cut in the bake copies)
     "previews": True,
@@ -87,6 +103,8 @@ DEFAULT_JOB = {
     "keep_raw": False,
     "lit_view": False,            # debug: also render the baked lighting from the scene camera (lit_view.png)            # also write the bake before denoise / dilation (WSLM_<n>_raw.exr) and measure it
     "blend": None,                # informational: the .blend the job is for (the runner warns on a mismatch)
+    "rev": None,                  # informational: the web export's bake revision (cyclesmaps.py BAKE_REV; a new one
+                                  # changes the job, so the step bakes again after the bake code changed)
     "uv_cache": None,             # the export's wsLightmap_cache.json (or its folder): its layouts are put back on the
                                   # same geometry instead of being made again (C3: ~108 s on the Classroom)
 }
@@ -145,6 +163,18 @@ def job_from(data):
             probs.append("samples must be an integer or null")
     if job["uv_cache"] is not None and not isinstance(job["uv_cache"], str):
         probs.append("uv_cache must be a path or null")
+    if str(job["denoiser"]) not in DENOISERS:
+        probs.append("denoiser %r: one of %s" % (job["denoiser"], ", ".join(DENOISERS)))
+    if job["denoise_scope"] not in ("chart", "atlas"):
+        probs.append("denoise_scope %r: chart or atlas" % job["denoise_scope"])
+    if job["oidn_dir"] is not None and not isinstance(job["oidn_dir"], str):
+        probs.append("oidn_dir must be a path or null")
+    try:
+        job["tiny_m"] = float(job["tiny_m"] or 0.0)
+        if job["tiny_m"] < 0:
+            probs.append("tiny_m must be >= 0")
+    except (TypeError, ValueError):
+        probs.append("tiny_m must be a number")
     if job["lightmap_mode"] not in ("auto", "refresh"):
         probs.append("lightmap_mode %r: auto or refresh" % job["lightmap_mode"])
     try:
@@ -315,6 +345,17 @@ def validate_bake(d, out_dir=None):
     alloc = 0
     for j, r in enumerate(d["placements"]):
         tag = "placement %d (%s)" % (j, r.get("object"))
+        if r.get("tiny") is not None:                 # off the atlas: one colour + an L1 direction
+            t = r["tiny"]
+            if r.get("atlas") is not None or r.get("tile") is not None:
+                p.append("%s: tiny, yet has an atlas tile" % tag)
+            if not isinstance(t, dict) or not all(isinstance(t.get(k), list) and len(t[k]) == 3 and all(map(_num, t[k]))
+                                                  for k in ("rgb", "dir")):
+                p.append("%s: tiny needs rgb and dir (3 numbers each)" % tag)
+            if r.get("key") in keys:
+                p.append("%s: key %r twice" % (tag, r.get("key")))
+            keys.add(r.get("key"))
+            continue
         for k in ("key", "object", "mesh", "atlas", "tile", "scale_bias", "scale_bias_blender", "res"):
             if k not in r:
                 p.append("%s: no %s" % (tag, k))
@@ -472,6 +513,160 @@ def stitch(rgb, ia, ib, passes=STITCH_PASSES):
     return flat.reshape(H, W, 3)
 
 
+def label_charts(mask, tid):
+    """The UV charts as the bake sees them: 8-connected components of `mask` texels of ONE tile (a component never
+    crosses a tile border).  Row runs, joined to the overlapping runs of the row above (union-find over runs, so the
+    Python loop is per run, not per texel).  Returns (labels int32 (H, W), -1 outside; count, boxes int (n, 4):
+    y0, y1, x0, x1 inclusive)."""
+    np = _np()
+    H, W = mask.shape
+    m = mask & (tid >= 0)
+    same = np.zeros_like(m)
+    same[:, 1:] = m[:, 1:] & m[:, :-1] & (tid[:, 1:] == tid[:, :-1])
+    start = m & ~same
+    end = m.copy()
+    end[:, :-1] &= ~same[:, 1:]
+    ys, xs = np.nonzero(start)
+    _, xe = np.nonzero(end)
+    n = len(ys)
+    lab = np.full((H, W), -1, np.int32)
+    if not n:
+        return lab, 0, np.zeros((0, 4), np.int64)
+    rt = tid[ys, xs]
+    parent = list(range(n))
+
+    def find(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+
+    row_first = np.searchsorted(ys, np.arange(H + 1))
+    ysl, xsl, xel, rtl = ys.tolist(), xs.tolist(), xe.tolist(), rt.tolist()
+    rfl = row_first.tolist()
+    for y in range(1, H):
+        a0, a1 = rfl[y - 1], rfl[y]          # runs of the row above
+        b0, b1 = rfl[y], rfl[y + 1]          # runs of this row
+        i = a0
+        for j in range(b0, b1):
+            lo, hi = xsl[j] - 1, xel[j] + 1   # 8-connected: diagonal neighbours count
+            while i < a1 and xel[i] < lo:
+                i += 1
+            k = i
+            while k < a1 and xsl[k] <= hi:
+                if rtl[k] == rtl[j]:
+                    ra, rb = find(k), find(j)
+                    if ra != rb:
+                        parent[max(ra, rb)] = min(ra, rb)
+                k += 1
+    roots = np.array([find(a) for a in range(n)], np.int64)
+    uniq, comp = np.unique(roots, return_inverse=True)
+    lens = xe - xs + 1
+    flat = np.repeat(ys * W + xs - np.concatenate(([0], np.cumsum(lens)[:-1])), lens) + np.arange(lens.sum())
+    lab.ravel()[flat] = np.repeat(comp, lens).astype(np.int32)
+    k = len(uniq)
+    boxes = np.empty((k, 4), np.int64)
+    boxes[:, 0] = H
+    boxes[:, 1] = -1
+    boxes[:, 2] = W
+    boxes[:, 3] = -1
+    np.minimum.at(boxes[:, 0], comp, ys)
+    np.maximum.at(boxes[:, 1], comp, ys)
+    np.minimum.at(boxes[:, 2], comp, xs)
+    np.maximum.at(boxes[:, 3], comp, xe)
+    return lab, k, boxes
+
+
+def push_pull(rgb, known):
+    """Every texel not `known` filled smoothly from the known ones (a pull-push pyramid: means of the known texels
+    2 x 2 at a time going down, then each level's holes from the coarser level, bilinear, coming up).  rgb (h, w, 3)."""
+    np = _np()
+    h, w = known.shape
+    if known.all() or not known.any() or (h <= 1 and w <= 1):
+        return rgb if known.any() else np.zeros_like(rgb)
+    H2, W2 = (h + 1) // 2, (w + 1) // 2
+    k = np.zeros((2 * H2, 2 * W2), np.float32)
+    k[:h, :w] = known
+    a = np.zeros((2 * H2, 2 * W2, 3), np.float32)
+    a[:h, :w] = rgb * known[..., None]
+    sk = k.reshape(H2, 2, W2, 2).sum(axis=(1, 3))
+    sa = a.reshape(H2, 2, W2, 2, 3).sum(axis=(1, 3))
+    coarse = push_pull(np.where(sk[..., None] > 0, sa / np.maximum(sk, 1e-9)[..., None], 0.0).astype(np.float32),
+                       sk > 0)
+    # bilinear up: the fine texel centre (y + 0.5) / 2 - 0.5 in the coarse grid
+    yy = np.clip((np.arange(h) + 0.5) / 2.0 - 0.5, 0, H2 - 1)
+    xx = np.clip((np.arange(w) + 0.5) / 2.0 - 0.5, 0, W2 - 1)
+    y0, x0 = np.floor(yy).astype(int), np.floor(xx).astype(int)
+    y1, x1 = np.minimum(y0 + 1, H2 - 1), np.minimum(x0 + 1, W2 - 1)
+    fy, fx = (yy - y0)[:, None, None], (xx - x0)[None, :, None]
+    up = ((coarse[y0][:, x0] * (1 - fx) + coarse[y0][:, x1] * fx) * (1 - fy) +
+          (coarse[y1][:, x0] * (1 - fx) + coarse[y1][:, x1] * fx) * fy)
+    return np.where(known[..., None], rgb, up).astype(np.float32)
+
+
+def chart_crops(rgb, valid, lab, boxes, guard=DENOISE_GUARD):
+    """One denoise crop per chart: its box + `guard` texels, the chart's valid texels as baked and everything else
+    its OWN extension (DILATE_STEPS rings from its texels, then pull-push): no other chart, no tile mean, so the
+    denoiser sees one continuous surface and nothing leaks between charts.  Returns [(chart, y0, x0, crop)];
+    a chart with no valid texel (all buried) gets no crop."""
+    np = _np()
+    H, W = lab.shape
+    out = []
+    for c in range(len(boxes)):
+        by0, by1, bx0, bx1 = (int(v) for v in boxes[c])
+        y0, y1 = max(0, by0 - guard), min(H, by1 + 1 + guard)
+        x0, x1 = max(0, bx0 - guard), min(W, bx1 + 1 + guard)
+        own = (lab[y0:y1, x0:x1] == c) & valid[y0:y1, x0:x1]
+        if not own.any():
+            continue
+        sub = np.where(own[..., None], rgb[y0:y1, x0:x1], 0.0).astype(np.float32)
+        zero = np.zeros(own.shape, np.int32)
+        sub, f = dilate(sub, own, zero)
+        out.append((c, y0, x0, push_pull(sub, f)))
+    return out
+
+
+def input_scale_of(rgb, valid):
+    """OIDN's inputScale for the whole bake, as its own HDR auto-exposure computes it (0.18 / the geometric mean of the
+    luminance), from the valid texels of every atlas: ONE value, so every chart is denoised alike (no seam)."""
+    np = _np()
+    L = luminance(rgb)[valid]
+    L = L[L > 1e-8]
+    if not len(L):
+        return 1.0
+    return float(0.18 / math.exp(float(np.log(L).mean())))
+
+
+def fit_tiny(E, N, ridge=TINY_RIDGE, dmax=TINY_DIR_MAX):
+    """One placement's irradiance as one colour and an L1 direction: E(n) ~ rgb (1 + d . n).  E (k, 3) irradiance of
+    its covered texels, N (k, 3) their unit world normals.  Luminance L = a + b . n by least squares with a ridge on b
+    (x k: a prop seen from one side only keeps no direction); rgb = a x the texels' mean chroma, d = b / a clamped to
+    |d| <= dmax.  Returns (rgb, d, rmse relative to the mean L)."""
+    np = _np()
+    E = np.asarray(E, np.float64)
+    N = np.asarray(N, np.float64)
+    k = len(E)
+    L = E @ np.array(LUMA)
+    if k == 0:
+        return [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], None
+    A = np.concatenate([np.ones((k, 1)), N], axis=1)
+    R = np.diag([0.0, 1.0, 1.0, 1.0]) * ridge * k
+    x = np.linalg.solve(A.T @ A + R, A.T @ L)
+    a, b = float(x[0]), x[1:]
+    Lm = float(L.mean())
+    if a <= 1e-9:                          # a direction cannot be read off nothing: the mean, no direction
+        a, b = max(Lm, 0.0), np.zeros(3)
+    d = b / max(a, 1e-12)
+    n = float(np.linalg.norm(d))
+    if n > dmax:
+        d *= dmax / n
+    chroma = E.sum(axis=0) / max(float(L.sum()), 1e-12) if L.sum() > 1e-12 else np.ones(3)
+    rgb = chroma * a
+    pred = a * (1.0 + N @ d)
+    rmse = float(np.sqrt(np.mean((pred - L) ** 2)) / max(Lm, 1e-9))
+    return [float(v) for v in rgb], [float(v) for v in d], rmse
+
+
 def luminance(rgb):
     np = _np()
     return (rgb[..., 0] * LUMA[0] + rgb[..., 1] * LUMA[1] + rgb[..., 2] * LUMA[2]).astype(np.float64)
@@ -542,71 +737,131 @@ def placement_metrics(L, covered, tid, n_tiles):
     return out
 
 
-def _find_oidn():
-    """Blender's own OpenImageDenoise library (it ships with Cycles), or None."""
-    import ctypes
+def _blender_oidn_dir():
+    """The folder of Blender's own OpenImageDenoise library (it ships with Cycles), or None."""
+    from . import oidn_worker as ow
     try:
         import bpy
         base = os.path.dirname(bpy.app.binary_path)
     except Exception:
         base = os.path.dirname(sys.executable)
-    names = {"win32": ["OpenImageDenoise.dll"], "darwin": ["libOpenImageDenoise.2.dylib", "libOpenImageDenoise.dylib"]}
-    names = names.get(sys.platform, ["libOpenImageDenoise.so.2", "libOpenImageDenoise.so"])
-    dirs = [os.path.join(base, "blender.shared"), base, os.path.join(base, "lib"),
-            os.path.join(base, "..", "Resources", "lib"), os.path.join(base, "..", "lib")]
-    for d in dirs:
-        for n in names:
-            f = os.path.join(d, n)
-            if os.path.isfile(f):
-                if hasattr(os, "add_dll_directory"):
-                    os.add_dll_directory(os.path.abspath(d))
-                return ctypes.CDLL(f)
+    for d in (os.path.join(base, "blender.shared"), base, os.path.join(base, "lib"),
+              os.path.join(base, "..", "Resources", "lib"), os.path.join(base, "..", "lib")):
+        if ow.library_file(d):
+            return os.path.abspath(d)
     return None
 
 
-def oidn_denoise(rgb):
-    """OpenImageDenoise RT filter, HDR, high quality, colour only, on the CPU device (shared host buffers).
-    rgb (H, W, 3) float32; returns the denoised copy; raises when the library is missing or reports an error."""
-    import ctypes
+def oidn_candidates(job_dir=None, env=None, program_files=None):
+    """Folders to try for an OpenImageDenoise WITH the RTLightmap weights, in order: the job's oidn_dir, the
+    WEBSHIP_OIDN_DIR variable, then Unreal Engine installs (newest first; GPU Lightmass denoises with RTLightmap, so
+    Epic's build carries the weights).  Pure: the caller probes them."""
+    import glob
+    import re as _re
+    out = []
+    env = os.environ if env is None else env
+    for d in (job_dir, env.get("WEBSHIP_OIDN_DIR")):
+        if d and d not in out:
+            out.append(d)
+    if sys.platform == "win32" or program_files:
+        roots = [program_files] if program_files else [env.get("ProgramFiles", r"C:\Program Files")]
+        found = []
+        for root in roots:
+            for d in glob.glob(os.path.join(root, "Epic Games", "UE_*", "Engine", "Binaries", "Win64")):
+                m = _re.search(r"UE_(\d+)\.(\d+)", d)
+                found.append(((int(m.group(1)), int(m.group(2))) if m else (0, 0), d))
+        out.extend(d for _v, d in sorted(found, reverse=True) if d not in out)
+    return out
+
+
+def _worker_python():
+    """A Python with numpy for the denoise worker: Blender's bundled one (sys.executable inside Blender)."""
+    exe = sys.executable
+    if exe and os.path.basename(exe).lower().startswith("python"):
+        return exe
+    try:
+        import bpy
+        base = os.path.dirname(bpy.app.binary_path)
+        v = "%d.%d" % bpy.app.version[:2]
+        for f in (os.path.join(base, v, "python", "bin", "python.exe"), os.path.join(base, v, "python", "bin", "python3")):
+            if os.path.isfile(f):
+                return f
+    except Exception:
+        pass
+    return exe
+
+
+def choose_denoiser(job, report):
+    """{"filter", "where": "blender" | "worker", "dir", "version"} for this bake, or None (no OpenImageDenoise at all).
+    job denoiser "RT": Blender's library.  "RTLightmap": Blender's own library when it has the weights (Blender 5.3 does
+    not), else another build run in a child process (oidn_worker.py), else RT from Blender's library with a warning."""
+    import subprocess
+    from . import oidn_worker as ow
+    want = str(job.get("denoiser") or "RT")
+    bdir = _blender_oidn_dir()
+    blib = None
+    if bdir:
+        try:
+            blib = ow.load(bdir)
+        except Exception as e:
+            report["warnings"].append("Blender's OpenImageDenoise did not load: %s" % e)
+    if want != "RT":
+        if blib is not None:
+            ok, v = ow.probe(blib, "RTLightmap")
+            if ok:
+                return {"filter": "RTLightmap", "where": "blender", "dir": bdir, "version": v, "lib": blib}
+        tried = []
+        py = _worker_python()
+        for d in oidn_candidates(job.get("oidn_dir")):
+            if not ow.library_file(d):
+                tried.append("%s: no library" % d)
+                continue
+            try:
+                r = subprocess.run([py, os.path.abspath(ow.__file__), d, "--probe", "RTLightmap"], capture_output=True,
+                                   text=True, timeout=120)
+                line = ([x for x in r.stdout.splitlines() if x.startswith("OIDN_PROBE")] or ["OIDN_PROBE FAIL ?"])[-1]
+            except Exception as e:
+                line = "OIDN_PROBE FAIL %s" % e
+            if line.startswith("OIDN_PROBE OK"):
+                return {"filter": "RTLightmap", "where": "worker", "dir": d, "version": line.split()[-1], "python": py}
+            tried.append("%s: %s" % (d, line[len("OIDN_PROBE FAIL "):][:120]))
+        report["warnings"].append("no OpenImageDenoise with the RTLightmap weights (Blender's has none; tried %s): RT "
+                                  "used instead (set the job's oidn_dir)" % ("; ".join(tried) or "nothing"))
+    if blib is None:
+        return None
+    return {"filter": "RT", "where": "blender", "dir": bdir, "version": ow.probe(blib, "RT")[1], "lib": blib}
+
+
+def oidn_denoise_crops(den, crops, input_scale, tmp_dir):
+    """Denoise a list of (h, w, 3) float32 crops with the chosen denoiser (choose_denoiser): in process on Blender's
+    library, or through oidn_worker.py in a child process (the crops go through one .npz each way)."""
+    import subprocess
     np = _np()
-    lib = _find_oidn()
-    if lib is None:
-        raise RuntimeError("OpenImageDenoise library not found next to Blender")
-    c_void_p, c_char_p, c_size_t = ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t
-    lib.oidnNewDevice.restype = c_void_p
-    lib.oidnNewDevice.argtypes = [ctypes.c_int]
-    lib.oidnCommitDevice.argtypes = [c_void_p]
-    lib.oidnNewFilter.restype = c_void_p
-    lib.oidnNewFilter.argtypes = [c_void_p, c_char_p]
-    lib.oidnSetSharedFilterImage.argtypes = [c_void_p, c_char_p, c_void_p, ctypes.c_int, c_size_t, c_size_t,
-                                             c_size_t, c_size_t, c_size_t]
-    lib.oidnSetFilterBool.argtypes = [c_void_p, c_char_p, ctypes.c_bool]
-    lib.oidnSetFilterInt.argtypes = [c_void_p, c_char_p, ctypes.c_int]
-    lib.oidnCommitFilter.argtypes = [c_void_p]
-    lib.oidnExecuteFilter.argtypes = [c_void_p]
-    lib.oidnGetDeviceError.argtypes = [c_void_p, ctypes.POINTER(c_char_p)]
-    lib.oidnGetDeviceError.restype = ctypes.c_int
-    lib.oidnReleaseFilter.argtypes = [c_void_p]
-    lib.oidnReleaseDevice.argtypes = [c_void_p]
-    h, w, _ = rgb.shape
-    src = np.ascontiguousarray(rgb, np.float32)
-    dst = np.zeros_like(src)
-    dev = lib.oidnNewDevice(1)                    # OIDN_DEVICE_TYPE_CPU
-    lib.oidnCommitDevice(dev)
-    f = lib.oidnNewFilter(dev, b"RT")
-    lib.oidnSetSharedFilterImage(f, b"color", src.ctypes.data, 3, w, h, 0, 0, 0)    # OIDN_FORMAT_FLOAT3
-    lib.oidnSetSharedFilterImage(f, b"output", dst.ctypes.data, 3, w, h, 0, 0, 0)
-    lib.oidnSetFilterBool(f, b"hdr", True)
-    lib.oidnSetFilterInt(f, b"quality", 6)        # OIDN_QUALITY_HIGH
-    lib.oidnCommitFilter(f)
-    lib.oidnExecuteFilter(f)
-    msg = c_char_p()
-    err = lib.oidnGetDeviceError(dev, ctypes.byref(msg))
-    lib.oidnReleaseFilter(f)
-    lib.oidnReleaseDevice(dev)
-    if err:
-        raise RuntimeError("OpenImageDenoise error %d: %s" % (err, msg.value))
-    return dst
+    from . import oidn_worker as ow
+    if not crops:
+        return []
+    if den["where"] == "blender":
+        return ow.denoise_all(den["lib"], crops, den["filter"], input_scale)
+    data, shapes = ow.pack(crops)
+    fin, fout = os.path.join(tmp_dir, "_oidn_in.npz"), os.path.join(tmp_dir, "_oidn_out.npz")
+    np.savez(fin, data=data, shapes=shapes, filter=np.array(den["filter"]), input_scale=np.array(float(input_scale)))
+    try:
+        r = subprocess.run([den["python"], os.path.abspath(ow.__file__), den["dir"], fin, fout], capture_output=True,
+                           text=True, timeout=3600)
+        line = ([x for x in r.stdout.splitlines() if x.startswith("OIDN_WORKER")] or ["OIDN_WORKER FAIL no output: %s"
+                                                                                       % (r.stderr or "")[-300:]])[-1]
+        if not line.startswith("OIDN_WORKER OK"):
+            raise RuntimeError(line)
+        z = np.load(fout, allow_pickle=False)
+        out = ow.unpack(z["data"], z["shapes"])
+        z.close()
+        return out
+    finally:
+        for f in (fin, fout):
+            try:
+                os.remove(f)
+            except OSError:
+                pass
 
 
 def tonemap_preview(rgb, covered):
@@ -1036,6 +1291,42 @@ def _buried_bake(scene, vl, joined, images, tex_nodes, report):
     return out
 
 
+def _normal_bake(scene, vl, joined, images, tex_nodes, atlases, report):
+    """World normals of the texels of the given (scratch) atlases: Cycles' NORMAL bake in object space, the joined
+    copies standing at identity (their placements' matrices are in the mesh), so object = world.  Normal and bump
+    maps were cut from the bake copies: the smooth shading normal.  The other atlases bake into a 4 x 4 dummy.
+    Returns {atlas: (H, W, 3) unit normals}."""
+    np = _np()
+    atlases = set(atlases)
+    imgs = [bpy.data.images.new("WSLM_nrm_%d" % a, *(i.size if a in atlases else (4, 4)), alpha=True,
+                                float_buffer=True) for a, i in enumerate(images)]
+    for (name, a), tn in tex_nodes.items():
+        tn.image = imgs[a]
+    cy = scene.cycles
+    spp = cy.samples
+    cy.samples = 4
+    try:
+        with _ctx(scene, vl, active_object=joined, object=joined, selected_objects=[joined],
+                  selected_editable_objects=[joined]):
+            r = bpy.ops.object.bake(type="NORMAL", normal_space="OBJECT", normal_r="POS_X", normal_g="POS_Y",
+                                    normal_b="POS_Z", margin=0, use_clear=True, uv_layer=UV_ATLAS,
+                                    target="IMAGE_TEXTURES")
+    except RuntimeError as e:
+        report["warnings"].append("normal bake for the tiny props failed (%s): they keep no direction" % e)
+        return {}
+    finally:
+        cy.samples = spp
+    if "FINISHED" not in r:
+        return {}
+    out = {}
+    for a in atlases:
+        W, H = imgs[a].size
+        px = np.empty(W * H * 4, np.float32)
+        imgs[a].pixels.foreach_get(px)
+        out[a] = px.reshape(H, W, 4)[..., :3] * 2.0 - 1.0
+    return out
+
+
 def _lit_view(scene, vl, copies, exr_paths, path, exposure=1.0, size=(1280, 720)):
     """Debug: the baked lighting seen from the scene camera.  Every bake material copy becomes emission = its atlas
     (wsAtlas UV) x exposure, so receivers show their lightmap only (white albedo); non-receivers keep their own
@@ -1231,13 +1522,26 @@ def bake(job, log=print, allow_interactive=False):
 
     # ---- 3. resolution + pack --------------------------------------------------------------------------------
     progress(4, NPH, "pack")
-    scale, res_list = fit_budget([p["res_band"] for p in pls], job["texel_budget"], job["atlas_max"],
+    # tiny placements (job tiny_m) leave the atlas: they are baked into SCRATCH atlases after the real ones (the same
+    # Cycles bake, so the same light), fitted to one colour + an L1 direction (fit_tiny) and never written
+    for p in pls:
+        p["tiny"] = bool(job["tiny_m"]) and p["size_m"] < job["tiny_m"]
+    main = [p for p in pls if not p["tiny"]]
+    tiny = [p for p in pls if p["tiny"]]
+    if not main:
+        return None, ["every receiver is under tiny_m %g m: nothing left for an atlas" % job["tiny_m"]]
+    scale, res_list = fit_budget([p["res_band"] for p in main], job["texel_budget"], job["atlas_max"],
                                  job["resolution_scale"])
     if scale < job["resolution_scale"]:
         report["warnings"].append("texel budget %d exceeded: every tile scaled by %g (margins may fall under %d "
                                   "texels)" % (job["texel_budget"], scale, lmu.MARGIN_TEXELS))
     places, shapes = pack_tiles(res_list, job["atlas_max"])
-    for p, r, (a, x, y) in zip(pls, res_list, places):
+    n_real = len(shapes)
+    tiny_res = [scaled_res(p["res_band"], scale, job["atlas_max"]) for p in tiny]
+    tplaces, tshapes = pack_tiles(tiny_res, job["atlas_max"]) if tiny else ([], [])
+    shapes = shapes + tshapes
+    for p, r, (a, x, y) in list(zip(main, res_list, places)) + [(p, r, (a + n_real, x, y)) for p, r, (a, x, y) in
+                                                                  zip(tiny, tiny_res, tplaces)]:
         W, H = shapes[a]
         sb = scale_bias(x, y, r, W, H)
         p.update(res=r, atlas=a, tile=[x, y, r, r], scale_bias=sb["gltf"], scale_bias_blender=sb["blender"])
@@ -1378,27 +1682,34 @@ def bake(job, log=print, allow_interactive=False):
         progress(6, NPH, "buried texels")
         back = _buried_bake(scene, vl, joined, images, tex_nodes, report)
         phase("buried")
+    normals = {}
+    if tiny:
+        progress(6, NPH, "tiny props: normals")
+        normals = _normal_bake(scene, vl, joined, images, tex_nodes, range(n_real, len(images)), report)
+        phase("normals")
 
     # ---- 6. post: dilate, denoise, stitch, measure, write ----------------------------------------------------
     stitch_pairs = {}
     if job["stitch"]:
         for idx, p in enumerate(pls):
+            if p["tiny"]:
+                continue
             W, H = shapes[p["atlas"]]
             ia, ib = _seam_texels(seams[p["src"]], p["scale_bias_blender"], W, H, p["res"])
             stitch_pairs.setdefault(p["atlas"], []).append((ia, ib))
     atlas_rows = []
-    T["denoise"] = T["dilate"] = T["stitch"] = T["measure"] = T["write"] = 0.0
+    T["denoise"] = T["dilate"] = T["stitch"] = T["measure"] = T["write"] = T["charts"] = 0.0
     float_rows = [None] * len(pls)
     hq_rows = [None] * len(pls)
     raw_rows = [None] * len(pls)
     denoiser = None
-    for a, img in enumerate(images):
-        progress(7, NPH, "post atlas %d/%d" % (a + 1, len(images)))
+    den_info = None
+    n_charts = 0
+    prep = []                                   # per atlas: (rgb, covered, valid, tid, idxs)
+    for a in range(len(images)):
         W, H = shapes[a]
-        t0 = time.time()
         px = baked[a]
-        rgb = np.nan_to_num(px[..., :3], nan=0.0, posinf=0.0, neginf=0.0)
-        rgb = np.maximum(rgb, 0.0)
+        rgb = np.maximum(np.nan_to_num(px[..., :3], nan=0.0, posinf=0.0, neginf=0.0), 0.0)
         covered = px[..., 3] > 0.5
         idxs = [i for i, p in enumerate(pls) if p["atlas"] == a]
         tid = np.full((H, W), -1, np.int32)
@@ -1408,20 +1719,73 @@ def bake(job, log=print, allow_interactive=False):
             tid[yb:yb + rr, x:x + rr] = local
         covered &= tid >= 0
         valid = covered if back[a] is None else covered & ~(back[a] > BURIED_SHARE)
+        prep.append((rgb, covered, valid, tid, idxs))
+    # tiny placements: one colour + an L1 direction each, from the raw bake of their scratch tiles and their normals
+    n_tiny_fit = 0
+    for a in range(n_real, len(images)):
+        rgb, covered, valid, tid, idxs = prep[a]
+        nrm = normals.get(a)
+        for local, i in enumerate(idxs):
+            sel = valid & (tid == local)
+            if not sel.any():
+                sel = covered & (tid == local)
+            E = rgb[sel]
+            if nrm is not None:
+                N = nrm[sel]
+                N = N / np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-6)
+            else:
+                N = np.zeros_like(E)
+            c, d, err = fit_tiny(E, N)
+            pls[i]["tiny_fit"] = {"rgb": c, "dir": d, "texels": int(sel.sum()), "fit_rmse": _r(err)}
+            n_tiny_fit += 1
+    # one inputScale for the whole bake (OIDN's own auto-exposure would differ per crop: a seam between charts)
+    in_scale = None
+    if job["denoise"] and n_real:
+        den_info = choose_denoiser(job, report)
+        if den_info is None:
+            report["warnings"].append("denoise skipped: no OpenImageDenoise library next to Blender")
+        else:
+            allv = np.concatenate([prep[a][0][prep[a][2]] for a in range(n_real)]) if n_real else np.zeros((0, 3))
+            in_scale = input_scale_of(allv[None, ...], np.ones((1, len(allv)), bool)) if len(allv) else 1.0
+            denoiser = "OpenImageDenoise %s (%s, %s, CPU, inputScale %.4g)%s" % (
+                den_info["filter"], "per chart" if job["denoise_scope"] == "chart" else "whole atlas",
+                "Blender's library" if den_info["where"] == "blender" else "library in %s" % den_info["dir"],
+                in_scale, "" if den_info["filter"] == "RTLightmap" else ", colour only")
+    for a in range(n_real):
+        img = images[a]
+        progress(7, NPH, "post atlas %d/%d" % (a + 1, n_real))
+        W, H = shapes[a]
+        rgb, covered, valid, tid, idxs = prep[a]
+        px = baked[a]
+        t0 = time.time()
         filled_rgb, f2 = dilate(rgb, valid, tid)
         filled_rgb = fill_tiles(filled_rgb, f2, tid, len(idxs))
         T["dilate"] += time.time() - t0
-        t0 = time.time()
-        if job["denoise"]:
+        den = filled_rgb
+        if den_info is not None:
             try:
-                den = np.maximum(oidn_denoise(filled_rgb), 0.0)
-                denoiser = "OpenImageDenoise (CPU, HDR, colour only)"
+                if job["denoise_scope"] == "chart":
+                    # every chart alone, inside its own extension: the denoiser never sees another chart, a gutter
+                    # of mixed charts or a tile mean (the blotches C2 left on small props)
+                    t0 = time.time()
+                    lab, n_c, boxes = label_charts(covered, tid)
+                    crops = chart_crops(rgb, valid, lab, boxes)
+                    n_charts += n_c
+                    T["charts"] += time.time() - t0
+                    t0 = time.time()
+                    outs = oidn_denoise_crops(den_info, [c[3] for c in crops], in_scale, lm_dir)
+                    den = filled_rgb.copy()
+                    for (c, y0, x0, crop), o in zip(crops, outs):
+                        h, w = crop.shape[:2]
+                        m = lab[y0:y0 + h, x0:x0 + w] == c
+                        den[y0:y0 + h, x0:x0 + w][m] = np.maximum(o[m], 0.0)
+                else:
+                    t0 = time.time()
+                    den = np.maximum(oidn_denoise_crops(den_info, [filled_rgb], in_scale, lm_dir)[0], 0.0)
             except Exception as e:
                 den = filled_rgb
-                report["warnings"].append("denoise skipped: %s" % e)
-        else:
-            den = filled_rgb
-        T["denoise"] += time.time() - t0
+                report["warnings"].append("denoise skipped on atlas %d: %s" % (a, e))
+            T["denoise"] += time.time() - t0
         t0 = time.time()
         out, f3 = dilate(den, valid, tid)        # the denoised valid texels, the fill redone around them
         out = fill_tiles(out, f3, tid, len(idxs))
@@ -1472,7 +1836,12 @@ def bake(job, log=print, allow_interactive=False):
                            "buried_texels": int((covered & ~valid).sum()),
                            "luminance_p50": float(np.median(L[covered])) if covered.any() else None,
                            "luminance_max": float(L[covered].max()) if covered.any() else None})
-    for k in ("denoise", "dilate", "stitch", "measure", "write"):
+    for stale in range(n_real, 64):                # an older bake's atlases past the real ones (tiny went scratch)
+        for suf in (".exr", "_mask.png", "_preview.png", "_raw.exr"):
+            f = os.path.join(lm_dir, "WSLM_%d%s" % (stale, suf))
+            if os.path.isfile(f):
+                os.remove(f)
+    for k in ("denoise", "dilate", "stitch", "measure", "write", "charts"):
         T[k] = round(T[k], 2)
     if job["lit_view"]:
         try:
@@ -1487,14 +1856,20 @@ def bake(job, log=print, allow_interactive=False):
     placements = []
     for i, p in enumerate(pls):
         fr, hr = float_rows[i] or {}, hq_rows[i] or {}
+        tiny_row = p["tiny"]
         placements.append({
             "key": p["key"], "object": p["object"], "instancer": p["instancer"], "persistent_id": p["persistent_id"],
             "prim": p["prim"], "instancer_prim": p["instancer_prim"], "mesh": p["mesh"],
             "mesh_prim": _safe(p["mesh"]),
             "matrix_world": [round(v, 6) for row in p["matrix"] for v in row],
-            "side_m": p["side_m"], "size_m": p["size_m"], "res_band": p["res_band"], "res": p["res"],
-            "atlas": p["atlas"], "tile": p["tile"], "scale_bias": p["scale_bias"],
-            "scale_bias_blender": p["scale_bias_blender"],
+            "side_m": p["side_m"], "size_m": p["size_m"], "res_band": p["res_band"],
+            "res": 0 if tiny_row else p["res"],
+            "atlas": None if tiny_row else p["atlas"], "tile": None if tiny_row else p["tile"],
+            "scale_bias": None if tiny_row else p["scale_bias"],
+            "scale_bias_blender": None if tiny_row else p["scale_bias_blender"],
+            "tiny": ({"rgb": [_r(v) for v in p["tiny_fit"]["rgb"]], "dir": [_r(v) for v in p["tiny_fit"]["dir"]],
+                      "texels": p["tiny_fit"]["texels"], "fit_rmse": p["tiny_fit"]["fit_rmse"],
+                      "scratch_res": p["res"]} if tiny_row else None),
             "covered": fr.get("covered", 0), "black_share": _r(fr.get("black_share")), "noise": _r(fr.get("noise")),
             "lum_p50": _r(fr.get("p50")), "lum_p95": _r(fr.get("p95")),
             "hq_black_share": _r(hr.get("black_share")), "hq_noise": _r(hr.get("noise")),
@@ -1530,12 +1905,19 @@ def bake(job, log=print, allow_interactive=False):
             "uv_sig": "wsLightmap's area and area-weighted centroid (Blender v up; lightmap_uv.uv_signature): order-free, "
                       "so the web export can check the channel Unreal exported (uv_hash is in Blender's loop order). Per "
                       "mesh: on the data block; per placement: on its evaluated mesh, what the USD holds",
-            "bbox": "per placement: its evaluated mesh's local bounding box [min, max], Blender units, its own frame"},
+            "bbox": "per placement: its evaluated mesh's local bounding box [min, max], Blender units, its own frame",
+            "tiny": "a placement under settings.tiny_m: no tile (atlas / tile / scale_bias null, res 0); its irradiance "
+                    "E(n) = rgb x (1 + dir . n), rgb in the atlases' units, dir in Blender's world frame (n = the "
+                    "world normal), fitted to a scratch bake of scratch_res texels (light_bake.fit_tiny)"},
         "settings": {"atlas_max": job["atlas_max"], "texel_budget": job["texel_budget"],
                      "resolution_scale": job["resolution_scale"], "applied_scale": scale, "padding_texels": PAD,
                      "dilate_steps": DILATE_STEPS, "stitch": bool(job["stitch"]),
                      "normal_maps": bool(job["normal_maps"]), "buried": bool(job["buried"]),
                      "buried_share": BURIED_SHARE, "denoise": bool(job["denoise"]),
+                     "denoiser": job["denoiser"], "denoise_scope": job["denoise_scope"],
+                     "denoise_filter": den_info["filter"] if den_info else None,
+                     "denoise_library": (den_info["where"] if den_info else None), "input_scale": in_scale,
+                     "denoise_guard": DENOISE_GUARD, "tiny_m": job["tiny_m"], "tiny_tile": TINY_TILE,
                      "lightmaps": cfg, "lightmap_mode": job["lightmap_mode"],
                      "cycles": {"max_bounces": cy.max_bounces, "diffuse_bounces": cy.diffuse_bounces,
                                 "glossy_bounces": cy.glossy_bounces,
@@ -1546,11 +1928,13 @@ def bake(job, log=print, allow_interactive=False):
         "atlases": atlas_rows, "placements": placements, "meshes": meshes,
         "skipped": report.get("skipped", []),
         "non_receivers": report.get("non_receivers", []),
-        "texels": {"allocated": int(sum(p["res"] ** 2 for p in pls)),
+        "texels": {"allocated": int(sum(p["res"] ** 2 for p in pls if not p["tiny"])),
+                   "tiny_scratch": int(sum(p["res"] ** 2 for p in pls if p["tiny"])),
                    "covered": int(sum(r["covered"] for r in placements)),
                    "atlas": int(sum(a["width"] * a["height"] for a in atlas_rows)),
                    "budget": job["texel_budget"]},
-        "counts": {"placements": len(pls), "meshes": len(meshes), "source_objects": len(templates),
+        "counts": {"placements": len(pls), "tiny": sum(1 for p in pls if p["tiny"]), "charts": n_charts,
+                   "meshes": len(meshes), "source_objects": len(templates),
                    "skipped_objects": len(skipped), "made_local": n_local, "frozen": n_frozen,
                    "lightmap_uvs": lm["stats"], "triangles": n_tris, "materials": len(copies)},
         "quality": {"float": q_float, "hq": q_hq,

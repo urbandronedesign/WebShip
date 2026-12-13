@@ -14,6 +14,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { createWalker, teleportTarget, HEIGHT, WALK, RUN } from './physics.js';
 import { applyEpicLightmaps, makeMaterial, setUnlitSun, setUnlitFill, setSpecOcclusion, setGlassHook, LM_OPTS, FILL, setProbeNormUniforms, setSpecAAUniforms } from './lightmap.js';
 import { PROBE_NORM, probeNormOptions, SPEC_AA, specAAOptions } from './lightmap_decode.js';
+import { BICUBIC } from './lightmap_bicubic.js';
 import { loadProbes, captureProbes, recaptureProbes, useProbes, probePicker, autoProbes, probeSizeFor } from './reflections.js';
 import { probeSH, createIrradianceField, attachIrradiance, reevaluateIrradiance, clearIrradiance, calibrateProbeNorm } from './probes.js';
 import { addMirrors } from './mirrors.js';
@@ -783,6 +784,7 @@ async function main() {
     const sunShadowed = !liveSun && params.get('sunshadow') !== '0';
     if (scenarioSun) { FILL.on = true; FILL.shadowedSun = sunShadowed; }
     LM_OPTS.directional = params.get('dirlm') !== '0';   // ?dirlm=0: UE's constant Directionality 0.6 (A/B)
+    BICUBIC.on = params.get('bicubic') !== '0';           // ?bicubic=0: bilinear lightmaps (lightmap_bicubic.js, A/B)
     LM_OPTS.leafLight = params.get('leaflight') !== '0';   // ?leaflight=0: no sun through leaves, three's shadow offset
     if (params.get('leafspec') !== null && Number(params.get('leafspec')) >= 0) LM_OPTS.leafSpec = Number(params.get('leafspec'));   // ?leafspec=<k>: the probe reflection on foliage x k, overriding the default
     // ?plantamb=0: the plants' ambient as before item 2 (per-mesh SH, no floor visibility, probe reflection at 0.25); the

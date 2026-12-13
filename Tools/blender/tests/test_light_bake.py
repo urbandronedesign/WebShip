@@ -183,5 +183,31 @@ check(B.non_receiver_kind(["glass"]) == "glass" and B.non_receiver_kind(["skip",
 check(B.non_receiver_kind(["skip"]) == "emission", "emission-only / transparent-only")
 check(B.classify_material(None) == "diffuse", "no material: diffuse")
 
+# --- L2 (6e items 1, 3): the denoiser keys, tiny placements in bake.json, where an RTLightmap library is looked for
+job, probs = B.job_from({"out_dir": "x"})
+check(not probs and job["denoiser"] == "RT" and job["denoise_scope"] == "chart" and job["tiny_m"] == 0.1,
+      "L2 defaults: %s" % probs)
+check(any("denoiser" in p for p in B.job_from({"out_dir": "x", "denoiser": "NLM"})[1]), "denoiser: a known filter")
+check(any("denoise_scope" in p for p in B.job_from({"out_dir": "x", "denoise_scope": "tile"})[1]), "scope: chart|atlas")
+check(any("tiny_m" in p for p in B.job_from({"out_dir": "x", "tiny_m": -1})[1]), "tiny_m >= 0")
+check(B.job_from({"out_dir": "x", "tiny_m": 0})[0]["tiny_m"] == 0.0, "tiny_m 0 = off")
+d = bake_doc()
+d["placements"].append({"key": "|Tack|", "object": "Tack", "mesh": d["placements"][0]["mesh"], "atlas": None,
+                        "tile": None, "scale_bias": None, "scale_bias_blender": None, "res": 0,
+                        "tiny": {"rgb": [0.1, 0.1, 0.1], "dir": [0, 0, 0.5], "texels": 30}})
+check(B.validate_bake(d) == [], "a tiny placement is valid without a tile: %s" % B.validate_bake(d))
+d["placements"][-1]["tiny"]["dir"] = [0, 0]
+check(any("tiny needs" in p for p in B.validate_bake(d)), "a tiny placement needs rgb + dir")
+d["placements"][-1]["tiny"]["dir"] = [0, 0, 0]
+d["placements"][-1]["atlas"] = 0
+check(any("tiny, yet" in p for p in B.validate_bake(d)), "a tiny placement has no tile")
+pf = os.path.join(HERE, "_pf")
+os.makedirs(os.path.join(pf, "Epic Games", "UE_5.7", "Engine", "Binaries", "Win64"), exist_ok=True)
+os.makedirs(os.path.join(pf, "Epic Games", "UE_5.10", "Engine", "Binaries", "Win64"), exist_ok=True)
+c = B.oidn_candidates("J", env={"WEBSHIP_OIDN_DIR": "E"}, program_files=pf)
+check(c[:2] == ["J", "E"] and "UE_5.10" in c[2] and "UE_5.7" in c[3], "OIDN candidates: job, env, newest UE: %s" % c)
+import shutil
+shutil.rmtree(pf, ignore_errors=True)
+
 print("WEBSHIP_LIGHT_BAKE_TEST", "FAIL %d" % len(fails) if fails else "PASS")
 sys.exit(1 if fails else 0)

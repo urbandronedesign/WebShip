@@ -75,7 +75,12 @@ blender -b -Y <file.blend> --python Tools/blender/bake_blend.py -- <job.json>
 Job keys (defaults in `light_bake.DEFAULT_JOB`): `out_dir` (required), `preset` (`preview` | `production` | `final`),
 `scene`, `atlas_max` (largest atlas side, power of two, default 2048), `texel_budget` (tile texels, default 32 M: over it
 every tile is halved, with a warning), `resolution_scale` (power of two), `lightmaps` (density profile name or profile),
-`lightmap_mode` (`auto` keeps a clean wsLightmap already in the file), `device` (`AUTO` = OptiX, else CUDA / HIP /
+`lightmap_mode` (`auto` keeps a clean wsLightmap already in the file), `denoiser` (`RT`, the default | `RTLightmap`: OIDN's lightmap filter,
+measured worse on the Classroom, see PLAN_BLENDER_BAKE L2),
+`denoise_scope` (`chart`: each UV chart alone, in its own extension; `atlas`: C2's whole-atlas pass), `oidn_dir` (a folder
+with an OpenImageDenoise that has the RTLightmap weights; else `WEBSHIP_OIDN_DIR`, else the Unreal Engine installs),
+`tiny_m` (placements smaller than this leave the atlas as one colour + an L1 direction; default 0.1, 0 = off), `rev`
+(informational), `device` (`AUTO` = OptiX, else CUDA / HIP /
 oneAPI / Metal, else CPU), `samples` (overrides the preset), `uv_cache` (the export's `wsLightmap_cache.json`: its
 layouts are put back on meshes of the same geometry instead of being made again; Classroom: lightmap UVs 108 s -> 35 s,
 153 of 244 meshes cached, the rest changed by the export's material bake), `denoise`, `stitch`, `buried`, `normal_maps` (false: the
@@ -89,8 +94,12 @@ freeze rules, wsLightmap made (C1); every render-visible mesh instance is a **pl
 mesh keeps one layout; UVs 0..1 fill the tile's inner res - 2 texels, as Lightmass pads); tiles are powers of two packed
 along a Z-order curve; one Cycles DIFFUSE bake (direct + indirect, colour off) of all placements joined; a second
 16-sample bake finds texels buried in other geometry (they see back faces) and treats them as holes, as Lightmass does;
-then per atlas: fill from covered neighbours (4 texels, then the tile mean), OpenImageDenoise, fill again, seam stitch,
-scores, EXR. Receivers: meshes with a diffuse material that the camera sees; metals bake as white diffuse; glass,
+then per atlas: fill from covered neighbours (4 texels, then the tile mean), OpenImageDenoise per chart (L2: each 8-connected chart
+of covered texels in its own crop, its surroundings its own extension, one `inputScale` for the whole bake; the job's
+`denoiser` `RTLightmap` uses OIDN's lightmap filter, which Blender's OIDN lacks: `webship_export/oidn_worker.py` then runs
+an Unreal Engine's in a child process), fill again, seam stitch, scores, EXR. Placements under `tiny_m` are baked into scratch atlases (never
+written), a NORMAL bake gives their texels' world normals, and `fit_tiny` keeps E(n) = rgb (1 + d . n) in bake.json
+(`tiny`: rgb, dir in Blender's world frame). Receivers: meshes with a diffuse material that the camera sees; metals bake as white diffuse; glass,
 emission-only and camera-invisible objects are not lightmapped but still light the scene.
 
 Out: `lightmaps/WSLM_<n>.exr` (linear half RGB, Blender's irradiance units), `WSLM_<n>_mask.png`,

@@ -453,6 +453,14 @@ n'apparaisse sur les bords, et les texels enfouis dans d'autres objets (un pied 
 leurs voisins. Le verre, les lampes et les portails ne reçoivent pas de lightmap mais éclairent et ombrent toujours la
 pièce. Les normal maps sont laissées de côté dans cette cuisson.
 
+Chaque partie d'un objet (chaque îlot de sa disposition de lightmap) est débruitée seule : aucune partie ne prend la
+lumière de sa voisine dans l'atlas.
+
+Les très petits objets (moins de 10 cm : punaises, pieds de chaise, boulettes de papier, petite quincaillerie) n'ont pas
+de carré dans l'atlas : leur lumière est mesurée dans la même cuisson et gardée comme une couleur plus la direction d'où
+elle vient ; ils restent éclairés par le haut et plus sombres dessous, et l'atlas garde ses texels pour les grandes
+surfaces.
+
 Le dossier `cycles` reçoit `lightmaps\WSLM_<n>.exr` (les atlas, linéaires), `WSLM_<n>_preview.png` (une version
 visible), `WSLM_<n>_mask.png` (les texels couverts par une surface) et `bake.json` (le carré de chaque placement, les
 réglages, les temps, le périphérique, les scores de qualité et les avertissements).

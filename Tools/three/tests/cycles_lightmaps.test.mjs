@@ -154,3 +154,47 @@ test('injectCycles refuses a scene without lightmaps and a match naming what is 
 });
 
 test('fixture exists', () => { assert.ok(fs.statSync(FIX).size > 100); });
+
+// L2 (Docs/PLAN_BLENDER_BAKE.md 6e item 3): tiny props off the atlas, one constant tile each carrying a colour and an L1
+// direction on coefficient 1; the viewer's own directional decode must give rgb x gain x (1 + d . n) x PI
+test('tiny props: constant tiles, colour + direction through the viewer decode', async () => {
+  const { encodeTiny, TINY_TILE } = await import('../cycles_lightmaps.mjs');
+  const rows = [{ rgb: [0.2, 0.15, 0.1], dir: [0, 0, 0.8] },        // lit from above (Blender +Z)
+                { rgb: [0.05, 0.05, 0.06], dir: [0.5, -0.3, 0] },
+                { rgb: [1.5, 1.4, 1.2], dir: [0, 0, 0] }];
+  const gain = 3.14, enc = encodeTiny(rows, gain);
+  const W = enc.width, Hh = enc.height / 2;
+  assert.ok(hasDirectional(enc.entry), 'the tiny atlas carries coefficient 1 scale / add');
+  assert.equal(enc.sb.length, 3);
+  rows.forEach((r, i) => {
+    const sb = enc.sb[i];
+    assert.equal(sb[0], 0); assert.equal(sb[1], 0);
+    // the tile centre is a texel corner: the four texels around it (and the whole tile) are one value
+    const cx = sb[2] * W, cy = sb[3] * Hh;
+    assert.ok(Number.isInteger(cx) && Number.isInteger(cy) && cx % TINY_TILE === TINY_TILE / 2);
+    const tex = (x, y) => [exportedTexel(enc.px.subarray(4 * (y * W + x), 4 * (y * W + x) + 4)),
+                           exportedTexel(enc.px.subarray(4 * ((y + Hh) * W + x), 4 * ((y + Hh) * W + x) + 4))];
+    const ref = Buffer.from(enc.px.subarray(4 * ((cy - 2) * W + cx - 2), 4 * ((cy - 2) * W + cx - 2) + 4)).toString('hex');
+    for (let y = cy - 2; y < cy + 2; y++) for (let x = cx - 2; x < cx + 2; x++)
+      assert.equal(Buffer.from(enc.px.subarray(4 * (y * W + x), 4 * (y * W + x) + 4)).toString('hex'), ref, 'constant tile');
+    const [t0, t1] = tex(cx, cy);
+    const dg = [r.dir[0], r.dir[2], -r.dir[1]];                   // Blender -> glTF
+    for (const n of [[0, 1, 0], [0, -1, 0], [1, 0, 0], [0, 0, 1]]) {
+      const want = r.rgb.map(v => v * gain * Math.max(0, 1 + dg[0] * n[0] + dg[1] * n[1] + dg[2] * n[2]) * Math.PI);
+      const got = decodeTexel(t0, t1, enc.entry, n);
+      const L = c => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+      assert.ok(Math.abs(L(got) - L(want)) <= 0.03 * L(want) + 1e-3, `tiny ${i} n ${n}: ${got} vs ${want}`);
+    }
+  });
+});
+
+// L2: a few near-black texels with a noisy hue (OIDN RTLightmap leaves some) must not widen the atlas' shared UVW range
+test('atlasRange: near-black texels do not set the hue range', () => {
+  const n = 10000, rgb = new Float32Array(n * 3);
+  for (let t = 0; t < n; t++) rgb.set([1, 1, 1], 3 * t);
+  for (let t = 0; t < 50; t++) rgb.set([0, 0, 1e-4], 3 * t);    // 0.5 %: pure blue, 1e-4 of the median
+  const r = atlasRange(rgb);
+  assert.ok(r.lightmapScale[2] < 1.5, `blue range ${r.lightmapScale[2]}`);
+  const r0 = atlasRange(rgb, { darkShare: 0 });
+  assert.ok(r0.lightmapScale[2] > 5, 'without the floor the dark texels set it');
+});

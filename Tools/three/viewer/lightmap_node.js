@@ -15,6 +15,8 @@ import { LOG_BLACK_POINT, DIRECTIONALITY_OFF, hasDirectional, coef1, LM_OPTS, SP
   SPEC_AA } from './lightmap_decode.js';
 import { probeShUniform } from './probes.js';
 import { layerRoom } from './light_layers_plan.js';
+import { BICUBIC } from './lightmap_bicubic.js';
+import { bicubicSampleNode } from './lightmap_bicubic_node.js';
 
 class SpecularOnlyEnvironmentNode extends EnvironmentNode {
   setup(builder) {
@@ -172,14 +174,18 @@ export class LightmappedMaterial extends MeshStandardNodeMaterial {
     // swapped by a lighting scenario)
     const t = tex && tex.isNode ? tex : texture(tex);
     const uv0 = uv(this.lmChannel).mul(sb.xy).add(sb.zw).mul(vec2(1, 0.5)).toVar();
-    const lm0 = t.sample(uv0);
-    const lm1 = t.sample(uv0.add(vec2(0, 0.5)));
+    // UE: max(0, dot(SH, float4(WorldNormal.yzx, 1))); UE (X, Y, Z) = glTF (x, z, y)
+    const dirOf = lm1 => (s1 ? max(dot(lm1.mul(s1).add(a1), vec4(normalWorld.zyx, 1)), 0) : DIRECTIONALITY_OFF);
+    // bicubic B-spline in linear light (lightmap_bicubic.js, ?bicubic=0 off): 4 decoded bilinear taps, clamped to the tile
+    if (BICUBIC.on) {
+      const { c, c1 } = bicubicSampleNode(t, uv0, sb, sc, ad);
+      return c.mul(dirOf(c1)).mul(Math.PI);
+    }
+    const lm0 = t.sample(uv0), lm1 = t.sample(uv0.add(vec2(0, 0.5)));
     const logL = lm0.a.add(lm1.a.mul(1 / 255)).sub(0.5 / 255).mul(sc.w).add(ad.w);
     const uvw = lm0.rgb.mul(lm0.rgb).mul(sc.xyz).add(ad.xyz);
     const L = max(exp2(logL).sub(LOG_BLACK_POINT), 0);
-    // UE: max(0, dot(SH, float4(WorldNormal.yzx, 1))); UE (X, Y, Z) = glTF (x, z, y)
-    const dir = s1 ? max(dot(lm1.mul(s1).add(a1), vec4(normalWorld.zyx, 1)), 0) : DIRECTIONALITY_OFF;
-    return uvw.mul(L).mul(dir).mul(Math.PI);
+    return uvw.mul(L).mul(dirOf(lm1)).mul(Math.PI);
   }
 
   decodeLightMap() {

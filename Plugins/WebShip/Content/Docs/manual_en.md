@@ -433,6 +433,13 @@ sharp); the result is denoised, the gaps around each part are filled so no black
 buried inside other objects (a table leg in the floor) are filled from their neighbours. Glass, lamps and portals are
 not lightmapped but still light and shadow the room. Normal maps are left out of this bake.
 
+Each part of an object (each island of its lightmap layout) is denoised on its own, so no part takes light from its
+neighbour in the atlas.
+
+Very small objects (under 10 cm across: thumbtacks, chair feet, paper balls, small hardware) get no square in the
+atlas: their light is measured in the same bake and kept as one colour plus the direction it comes from, so they are
+lit from above and darker underneath like the rest, and the atlas keeps its texels for the larger surfaces.
+
 The `cycles` folder gets `lightmaps\WSLM_<n>.exr` (the atlases, linear), `WSLM_<n>_preview.png` (a viewable version),
 `WSLM_<n>_mask.png` (the texels a surface covers) and `bake.json` (every placement's square, the bake's settings, times,
 device, quality scores and warnings).

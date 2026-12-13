@@ -1,0 +1,797 @@
+"""WebShip Blender export: the work.  No UI here, so the add-on button and the headless
+entry (Tools/blender/export_blend.py) run the very same code.
+
+What `export()` does, in order, on the open file IN MEMORY (it never saves the .blend,
+and puts back what it changed in `finally`):
+  1. refuses a scene with missing linked libraries;
+  2. freezes rigged / deformed meshes (armature, hook, lattice, shape keys, ...) at the
+     current frame into static meshes, and turns curves / text with a surface into meshes;
+  3. gives every mesh that has no UV map one (smart UV project);
+  4. wm.usd_export, every argument checked against the operator's own properties;
+  5. checks the written stage (no SkelRoot, UVs, instancing, lights, cameras);
+  6. writes webship_blender.json, export_report.json and export_report.md.
+"""
+import datetime
+import json
+import math
+import os
+import shutil
+
+import bpy
+
+from . import sidecar as sc
+
+ROOT_PRIM = "/root"
+DEFORM_MODIFIERS = {"ARMATURE", "HOOK", "LATTICE", "MESH_DEFORM", "SURFACE_DEFORM", "CURVE"}
+GEOMETRY_TYPES = {"CURVE", "FONT", "SURFACE", "META"}
+EXCLUDED_RIG_TYPES = {"ARMATURE", "LATTICE"}
+
+# What we want from wm.usd_export.  Each key is checked against the operator at run time.
+USD_OPTIONS = {
+    "selected_objects_only": False,
+    "export_animation": False,
+    "export_uvmaps": True,
+    "export_normals": True,
+    "export_materials": True,
+    "generate_preview_surface": True,
+    "export_textures_mode": "NEW",
+    "overwrite_textures": True,
+    "relative_paths": True,
+    "use_instancing": True,
+    "evaluation_mode": "RENDER",
+    "export_lights": True,
+    "export_cameras": True,
+    "export_meshes": True,
+    "convert_world_material": True,
+    "root_prim_path": ROOT_PRIM,
+    # Everything rigged is frozen first; these keep a stray rig from becoming a SkelRoot anyway.
+    "export_armatures": False,
+    "export_shapekeys": False,
+    # Curves / text are converted to meshes by us; hair, points and volumes are out of scope.
+    "export_curves": False,
+    "export_hair": False,
+    "export_points": False,
+    "export_volumes": False,
+    # Older / newer Blender versions may lack some of these: the report says which.
+    "export_textures": True,
+    "visible_objects_only": True,
+}
+
+
+class ExportError(Exception):
+    pass
+
+
+# --------------------------------------------------------------------------- helpers
+
+def _chain(ob):
+    names = []
+    while ob is not None:
+        names.append(ob.name)
+        ob = ob.parent
+    return list(reversed(names))
+
+
+def _collection_parents(scene):
+    parents = {}
+    stack = [scene.collection]
+    while stack:
+        c = stack.pop()
+        for ch in c.children:
+            parents.setdefault(ch.name, c)
+            stack.append(ch)
+    return parents
+
+
+def _role_of(ob, scene, parents):
+    """Custom property on the object, then on its nearest collections, then collection names."""
+    r = sc.normalize_role(ob.get(sc.ROLE_PROPERTY))
+    if r:
+        return r
+    names = []
+    seen = set()
+    for c in ob.users_collection:
+        chain = []
+        cur = c
+        while cur is not None and cur != scene.collection:
+            chain.append(cur)
+            cur = parents.get(cur.name)
+        for cc in chain:
+            if cc.name not in seen:
+                seen.add(cc.name)
+                names.append(cc)
+    for c in names:
+        r = sc.normalize_role(c.get(sc.ROLE_PROPERTY))
+        if r:
+            return r
+    return sc.role_from_names([c.name for c in names])
+
+
+def _is_deformed(ob):
+    if ob.type != "MESH":
+        return False
+    for m in ob.modifiers:
+        if m.type in DEFORM_MODIFIERS and m.show_render:
+            return True
+    key = ob.data.shape_keys
+    return bool(key and len(key.key_blocks) > 1)
+
+
+def _principled_surface(mat):
+    """'principled' when the material output's Surface is a Principled BSDF (a reroute in
+    between is fine); everything else (Diffuse, Mix, groups ...) is 'other'."""
+    if not mat or not mat.use_nodes or not mat.node_tree:
+        return "other"
+    nt = mat.node_tree
+    out = None
+    for n in nt.nodes:
+        if n.type == "OUTPUT_MATERIAL" and getattr(n, "is_active_output", True):
+            out = n
+            if n.is_active_output:
+                break
+    if out is None:
+        return "other"
+    sock = out.inputs.get("Surface")
+    hops = 0
+    while sock is not None and sock.is_linked and hops < 16:
+        node = sock.links[0].from_node
+        if node.type == "BSDF_PRINCIPLED":
+            return "principled"
+        if node.type == "REROUTE":
+            sock = node.inputs[0]
+            hops += 1
+            continue
+        return "other"
+    return "other"
+
+
+def _eval_mesh_stats(ob, dg):
+    """(has_uv, n_polygons) of the evaluated object, without keeping the temp mesh."""
+    ev = ob.evaluated_get(dg)
+    me = ev.to_mesh()
+    try:
+        if me is None:
+            return False, 0
+        return len(me.uv_layers) > 0, len(me.polygons)
+    finally:
+        ev.to_mesh_clear()
+
+
+# --------------------------------------------------------------------------- the export
+
+def export(out_dir, scene=None, restore=True):
+    """Export `scene` (default: the current one) to `out_dir`.  Returns the report dict;
+    `report["ok"]` is False (and `report["errors"]` says why) when it stopped."""
+    scene = scene or bpy.context.scene
+    out_dir = os.path.abspath(out_dir)
+    os.makedirs(out_dir, exist_ok=True)
+
+    report = {
+        "ok": False,
+        "scene": scene.name,
+        "blender": bpy.app.version_string,
+        "blend_file": os.path.basename(bpy.data.filepath) if bpy.data.filepath else None,
+        "out_dir": out_dir,
+        "errors": [],
+        "warnings": [],
+        "missing_libraries": [],
+        "missing_images": [],
+        "frozen_objects": [],
+        "converted_curves": [],
+        "excluded_objects": [],
+        "uv_maps_added": [],
+        "uv_skipped": [],
+        "unknown_usd_args": [],
+        "usd_args_used": {},
+        "blend_dirty_before": bool(bpy.data.is_dirty),
+        "counts": {},
+        "stage": {},
+        "sidecar_paths_missing": [],
+    }
+
+    # (1) missing libraries: stop before exporting a scene with holes
+    for lib in bpy.data.libraries:
+        if getattr(lib, "is_missing", False) or not os.path.exists(bpy.path.abspath(lib.filepath, library=lib.library)):
+            report["missing_libraries"].append(lib.filepath)
+    if report["missing_libraries"]:
+        report["errors"].append("Missing linked libraries (%d): %s. Restore the files (or use File > "
+                                "External Data > Find Missing Files) and export again."
+                                % (len(report["missing_libraries"]), ", ".join(report["missing_libraries"])))
+        _write_reports(out_dir, report)
+        return report
+
+    undo = []          # callables, run in reverse by `finally` when restore=True
+    try:
+        _export_inner(out_dir, scene, report, undo)
+    except ExportError as e:
+        report["errors"].append(str(e))
+    except Exception as e:  # keep the report even when something unexpected breaks
+        import traceback
+        report["errors"].append("%s: %s" % (type(e).__name__, e))
+        report["traceback"] = traceback.format_exc()
+    finally:
+        if restore:
+            for fn in reversed(undo):
+                try:
+                    fn()
+                except Exception as e:
+                    report["warnings"].append("restore step failed: %s" % e)
+        report["blend_dirty_after"] = bool(bpy.data.is_dirty)
+    report["ok"] = not report["errors"]
+    _write_reports(out_dir, report)
+    return report
+
+
+def _export_inner(out_dir, scene, report, undo):
+    vl = scene.view_layers[0]
+    vl.update()              # objects just created in code are not in the layer until it syncs
+    ctx_override = dict(scene=scene, view_layer=vl)
+    parents = _collection_parents(scene)
+
+    def depsgraph():
+        with bpy.context.temp_override(**ctx_override):
+            dg = bpy.context.evaluated_depsgraph_get()
+            dg.update()
+            return dg
+
+    in_layer = set(vl.objects.keys())
+    objs = [o for o in scene.objects if o.name in in_layer and not o.hide_render]
+
+    dg = depsgraph()
+
+    # --- (2) freeze --------------------------------------------------------------------
+    hidden_rig = []           # objects that must not reach the USD (rigs, lattices, originals)
+    frozen = []               # (new_object, original_name)
+    new_objects = []
+
+    def hide_for_export(o):
+        if not o.hide_render:
+            o.hide_render = True
+            undo.append(lambda o=o: setattr(o, "hide_render", False))
+        hidden_rig.append(o)
+
+    for o in objs:
+        if o.type in EXCLUDED_RIG_TYPES:
+            hide_for_export(o)
+            report["excluded_objects"].append({"name": o.name, "type": o.type, "reason": "rig helper"})
+
+    def make_static(o, reason):
+        ev = o.evaluated_get(dg)
+        me = bpy.data.meshes.new_from_object(ev, preserve_all_data_layers=True, depsgraph=dg)
+        if me is None:
+            return None
+        orig_name = o.name
+        # the frozen copy takes the original's name (so prim names stay the artist's),
+        # the original steps aside and is put back afterwards
+        o.name = orig_name + "__ws_src"
+        undo.append(lambda o=o, n=orig_name: setattr(o, "name", n))
+        no = bpy.data.objects.new(orig_name, me)
+        me.name = orig_name + "_frozen"
+        for slot_i, slot in enumerate(o.material_slots):
+            if slot_i < len(no.material_slots) and slot.link == "OBJECT":
+                no.material_slots[slot_i].link = "OBJECT"
+                no.material_slots[slot_i].material = slot.material
+        no.matrix_world = o.matrix_world.copy()
+        for c in (o.users_collection or [scene.collection]):
+            c.objects.link(no)
+        for k in ("webship_role",):
+            if k in o:
+                no[k] = o[k]
+        new_objects.append(no)
+        undo.append(lambda no=no, me=me: (bpy.data.objects.remove(no, do_unlink=True),
+                                          bpy.data.meshes.remove(me)))
+        hide_for_export(o)
+        frozen.append((no, orig_name, reason))
+        return no
+
+    for o in objs:
+        if o.type == "MESH" and _is_deformed(o):
+            if make_static(o, "rig"):
+                report["frozen_objects"].append({"name": o.name.replace("__ws_src", ""), "reason": "rig",
+                                                 "modifiers": [m.type for m in o.modifiers]})
+        elif o.type in GEOMETRY_TYPES:
+            _, npoly = _eval_mesh_stats(o, dg)
+            if npoly:
+                if make_static(o, "curve"):
+                    report["converted_curves"].append(o.name.replace("__ws_src", ""))
+            else:
+                hide_for_export(o)
+                report["excluded_objects"].append({"name": o.name, "type": o.type,
+                                                   "reason": "curve/text without a surface"})
+
+    # Linked (library) meshes inside an instanced collection are read-only, so they cannot
+    # get a UV map.  Such a collection is replaced, for its instances, by a local copy whose
+    # UV-less meshes are local copies: the instancing stays (all its instances share the copy).
+    localized = {}
+    for e in objs:
+        col = e.instance_collection if e.instance_type == "COLLECTION" else None
+        if col is None or col.library is None:
+            continue
+        if col.name not in localized:
+            localized[col.name] = _localize_collection(col, scene, undo, report)
+        if localized[col.name] is not None:
+            e.instance_collection = localized[col.name]
+            undo.append(lambda e=e, col=col: setattr(e, "instance_collection", col))
+
+    # children of anything hidden keep their world position without the parent
+    hidden_set = set(hidden_rig)
+    for o in scene.objects:
+        if o.parent in hidden_set and o not in hidden_set:
+            saved = (o.parent, o.parent_type, o.parent_bone, o.matrix_parent_inverse.copy())
+            mw = o.matrix_world.copy()
+            o.parent = None
+            o.matrix_world = mw
+
+            def _back(o=o, saved=saved):
+                o.parent, o.parent_type, o.parent_bone = saved[:3]
+                o.matrix_parent_inverse = saved[3]
+            undo.append(_back)
+
+    dg = depsgraph()
+
+    # --- (3) UV maps --------------------------------------------------------------------
+    uv_done = set()
+    frozen_new = {no.name for no, _, _ in frozen}
+    for o in [x for x in scene.objects if x.type == "MESH" and x.name in in_layer or x in new_objects]:
+        if o.hide_render or o.type != "MESH":
+            continue
+        # Judge the BASE mesh (an evaluated mesh can carry a phantom default UV layer);
+        # only a geometry-nodes stack can create UVs of its own, so only it is evaluated.
+        npoly = len(o.data.polygons)
+        has_uv = len(o.data.uv_layers) > 0
+        if not has_uv and any(m.type == "NODES" and m.show_render for m in o.modifiers):
+            has_uv = _eval_mesh_stats(o, dg)[0]
+        if has_uv or not npoly:
+            continue
+        me = o.data
+        if me.name in uv_done:
+            continue
+        added = _try_add_uv(scene, vl, ctx_override, me, undo, report)
+        if added:
+            uv_done.add(me.name)
+            dg = depsgraph()
+            if not any(m.type == "NODES" and m.show_render for m in o.modifiers):
+                continue
+            if _eval_mesh_stats(o, dg)[0]:
+                continue
+            # the modifier stack (geometry nodes) throws the base UVs away: freeze this one
+            if o.name not in frozen_new and make_static(o, "uv"):
+                report["frozen_objects"].append({"name": o.name.replace("__ws_src", ""), "reason": "uv",
+                                                 "modifiers": [m.type for m in o.modifiers]})
+                dg = depsgraph()
+                no = frozen[-1][0]
+                if _try_add_uv(scene, vl, ctx_override, no.data, undo, report):
+                    uv_done.add(no.data.name)
+                    dg = depsgraph()
+            else:
+                report["uv_skipped"].append({"mesh": me.name, "reason": "evaluated mesh still has no UV"})
+
+    for me in report.pop("_local_meshes", []):
+        if me.name not in uv_done and _try_add_uv(scene, vl, ctx_override, me, undo, report):
+            uv_done.add(me.name)
+
+    # --- (4) the USD export -------------------------------------------------------------
+    usd_name = sc.safe_prim_name(scene.name) + ".usdc"
+    usd_path = os.path.join(out_dir, usd_name)
+    # mapping Blender object -> prim path, computed on the exact hierarchy the exporter sees
+    mapping = _compute_mapping(scene, vl, in_layer, parents, frozen)
+
+    props = bpy.ops.wm.usd_export.get_rna_type().properties
+    kwargs = {}
+    for key, val in USD_OPTIONS.items():
+        p = props.get(key)
+        if p is None:
+            report["unknown_usd_args"].append({"arg": key, "wanted": val,
+                                               "why": "operator has no such property in Blender " + bpy.app.version_string})
+            continue
+        if p.type == "ENUM":
+            items = [i.identifier for i in p.enum_items]
+            if val not in items:
+                report["unknown_usd_args"].append({"arg": key, "wanted": val, "why": "value not in %s" % items})
+                continue
+        kwargs[key] = val
+    report["usd_args_used"] = dict(kwargs)
+
+    with bpy.context.temp_override(**ctx_override):
+        r = bpy.ops.wm.usd_export(filepath=usd_path, **kwargs)
+    if "FINISHED" not in r or not os.path.exists(usd_path):
+        raise ExportError("wm.usd_export did not finish (%s)" % (r,))
+    report["usd_file"] = usd_name
+
+    # --- (5)(6) stage check + sidecar ----------------------------------------------------
+    stage = _inspect_stage(usd_path, report)
+    sidecar_dict = _build_sidecar(scene, vl, in_layer, parents, mapping, frozen, usd_name, stage,
+                                  out_dir, report)
+    problems = sc.validate_sidecar(sidecar_dict)
+    if problems:
+        report["errors"].extend("sidecar: " + p for p in problems)
+    with open(os.path.join(out_dir, sc.SIDECAR_NAME), "w", encoding="utf-8") as f:
+        json.dump(sidecar_dict, f, indent=2)
+    if stage.get("available"):
+        for path in list(sidecar_dict["objects"]):
+            if path not in stage["paths"]:
+                report["sidecar_paths_missing"].append(path)
+        for name, l in sidecar_dict["lights"].items():
+            if l["prim"] and l["prim"] not in stage["paths"]:
+                report["sidecar_paths_missing"].append(l["prim"])
+        for c in sidecar_dict["cameras"]:
+            if c["prim"] and c["prim"] not in stage["paths"]:
+                report["sidecar_paths_missing"].append(c["prim"])
+        stage.pop("paths", None)
+    report["stage"] = {k: v for k, v in stage.items() if k != "paths"}
+    report["counts"] = {
+        "objects_in_sidecar": len(sidecar_dict["objects"]),
+        "frozen": len(report["frozen_objects"]),
+        "curves_converted": len(report["converted_curves"]),
+        "uv_maps_added": len(report["uv_maps_added"]),
+        "lights": len(sidecar_dict["lights"]),
+        "cameras": len(sidecar_dict["cameras"]),
+        "sounds": len(sidecar_dict["sounds"]),
+        "materials": len(sidecar_dict["materials"]),
+    }
+    for k, bad in (("skel_roots", "a SkelRoot is left in the stage"),
+                   ("skeletons", "a Skeleton is left in the stage")):
+        if stage.get(k):
+            report["errors"].append("%s: %d (%s)" % (k, stage[k], bad))
+    if stage.get("meshes_without_st"):
+        report["warnings"].append("%d mesh prims have no UV set (primvar st), first: %s"
+                                  % (stage["meshes_without_st"], stage.get("meshes_without_st_examples")))
+    if report["sidecar_paths_missing"]:
+        report["warnings"].append("%d sidecar prim paths are not in the stage, first: %s"
+                                  % (len(report["sidecar_paths_missing"]), report["sidecar_paths_missing"][:5]))
+
+
+def _localize_collection(col, scene, undo, report):
+    """Local copy of a linked collection tree; meshes that have faces but no UV map are copied
+    (local) and given one.  Returns the new collection, or None when nothing needed it."""
+    need = [o for o in col.all_objects if o.type == "MESH" and o.data is not None
+            and o.data.library is not None and not o.data.uv_layers and len(o.data.polygons)]
+    if not need:
+        return None
+    mesh_copy = {}
+    obj_copy = {}
+
+    def copy_tree(c):
+        nc = bpy.data.collections.new(c.name + "__ws_local")
+        nc.instance_offset = c.instance_offset
+        for o in c.objects:
+            if o.name in obj_copy:
+                nc.objects.link(obj_copy[o.name])
+                continue
+            no = o.copy()
+            if o.type == "MESH" and o in need:
+                if o.data.name not in mesh_copy:
+                    mesh_copy[o.data.name] = o.data.copy()
+                no.data = mesh_copy[o.data.name]
+            obj_copy[o.name] = no
+            nc.objects.link(no)
+        for ch in c.children:
+            nc.children.link(copy_tree(ch))
+        return nc
+
+    newcol = copy_tree(col)
+    for o in col.all_objects:
+        no = obj_copy.get(o.name)
+        if no is not None and o.parent is not None and o.parent.name in obj_copy:
+            no.parent = obj_copy[o.parent.name]
+            no.matrix_parent_inverse = o.matrix_parent_inverse.copy()
+
+    def _drop(newcol=newcol, objs=list(obj_copy.values()), meshes=list(mesh_copy.values())):
+        def cols(c):
+            yield c
+            for ch in c.children:
+                yield from cols(ch)
+        for c in list(cols(newcol)):
+            bpy.data.collections.remove(c)
+        for o in objs:
+            bpy.data.objects.remove(o, do_unlink=True)
+        for m in meshes:
+            bpy.data.meshes.remove(m)
+    undo.append(_drop)
+    # the new meshes still need their UV map: the UV pass picks them up through this list
+    report.setdefault("_local_meshes", []).extend(mesh_copy.values())
+    report["warnings"].append("collection %s is linked and has %d meshes without UV: instanced from a "
+                              "local copy" % (col.name, len(need)))
+    return newcol
+
+
+def _try_add_uv(scene, vl, ctx_override, me, undo, report):
+    """Smart UV project on a mesh datablock, through a temporary object (works for meshes
+    whose own objects are hidden or in excluded collections).  Returns True when added."""
+    if me.library is not None or me.override_library is not None:
+        report["uv_skipped"].append({"mesh": me.name, "reason": "linked mesh (read-only)"})
+        return False
+    if me.uv_layers:
+        return True
+    tmp = bpy.data.objects.new("_ws_uv_tmp", me)
+    scene.collection.objects.link(tmp)
+    prev_active = vl.objects.active
+    try:
+        with bpy.context.temp_override(**ctx_override, active_object=tmp, object=tmp,
+                                       selected_objects=[tmp], selected_editable_objects=[tmp]):
+            vl.objects.active = tmp
+            for x in vl.objects:
+                x.select_set(x == tmp)
+            bpy.ops.object.mode_set(mode="EDIT")
+            try:
+                bpy.ops.mesh.select_all(action="SELECT")
+                bpy.ops.uv.smart_project(angle_limit=math.radians(66.0), island_margin=0.003)
+            finally:
+                bpy.ops.object.mode_set(mode="OBJECT")
+    except Exception as e:
+        report["uv_skipped"].append({"mesh": me.name, "reason": "smart project failed: %s" % e})
+        return False
+    finally:
+        scene.collection.objects.unlink(tmp)
+        bpy.data.objects.remove(tmp)
+        try:
+            vl.objects.active = prev_active
+        except Exception:
+            pass
+    if not me.uv_layers:
+        report["uv_skipped"].append({"mesh": me.name, "reason": "smart project produced no UV layer"})
+        return False
+    layer_name = me.uv_layers[0].name
+
+    def _rm(me=me, layer_name=layer_name):
+        try:
+            me.uv_layers.remove(me.uv_layers[layer_name])
+        except Exception:
+            pass
+    undo.append(_rm)
+    report["uv_maps_added"].append({"mesh": me.name, "uv_map": layer_name, "method": "smart_project"})
+    return True
+
+
+# --------------------------------------------------------------------------- mapping + sidecar
+
+def _compute_mapping(scene, vl, in_layer, parents, frozen):
+    """Blender object -> prim path of its Xform (and of its data prim) as Blender 5.x writes them:
+    /root/<ancestor names>/<object name>, and the data (mesh / light / camera) as a child named
+    after the DATA block.  Sanitising: every character outside [A-Za-z0-9_] becomes '_'."""
+    out = {}
+    for o in scene.objects:
+        if o.name not in in_layer or o.hide_render:
+            continue
+        xf = sc.prim_path(ROOT_PRIM, _chain(o))
+        data = None
+        if o.type in ("MESH", "LIGHT", "CAMERA") and o.data is not None:
+            data = sc.prim_path(ROOT_PRIM, _chain(o), o.data.name)
+        out[o.name] = {"xform": xf, "data": data}
+    return out
+
+
+def _build_sidecar(scene, vl, in_layer, parents, mapping, frozen, usd_name, stage, out_dir, report):
+    paths = stage.get("paths") or set()
+
+    def resolve(cands):
+        for c in cands:
+            if c in paths:
+                return c
+        return cands[0]
+
+    def prim_for(o, key):
+        m = mapping.get(o.name)
+        if not m or not m[key]:
+            return None
+        if key == "data":
+            alt = sc.prim_path(ROOT_PRIM, [sc.safe_prim_name(n, "prefix") for n in _chain(o)], o.data.name)
+            return resolve([m[key], alt])
+        return resolve([m[key]])
+
+    frozen_names = {no.name: reason for no, _, reason in frozen}
+    objects = {}
+    for o in scene.objects:
+        if o.name not in in_layer or o.hide_render or o.name not in mapping:
+            continue
+        is_inst = o.instance_type == "COLLECTION" and o.instance_collection is not None
+        if o.type != "MESH" and not is_inst:
+            continue
+        path = prim_for(o, "xform")
+        if (not is_inst and paths and path not in paths and o.type == "MESH"
+                and not len(o.data.polygons)):
+            report["excluded_objects"].append({"name": o.name, "type": "MESH",
+                                               "reason": "no faces: Blender does not write it to the USD"})
+            continue
+        entry = {
+            "role": _role_of(o, scene, parents),
+            "frozen_from_rig": frozen_names.get(o.name) == "rig",
+            "blender_object": o.name,
+            "kind": "instance" if is_inst else "mesh",
+        }
+        if is_inst:
+            entry["instance_of"] = o.instance_collection.name
+        else:
+            entry["mesh_prim"] = prim_for(o, "data")
+            if o.name in frozen_names:
+                entry["frozen_reason"] = frozen_names[o.name]
+        objects[path] = entry
+
+    lights = {}
+    for o in scene.objects:
+        if o.type != "LIGHT" or o.name not in in_layer or o.hide_render:
+            continue
+        L = o.data
+        kind = L.type if L.type in ("SUN", "POINT", "SPOT", "AREA") else "POINT"
+        size = spread = blend = None
+        if kind == "SUN":
+            size = math.degrees(L.angle)               # angular diameter, degrees
+        elif kind == "AREA":
+            size = [L.size, L.size_y] if L.shape in ("RECTANGLE", "ELLIPSE") else L.size
+            spread = math.degrees(L.spread)
+        else:
+            size = L.shadow_soft_size                  # radius, m
+            if kind == "SPOT":
+                spread = math.degrees(L.spot_size)
+                blend = L.spot_blend
+        row = sc.light_entry(kind, L.energy, tuple(L.color), size, spread, prim_for(o, "data"), blend)
+        row["xform"] = prim_for(o, "xform")
+        row["shape"] = getattr(L, "shape", None) if kind == "AREA" else None
+        row["size_unit"] = "deg" if kind == "SUN" else "m"
+        lights[o.name] = row
+
+    # lights living inside instanced collections: listed, not converted one by one
+    inst_lights = sorted({x.name for o in scene.objects if o.instance_collection
+                          for x in o.instance_collection.all_objects if x.type == "LIGHT"})
+    if inst_lights:
+        report["warnings"].append("lights inside instanced collections (not in 'lights'): %s" % inst_lights)
+
+    materials = {}
+    used = set()
+    for o in list(scene.objects) + [x for c in {i.instance_collection for i in scene.objects
+                                                  if i.instance_collection} for x in c.all_objects]:
+        if o.hide_render and o not in [no for no, _, _ in frozen]:
+            continue
+        for slot in o.material_slots:
+            if slot.material:
+                used.add(slot.material)
+    for m in sorted(used, key=lambda m: m.name):
+        materials[m.name] = {"kind": "other" if _principled_surface(m) != "principled" else "principled",
+                             "prim": ROOT_PRIM + "/_materials/" + sc.safe_prim_name(m.name)}
+
+    cams = []
+    for o in scene.objects:
+        if o.type != "CAMERA" or o.name not in in_layer or o.hide_render:
+            continue
+        C = o.data
+        cams.append({
+            "name": o.name, "prim": prim_for(o, "data"), "xform": prim_for(o, "xform"),
+            "active": o == scene.camera,
+            "lens_mm": C.lens, "sensor_width_mm": C.sensor_width, "sensor_height_mm": C.sensor_height,
+            "sensor_fit": C.sensor_fit, "clip_start": C.clip_start, "clip_end": C.clip_end,
+            "ortho": C.type == "ORTHO",
+        })
+    cams.sort(key=lambda c: not c["active"])
+
+    mpu = stage.get("meters_per_unit") or 1.0
+    sounds = []
+    audio_dir = os.path.join(out_dir, "audio")
+    for o in scene.objects:
+        if o.type != "SPEAKER" or o.name not in in_layer or o.hide_render:
+            continue
+        S = o.data
+        snd = S.sound
+        row = {"name": o.name, "file": None, "volume": S.volume, "distance_max": S.distance_max,
+               "distance_reference": S.distance_reference, "attenuation": S.attenuation, "pitch": S.pitch,
+               "position": [round(v, 6) for v in o.matrix_world.translation],
+               "position_m": [round(v * mpu, 6) for v in o.matrix_world.translation],
+               "prim": prim_for(o, "xform") if prim_for(o, "xform") in paths else None}
+        if snd is None:
+            report["warnings"].append("speaker %s has no sound" % o.name)
+        else:
+            os.makedirs(audio_dir, exist_ok=True)
+            name = os.path.basename(bpy.path.abspath(snd.filepath, library=snd.library)) or (snd.name + ".wav")
+            dest = os.path.join(audio_dir, name)
+            try:
+                if snd.packed_file is not None:
+                    with open(dest, "wb") as f:
+                        f.write(snd.packed_file.data)
+                else:
+                    shutil.copyfile(bpy.path.abspath(snd.filepath, library=snd.library), dest)
+                row["file"] = "audio/" + name
+            except Exception as e:
+                report["warnings"].append("speaker %s: sound not copied (%s)" % (o.name, e))
+        sounds.append(row)
+
+    units = {"system": scene.unit_settings.system, "scale_length": scene.unit_settings.scale_length,
+             "usd_meters_per_unit": mpu, "up_axis": stage.get("up_axis") or "Z"}
+    return sc.build_sidecar(
+        blender=bpy.app.version_string, scene=scene.name, units=units,
+        exported_at=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        usd=usd_name, objects=objects, lights=lights, materials=materials, cameras=cams, sounds=sounds)
+
+
+def _inspect_stage(usd_path, report):
+    out = {"available": False}
+    try:
+        from pxr import Usd, UsdGeom, UsdLux  # bundled with Blender
+    except Exception:
+        report["warnings"].append("pxr not importable: the written stage was not inspected")
+        return out
+    st = Usd.Stage.Open(usd_path)
+    out["available"] = True
+    out["meters_per_unit"] = UsdGeom.GetStageMetersPerUnit(st)
+    out["up_axis"] = str(UsdGeom.GetStageUpAxis(st))
+    paths = set()
+    for p in st.Traverse():
+        paths.add(str(p.GetPath()))
+    out["paths"] = paths
+    protos = list(st.GetPrototypes())
+    out["prototypes"] = len(protos)
+    out["instances"] = sum(1 for p in st.Traverse() if p.IsInstance())
+    skel = skels = meshes = no_st = lights = dome = cams = proto_lights = empty_meshes = 0
+    examples = []
+
+    def walk(prim):
+        nonlocal skel, skels, meshes, no_st, lights, dome, cams, proto_lights, empty_meshes
+        for p in Usd.PrimRange(prim, Usd.TraverseInstanceProxies()):
+            key = str(p.GetPath())
+            t = p.GetTypeName()
+            if t == "SkelRoot":
+                skel += 1
+            elif t == "Skeleton":
+                skels += 1
+            elif t == "Mesh":
+                if p.IsInstanceProxy():
+                    continue
+                counts = UsdGeom.Mesh(p).GetFaceVertexCountsAttr().Get()
+                if not counts:
+                    empty_meshes += 1      # no faces: nothing to texture, not a defect
+                    continue
+                meshes += 1
+                if not UsdGeom.PrimvarsAPI(p).GetPrimvar("st").IsDefined():
+                    no_st += 1
+                    if len(examples) < 5:
+                        examples.append(key)
+            elif t == "DomeLight":
+                dome += 1
+            elif p.HasAPI(UsdLux.LightAPI) or t.endswith("Light"):
+                if key.startswith("/__Prototype"):
+                    proto_lights += 1
+                elif not p.IsInstanceProxy():
+                    lights += 1
+            elif t == "Camera":
+                if not p.IsInstanceProxy():
+                    cams += 1
+
+    walk(st.GetPseudoRoot())
+    for pr in protos:
+        walk(pr)
+    out.update(skel_roots=skel, skeletons=skels, meshes=meshes, empty_meshes=empty_meshes, meshes_without_st=no_st,
+               meshes_without_st_examples=examples, lights=lights, lights_in_prototypes=proto_lights, dome_lights=dome, cameras=cams)
+    return out
+
+
+# --------------------------------------------------------------------------- reports
+
+def _write_reports(out_dir, report):
+    with open(os.path.join(out_dir, "export_report.json"), "w", encoding="utf-8") as f:
+        json.dump(report, f, indent=2, default=str)
+    L = ["# WebShip Blender export report", "",
+         "- scene: `%s`, Blender %s, result: **%s**" % (report["scene"], report["blender"],
+                                                         "OK" if report["ok"] else "FAILED"),
+         "- output: `%s`" % report["out_dir"], ""]
+    if report["errors"]:
+        L += ["## Errors"] + ["- " + e for e in report["errors"]] + [""]
+    if report["warnings"]:
+        L += ["## Warnings"] + ["- " + w for w in report["warnings"]] + [""]
+    if report["missing_libraries"]:
+        L += ["## Missing linked libraries"] + ["- `%s`" % m for m in report["missing_libraries"]] + [""]
+    if report["counts"]:
+        L += ["## Counts"] + ["- %s: %s" % kv for kv in report["counts"].items()] + [""]
+    if report["stage"]:
+        L += ["## Stage"] + ["- %s: %s" % kv for kv in report["stage"].items()] + [""]
+    L += ["## Frozen to static meshes (%d)" % len(report["frozen_objects"])]
+    L += ["- %s (%s)" % (f["name"], f["reason"]) for f in report["frozen_objects"]] + [""]
+    L += ["## Curves / text turned into meshes (%d)" % len(report["converted_curves"])]
+    L += ["- " + n for n in report["converted_curves"]] + [""]
+    L += ["## Excluded from the export (%d)" % len(report["excluded_objects"])]
+    L += ["- %s [%s]: %s" % (e["name"], e["type"], e["reason"]) for e in report["excluded_objects"]] + [""]
+    L += ["## UV maps added (%d)" % len(report["uv_maps_added"])]
+    L += ["- %s (%s)" % (u["mesh"], u["method"]) for u in report["uv_maps_added"]] + [""]
+    if report["uv_skipped"]:
+        L += ["## UV maps NOT added"] + ["- %s: %s" % (u["mesh"], u["reason"]) for u in report["uv_skipped"]] + [""]
+    L += ["## USD arguments the operator does not have (%d)" % len(report["unknown_usd_args"])]
+    L += ["- `%s` = %r: %s" % (u["arg"], u["wanted"], u["why"]) for u in report["unknown_usd_args"]] + [""]
+    with open(os.path.join(out_dir, "export_report.md"), "w", encoding="utf-8") as f:
+        f.write("\n".join(L))

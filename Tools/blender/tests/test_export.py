@@ -1,0 +1,177 @@
+"""Blender-headless test of the WebShip export.
+
+    blender -b -Y --factory-startup --python Tools/blender/tests/test_export.py
+
+Builds a small scene in code, exports it to a temp folder, checks the sidecar and the stage.
+Prints WEBSHIP_BLENDER_TEST PASS|FAIL and exits 0 / 1.
+"""
+import json
+import math
+import os
+import struct
+import sys
+import tempfile
+import wave
+
+import bpy
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, ".."))
+from webship_export import exporter, sidecar  # noqa: E402
+
+fails = []
+
+
+def check(cond, what):
+    if not cond:
+        fails.append(what)
+        print("FAIL", what)
+
+
+tmp = tempfile.mkdtemp(prefix="webship_blender_test_")
+out = os.path.join(tmp, "out")
+
+scene = bpy.context.scene
+scene.name = "TestScene"
+for o in list(scene.objects):
+    bpy.data.objects.remove(o)
+
+
+def link(o, coll=None):
+    (coll or scene.collection).objects.link(o)
+    return o
+
+
+# 1. one Principled cube, inside a collection named "Vegetation" (role vegetation)
+veg = bpy.data.collections.new("Vegetation")
+scene.collection.children.link(veg)
+bpy.ops.mesh.primitive_cube_add(location=(0, 0, 0.5))
+cube = bpy.context.active_object
+cube.name = "PrincipledCube"
+for c in list(cube.users_collection):
+    c.objects.unlink(cube)
+veg.objects.link(cube)
+mat_p = bpy.data.materials.new("MatPrincipled")
+mat_p.use_nodes = True                     # default tree = Principled BSDF -> Material Output
+cube.data.materials.append(mat_p)
+
+# 2. a non-Principled material
+bpy.ops.mesh.primitive_uv_sphere_add(location=(3, 0, 1))
+sphere = bpy.context.active_object
+sphere.name = "DiffuseSphere"
+mat_o = bpy.data.materials.new("MatDiffuse")
+mat_o.use_nodes = True
+nt = mat_o.node_tree
+for n in list(nt.nodes):
+    if n.type != "OUTPUT_MATERIAL":
+        nt.nodes.remove(n)
+diff = nt.nodes.new("ShaderNodeBsdfDiffuse")
+nt.links.new(diff.outputs["BSDF"], nt.nodes["Material Output"].inputs["Surface"])
+sphere.data.materials.append(mat_o)
+
+# 3. a mesh without a UV map
+bpy.ops.mesh.primitive_cube_add(location=(-3, 0, 0.5))
+nouv = bpy.context.active_object
+nouv.name = "NoUvCube"
+while nouv.data.uv_layers:
+    nouv.data.uv_layers.remove(nouv.data.uv_layers[0])
+check(len(nouv.data.uv_layers) == 0, "setup: cube has no UV")
+
+# 4. an armature-deformed mesh (bone raised 2 m)
+bpy.ops.object.armature_add(location=(6, 0, 0))
+arm = bpy.context.active_object
+arm.name = "Rig"
+bpy.ops.mesh.primitive_cube_add(location=(6, 0, 0.5))
+skin = bpy.context.active_object
+skin.name = "SkinnedCube"
+vg = skin.vertex_groups.new(name="Bone")
+vg.add(list(range(len(skin.data.vertices))), 1.0, "REPLACE")
+mod = skin.modifiers.new("Armature", "ARMATURE")
+mod.object = arm
+skin.parent = arm
+bpy.context.view_layer.objects.active = arm
+bpy.ops.object.mode_set(mode="POSE")
+arm.pose.bones["Bone"].location = (0, 2.0, 0)   # bone-local Y is world Z for the default bone
+bpy.ops.object.mode_set(mode="OBJECT")
+bpy.context.view_layer.update()
+
+# 5. a speaker with a generated wav
+wav = os.path.join(tmp, "beep.wav")
+with wave.open(wav, "wb") as w:
+    w.setnchannels(1); w.setsampwidth(2); w.setframerate(22050)
+    w.writeframes(b"".join(struct.pack("<h", int(8000 * math.sin(i * 0.1))) for i in range(2205)))
+spk_data = bpy.data.speakers.new("Spk")
+spk_data.sound = bpy.data.sounds.load(wav)
+spk_data.volume = 0.5
+spk_data.distance_max = 12.0
+spk = link(bpy.data.objects.new("Speaker1", spk_data))
+spk.location = (1, 2, 3)
+
+# 6. camera + light
+cam_data = bpy.data.cameras.new("Cam")
+cam = link(bpy.data.objects.new("MainCam", cam_data))
+cam.location = (0, -8, 2)
+scene.camera = cam
+light_data = bpy.data.lights.new("Lamp", "POINT")
+light_data.energy = 250.0
+light = link(bpy.data.objects.new("PointLamp", light_data))
+light.location = (0, 0, 3)
+
+# custom property role on the sphere
+sphere["webship_role"] = "glass"
+
+dirty_before = bpy.data.is_dirty
+rep = exporter.export(out, scene)
+print(json.dumps({k: rep[k] for k in ("ok", "errors", "warnings", "counts", "stage", "uv_skipped", "uv_maps_added", "frozen_objects")}, indent=1, default=str))
+
+check(rep["ok"], "export ok: %s" % rep["errors"])
+check(not bpy.data.filepath, "the test file was never saved")
+
+for f in ("webship_blender.json", "export_report.json", "export_report.md", "TestScene.usdc"):
+    check(os.path.exists(os.path.join(out, f)), "written: " + f)
+check(os.path.exists(os.path.join(out, "audio", "beep.wav")), "speaker wav copied to audio/")
+
+sd = json.load(open(os.path.join(out, "webship_blender.json")))
+check(sidecar.validate_sidecar(sd) == [], "sidecar validates: %s" % sidecar.validate_sidecar(sd))
+objs = sd["objects"]
+check("/root/PrincipledCube" in objs and objs["/root/PrincipledCube"]["role"] == "vegetation",
+      "collection 'Vegetation' gives role vegetation")
+check(objs.get("/root/DiffuseSphere", {}).get("role") == "glass", "custom property webship_role wins")
+check(objs.get("/root/NoUvCube", {}).get("role") == "none", "default role none")
+check(objs.get("/root/SkinnedCube", {}).get("frozen_from_rig") is True, "rigged mesh recorded as frozen_from_rig")
+check(any(u["mesh"].startswith("Cube") for u in rep["uv_maps_added"]), "a UV map was added to the UV-less cube")
+check(sd["materials"].get("MatPrincipled", {}).get("kind") == "principled", "Principled material detected")
+check(sd["materials"].get("MatDiffuse", {}).get("kind") == "other", "Diffuse material marked other")
+check(sd["lights"]["PointLamp"]["type"] == "POINT" and sd["lights"]["PointLamp"]["power_w"] == 250.0, "light row")
+check(sd["cameras"] and sd["cameras"][0]["name"] == "MainCam" and sd["cameras"][0]["active"], "camera, active first")
+sp = sd["sounds"][0] if sd["sounds"] else {}
+check(sp.get("file") == "audio/beep.wav" and abs(sp.get("volume", 0) - 0.5) < 1e-6
+      and sp.get("distance_max") == 12.0 and sp.get("position") == [1.0, 2.0, 3.0], "sound row: %s" % sp)
+check(sd["units"]["scale_length"] == 1.0, "units recorded")
+
+# the stage, independently of the exporter's own check
+from pxr import Usd, UsdGeom  # noqa: E402
+st = Usd.Stage.Open(os.path.join(out, "TestScene.usdc"))
+types = [p.GetTypeName() for p in st.Traverse()]
+check("SkelRoot" not in types and "Skeleton" not in types, "no SkelRoot / Skeleton in the stage")
+check("Camera" in types and "SphereLight" in types, "camera and light exported")
+nost = [str(p.GetPath()) for p in st.Traverse()
+        if p.GetTypeName() == "Mesh" and not UsdGeom.PrimvarsAPI(p).GetPrimvar("st").IsDefined()]
+check(not nost, "every mesh has primvar st: %s" % nost)
+for path in list(objs) + [l["prim"] for l in sd["lights"].values()] + [c["prim"] for c in sd["cameras"]]:
+    check(st.GetPrimAtPath(path).IsValid(), "sidecar prim exists in stage: " + path)
+skin_xf = st.GetPrimAtPath("/root/SkinnedCube")
+if skin_xf.IsValid():
+    box = UsdGeom.Imageable(skin_xf).ComputeWorldBound(Usd.TimeCode.Default(), "default").ComputeAlignedBox()
+    check(box.GetMin()[2] > 1.0, "the frozen mesh kept the posed (raised) shape: z min %s" % box.GetMin()[2])
+
+# the open scene was put back
+check(bpy.data.objects.get("SkinnedCube") is not None and not bpy.data.objects["SkinnedCube"].hide_render,
+      "original rigged mesh is visible again")
+check(not any(o.name.endswith("__ws_src") or o.name == "_ws_uv_tmp" for o in bpy.data.objects),
+      "no leftover helper objects")
+check(len(nouv.data.uv_layers) == 0, "UV map added for export was removed again")
+
+print("WEBSHIP_BLENDER_TEST", "FAIL (%d) %s" % (len(fails), fails[:3]) if fails else "PASS", "out=" + out)
+sys.stdout.flush()
+os._exit(1 if fails else 0)

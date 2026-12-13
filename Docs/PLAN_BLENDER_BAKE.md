@@ -376,6 +376,37 @@ would reverse it: the CPU reference's darkness turning out to be a setting (port
 the corrected reference beating the Cycles lightmaps' SSIM, or the Cycles path failing C3's gate on the two other
 scenes (C8).
 
+## 6d. Look and quality: the viewer as close as possible to the Cycles camera render (owner, 2026-12-13)
+
+The owner, after C3 on the web (http://127.0.0.1:8962/): better quality; a post-process system so the viewer renders
+nearly the same as the Cycles camera render; artefacts on the little meshes and in the AO; a smarter texel density.
+
+### What is wrong today (measured or read, 2026-12-13)
+- **The tone curve.** The Classroom renders with Blender's *Standard* view transform (no look, exposure 0, gamma 1,
+  sRGB display, no curves). The viewer always applies `ACESFilmicToneMapping` (`viewer/main.js:106`): different
+  contrast, desaturated highlights, a different mid-grey. The comparisons so far used `LinearToneMapping` × 1/per_watt
+  only for the shots: what the owner sees in the browser is ACES. Nothing tells the viewer how Blender displays.
+- **Small meshes.** C2 gives a placement 32–64 texels when its band says so; small props' charts get a few texels
+  each, the empty texels are filled with the tile mean, and OIDN smears what is left (C2 report: the remaining noise
+  sits on the 32–64 tiles; tiles of 128+ are clean). The result is blotchy, AO-like dark patches on chairs' legs,
+  thumbtacks, the coat rack.
+- **Density** follows only the object's size and class (`lightmap_uv.band_res`). It knows nothing of where the
+  visitor stands, how big the object looks from there, or how much the light varies across it (a wall in flat sky
+  light needs few texels; a desk under the window's sun streaks needs many).
+- **Specular.** The viewer's reflections come from Unreal-captured probes under different lights (BC8: Cycles probes
+  in C6). Glossy desks and the floor differ from the render.
+
+### Workstreams (order: L1 now; L2–L4 after the C3 fix lands, they touch the same add-on files)
+| # | What | Gate |
+| --- | --- | --- |
+| L1 | **Camera look.** The add-on writes a `look` row in the sidecar: view transform, look, exposure, gamma, display device, curve mapping, white balance (5.x), and the compositor's glare/bloom if any. It also bakes a **3D LUT** of Blender's OCIO display chain (a 33³ cube through a log2 shaper over the scene-linear range, rendered by Blender itself, so any transform: Standard, Filmic, AgX + looks + curves is exact). The viewer applies exposure + the LUT as its tone mapping (`THREE.CustomToneMapping` on the material shaders: no extra pass, so it works in WebXR and on Quest), ACES kept for Twinmotion scenes. Desktop-only post (`post.js`): bloom/glare matching the compositor, optional. Viewer URL `?look=blender|aces`. | viewer still from renderCam *as the owner sees it* (no linear trick) vs the Cycles render: SSIM ≥ the linear shot's; median within 1/6 stop |
+| L2 | **Small meshes.** (a) A floor on texels per chart, not per tile: every UV island ≥ 4×4 texels at the placement's res, raising res (or merging tiny placements' tiles) until it holds; (b) placements under a size threshold (thumbtacks, paper balls, chair feet) baked to **vertex colours** (Cycles bakes to a colour attribute; exported as COLOR_1 and decoded like a lightmap texel) instead of a tile; (c) OIDN with **albedo + normal** auxiliary passes (edges preserved, no smear across charts), denoise per atlas with chart-aware padding; (d) no tile-mean fill inside charts. | the six-way crops of small props: SSIM per crop vs the Cycles render up; no blotch visible in a 2× crop review |
+| L3 | **Smarter texel density.** Texels go where they are seen and where the light changes: (a) *importance* = projected size from the visitor's places (the tour cameras, the play area's walk grid at eye height: solid angle per placement), (b) *light complexity* = a 16-spp pre-bake at a uniform low density measures each placement's irradiance gradient energy (sun streaks, contact shadows); (c) a greedy allocator spends the atlas budget (per profile: web / Quest) where the predicted error drops most per texel, within band floors/ceilings. Report: texels before/after per class, the 10 biggest movers and why. | same atlas budget, higher SSIM on the six-way view and on two extra tour views; no placement below its floor |
+| L4 | **Contact AO / detail.** The bake already holds occlusion, so no separate AO is added on top by default (a doubled AO darkens). For texel-starved surfaces, an optional **detail-AO map per mesh** (short-range Cycles AO, 0.1–0.3 m, in the mesh's own UV, shared by its instances, high density because it is reused) multiplies only the *indirect* part in the viewer; on by profile, off on Quest by default. | contact shadows on chairs/desks visible at L2's density; no double darkening (median unchanged within 0.05 stop) |
+| L5 | **Cycles probes** (BC8, brought forward from C6): reflection probes rendered by Cycles from the probe points the export already chooses, so glossy desks and floor reflect the baked room, not Unreal's. | per-region SSIM on the floor and desks up |
+
+Quality presets after L1–L5: *Final* = 2048 spp, atlas cap 4096 on desktop (2048 on Quest), detail AO on.
+
 ## 7. Risks
 
 - **Bake time.** Per-object Cycles bakes with high samples on hundreds of placements: mitigated by density bands,

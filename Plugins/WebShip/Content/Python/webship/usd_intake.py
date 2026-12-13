@@ -199,6 +199,272 @@ def proof_problems(expected: dict, got: dict) -> list:
     return out
 
 
+# ---------------------------------------------------------------- the sidecar: lights, roles, sounds (pure)
+#
+# webship_blender.json (schema 1, Tools/blender/webship_export/sidecar.py) travels beside the .usdc. The USD carries
+# Blender's lamp numbers literally (a 60 W point is "19.1 nits", the sun "0.25 lux"), so the lights are converted
+# from the sidecar's Blender units, one table (LIGHT TABLE below).
+
+SIDECAR_NAME = "webship_blender.json"
+SIDECAR_SCHEMA = 1
+ROLE_TAG_PREFIX = "webship-role-"          # actor tags, as "webship-audio" / "webship-fx" (effects.py)
+ROLES = ("hide", "glass", "vegetation", "people", "grabbable", "backdrop")
+
+# LIGHT TABLE (BD2, Docs/PLAN_BLENDER.md). Blender's lamp numbers are RADIOMETRIC: watts for point / spot / area
+# (the whole sphere's worth for a point AND for a spot, whose cone is only a mask) and W/m2 for the sun. Sources:
+#   Blender's own glTF exporter (io_scene_gltf2, blender/com/conversion.py: PBR_WATTS_TO_LUMENS = 683, "industry
+#   convention, biological peak at 555nm, scientific standard as part of SI candela definition"; blender/exp/lights.py):
+#     sun   lux = W/m2 x 683           (lights.py: "W/m^2 in Blender to lm/m^2 for GLTF/KHR_lights_punctual", x683 in SPEC)
+#     point candela = W / (4 pi) x 683  = lumens / (4 pi), so lumens = W x 683
+#     spot  the same as a point ("In Blender, points are omnidirectional W, and spots are specified as if they're
+#           points"): candela = W / (4 pi) x 683, whatever the cone
+#   and its COMPAT mode, which leaves the 683 out (candela = W / (4 pi), i.e. lumens = W, lux = W/m2).
+# Three conventions, picked by intake "lighting" "blender_light_units" (lumens per Blender watt, and lux per W/m2):
+#   "sun_matched" (DEFAULT) = ratio-preserving: every lamp keeps its PHYSICAL relation to Blender's own sun (SPEC's x683
+#       is a common factor), rescaled so that Blender's sun lands on WebShip's sun. k = webship_sun_lux /
+#       (blender_sun_W_m2 x 683); lamp lumens = W x 683 x k = W x webship_sun_lux / blender_sun_W_m2. WebShip's sun is
+#       3.14 lux (a white diffuse reads 1.0 under manual exposure), a real day sun is ~100 000 lux, so the whole scene
+#       is dimmed by one factor the way WebShip already dims its sky; a lamp stays as bright against the sun as the
+#       artist made it. webship_sun_lux = intake "lighting" "sun_intensity" (what the lighting preset last set; the day
+#       and the dusk presets), else DEFAULTS 3.14; a preset with no sun (night, 0) uses 3.14 too (a zero sun would zero the
+#       lamps). It is read AT IMPORT: the preset is applied later by tm-step lighting, so changing the preset's sun
+#       afterwards needs a re-import (the rule is stored in intake.json "blender_lights"). No sun in the .blend: Blender's
+#       sun is taken as REFERENCE_SUN_W_M2 = 3 W/m2 (a typical Blender daylight), reported as a fallback.
+#   "spec" = SPEC: x683 (photometric reading): a 60 W point is 41 000 lm, 3 000 cd, 450 times WebShip's 3.14 lux sun, so
+#       it white-clips every interior; for a scene whose sun is also set physically (keep_blender_sun) and an exposure
+#       set by hand.
+#   "scene" = COMPAT: x1 (lumens = W, lux = W/m2): Blender's watts as the scene-referred unit, no relation to the
+#       sun.
+# UNREAL units (set explicitly, never inherited from the importer's "nits"): LUMENS for point / spot / rect, lux for
+# the directional light. Unreal's own lumen -> candela rules are not Blender's:
+#   point  UE: candela = lumens / (4 pi)                                   same as Blender's
+#   spot   UE: candela = lumens / (2 pi (1 - cos(outer cone half angle))): the flux is spread over the cone, so the
+#          lumens that keep Blender's candela (W/(4 pi) x k) are  W x k x (1 - cos(outer half angle)) / 2
+#   rect   UE: luminance = lumens / (pi x area), a Lambertian emitter; Cycles' area light is Lambertian too, its W is
+#          taken as the total flux (an assumption, within half a stop of Cycles' own factor)
+WATTS_TO_LUMENS = {"scene": 1.0, "spec": 683.0}      # "sun_matched" computes its own (light_scale)
+LIGHT_UNITS = ("sun_matched", "spec", "scene")
+LIGHT_UNITS_DEFAULT = "sun_matched"
+REFERENCE_SUN_W_M2 = 3.0          # Blender's sun when the .blend has none
+WEBSHIP_SUN_LUX = 3.14            # lighting.DEFAULTS sun_intensity (the day preset)
+ATTEN_LUX = 0.01                  # attenuation radius: where the peak candela falls to this many lux (invisible)
+ATTEN_MIN_CM, ATTEN_MAX_CM = 100.0, 10000.0
+SPOT_MAX_HALF_DEG = 80.0          # Unreal's outer cone limit
+LIGHT_KINDS = {"POINT": "point", "SPOT": "spot", "AREA": "rect", "SUN": "sun"}
+
+DEFAULT_RADIUS_M = 15.0           # a speaker whose distance_max is Blender's "no limit" (3.4e38)
+MAX_RADIUS_M = 1000.0
+
+
+def srgb8(c: float) -> int:
+    """Linear 0..1 -> the sRGB byte Unreal's FColor light colour holds (it decodes it with the sRGB curve)."""
+    c = max(0.0, min(1.0, float(c)))
+    v = 12.92 * c if c <= 0.0031308 else 1.055 * c ** (1 / 2.4) - 0.055
+    return int(round(max(0.0, min(1.0, v)) * 255))
+
+
+def light_scale(units: str, rows: dict, webship_sun_lux: float | None = None) -> dict:
+    """Lumens per Blender watt (and lux per W/m2) for a convention: {"units", "per_watt", "blender_sun_w_m2",
+    "webship_sun_lux", "fallback": None | "no_sun" | "no_webship_sun"}. rows: the sidecar `lights`. The strongest SUN row
+    is Blender's sun (a scene with several suns is lit by the strongest as the reference)."""
+    if units not in LIGHT_UNITS:
+        raise ValueError(f"light units {units!r}: one of {list(LIGHT_UNITS)}")
+    out = {"units": units, "blender_sun_w_m2": None, "webship_sun_lux": None, "fallback": None}
+    if units != "sun_matched":
+        out["per_watt"] = WATTS_TO_LUMENS[units]
+        return out
+    sun = max([float(r.get("power_w") or 0.0) for r in (rows or {}).values() if r.get("type") == "SUN"] or [0.0])
+    if sun <= 0:
+        sun, out["fallback"] = REFERENCE_SUN_W_M2, "no_sun"
+    ws = float(webship_sun_lux or 0.0)
+    if ws <= 0:
+        ws, out["fallback"] = WEBSHIP_SUN_LUX, out["fallback"] or "no_webship_sun"
+    out.update(blender_sun_w_m2=sun, webship_sun_lux=ws, per_watt=ws / sun)
+    return out
+
+
+def convert_light(row: dict, units: str = "scene", per_watt: float | None = None) -> dict:
+    """One sidecar `lights` row (Blender units) -> what to set on the Unreal light, per the LIGHT TABLE above
+    (per_watt: lumens per W, from light_scale; or the plain table value of `units`).
+
+    Returns {"kind": point|spot|rect|sun, "units": "lumens"|"lux", "intensity", "color": [r, g, b] sRGB bytes,
+    "peak_cd" (peak candela, for the radius), "attenuation_cm" and per kind: "source_radius_cm" (point, spot),
+    "outer_cone_deg" / "inner_cone_deg" (spot; Unreal's are HALF angles), "width_cm" / "height_cm" (rect),
+    "source_angle_deg" (sun)}. A colour component above 1 (Blender allows it) is folded into the intensity."""
+    if per_watt is None:
+        if units not in WATTS_TO_LUMENS:
+            raise ValueError(f"light units {units!r}: one of {sorted(WATTS_TO_LUMENS)} (sun_matched needs per_watt: light_scale)")
+        per_watt = WATTS_TO_LUMENS[units]
+    kind = LIGHT_KINDS.get(row.get("type"))
+    if kind is None:
+        raise ValueError(f"light type {row.get('type')!r}")
+    k = float(per_watt)
+    col = [max(0.0, float(c)) for c in (row.get("color") or [1, 1, 1])[:3]]
+    boost = max(1.0, max(col))
+    col = [c / boost for c in col]
+    flux = max(0.0, float(row.get("power_w") or 0.0)) * k * boost       # lumens (point, area) or lux (sun)
+    out = {"kind": kind, "color": [srgb8(c) for c in col]}
+    size = row.get("size")
+    if kind == "sun":
+        out.update(units="lux", intensity=flux, source_angle_deg=float(size or 0.0))
+        return out
+    out["units"] = "lumens"
+    if kind == "point":
+        out.update(intensity=flux, peak_cd=flux / (4 * math.pi), source_radius_cm=100.0 * float(size or 0.0))
+    elif kind == "spot":
+        half = min(SPOT_MAX_HALF_DEG, max(1.0, float(row.get("spread_deg") or 90.0) / 2))
+        c = math.cos(math.radians(half))
+        blend = min(1.0, max(0.0, float(row.get("spot_blend") or 0.0)))
+        # Blender's smooth edge runs from cos(half) up to cos(half) + (1 - cos(half)) x blend in the cosine of the angle
+        inner = math.degrees(math.acos(min(1.0, c + (1 - c) * blend)))
+        out.update(intensity=flux * (1 - c) / 2, peak_cd=flux / (4 * math.pi), source_radius_cm=100.0 * float(size or 0.0),
+                   outer_cone_deg=half, inner_cone_deg=min(inner, half))
+    else:
+        w, h = (size if isinstance(size, (list, tuple)) else (size, size)) if size is not None else (0.1, 0.1)
+        out.update(intensity=flux, peak_cd=flux / math.pi, width_cm=100.0 * float(w), height_cm=100.0 * float(h))
+    out["attenuation_cm"] = round(max(ATTEN_MIN_CM, min(ATTEN_MAX_CM, 100.0 * math.sqrt(out["peak_cd"] / ATTEN_LUX))), 1)
+    return out
+
+
+def strip_suffix(name: str) -> str:
+    """'blackBoard_light_0' -> 'blackBoard_light': the importer's unique-name counter on a component name."""
+    return re.sub(r"_\d+$", "", name)
+
+
+def prim_candidates(parts: list, label: str | None = None) -> list:
+    """The USD prim paths an imported actor can be: its folder / ancestor names (top first: the Blender/<stage> levels
+    included; a suffix of the list is the prim path) plus its own label. The importer names a component after its
+    prim, adding '_0' where two collide ('blackBoard_light_0' for the prim 'blackBoard_light'), so each suffix is
+    also offered with the counter taken off the last ancestor, off all ancestors, off the label (a flattened mesh
+    component is named 'door_window_0' for the prim 'door_window'), and off every part. As-named candidates first."""
+    parts = [clean_part(p) for p in parts] + ([clean_part(label)] if label else [])
+    fixes = (lambda p: p,                                                       # as named
+             lambda p: p[:-2] + [strip_suffix(p[-2])] + p[-1:] if len(p) > 1 else p,   # the last ancestor's counter off
+             lambda p: [strip_suffix(x) for x in p[:-1]] + p[-1:],               # every ancestor's
+             lambda p: p[:-1] + [strip_suffix(p[-1])],                           # the label's (a mesh named 'door_window_0')
+             lambda p: [strip_suffix(x) for x in p])                             # all of them
+    out = []
+    for fix in fixes:
+        for k in range(len(parts)):
+            cand = "/" + "/".join(fix(parts[k:]))
+            if cand not in out:
+                out.append(cand)
+    return out
+
+
+def match_prim(parts: list, label: str | None, known) -> str | None:
+    """The first of prim_candidates(parts, label) that is in `known` (a set / dict of sidecar prim paths), else None.
+    Candidates are tried with the longest suffix FIRST within each rule, so '/root/ceilingLamp_005/Point_001_9/Point'
+    wins over a shorter tail."""
+    for cand in prim_candidates(parts, label):
+        if cand in known:
+            return cand
+    return None
+
+
+def match_lights(actors: list, rows: dict) -> dict:
+    """actors: [(key, folder parts, label)] of the imported light actors; rows: the sidecar `lights`. Each row has a
+    data prim ('prim') and its Xform ('xform'); an actor matches by either. A row goes to ONE actor.
+    Returns {"pairs": {key: row name}, "actors_without_row": [key], "rows_without_actor": [row name]}."""
+    known: dict = {}
+    for name, r in rows.items():
+        for pp in (r.get("prim"), r.get("xform")):
+            if pp:
+                known.setdefault(pp, name)
+    pairs, taken, without = {}, set(), []
+    for key, parts, label in actors:
+        hit = None
+        for cand in prim_candidates(parts, label):
+            n = known.get(cand)
+            if n is not None and n not in taken:
+                hit = n
+                break
+        if hit is None:
+            without.append(key)
+        else:
+            pairs[key] = hit
+            taken.add(hit)
+    return {"pairs": pairs, "actors_without_row": without,
+            "rows_without_actor": [n for n in rows if n not in taken]}
+
+
+def role_for_parts(parts: list, objects: dict) -> tuple:
+    """(role, sidecar prim path) of a flattened mesh from its ancestor names + label (top first), else (None, None).
+    The sidecar lists the OBJECT'S Xform ('/root/desk'); the flattened mesh sits at or below it ('/root/desk/Cube'),
+    and an instance object's role covers everything its instance brings, so the nearest ancestor-or-self in
+    `objects` wins (longest path). Same name rules as prim_candidates."""
+    for cand in prim_candidates(parts[:-1], parts[-1]):
+        segs = cand.split("/")
+        for n in range(len(segs), 1, -1):
+            q = "/".join(segs[:n])
+            if q in objects:
+                return objects[q].get("role"), q
+    return None, None
+
+
+def blender_to_ue_cm(pos_m: list) -> list:
+    """Blender (Z up, right-handed, metres) -> Unreal (Z up, left-handed, cm): X forward stays, Y flips (the USD importer
+    does the same: Blender's camera at (2.576, -4.466, 1.094) m is Unreal's (257.6, 446.6, 109.4) cm)."""
+    return [round(pos_m[0] * 100.0, 3), round(-pos_m[1] * 100.0, 3), round(pos_m[2] * 100.0, 3)]
+
+
+def radius_m(distance_max) -> float:
+    """A speaker's audible radius from Blender's distance_max (the distance past which its volume stops falling; the
+    default is 3.4e38, i.e. unset: then the viewer's default radius)."""
+    try:
+        d = float(distance_max)
+    except (TypeError, ValueError):
+        return DEFAULT_RADIUS_M
+    return round(d, 3) if 0 < d <= MAX_RADIUS_M else DEFAULT_RADIUS_M
+
+
+def sound_plan(sounds: list, taken_ids: set | None = None) -> list:
+    """The sidecar `sounds` (Blender Speaker objects) -> one row per speaker, ready to copy and to write as an
+    effects.json "audio" row (tmsounds.audio_row contract): {"name", "id" (the file's name, unique), "src" (the
+    sidecar's relative path or None), "file": "audio/<id><ext>" or None, "position_cm" (Unreal), "volume",
+    "radius_m", "pitch"}. A speaker without a sound keeps its row with file None (reported, like a sound missing from
+    Twinmotion's cache). Two speakers on one file share one copy."""
+    ids = set(taken_ids or ())
+    by_src: dict = {}
+    rows = []
+    for sp in sounds:
+        src = sp.get("file")
+        fid = None
+        if src:
+            if src in by_src:
+                fid = by_src[src]
+            else:
+                stem, ext = os.path.splitext(os.path.basename(src))
+                base = re.sub(r"[^A-Za-z0-9_]+", "_", stem).strip("_") or "sound"
+                fid, k = base, 2
+                while fid + ext.lower() in ids:
+                    fid, k = f"{base}_{k}", k + 1
+                ids.add(fid + ext.lower())
+                by_src[src] = fid
+        pos = sp.get("position_m") or sp.get("position") or [0, 0, 0]
+        ext = os.path.splitext(src or "")[1].lower()
+        rows.append({"name": sp.get("name") or "Speaker", "id": fid, "src": src,
+                     "file": f"audio/{fid}{ext}" if fid else None,
+                     "position_cm": blender_to_ue_cm(pos), "volume": round(float(sp.get("volume", 1.0)), 4),
+                     "radius_m": radius_m(sp.get("distance_max")), "pitch": sp.get("pitch")})
+    return rows
+
+
+def load_sidecar(usd_path: str, explicit: str | None = None):
+    """(path, sidecar dict) of the USD's webship_blender.json (beside it, or `explicit`), or (path or None, None) when
+    there is none. Raises on a file that is not schema 1: a newer export must not be read as if it were this one."""
+    import json
+    path = explicit or os.path.join(os.path.dirname(os.path.abspath(usd_path)), SIDECAR_NAME)
+    if not os.path.isfile(path):
+        return (None, None)
+    with open(path, encoding="utf-8-sig") as f:
+        data = json.load(f)
+    if data.get("schema") != SIDECAR_SCHEMA:
+        raise ValueError(f"{path}: sidecar schema {data.get('schema')!r}, this intake reads {SIDECAR_SCHEMA}")
+    return path, data
+
+
+
 # ---------------------------------------------------------------- Unreal
 
 def _class_names(obj) -> list:
@@ -303,7 +569,7 @@ def flatten(world=None, imported: list | None = None) -> dict:
     world = world or _world()
     imported = imported if imported is not None else _actors(world)
     eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
-    plan = []                   # (label, folder, transform, comp, mesh) per actor to make
+    plan = []                   # (label, folder, transform, comp, ancestor names + label) per actor to make
     keep, drop, skipped_hidden, no_mesh = [], [], 0, 0
     skeletal = []
     for actor in imported:
@@ -330,14 +596,15 @@ def flatten(world=None, imported: list | None = None) -> dict:
             chain, label = _chain(c), _own_label(c)
             if isinstance(c, unreal.InstancedStaticMeshComponent):
                 for t in _instance_transforms(c):
-                    plan.append((label, folder_for(chain + [label]), t, c))
+                    plan.append((label, folder_for(chain + [label]), t, c, chain + [label]))
             else:
-                plan.append((label, folder_for(chain), c.get_world_transform(), c))
+                plan.append((label, folder_for(chain), c.get_world_transform(), c, chain + [label]))
 
     labels = unique_labels([p[0] for p in plan])
     made = []
     overrides = 0
-    for (label, folder, t, c), lab in zip(plan, labels):
+    placed = []                 # (actor, prim names top first): the sidecar's roles are matched through them
+    for (label, folder, t, c, parts), lab in zip(plan, labels):
         mesh = c.static_mesh
         a = eas.spawn_actor_from_class(unreal.StaticMeshActor, t.translation, t.rotation.rotator())
         if a is None:
@@ -359,6 +626,7 @@ def flatten(world=None, imported: list | None = None) -> dict:
         if sc.static_mesh != mesh:
             raise RuntimeError(f"{lab}: the mesh did not take")
         made.append(a)
+        placed.append((a, parts))
 
     # keepers: off their (doomed) parents, into the folders, Static where they can be; mesh components they carried
     # are now StaticMeshActors, so they go from the keeper (else the geometry would be there twice)
@@ -385,7 +653,240 @@ def flatten(world=None, imported: list | None = None) -> dict:
                 1 for p in plan if isinstance(p[3], unreal.InstancedStaticMeshComponent)),
             "material_overrides": overrides, "kept": [a.get_actor_label() for a in keep],
             "destroyed": len(drop), "hidden_skipped": skipped_hidden, "no_mesh": no_mesh,
-            "cleared_on_keepers": removed_from_keepers, "skeletal": skeletal, "actors": made}
+            "cleared_on_keepers": removed_from_keepers, "skeletal": skeletal, "actors": made,
+            "placements": placed, "kept_actors": keep}
+
+
+# ---------------------------------------------------------------- the sidecar into the level (Unreal)
+
+def _set(comp, prop: str, value, problems: list, what: str, tol: float = 0.0) -> None:
+    """set_editor_property + read back: a property that did not take is listed (the effect, not the call)."""
+    comp.set_editor_property(prop, value)
+    got = comp.get_editor_property(prop)
+    if isinstance(value, float):
+        ok = abs(float(got) - value) <= max(tol, abs(value) * 1e-4)
+    elif isinstance(value, unreal.Color):
+        ok = (got.r, got.g, got.b) == (value.r, value.g, value.b)
+    else:
+        ok = got == value
+    if not ok:
+        problems.append(f"{what}: {prop} {got!r} (wanted {value!r})")
+
+
+def _light_class(actor) -> str | None:
+    for name, cls in (("point", unreal.PointLight), ("spot", unreal.SpotLight), ("rect", unreal.RectLight),
+                      ("sun", unreal.DirectionalLight), ("sky", unreal.SkyLight)):
+        if isinstance(actor, cls):
+            return name
+    return None
+
+
+def apply_light(actor, conv: dict) -> list:
+    """The converted values (convert_light) on an imported light actor: units set explicitly, colour, source size,
+    attenuation radius, Static mobility, shadows on. Reads every property back; returns the problems ([] = all took)."""
+    kind = conv["kind"]
+    comp = actor.get_component_by_class(unreal.DirectionalLightComponent if kind == "sun" else unreal.LocalLightComponent)
+    what = actor.get_actor_label()
+    bad: list = []
+    if kind != "sun":
+        # units first: the intensity is then read in them (the importer leaves nits)
+        _set(comp, "intensity_units", unreal.LightUnits.LUMENS, bad, what)
+    _set(comp, "intensity", float(conv["intensity"]), bad, what)
+    r, g, b = conv["color"]             # keywords: FColor's positional order is (B, G, R, A)
+    _set(comp, "light_color", unreal.Color(r=r, g=g, b=b, a=255), bad, what)
+    _set(comp, "use_temperature", False, bad, what)
+    if kind in ("point", "spot"):
+        _set(comp, "source_radius", float(conv["source_radius_cm"]), bad, what, 0.01)
+    if kind == "spot":
+        _set(comp, "outer_cone_angle", float(conv["outer_cone_deg"]), bad, what, 0.01)
+        _set(comp, "inner_cone_angle", float(conv["inner_cone_deg"]), bad, what, 0.01)
+    if kind == "rect":
+        _set(comp, "source_width", float(conv["width_cm"]), bad, what, 0.01)
+        _set(comp, "source_height", float(conv["height_cm"]), bad, what, 0.01)
+    if kind == "sun":
+        _set(comp, "light_source_angle", float(conv["source_angle_deg"]), bad, what, 0.001)
+    else:
+        _set(comp, "attenuation_radius", float(conv["attenuation_cm"]), bad, what, 0.1)
+    mob = unreal.ComponentMobility.STATIONARY if kind == "sun" else unreal.ComponentMobility.STATIC
+    _set(comp, "mobility", mob, bad, what)
+    actor.root_component.set_editor_property("mobility", mob)
+    return bad
+
+
+def apply_lights(kept: list, sidecar: dict | None, units: str, keep_sun: bool, webship_sun_lux: float | None = None,
+                 drop: list | None = None) -> dict:
+    """BD2. The imported lights (the actors flatten() kept) take the sidecar's Blender values, converted
+    (convert_light); matched by prim path, reported both ways. The world's DomeLight (a SkyLight actor) is removed
+    always, and so is the sun unless keep_sun: WebShip's lighting step adds WS_Sun + WS_SkyLight from the lighting
+    preset when the map has none, as for a Twinmotion import. A light with no sidecar row keeps the importer's raw
+    USD values and is listed. Returns the report."""
+    eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
+    rows = (sidecar or {}).get("lights") or {}
+    lights = [(a, _light_class(a)) for a in kept if _light_class(a)]
+    scale = light_scale(units, rows, webship_sun_lux)
+    drop = set(drop or ())
+    removed = {"dome": 0, "sun": 0}
+    live = []
+    for a, kind in lights:
+        if kind == "sky" or (kind == "sun" and not keep_sun):
+            removed["dome" if kind == "sky" else "sun"] += 1
+            eas.destroy_actor(a)
+        else:
+            live.append((a, kind))
+    actors = [(a.get_path_name(), str(a.get_folder_path()).split("/")[1:] if str(a.get_folder_path()) != "None" else [],
+               a.get_actor_label()) for a, _ in live]
+    m = match_lights(actors, rows)
+    by_key = {a.get_path_name(): (a, kind) for a, kind in live}
+    table, problems, dropped = [], [], []
+    for key, name in m["pairs"].items():
+        actor, kind = by_key[key]
+        row = rows[name]
+        if LIGHT_KINDS.get(row["type"]) != kind:
+            problems.append(f"{actor.get_actor_label()}: Blender {row['type']} imported as {type(actor).__name__}: "
+                            "left as imported")
+            continue
+        if name in drop:
+            dropped.append(name)
+            eas.destroy_actor(actor)
+            continue
+        conv = convert_light(row, units, scale["per_watt"])
+        problems += apply_light(actor, conv)
+        table.append({"name": name, "actor": actor.get_actor_label(), "folder": str(actor.get_folder_path()),
+                      "type": row["type"], "blender_w": row["power_w"], "size": row.get("size"),
+                      "unreal": round(conv["intensity"], 4), "unit": conv["units"],
+                      "attenuation_cm": conv.get("attenuation_cm"), "color": conv["color"]})
+    for key in m["actors_without_row"]:
+        actor, kind = by_key[key]
+        problems.append(f"no sidecar row for light {actor.get_actor_label()} ({str(actor.get_folder_path())}): kept with "
+                        "the importer's raw USD value")
+    if problems:
+        unreal.log_warning("WebShip USD intake lights: " + "; ".join(problems[:12]))
+    return {"units": units, "scale": scale, "dropped": dropped, "keep_sun": keep_sun, "converted": len(table), "table": table, "removed": removed,
+            "actors_without_row": [by_key[k][0].get_actor_label() for k in m["actors_without_row"]],
+            "rows_without_actor": [n for n in m["rows_without_actor"]
+                                   if keep_sun or rows[n].get("type") != "SUN"],     # the sun was removed on purpose
+            "problems": problems,
+            "sidecar_lights": len(rows)}
+
+
+def _store_light_rule(lights: dict) -> None:
+    """intake.json "blender_lights": the conversion rule the import used (a later re-conversion or a reader can see it)."""
+    from webship import intake
+    data = intake.load_intake()
+    data["blender_lights"] = {**lights["scale"], "converted": lights["converted"], "dropped": lights["dropped"]}
+    intake.save_intake(data)
+
+
+def apply_roles(placements: list, sidecar: dict | None, project_dir: str, map_path: str | None = None) -> dict:
+    """The sidecar's object roles on the flattened actors. Tag webship-role-<role> on every actor with a role; and
+    the consumers WebShip has: grabbable -> variants.json "grabbable" (mesh name + label patterns, what the Quest APK
+    and the viewer read; collision leaves them out); hide -> the actor is deleted (the artist marked it not part of
+    the show; a re-import brings it back). vegetation, glass, people and backdrop have NO consumer by tag yet
+    (foliage and glass are found by their materials, backdrops by size and zone) and are only tagged: listed as such.
+    Returns {"by_role": counts, "unmatched": n, "no_consumer": [roles], "grabbable_added": [...], "destroyed": n,
+    "kept": [surviving actors]}."""
+    objects = (sidecar or {}).get("objects") or {}
+    eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
+    by_role: dict = {}
+    unmatched = 0
+    matched_paths = set()
+    grab, kept, doomed = [], [], []
+    for actor, parts in placements:
+        role, q = role_for_parts(parts, objects)
+        if q is not None:
+            matched_paths.add(q)
+        if role is None:
+            unmatched += 1
+            kept.append(actor)
+            continue
+        if role == "none":
+            kept.append(actor)
+            continue
+        by_role[role] = by_role.get(role, 0) + 1
+        if role == "hide":
+            doomed.append(actor)
+            continue
+        actor.set_editor_property("tags", [unreal.Name(ROLE_TAG_PREFIX + role)])
+        if role == "grabbable":
+            mesh = actor.static_mesh_component.static_mesh
+            grab.append({"label": actor.get_actor_label(), "meshes": [mesh.get_name()] if mesh else []})
+        kept.append(actor)
+    for a in doomed:
+        eas.destroy_actor(a)
+    added: list = []
+    if grab:
+        from webship import variants_edit
+        path = os.path.join(project_dir, "WebShip", "variants.json")
+        spec = variants_edit.load_spec(path, None)
+        added = variants_edit.add_grabbable(spec, grab)
+        if not spec.get("map"):
+            spec["map"] = map_path                  # the menu warns when variants.json is for another map
+            added = added or [None]
+        if added:
+            variants_edit.save_spec(path, spec)
+    tagged = {r for r in by_role if r != "hide"}
+    no_consumer = sorted(r for r in tagged if r not in ("grabbable",))
+    return {"by_role": by_role, "unmatched": unmatched, "no_consumer": no_consumer, "grabbable_added": [x for x in added if x],
+            "destroyed": len(doomed), "objects_in_sidecar": len(objects),
+            "objects_without_actor": sum(1 for q, o in objects.items() if o.get("role") not in (None, "none")
+                                         and q not in matched_paths),
+            "kept": kept}
+
+
+def apply_sounds(sidecar: dict | None, sidecar_dir: str | None, project_dir: str) -> dict:
+    """The sidecar's speakers -> the viewer's sounds. Each sound file is copied to <Project>/WebShip/audio/<id>.<ext>,
+    one row per speaker is stored in intake.json "blender_sounds" (effects.find_anchors turns them back into audio
+    anchors, so the Effects step keeps them), the WAVs are placed as AmbientSound actors (effects.place_sounds: the
+    Unreal side, WAV only) and WebShip/effects.json gets the "audio" rows (positions in the glTF frame: effects.to_gltf
+    of the Unreal position, like every other anchor). Also called with no sidecar / no speaker: a previous import's
+    blender_sounds are then cleared. Returns the report."""
+    import shutil
+    from webship import effects, intake
+    data = intake.load_intake()
+    before = data.get("blender_sounds") or []
+    plan = sound_plan((sidecar or {}).get("sounds") or [])
+    audio_dir = os.path.join(project_dir, "WebShip", "audio")
+    copied, missing = [], []
+    done = set()
+    for r in plan:
+        r["missing"] = True
+        if not r["src"]:
+            r["reason"] = "the speaker has no sound"
+        else:
+            src = os.path.join(sidecar_dir or "", r["src"].replace("/", os.sep))
+            if not os.path.isfile(src):
+                r["reason"] = f"{r['src']} is not beside the sidecar"
+            else:
+                dest = os.path.join(project_dir, "WebShip", r["file"].replace("/", os.sep))
+                if dest not in done:
+                    os.makedirs(audio_dir, exist_ok=True)
+                    shutil.copyfile(src, dest)
+                    done.add(dest)
+                    copied.append(r["file"])
+                if not os.path.isfile(dest) or os.path.getsize(dest) != os.path.getsize(src):
+                    raise RuntimeError(f"{r['file']}: the copy is not what was read")
+                r["missing"] = False
+        if r["missing"]:
+            r["file"] = None
+            missing.append(f"{r['name']}: {r.get('reason')}")
+    anchors = [effects.blender_anchor(r) for r in plan]
+    placed = {"placed": 0, "skipped": [], "removed": 0, "imported": 0}
+    if plan:
+        wav = [a for a in anchors if (a["sound_row"] or {}).get("file", "") and a["sound_row"]["file"].lower().endswith(".wav")]
+        placed = effects.place_sounds(_world(), wav, project_dir) if wav else placed
+        for a in anchors:
+            f = (a["sound_row"] or {}).get("file")
+            if f and not f.lower().endswith(".wav"):
+                missing.append(f"{a['name']}: {f} is not a WAV: it plays in the viewer, no AmbientSound in the editor")
+    data["blender_sounds"] = [{k: v for k, v in r.items() if k != "src"} for r in plan]
+    if not plan:
+        data.pop("blender_sounds", None)
+    intake.save_intake(data)
+    if plan or before:
+        effects.write_json(project_dir, anchors)
+    return {"speakers": len(plan), "copied": copied, "missing": missing, "ambient_sounds": placed["placed"],
+            "effects_json": bool(plan or before)}
+
 
 
 def _source_uv0(mesh) -> tuple:
@@ -559,13 +1060,24 @@ def prove(map_path: str, expected: dict | None = None) -> dict:
 
 
 def run(usd_path: str, map_path: str, content_path: str) -> dict:
-    """import_usd, flatten, lightmap_uvs, save; the import report written to WebShip/reports/import.md. Returns a
-    JSON-able report (the "expected" for prove)."""
+    """import_usd, flatten, the sidecar (lights, roles, sounds), lightmap_uvs, save; the import report written to
+    WebShip/reports/import.md. Returns a JSON-able report (the "expected" for prove)."""
     from webship import intake, survey
     t0 = time.time()
+    project_dir = intake._project_dir()
+    side_path, sidecar = load_sidecar(usd_path, os.environ.get("WEBSHIP_USD_SIDECAR") or None)
+    cfg = intake.load_intake().get("lighting") or {}
+    units = cfg.get("blender_light_units") or LIGHT_UNITS_DEFAULT
+    keep_sun = bool(cfg.get("keep_blender_sun") or (sidecar or {}).get("keep_blender_sun"))
     imp = import_usd(usd_path, map_path, content_path)
     world = _world()
     fl = flatten(world, imp.pop("actors"))
+    placements, kept = fl.pop("placements"), fl.pop("kept_actors")
+    lights = apply_lights(kept, sidecar, units, keep_sun, cfg.get("sun_intensity"), cfg.get("drop_blender_lights"))
+    _store_light_rule(lights)
+    roles = apply_roles(placements, sidecar, project_dir, map_path)
+    fl["actors"] = roles.pop("kept")
+    sounds = apply_sounds(sidecar, os.path.dirname(side_path) if side_path else None, project_dir)
     meshes = level_meshes(fl["actors"])
     lm = lightmap_uvs(meshes)
     saved = save(map_path)
@@ -573,7 +1085,8 @@ def run(usd_path: str, map_path: str, content_path: str) -> dict:
     seconds = round(time.time() - t0, 1)
     fl.pop("actors")
     report = {"map": map_path, "content": content_path, "source": usd_path, "seconds": seconds,
-              "import": imp, "flatten": fl, "lightmap": {k: v for k, v in lm.items() if k != "meshes"},
+              "sidecar": side_path, "import": imp, "flatten": fl, "lights": lights, "roles": roles, "sounds": sounds,
+              "lightmap": {k: v for k, v in lm.items() if k != "meshes"},
               "saved": saved, "counts": counts,
               "lightmap_share": share(counts["lightmap_ready"], counts["meshes"])}
     stats = survey.survey(world)
@@ -581,6 +1094,37 @@ def run(usd_path: str, map_path: str, content_path: str) -> dict:
     md += "\n" + to_markdown(report, lm["meshes"])
     report["report"] = intake.write_report("import", md)
     return report
+
+
+def sidecar_markdown(report: dict) -> list:
+    """The lights, roles and sounds part of the import report."""
+    side = report.get("sidecar")
+    if not side:
+        return ["", "## Sidecar", "", "No webship_blender.json beside the USD: lights keep the importer's raw USD values, "
+                "no roles, no sounds."]
+    li, ro, so = report["lights"], report["roles"], report["sounds"]
+    out = ["", "## Sidecar", "", f"`{side}`", "",
+           f"- light scale: {li['scale']['per_watt']:.4g} lm per Blender W ({li['units']}; Blender sun "
+           f"{li['scale']['blender_sun_w_m2']} W/m2 -> WebShip sun {li['scale']['webship_sun_lux']} lux"
+           f"{'; FALLBACK ' + str(li['scale']['fallback']) if li['scale']['fallback'] else ''}); dropped by "
+           f"lighting.drop_blender_lights: {li['dropped'] or 'none'}",
+           f"- lights: {li['converted']} converted ({li['units']} units; sidecar had {li['sidecar_lights']}), dome "
+           f"removed {li['removed']['dome']}, sun {'kept' if li['keep_sun'] else 'removed (WebShip sun/sky take over)'}"
+           f" ({li['removed']['sun']} removed); actors without a row: {li['actors_without_row'] or 'none'}; rows without an "
+           f"actor: {li['rows_without_actor'] or 'none'}",
+           f"- roles: {ro['by_role'] or 'none'}; {ro['unmatched']} flattened actors matched no sidecar object; "
+           f"{ro['objects_without_actor']} sidecar objects with a role matched no actor; hidden (deleted): {ro['destroyed']}; "
+           f"grabbable patterns added to variants.json: {len(ro['grabbable_added'])}; tagged but no consumer yet: "
+           f"{ro['no_consumer'] or 'none'}",
+           f"- sounds: {so['speakers']} speakers, {len(so['copied'])} files copied, {so['ambient_sounds']} AmbientSounds"
+           + (f", problems: {so['missing']}" if so["missing"] else ""), "",
+           "| Light | Type | Blender W | Unreal | Unit | Attenuation cm | Actor |", "|---|---|---|---|---|---|---|"]
+    for r in li["table"]:
+        out.append(f"| {r['name']} | {r['type']} | {r['blender_w']} | {r['unreal']} | {r['unit']} | "
+                   f"{r['attenuation_cm']} | {r['folder']}/{r['actor']} |")
+    for p in li["problems"]:
+        out.append(f"\n- {p}")
+    return out
 
 
 def to_markdown(report: dict, mesh_rows: list) -> str:
@@ -603,4 +1147,5 @@ def to_markdown(report: dict, mesh_rows: list) -> str:
                      f"{r.get('lm_channel', '')} |")
     for s in fl["skeletal"]:
         lines.append(f"\nSkeletal: {s['actor']} / {s['component']} ({s['mesh']})")
+    lines += sidecar_markdown(report)
     return "\n".join(lines) + "\n"

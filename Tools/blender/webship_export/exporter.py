@@ -412,6 +412,7 @@ def _export_inner(out_dir, scene, report, undo, bake_opts=None):
     pruned = mb.prune_textures(out_dir, usd_path, report)       # old bakes no longer referenced
     if report.get("material_bake") is not None:
         report["material_bake"]["pruned"] = pruned
+    stage["instance_lights"] = _instance_light_prims(usd_path)
     sidecar_dict = _build_sidecar(scene, vl, in_layer, parents, mapping, frozen, usd_name, stage,
                                   out_dir, report)
     mb.apply_to_sidecar(sidecar_dict, report.get("material_bake"), ROOT_PRIM)
@@ -425,12 +426,14 @@ def _export_inner(out_dir, scene, report, undo, bake_opts=None):
             if path not in stage["paths"]:
                 report["sidecar_paths_missing"].append(path)
         for name, l in sidecar_dict["lights"].items():
-            if l["prim"] and l["prim"] not in stage["paths"]:
+            # a lamp inside an instanced collection is a prim behind an instance proxy: not in the plain traversal
+            if l["prim"] and "instance" not in l and l["prim"] not in stage["paths"]:
                 report["sidecar_paths_missing"].append(l["prim"])
         for c in sidecar_dict["cameras"]:
             if c["prim"] and c["prim"] not in stage["paths"]:
                 report["sidecar_paths_missing"].append(c["prim"])
         stage.pop("paths", None)
+        stage.pop("instance_lights", None)
     report["stage"] = {k: v for k, v in stage.items() if k != "paths"}
     report["counts"] = {
         "objects_in_sidecar": len(sidecar_dict["objects"]),
@@ -574,6 +577,50 @@ def _compute_mapping(scene, vl, in_layer, parents, frozen):
     return out
 
 
+def _light_row(L, data_prim, xform_prim):
+    """One `lights` row from a Blender light datablock (sizes in metres, the sun's in degrees)."""
+    kind = L.type if L.type in ("SUN", "POINT", "SPOT", "AREA") else "POINT"
+    size = spread = blend = None
+    if kind == "SUN":
+        size = math.degrees(L.angle)               # angular diameter, degrees
+    elif kind == "AREA":
+        size = [L.size, L.size_y] if L.shape in ("RECTANGLE", "ELLIPSE") else L.size
+        spread = math.degrees(L.spread)
+    else:
+        size = L.shadow_soft_size                  # radius, m
+        if kind == "SPOT":
+            spread = math.degrees(L.spot_size)
+            blend = L.spot_blend
+    row = sc.light_entry(kind, L.energy, tuple(L.color), size, spread, data_prim, blend)
+    row["xform"] = xform_prim
+    row["shape"] = getattr(L, "shape", None) if kind == "AREA" else None
+    row["size_unit"] = "deg" if kind == "SUN" else "m"
+    return row
+
+
+def _instance_light_prims(usd_path):
+    """[(xform path, light prim path)] for every light behind an instance proxy of the written stage (a lamp inside an
+    instanced collection lives in the prototype and is seen through each instance).  The Xform is the nearest
+    instance root above the light: Blender writes every object of an instanced collection as its own instanceable
+    Xform under the placement's prim ('/root/ceilingLamp_005/Point_001_9/Point': the lamp's prim, in the instance
+    'Point_001_9' of the placement 'ceilingLamp_005').  None when pxr is not importable."""
+    try:
+        from pxr import Usd, UsdLux
+    except Exception:
+        return None
+    st = Usd.Stage.Open(usd_path)
+    out = []
+    for p in Usd.PrimRange(st.GetPseudoRoot(), Usd.TraverseInstanceProxies()):
+        if not p.IsInstanceProxy() or not (p.HasAPI(UsdLux.LightAPI) or p.GetTypeName().endswith("Light")):
+            continue
+        anc = p.GetParent()
+        while anc and anc.IsValid() and not anc.IsInstance():
+            anc = anc.GetParent()
+        if anc and anc.IsValid():
+            out.append((str(anc.GetPath()), str(p.GetPath())))
+    return out
+
+
 def _build_sidecar(scene, vl, in_layer, parents, mapping, frozen, usd_name, stage, out_dir, report):
     paths = stage.get("paths") or set()
 
@@ -624,30 +671,37 @@ def _build_sidecar(scene, vl, in_layer, parents, mapping, frozen, usd_name, stag
     for o in scene.objects:
         if o.type != "LIGHT" or o.name not in in_layer or o.hide_render:
             continue
-        L = o.data
-        kind = L.type if L.type in ("SUN", "POINT", "SPOT", "AREA") else "POINT"
-        size = spread = blend = None
-        if kind == "SUN":
-            size = math.degrees(L.angle)               # angular diameter, degrees
-        elif kind == "AREA":
-            size = [L.size, L.size_y] if L.shape in ("RECTANGLE", "ELLIPSE") else L.size
-            spread = math.degrees(L.spread)
-        else:
-            size = L.shadow_soft_size                  # radius, m
-            if kind == "SPOT":
-                spread = math.degrees(L.spot_size)
-                blend = L.spot_blend
-        row = sc.light_entry(kind, L.energy, tuple(L.color), size, spread, prim_for(o, "data"), blend)
-        row["xform"] = prim_for(o, "xform")
-        row["shape"] = getattr(L, "shape", None) if kind == "AREA" else None
-        row["size_unit"] = "deg" if kind == "SUN" else "m"
-        lights[o.name] = row
+        lights[o.name] = _light_row(o.data, prim_for(o, "data"), prim_for(o, "xform"))
 
-    # lights living inside instanced collections: listed, not converted one by one
-    inst_lights = sorted({x.name for o in scene.objects if o.instance_collection
-                          for x in o.instance_collection.all_objects if x.type == "LIGHT"})
-    if inst_lights:
-        report["warnings"].append("lights inside instanced collections (not in 'lights'): %s" % inst_lights)
+    # lamps inside instanced collections (Classroom: ceilingLamp holds Point.001, placed 6 times): one row per
+    # PLACEMENT, keyed "<instance object>/<lamp object>", with the prim path the importer sees (the instance's own
+    # path + the lamp's prims: an instance proxy), so the Unreal intake can match each placed lamp
+    stage_lights = stage.get("instance_lights")
+    for o in scene.objects:
+        if (o.name not in in_layer or o.hide_render or o.instance_type != "COLLECTION"
+                or o.instance_collection is None):
+            continue
+        lamps = [x for x in o.instance_collection.all_objects if x.type == "LIGHT"]
+        if not lamps:
+            continue
+        inst_path = prim_for(o, "xform")
+        cands = [c for c in (stage_lights or []) if c[0].startswith(inst_path + "/")]
+        claimed = set()
+        picks = sc.match_instance_lights([(x.name, x.data.name) for x in lamps], cands, inst_path, claimed)
+        for x, (xf, data, found) in zip(lamps, picks):
+            if stage_lights is not None and not found:
+                report["warnings"].append("lamp %s of instance %s: no light prim under %s in the stage (path predicted)"
+                                          % (x.name, o.name, inst_path))
+            row = _light_row(x.data, data, xf)
+            import mathutils
+            at = (o.matrix_world @ mathutils.Matrix.Translation(-o.instance_collection.instance_offset)
+                  @ x.matrix_world).translation          # where this placement puts the lamp (scene units)
+            row.update({"instance": o.name, "instance_of": o.instance_collection.name, "blender_object": x.name,
+                        "position_m": [round(v * (stage.get("meters_per_unit") or 1.0), 6) for v in at]})
+            lights["%s/%s" % (o.name, x.name)] = row
+    if stage_lights is None and any(o.instance_collection and any(x.type == "LIGHT" for x in o.instance_collection.all_objects)
+                                    for o in scene.objects):
+        report["warnings"].append("pxr not importable: lamps inside instanced collections have predicted prim paths")
 
     materials = {}
     used = set()

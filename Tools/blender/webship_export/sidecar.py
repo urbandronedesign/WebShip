@@ -54,6 +54,47 @@ def prim_path(root, chain, data_name=None):
     return (root.rstrip("/") + "/" + "/".join(parts)) if parts else root
 
 
+def match_instance_lights(lamps, cands, inst_path, claimed):
+    """Which prim of the written stage is each lamp of an instanced collection, for ONE placement of it.
+
+    lamps: [(lamp object name, light data name)]; cands: [(xform path, light prim path)] of the lights seen through
+    this instance (instance proxies); inst_path: the instance's own prim path; claimed: a set shared by the caller,
+    so a prim is given to one lamp only.  Returns, per lamp in order, (xform path, light prim path, found).
+
+    Blender names the lamp's Xform after the object (a second 'Point.001' sibling gets a numeric suffix, and the
+    USD writer may add its own: 'Point_001_9'), and the light prim after the DATA block ('Point'), so the passes go
+    from exact to loose and a prim claimed by an exact match is never taken by a looser one.  A lamp with no
+    candidate gets the path Blender would have written ('found' False): the caller warns."""
+    def last(path):
+        return path.rstrip("/").rsplit("/", 1)[-1]
+
+    out = [None] * len(lamps)
+    def take(i, cand):
+        claimed.add(cand[1])
+        out[i] = (cand[0], cand[1], True)
+
+    for tier in range(3):
+        for i, (obj, data) in enumerate(lamps):
+            if out[i] is not None:
+                continue
+            xn, dn = safe_prim_name(obj), safe_prim_name(data)
+            for cand in cands:
+                if cand[1] in claimed:
+                    continue
+                cx, cd = last(cand[0]), last(cand[1])
+                if tier == 0 and cx == xn and cd == dn:
+                    take(i, cand); break
+                if tier == 1 and cd == dn and re.fullmatch(re.escape(xn) + r"(_\d+)+", cx):
+                    take(i, cand); break
+                if tier == 2 and cd == dn:
+                    take(i, cand); break
+    for i, (obj, data) in enumerate(lamps):
+        if out[i] is None:
+            xf = prim_path(inst_path, [obj])
+            out[i] = (xf, prim_path(inst_path, [obj], data), False)
+    return out
+
+
 def light_entry(kind, energy, color, size=None, spread_deg=None, prim=None, blend=None):
     """One `lights` row.  power_w is Blender's lamp power in watts; for a SUN it is the
     strength in W/m2 (the intake converts both, the USD numbers are not trusted)."""

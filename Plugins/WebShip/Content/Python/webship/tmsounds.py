@@ -24,7 +24,7 @@ and live in the project folder only):
         "volume":       linear gain, 1.0 = as recorded (from the .tm when it could be read, else 1.0),
         "radius_m":     distance at which it is inaudible (from the .tm, else a per-category default),
         "loop":         true  (Twinmotion ambient sounds always loop),
-        "source":       "tm" | "label"   (where the asset came from)}]
+        "source":       "tm" | "label" | "blender"   (where the asset came from; "blender" = a Speaker of a Blender intake)}]
 
 Per-emitter settings are read from the sound object's own class block 1008 of the .tm: {1: 1 (flag), 2: 0, 3: range in
 metres (15.0 by default), 4: volume (1.0 by default), 5: 0.0, 6: 1}. Measured on two projects: every untouched emitter
@@ -234,4 +234,4 @@ def audio_row(a: dict, sound: dict | None, position: list, yaw: float) -> dict:
             "volume": round(float(vol), 4) if isinstance(vol, (int, float)) else DEFAULT_VOLUME,
             "radius_m": round(float(rad), 3) if isinstance(rad, (int, float)) and 0 < rad <= MAX_RADIUS_M
             else default_radius(asset),
-            "loop": True, "source": a.get("source") if a.get("source") in ("tm", "label") else "label"}
+            "loop": True, "source": a.get("source") if a.get("source") in ("tm", "label", "blender") else "label"}

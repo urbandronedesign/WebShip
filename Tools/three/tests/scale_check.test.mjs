@@ -84,3 +84,23 @@ test('a skinned mesh quantized by meshopt is not reported as resized', async () 
   assert.equal(after.skinned, 1);
   assert.deepEqual(compare(before, after).offenders, []);
 });
+
+test('a node that lost some same-material primitives to a merged mesh is not reported as resized (Classroom dustBin)', () => {
+  const build = split => {
+    const doc = new Document();
+    const buf = doc.createBuffer(), sc = doc.createScene('scene');
+    const acc = (type, arr) => doc.createAccessor().setBuffer(buf).setType(type).setArray(arr);
+    const paper = doc.createMaterial('paper');
+    const tri = x => doc.createPrimitive().setMaterial(paper)
+      .setAttribute('POSITION', acc('VEC3', new Float32Array([x, 0, 0, x + 0.1, 0, 0, x, 0, 0.1])))
+      .setIndices(acc('SCALAR', new Uint16Array([0, 2, 1])));
+    const bin = doc.createMesh('SM_bin').addPrimitive(tri(0));
+    if (!split) bin.addPrimitive(tri(0.2));
+    sc.addChild(doc.createNode('dustBin').setMesh(bin));
+    if (split) sc.addChild(doc.createNode('merged_cell').setMesh(doc.createMesh('M').addPrimitive(tri(0.2))));
+    return doc;
+  };
+  const { offenders, compared } = compare(measure(build(false)), measure(build(true)));
+  assert.deepEqual(offenders, [], 'the paper area is the same, only its node changed');
+  assert.equal(compared.bounds, 0, 'the half-emptied node is left to the area measure');
+});

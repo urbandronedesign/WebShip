@@ -117,6 +117,27 @@ light_data.energy = 250.0
 light = link(bpy.data.objects.new("PointLamp", light_data))
 light.location = (0, 0, 3)
 
+# 7. a lamp inside a collection that is instanced twice (the Classroom's ceilingLamp holds a point lamp)
+lamp_col = bpy.data.collections.new("LampCol")
+inner_data = bpy.data.lights.new("InnerLampData", "POINT")
+inner_data.energy = 40.0
+inner_data.shadow_soft_size = 0.1
+inner = bpy.data.objects.new("InnerLamp", inner_data)
+lamp_col.objects.link(inner)
+bpy.ops.mesh.primitive_cube_add(size=0.2, location=(0, 0, 0))
+shade = bpy.context.active_object
+shade.name = "LampShade"
+for c in list(shade.users_collection):
+    c.objects.unlink(shade)
+lamp_col.objects.link(shade)
+shade.data.materials.append(mat_p)
+for i, x in enumerate((4.0, 6.0)):
+    inst = bpy.data.objects.new("LampInst%d" % (i + 1), None)
+    inst.instance_type = "COLLECTION"
+    inst.instance_collection = lamp_col
+    inst.location = (x, 1.0, 2.5)
+    link(inst)
+
 # custom property role on the sphere
 sphere["webship_role"] = "glass"
 
@@ -143,6 +164,11 @@ check(any(u["mesh"].startswith("Cube") for u in rep["uv_maps_added"]), "a UV map
 check(sd["materials"].get("MatPrincipled", {}).get("kind") == "principled", "Principled material detected")
 check(sd["materials"].get("MatDiffuse", {}).get("kind") == "baked", "Diffuse material baked (material_bake)")
 check(sd["lights"]["PointLamp"]["type"] == "POINT" and sd["lights"]["PointLamp"]["power_w"] == 250.0, "light row")
+il = {k: v for k, v in sd["lights"].items() if "instance" in v}
+check(set(il) == {"LampInst1/InnerLamp", "LampInst2/InnerLamp"}, "one light row per placement of the instanced lamp: %s" % sorted(il))
+check(len({v["prim"] for v in il.values()}) == 2 and all(v["power_w"] == 40.0 and v["type"] == "POINT" for v in il.values()),
+      "placements have their own prim path and Blender's power: %s" % il)
+check(il.get("LampInst2/InnerLamp", {}).get("position_m") == [6.0, 1.0, 2.5], "placement position in metres: %s" % il.get("LampInst2/InnerLamp"))
 check(sd["cameras"] and sd["cameras"][0]["name"] == "MainCam" and sd["cameras"][0]["active"], "camera, active first")
 sp = sd["sounds"][0] if sd["sounds"] else {}
 check(sp.get("file") == "audio/beep.wav" and abs(sp.get("volume", 0) - 0.5) < 1e-6

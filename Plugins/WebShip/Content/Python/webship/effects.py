@@ -186,7 +186,21 @@ def find_anchors(world, intake: dict, catalog: dict | None = None) -> list:
             a = _anchor(actor, label, None, "particle", c["type"], label, None, "card", origin=base)
             a["card"] = True
             out.append(a)
+    out += [blender_anchor(r) for r in (intake.get("blender_sounds") or [])]   # speakers of a Blender intake
     return out
+
+
+def blender_anchor(row: dict) -> dict:
+    """An audio anchor for a Blender speaker, from the intake.json "blender_sounds" row usd_intake.apply_sounds wrote:
+    {name, id, file "audio/<id>.<ext>" | None, position_cm (Unreal), volume, radius_m}. Its sound row and settings are
+    already there (attach_sounds leaves a "blender" anchor alone: no Twinmotion cache, no .tm), so write_json /
+    place_sounds treat it like any other emitter. Pure Python."""
+    f = row.get("file")
+    return {"label": row["name"], "guid": None, "kind": "audio", "type": None, "name": row["name"], "asset": None,
+            "source": "blender", "loc": list(row.get("position_cm") or [0, 0, 0]), "rot": [0.0, 0.0, 0.0], "scale": 1.0,
+            "actor": None,
+            "sound_row": {"id": row["id"], "sound": row["id"], "file": f, "missing": False} if f else None,
+            "sound_settings": {"volume": row.get("volume", 1.0), "radius_m": row.get("radius_m")}}
 
 
 def _params(catalog: dict, a: dict) -> dict:
@@ -421,13 +435,15 @@ def attach_sounds(anchors: list, intake: dict, project_dir: str, roots: list | N
         except Exception as e:  # noqa: BLE001 - settings are a bonus: defaults
             _log(f"the sound settings of the .tm could not be read ({e}): volume 1.0 and the default range", True)
     for a in audio:
+        if a.get("source") == "blender":
+            continue                                    # a Blender speaker: its row and settings came with the anchor
         a["sound_row"] = by_asset.get(a.get("asset"))
         a["sound_settings"] = settings.get(a.get("guid"))
     missing = [r["asset"] for r in rows if r["missing"]]
     for r in rows:
         if r["missing"]:
             _log(f"sound {r['sound']}: {r['reason']}: no WAV, the emitter stays in effects.json without a file", True)
-    no_asset = [a["name"] for a in audio if not a.get("asset")]
+    no_asset = [a["name"] for a in audio if not a.get("asset") and a.get("source") != "blender"]
     for n in no_asset:
         _log(f"sound emitter {n}: no .tm names its sound (label fallback): no WAV", True)
     return {"sounds": rows, "missing": missing, "no_asset": no_asset, "settings": "tm" if settings else "defaults"}
@@ -484,8 +500,8 @@ def place_sounds(world, anchors: list, project_dir: str | None = None) -> dict:
         if a["kind"] != "audio":
             continue
         row = a.get("sound_row")
-        if not row or not row.get("file"):
-            skipped.append(a["name"])
+        if not row or not row.get("file") or not row["file"].lower().endswith(".wav"):
+            skipped.append(a["name"])           # no file, or not a WAV (a Blender speaker's .ogg: the viewer plays it)
             continue
         if row["id"] not in waves:
             waves[row["id"]] = _import_wave(os.path.join(project_dir, "WebShip", row["file"].replace("/", os.sep)),

@@ -57,7 +57,7 @@ const nameOf = node => node.getName() || (node.getParentNode() ? node.getParentN
 // "name#k" (extract_layer.mjs nodeKeys: the k-th repeat of a name) -> name
 const baseKey = k => String(k).replace(/#\d+$/, '');
 
-// -> { bounds: Map<"name|material", { count, min, max }>, area: Map<material, m2>, triangles, skinned }
+// -> { bounds: Map<"name|material", { count, tris, min, max }>, area: Map<material, m2>, triangles, skinned }
 // Skinned nodes are left out (counted in "skinned"): their vertices are placed by the joints and inverse bind matrices,
 // not by the node's matrix (glTF ignores it for a skinned mesh), and quantize() puts a skinned mesh's dequantisation INTO
 // those matrices, so "node matrix x positions" reads the quantized [-1, 1] box. Blender's Classroom (2026-12-13): the
@@ -115,10 +115,11 @@ export function measure(doc) {
         }
         if (!keys) return;
         const key = `${baseKey(keys[pi] ?? keys[0])}|${mat}`;
-        const b = bounds.get(key) || { count: 0, min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
+        const b = bounds.get(key) || { count: 0, tris: 0, min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
         for (let i = 0; i < used.length; i++) if (used[i]) for (let k = 0; k < 3; k++) {
           const v = W[i * 3 + k]; if (v < b.min[k]) b.min[k] = v; if (v > b.max[k]) b.max[k] = v;
         }
+        b.tris += Math.floor(nIdx / 3);
         const ck = `${key}#${pi}`;
         if (!counted.has(ck)) { counted.add(ck); b.count++; }
         bounds.set(key, b);
@@ -136,6 +137,10 @@ export function compare(src, out, { tol = SCALECHECK_DEFAULTS.tol, minExtentM = 
   for (const [key, a] of src.bounds) {
     const b = out.bounds.get(key);
     if (!b || b.count !== a.count) continue;                 // merged / instanced away (area covers it)
+    // a node that lost some of its triangles to a merged mesh (the merge's vertex cap takes a node's same-material
+    // primitives only up to the cap: Blender's Classroom dustBin, 13 crumpled papers of which one stayed) has a smaller box
+    // by construction: the area measure covers the geometry that moved
+    if (b.tris !== a.tris) continue;
     nb++;
     const ea = [0, 1, 2].map(k => a.max[k] - a.min[k]), eb = [0, 1, 2].map(k => b.max[k] - b.min[k]);
     const size = Math.max(...ea, minExtentM / tol);           // tolerance: tol of the largest extent, at least minExtentM

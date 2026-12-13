@@ -183,7 +183,7 @@ def world_entry(kind, color=(0.0, 0.0, 0.0), strength=0.0, hdri=None, rotation_d
 
 
 def build_sidecar(*, blender, scene, units, exported_at, usd, objects, lights, materials,
-                  cameras, sounds, stats=None, world=None):
+                  cameras, sounds, stats=None, world=None, lightmaps=None):
     out = {
         "schema": SCHEMA,
         "blender": blender,
@@ -201,7 +201,42 @@ def build_sidecar(*, blender, scene, units, exported_at, usd, objects, lights, m
         out["stats"] = stats
     if world is not None:
         out["world"] = world
+    if lightmaps is not None:
+        out["lightmaps"] = lightmaps
     return out
+
+
+def validate_lightmaps(lm):
+    """`lightmaps` is optional (added after schema 1 shipped: a reader without it generates lightmap UVs as before):
+    the lightmap UV set the add-on made (lightmap_uv.py) and, per mesh prim NAME, its resolution, the smallest one its
+    placements get, its UV area (the intake finds the channel by it) and the mesh's UV primvar names."""
+    if not isinstance(lm, dict):
+        return ["lightmaps must be an object"]
+    errs = []
+    uv_set = lm.get("uv_set")
+    if not isinstance(uv_set, str) or not uv_set:
+        errs.append("lightmaps.uv_set must be the UV set's name")
+    meshes = lm.get("meshes")
+    if not isinstance(meshes, dict):
+        return errs + ["lightmaps.meshes must be an object"]
+    for name, m in meshes.items():
+        if not isinstance(m, dict):
+            errs.append("lightmaps.meshes[%s] must be an object" % name)
+            continue
+        for k in ("res", "res_min"):
+            v = m.get(k)
+            if not (isinstance(v, int) and not isinstance(v, bool) and v >= 4):
+                errs.append("lightmaps.meshes[%s].%s must be an integer >= 4" % (name, k))
+        if isinstance(m.get("res"), int) and isinstance(m.get("res_min"), int) and m["res_min"] > m["res"]:
+            errs.append("lightmaps.meshes[%s]: res_min over res" % name)
+        a = m.get("uv_area")
+        if not (_is_num(a) and 0 < a <= 1.0 + 1e-6):
+            errs.append("lightmaps.meshes[%s].uv_area must be in (0, 1]" % name)
+        if not (isinstance(m.get("uv_sets"), list) and uv_set in m["uv_sets"]):
+            errs.append("lightmaps.meshes[%s].uv_sets must list %s" % (name, uv_set))
+    if not isinstance(lm.get("failed", {}), dict):
+        errs.append("lightmaps.failed must be an object")
+    return errs
 
 
 # `materials` kinds: principled (exported as it is), baked (a texture set written under
@@ -352,6 +387,8 @@ def validate_sidecar(sc):
             errs.append("the active camera must come first, and only once")
     if "stats" in sc:
         errs.extend(validate_stats(sc["stats"]))
+    if "lightmaps" in sc:
+        errs.extend(validate_lightmaps(sc["lightmaps"]))
     if not isinstance(sc["sounds"], list):
         errs.append("sounds must be a list")
     else:

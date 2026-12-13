@@ -1,12 +1,12 @@
 """WebShip Export: Blender scene -> USD + webship_blender.json for WebShip.
 
-The work lives in `exporter.py` (and the bpy-free `sidecar.py`); this file is only the
-button.  Headless: Tools/blender/export_blend.py.
+The work lives in `exporter.py`, `material_bake.py`, `lightmap_uv.py` (and the bpy-free
+`sidecar.py`); this file is only the buttons.  Headless: Tools/blender/export_blend.py.
 """
 bl_info = {
     "name": "WebShip Export",
     "author": "WebShip",
-    "version": (0, 1, 0),
+    "version": (0, 2, 0),
     "blender": (4, 2, 0),
     "location": "3D View > Sidebar > WebShip",
     "description": "Export the scene to USD plus a sidecar for WebShip",
@@ -35,7 +35,8 @@ if bpy is not None:
                 return {'CANCELLED'}
             context.window.cursor_set('WAIT')
             try:
-                rep = exporter.export(out, context.scene)
+                rep = exporter.export(out, context.scene,
+                                      lightmaps={"settings": context.scene.webship_lightmap_profile})
             finally:
                 context.window.cursor_set('DEFAULT')
             if not rep["ok"]:
@@ -44,6 +45,37 @@ if bpy is not None:
             c = rep["counts"]
             self.report({'INFO'}, "Exported %d objects, %d frozen, %d UV maps added -> %s"
                         % (c["objects_in_sidecar"], c["frozen"], c["uv_maps_added"], out))
+            return {'FINISHED'}
+
+    class WEBSHIP_OT_lightmap_uvs(bpy.types.Operator):
+        bl_idname = "webship.lightmap_uvs"
+        bl_label = "Make lightmap UVs"
+        bl_description = ("Give every mesh in this scene a wsLightmap UV map, sized by the profile's texel density "
+                          "and checked texel by texel (the export uses it; you may edit it and save)")
+        bl_options = {'REGISTER', 'UNDO'}
+
+        @classmethod
+        def poll(cls, context):
+            return context.mode == 'OBJECT'      # the UV operators switch the meshes in and out of Edit Mode
+
+        def execute(self, context):
+            from . import lightmap_uv
+            context.window.cursor_set('WAIT')
+            try:
+                res = lightmap_uv.make_lightmap_uvs(
+                    context.scene, lightmap_uv.settings_from(context.scene.webship_lightmap_profile), mode="refresh",
+                    log=print)
+            finally:
+                context.window.cursor_set('DEFAULT')
+            st = res["stats"]
+            freeze = sum(1 for o in context.scene.objects if o.type == 'MESH' and lightmap_uv.needs_freeze(o))
+            msg = "Lightmap UVs: %d meshes, %.2f M texels, %d not laid out%s" % (
+                st["made"] + st["kept"], st["texels"] / 1e6, st["failed"] + st["linked"],
+                ("; %d objects have modifiers that duplicate faces: the export freezes them and lays them out "
+                 "again" % freeze) if freeze else "")
+            for name, why in sorted(res["failed"].items()):
+                print("WebShip lightmap UVs: %s: %s" % (name, why))
+            self.report({'WARNING'} if res["failed"] else {'INFO'}, msg)
             return {'FINISHED'}
 
     class WEBSHIP_PT_panel(bpy.types.Panel):
@@ -57,13 +89,24 @@ if bpy is not None:
             col = self.layout.column()
             col.prop(context.scene, "webship_out_dir", text="Folder")
             col.operator("webship.export", icon='EXPORT')
+            col.separator()
+            col.prop(context.scene, "webship_lightmap_profile", text="Lightmaps")
+            col.operator("webship.lightmap_uvs", icon='UV')
 
-    _classes = (WEBSHIP_OT_export, WEBSHIP_PT_panel)
+    _classes = (WEBSHIP_OT_export, WEBSHIP_OT_lightmap_uvs, WEBSHIP_PT_panel)
 
     def register():
         bpy.types.Scene.webship_out_dir = bpy.props.StringProperty(
             name="Output folder", subtype='DIR_PATH', default="",
             description="Where the USD, textures, sidecar and report are written")
+        bpy.types.Scene.webship_lightmap_profile = bpy.props.EnumProperty(
+            name="Lightmap density", default="interior",
+            items=[("interior", "Interior", "Structure 16-40, props 8-20 texels per metre"),
+                   ("exterior", "Exterior", "Structure 8-40, props 4-16 texels per metre"),
+                   ("large_site", "Large site", "Structure 4-32, props 2-12 texels per metre"),
+                   ("product", "Product", "Structure 32-80, props 24-64 texels per metre")],
+            description="The scene profile whose texel density bands size each mesh's lightmap (as WebShip's "
+                        "lighting step does)")
         for c in _classes:
             bpy.utils.register_class(c)
 
@@ -71,3 +114,4 @@ if bpy is not None:
         for c in reversed(_classes):
             bpy.utils.unregister_class(c)
         del bpy.types.Scene.webship_out_dir
+        del bpy.types.Scene.webship_lightmap_profile

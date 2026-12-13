@@ -303,8 +303,9 @@ dans Blender ; le reste du manuel commence une fois la scène dans Unreal.
 
 WebShip ne lit pas le `.blend` lui-même. Le module **WebShip Export**, qui tourne dans Blender, écrit la scène en **USD**
 avec ses textures, plus un petit fichier compagnon, `webship_blender.json`, pour ce que l'USD ne transporte pas (rôles,
-valeurs des lampes, sons, matériaux cuits). WebShip importe l'USD dans Unreal en objets statiques ordinaires, leur donne
-des UV de lightmap, convertit les lampes, et les étapes habituelles prennent le relais.
+valeurs des lampes, sons, matériaux cuits, tailles de lightmap). WebShip importe l'USD dans Unreal en objets statiques
+ordinaires, utilise les UV de lightmap faites par le module (voir UV de lightmap), convertit les lampes, et les étapes
+habituelles prennent le relais.
 
 - **Blender 4.2 LTS ou plus récent.** En 4.2, l'exporteur écrit les objets répétés (la même chaise vingt fois) comme des
   copies séparées : la scène fonctionne, mais les fichiers sont plus gros et l'import plus lent. Un Blender plus récent
@@ -342,8 +343,9 @@ blender -b -Y D:\Scenes\Loft.blend --python C:\WebShip\Tools\blender\export_blen
 ```
 
 Options après `--` : `--scene <nom>`, `--no-bake` (pas de cuisson des matériaux), `--bake-variants N`,
-`--bake-cache <dossier>`, `--bake-device AUTO|GPU|CPU`. La dernière ligne affichée est `WEBSHIP_BLENDER_EXPORT PASS` ou
-`FAIL` avec la raison.
+`--bake-cache <dossier>`, `--bake-device AUTO|GPU|CPU`, `--lightmap-settings <interior|exterior|large_site|product ou un
+profil .json>`, `--no-lightmap-uvs` (voir UV de lightmap plus bas). La dernière ligne affichée est
+`WEBSHIP_BLENDER_EXPORT PASS` ou `FAIL` avec la raison.
 
 ### Que faire dans Blender
 
@@ -375,6 +377,35 @@ Options après `--` : `--scene <nom>`, `--no-bake` (pas de cuisson des matériau
   distance maximale du haut-parleur (15 m si elle n'est pas réglée). Un haut-parleur sans son est signalé et ignoré. Utilisez
   du WAV pour le son que vous voulez aussi entendre dans l'éditeur Unreal.
 - **Objets masqués.** Les objets masqués dans la vue ou désactivés pour le rendu ne sont pas exportés.
+
+### UV de lightmap
+
+La lumière cuite est rangée dans une seconde carte UV sans parties qui se chevauchent : les **UV de lightmap**. Le module
+la fabrique à l'export, sous le nom **wsLightmap** sur chaque maillage, et l'import de WebShip l'utilise comme canal de
+lightmap dans Unreal au lieu d'en générer un. La lumière est alors cuite dans la disposition faite dans Blender (par
+Lightmass aujourd'hui, par Cycles ensuite), et la même disposition arrive jusqu'à la page web.
+
+- **Taille.** Chaque maillage reçoit une résolution de lightmap tirée de la densité de texels du profil de scène, la règle
+  de l'étape d'éclairage de WebShip (intérieur : murs et sols de 2 m ou plus à 16-40 texels par mètre, objets plus petits
+  à 8-20). Les parties sont tenues à **2 texels d'écart** à la plus petite taille que reçoit une copie de ce maillage, et le
+  résultat est vérifié texel par texel, dans Blender puis sur l'USD exporté.
+- **Les objets placés plusieurs fois partagent une seule disposition** (vingt chaises, une carte UV de lightmap).
+- **Les modificateurs qui copient des faces** (Array, Mirror, Solidify, Geometry Nodes, Boolean...) empileraient les copies
+  au même endroit : ces objets sont figés à l'export pour que chaque copie ait sa place. Subdivision et modificateurs de
+  déformation restent.
+- **Les maillages de bibliothèques liées** sont exportés depuis une copie locale (les fichiers de la bibliothèque ne sont
+  pas touchés).
+- Un maillage que le module ne sait pas disposer proprement ne reçoit pas de wsLightmap : Unreal génère ses UV de lightmap
+  comme avant, et le rapport d'export le liste sous **Lightmap UVs**.
+
+Pour voir ou retoucher la disposition, appuyez sur **Make lightmap UVs** dans l'onglet **WebShip** (choisissez la densité
+sous **Lightmaps** : Interior, Exterior, Large site, Product) : chaque maillage reçoit wsLightmap dans le fichier ouvert, à
+regarder dans l'UV Editor, ajuster et enregistrer. L'export garde une wsLightmap toujours sans chevauchement à sa taille et
+refait les autres. Ne nommez pas wsLightmap votre propre carte UV de texture.
+
+Pour s'en passer : `--no-lightmap-uvs` à l'export headless (ou à `blender_intake.py`), ou `"blender_lightmap_uvs": false`
+dans le bloc `"lighting"` d'`intake.json` avant l'import (les UV wsLightmap sont alors ignorées et Unreal génère tous les
+canaux de lightmap).
 
 ### Les rôles : dire à WebShip ce qu'est un objet
 
@@ -457,6 +488,7 @@ chaîne s'exécute. Ajoutez `"intake": {"lighting": {"drop_blender_lights": ["No
 | Des objets manquent | Ils étaient masqués dans Blender, ou ont le rôle `hide` |
 | « USDImporter » non activé | Voir plus haut : projet ancien ; l'import l'active, puis redémarrez l'éditeur |
 | Une grosse scène prend très longtemps | La cuisson des matériaux domine : le second export réutilise le cache ; `--no-bake` pour un essai rapide (les matériaux retombent sur leur couleur) |
+| La cuisson signale « Lightmap UV are overlapping » sur un maillage Blender | Lisez **Lightmap UVs** dans le rapport d'export : un maillage listé là n'a pas reçu de wsLightmap et Unreal a généré ses UV. Appuyez sur **Make lightmap UVs**, regardez ce maillage dans l'UV Editor (parties superposées, milliers de petits morceaux), simplifiez-le ou dépliez-le vous-même dans wsLightmap, exportez à nouveau |
 
 ## 5. Matériaux et vitrages
 

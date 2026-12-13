@@ -293,8 +293,8 @@ Blender; the rest of the manual starts after the scene is in Unreal.
 
 WebShip does not read the `.blend` itself. The **WebShip Export** add-on, which runs inside Blender, writes the scene as a
 **USD** file with its textures, plus a small companion file, `webship_blender.json`, for what USD cannot carry (roles,
-lamp values, sounds, which materials were baked). WebShip imports the USD into Unreal as ordinary static meshes, gives
-them lightmap UVs, converts the lamps, and the usual steps run from there.
+lamp values, sounds, which materials were baked, lightmap sizes). WebShip imports the USD into Unreal as ordinary static
+meshes, uses the lightmap UVs the add-on made (see Lightmap UVs), converts the lamps, and the usual steps run from there.
 
 - **Blender 4.2 LTS or newer.** On 4.2 the exporter writes repeated objects (the same chair twenty times) as separate
   copies: the scene works but the files are bigger and the import slower. A newer Blender keeps them as one object
@@ -330,7 +330,9 @@ blender -b -Y D:\Scenes\Loft.blend --python C:\WebShip\Tools\blender\export_blen
 ```
 
 Options after `--`: `--scene <name>`, `--no-bake` (skip the material bake), `--bake-variants N`, `--bake-cache <folder>`,
-`--bake-device AUTO|GPU|CPU`. The last line it prints is `WEBSHIP_BLENDER_EXPORT PASS` or `FAIL` with the reason.
+`--bake-device AUTO|GPU|CPU`, `--lightmap-settings <interior|exterior|large_site|product or a profile .json>`,
+`--no-lightmap-uvs` (see Lightmap UVs below). The last line it prints is `WEBSHIP_BLENDER_EXPORT PASS` or `FAIL` with the
+reason.
 
 ### What to do in Blender
 
@@ -361,6 +363,33 @@ Options after `--`: `--scene <name>`, `--no-bake` (skip the material bake), `--b
   distance (15 m when none is set). A speaker with no sound is reported and skipped. Use WAV for the sound you also want
   to hear in the Unreal editor.
 - **Hidden objects.** Objects hidden in the viewport or switched off for rendering are not exported.
+
+### Lightmap UVs
+
+Baked light is stored in a second UV map with no overlapping parts: the **lightmap UVs**. The add-on makes it at
+export, as a UV map named **wsLightmap** on every mesh, and WebShip's import uses it as the lightmap channel in Unreal
+instead of generating one. The light is then baked into the layout made in Blender (by Lightmass today, by Cycles
+later), and the same layout reaches the web page.
+
+- **Size.** Each mesh gets a lightmap resolution from the scene profile's texel density, the rule WebShip's lighting
+  step uses (interior: walls and floors 2 m or more at 16-40 texels per metre, smaller objects at 8-20). The parts are
+  kept **2 texels apart** at the smallest size any copy of that mesh gets, and the result is checked texel by texel,
+  in Blender and again on the exported USD.
+- **Objects placed many times share one layout** (twenty chairs, one lightmap UV map).
+- **Modifiers that copy faces** (Array, Mirror, Solidify, Geometry Nodes, Boolean...) would stack copies on the same
+  spot: such objects are frozen at export, so every copy gets its own space. Subdivision and deforming modifiers stay.
+- **Linked library meshes** are exported from a local copy (the library files are not touched).
+- A mesh the add-on cannot lay out cleanly gets no wsLightmap: Unreal generates its lightmap UVs as before, and the
+  export report lists it under **Lightmap UVs**.
+
+To see or edit the layout, press **Make lightmap UVs** in the **WebShip** tab (choose the density under **Lightmaps**:
+Interior, Exterior, Large site, Product): every mesh gets wsLightmap in the open file, which you can look at in the UV
+Editor, adjust and save. The export keeps a wsLightmap that still has no overlap at its size and makes the others
+again. Do not give your own texture UV map the name wsLightmap.
+
+Turning it off: `--no-lightmap-uvs` on the headless export (or `blender_intake.py`), or `"blender_lightmap_uvs":
+false` in the `"lighting"` block of `intake.json` before the import (the wsLightmap UVs are then ignored and Unreal
+generates every lightmap channel).
 
 ### Roles: telling WebShip what an object is
 
@@ -439,6 +468,7 @@ Add `"intake": {"lighting": {"drop_blender_lights": ["Name"]}}` to the job for a
 | Objects missing | They were hidden in Blender, or have the role `hide` |
 | "USDImporter" not enabled | See above: older project; the import turns it on, then restart the editor |
 | A big scene takes very long | Material baking dominates: the second export reuses the cache; use `--no-bake` for a quick test (materials fall back to their colour) |
+| The bake warns "Lightmap UV are overlapping" on a Blender mesh | Read **Lightmap UVs** in the export report: a mesh listed there got no wsLightmap and Unreal generated its UVs. Press **Make lightmap UVs**, check that mesh in the UV Editor (overlapping parts, thousands of tiny pieces), simplify or unwrap it yourself into wsLightmap, export again |
 
 ## 5. Materials and glass
 

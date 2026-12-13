@@ -140,6 +140,8 @@ def build_export(ctx: Context, ps) -> StagePlan:
         blender = ctx.settings.get("blender_exe")
         if blender:
             argv += ["--blender", str(blender)]
+        if job.get("profile"):                       # its density bands size the wsLightmap UVs (lightmap_uv.py)
+            argv += ["--profile", str(job["profile"])]
         plan.cmds.append(Cmd("export", "Blender export (headless, blender_intake.py --export-only)", argv,
                              no_retry_codes=(EXIT_NO_RETRY,)))
         return plan

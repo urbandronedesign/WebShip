@@ -10,7 +10,8 @@ Run with the engine Python:
 
 What happens:
   1. A .blend is exported to USD first (export_from_blender: Blender headless, -b -Y, with Tools/blender/export_blend.py;
-     the WEBSHIP_BLENDER_EXPORT / WEBSHIP_BLENDER_BAKE lines are echoed). Blender: --blender, else machine.json
+     the WEBSHIP_BLENDER_EXPORT / _BAKE / _LIGHTMAPS lines are echoed; the wsLightmap UVs are sized by the profile's
+     density bands, --no-lightmap-uvs leaves them out). Blender: --blender, else machine.json
      blender_exe, else the newest 4.2+ in Program Files. The export goes to <data_root>\\exports\\<Name>\\ unless --out.
      --usd <file> reuses an export already made (the batch: its export stage ran Blender).
   2. --project: that project (it must be closed: one Unreal per project). Else <projects>\\<Name>, created from the
@@ -50,11 +51,20 @@ say = tm_intake.say
 
 EXPORT_SCRIPT = WEBSHIP / "Tools" / "blender" / "export_blend.py"
 EXPORT_TIMEOUT_S = 3 * 3600
-ECHO_TAGS = ("WEBSHIP_BLENDER_EXPORT", "WEBSHIP_BLENDER_BAKE")
+ECHO_TAGS = ("WEBSHIP_BLENDER_EXPORT", "WEBSHIP_BLENDER_BAKE", "WEBSHIP_BLENDER_LIGHTMAPS")
+PROFILES_DIR = WEBSHIP / "Plugins" / "WebShip" / "Templates" / "Profiles"
+
+
+def lightmap_settings_arg(profile: str | None) -> str | None:
+    """--lightmap-settings for the export: the scene profile's .json (its "bake" density bands size the lightmap UVs
+    the add-on makes, as the lighting step will size the lightmaps), else None (the add-on's interior defaults)."""
+    f = PROFILES_DIR / f"{profile or 'interior'}.json"
+    return str(f) if f.is_file() else None
 
 
 def blender_command(blender_exe: str | Path, blend: Path, out_dir: Path, scene: str | None = None,
-                    bake_variants: str | None = None, no_bake: bool = False, bake_cache: str | None = None) -> list[str]:
+                    bake_variants: str | None = None, no_bake: bool = False, bake_cache: str | None = None,
+                    lightmap_settings: str | None = None, no_lightmap_uvs: bool = False) -> list[str]:
     """The headless export command. ALWAYS -b (no window) and -Y (auto-run scripts off: a downloaded .blend can carry
     Python); the export script's own options come after "--"."""
     cmd = [str(blender_exe), "-b", "-Y", str(blend), "--python", str(EXPORT_SCRIPT), "--", "--out", str(out_dir)]
@@ -66,6 +76,10 @@ def blender_command(blender_exe: str | Path, blend: Path, out_dir: Path, scene: 
         cmd += ["--no-bake"]
     if bake_cache:
         cmd += ["--bake-cache", str(bake_cache)]
+    if no_lightmap_uvs:
+        cmd += ["--no-lightmap-uvs"]
+    elif lightmap_settings:
+        cmd += ["--lightmap-settings", str(lightmap_settings)]
     return cmd
 
 
@@ -73,7 +87,7 @@ def run_blender_export(blend: str | Path, out_dir: str | Path, blender_exe: str 
                        timeout_s: int = EXPORT_TIMEOUT_S, **options) -> dict:
     """Blender headless on the .blend: {"usd": Path, "export": <PASS line>, "bake": [<BAKE lines>], "lines": [...]}.
     Raises RuntimeError with Blender's own FAIL line (or why there is none). options: scene, bake_variants, no_bake,
-    bake_cache (passed to Tools/blender/export_blend.py)."""
+    bake_cache, lightmap_settings, no_lightmap_uvs (passed to Tools/blender/export_blend.py)."""
     blend, out_dir = Path(blend), Path(out_dir)
     if blender_exe is None:
         found = machine.find_blender()
@@ -287,7 +301,8 @@ def write_intake(uproject: Path, source: Path, usd: Path, result: dict, proof: d
     data.setdefault("steps", {})["import"] = {
         "done": now, "report": result.get("report"), "importer": "usd", "seconds": result.get("seconds"),
         "static_mesh_actors": c.get("static_mesh_actors"), "meshes": c.get("meshes"),
-        "lightmap_ready": c.get("lightmap_ready"), "lightmap_from_uv0": lm.get("from_uv0"),
+        "lightmap_ready": c.get("lightmap_ready"), "lightmap_from_blender": lm.get("from_blender", 0),
+        "lightmap_from_uv0": lm.get("from_uv0"),
         "lightmap_from_geometry": lm.get("from_geometry"), "lightmap_left_to_audit": lm.get("left_to_audit"),
         "skeletal": len(result.get("flatten", {}).get("skeletal", [])), "map_bytes": proof.get("bytes"),
         **sidecar_counts(result)}
@@ -314,6 +329,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--bake-variants", help="a .blend: passed to the export script (material bake variants)")
     ap.add_argument("--no-bake", action="store_true", help="a .blend: no material bake")
     ap.add_argument("--bake-cache", help="a .blend: the export script's bake cache folder")
+    ap.add_argument("--no-lightmap-uvs", action="store_true",
+                    help="a .blend: no wsLightmap UVs from Blender (Unreal generates every lightmap channel, as before)")
     ap.add_argument("--usd", help="a .blend whose export already exists: import this .usdc, run no Blender (the batch)")
     ap.add_argument("--export-only", action="store_true", help="a .blend: export and stop (the batch's export stage)")
     ap.add_argument("--result", help="with --export-only: write {ok, usd, reason} here (the batch reads it)")
@@ -338,7 +355,9 @@ def main(argv: list[str] | None = None) -> int:
             out = Path(args.out) if args.out else default_export_dir(args.name or usd_intake.name_for(str(source)))
             try:
                 usd = export_from_blender(source, out, args.blender, scene=args.scene, bake_variants=args.bake_variants,
-                                          no_bake=args.no_bake, bake_cache=args.bake_cache)
+                                          no_bake=args.no_bake, bake_cache=args.bake_cache,
+                                          lightmap_settings=lightmap_settings_arg(args.profile),
+                                          no_lightmap_uvs=args.no_lightmap_uvs)
             except Exception as e:  # noqa: BLE001 - the batch reads the reason from the result file
                 if args.result:
                     write_result(args.result, {"ok": False, "usd": None, "udatasmith": None, "reason": str(e)[:1500]})
@@ -377,7 +396,8 @@ def main(argv: list[str] | None = None) -> int:
         say(f"  lights: {li['converted']} converted ({li['units']}), unmatched actors {li['actors_without_row']}, "
             f"rows {li['rows_without_actor']}, dome removed {li['removed']['dome']}, sun removed {li['removed']['sun']}")
     say(f"  {result['import']['imported']} imported actors -> {fl['static_mesh_actors']} StaticMeshActors; "
-        f"lightmap UVs: {lm['from_uv0']} from UV0, {lm['from_geometry']} from geometry, {lm['already']} already, "
+        f"lightmap UVs: {lm.get('from_blender', 0)} from Blender, {lm['from_uv0']} from UV0, "
+        f"{lm['from_geometry']} from geometry, {lm['already']} already, "
         f"{lm['left_to_audit']} left to the audit; skeletal left: {len(fl['skeletal'])}")
     proof = run_prove(uproject, map_path, {k: result["counts"][k] for k in ("static_mesh_actors", "lightmap_ready")})
     c = proof["counts"]

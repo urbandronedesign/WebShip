@@ -11,6 +11,13 @@ What it does, in memory (it never saves your `.blend`, and puts back what it tou
   current frame; armatures and lattices are left out; curves and text with a surface become meshes;
 - gives every mesh without a UV map one (smart UV project); linked meshes that cannot be edited are
   instanced from a local copy;
+- gives every exported mesh a lightmap UV map, `wsLightmap` (`webship_export/lightmap_uv.py`,
+  `Docs/PLAN_BLENDER_BAKE.md` C1): one layout per mesh data block (instances share it), sized by the scene profile's
+  texel density bands (the lighting step's rule), islands 2 texels apart at the smallest resolution any placement
+  gets, checked texel by texel (conservative raster, as Lightmass) in Blender and again on the written USD; objects
+  whose modifiers can duplicate faces (array, mirror, solidify, geometry nodes, ...) are frozen first and linked meshes
+  are exported from local copies. The sidecar's `lightmaps` block gives the Unreal intake the resolution and the UV
+  area by which it finds the channel; a mesh that cannot be laid out cleanly is listed and left to Unreal;
 - exports USD (instancing kept, render evaluation, lights, cameras, textures) and checks every USD argument
   against the running Blender's operator; arguments it does not have are listed in the report;
 - writes `webship_blender.json` (roles, lights, materials, cameras, speakers), `export_report.json` / `.md`.
@@ -34,13 +41,16 @@ duplicate (`webship_export/material_bake.py`, rules in its docstring):
 1. Zip the `webship_export` folder (the zip must contain `blender_manifest.toml` at its top level), or use
    `blender --command extension build --source-dir Tools/blender/webship_export`.
 2. Blender: Edit > Preferences > Get Extensions > the arrow menu > Install from Disk, pick the zip.
-3. 3D View sidebar (N) > WebShip tab: choose an output folder, press Export for WebShip.
+3. 3D View sidebar (N) > WebShip tab: choose an output folder, press Export for WebShip. **Make lightmap UVs** (with
+   the **Lightmaps** density profile) puts wsLightmap on the open file to inspect or edit; the export keeps a wsLightmap
+   that still bakes cleanly and makes the others again.
 
 ## Run headless
 
 ```
 blender -b -Y <file.blend> --python Tools/blender/export_blend.py -- --out <dir> [--scene <name>]
         [--no-bake] [--bake-cache <dir>] [--bake-device AUTO|GPU|CPU] [--bake-variants N]
+        [--no-lightmap-uvs] [--lightmap-mode auto|refresh] [--lightmap-settings <profile name or .json>]
 ```
 
 `-Y` keeps auto-run scripts off: a downloaded `.blend` can carry Python. The last line printed is
@@ -54,6 +64,7 @@ blender -b -Y <file.blend> --python Tools/blender/export_blend.py -- --out <dir>
 
 ```
 python Tools/blender/tests/test_sidecar.py                                              # no Blender needed
+python Tools/blender/tests/test_lightmap_uv.py                                          # no Blender needed
 blender -b -Y --factory-startup --python Tools/blender/tests/test_export.py             # builds a scene in code
 blender -b -Y --factory-startup --python Tools/blender/tests/test_material_bake.py      # the material bake
 ```

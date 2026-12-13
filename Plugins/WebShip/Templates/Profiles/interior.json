@@ -19,6 +19,8 @@
     }
   },
   "web": {
+    "texture_cap": 1024,
+    "normal_cap": 512,
     "budgets": {"download_mb": 250, "draw_calls": 900, "mpix": 120}
   },
   "prep": {

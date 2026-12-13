@@ -91,7 +91,7 @@ glTF exporter sees. The collision export and `compress.mjs` read the same block:
 | `max_tris` | 20000 | Non-foliage meshes above it are exported at their first LOD under it |
 | `grass_keep` | 0.15 | Share of the grass instances kept, play zone only, at their lightest real LOD |
 | `play_plant_lod` | 2 | LOD of impostor plants in the play zone; outside it they export as their impostor cards |
-| `texture_cap` | 2048 | Largest texture side after compression (`--cap` wins) |
+| `texture_cap` | 2048; the profile's when it has one (interior: 1024) | Largest texture side after compression (`--cap` wins). A profile's `"web"` section (`Templates/Profiles/<profile>.json`) gives defaults for any key of this table, e.g. interior's `texture_cap` 1024 and `normal_cap` 512; intake.json `"web"` wins key by key, so a project made by the batch, which has no `"web"`, still gets the Quest caps |
 | `instance_min` | 4 | Fewest copies of a mesh under one parent that `compress.mjs` turns into one `EXT_mesh_gpu_instancing` node (`--instance-min` wins) |
 | `near_radius_m` | 20 | Radius around the start point, in metres, within which geometry counts as "near" in `scene_c/manifest.json` (the loading screen's near-first figures; `--near-m` wins) |
 | `file_limit_mb`, `site_limit_mb` | 100, 1024 | The GitHub Pages limits `compress.mjs` checks after the write (a published file, the whole site); exit 3 when over. `--file-limit-mb` / `--site-limit-mb` win |

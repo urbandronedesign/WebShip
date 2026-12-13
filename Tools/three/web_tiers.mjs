@@ -32,6 +32,27 @@ export function encodingKey(p, size, colourCap) {
   return `${family(p)}|${p.mode}|${p.rdo ? 1 : 0}|${ceil4(Math.round(w * k))}x${ceil4(Math.round(h * k))}`;
 }
 
+// ---- the profile's "web" keys (texture_cap, normal_cap, ...): defaults under intake.json "web", which wins key by key (and
+// the command line over both). A project made by the batch has no "web" in its intake, and the compressor's own fallback
+// (texture_cap 2048) is a desktop number: SerreBatch3 (interior, Quest tier) came out at 794 Mpix for a 120 budget and
+// 355 MB for 250, where the hand-tuned Serre_GRP01 (1024 / 512) is 259 / 161. "budgets" is read by budgetsFor, not here.
+// -> { web: the merged keys, from: a label for the log }
+export function webKeysFor(profileDir, intake) {
+  const own = (intake && intake.web) || {};
+  const name = intake && intake.profile;
+  let prof = {}, from = 'no profile';
+  if (name && /^[\w-]+$/.test(name)) {
+    try {
+      const j = JSON.parse(fs.readFileSync(path.join(profileDir, `${name}.json`), 'utf8'));
+      prof = { ...(j.web || {}) }; delete prof.budgets;
+      from = Object.keys(prof).length ? `profile ${name}` : `profile ${name} (no web keys)`;
+    } catch { from = `profile ${name} unreadable`; }
+  }
+  const ownKeys = Object.keys(own).filter(k => k !== 'budgets' && own[k] !== null && own[k] !== '');
+  if (ownKeys.length) from += `, intake ${ownKeys.join(' ')}`;
+  return { web: { ...prof, ...Object.fromEntries(ownKeys.map(k => [k, own[k]])) }, from };
+}
+
 // ---- budgets
 // profile name -> its budgets {download_mb, draw_calls, mpix}; web = intake.json "web" (its "budgets" overrides one item)
 export function budgetsFor(profileDir, intake) {

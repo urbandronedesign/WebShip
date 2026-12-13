@@ -46,12 +46,12 @@ import { classifyTextures, materialExtents, mipFilter, ktx2Info, CLASSES, POLICY
 import { planMerge, applyMerge, unsharePrimitives, variantsNamesOf, MERGE_DEFAULTS } from './merge_static.mjs';
 import { applyCull, CULL_DEFAULTS } from './cull_small.mjs';
 import { autoCell, AUTO_CELL } from './viewer/reflections.js';
-import { TIER_DEFAULTS, BUDGET_ITEMS, encodingKey, budgetsFor, checkBudgets, shareFiles, foliageSplit } from './web_tiers.mjs';
+import { TIER_DEFAULTS, BUDGET_ITEMS, encodingKey, budgetsFor, webKeysFor, checkBudgets, shareFiles, foliageSplit } from './web_tiers.mjs';
 
 const args = process.argv.slice(2);
 const project = args[0];
 const opt = (name, def) => { const i = args.indexOf('--' + name); return i > 0 ? args[i + 1] : def; };
-// --cap, else <Project>/WebShip/intake.json "web": {"texture_cap"} (Quest 3: 1024), else 2048
+// --cap, else <Project>/WebShip/intake.json "web": {"texture_cap"}, else the profile's "web" texture_cap (interior: 1024), else 2048
 // one read, BOM-tolerant (PowerShell 5.1's -Encoding UTF8 writes one, and a silent fallback to the defaults once compressed
 // Serre without its texture cap: 353 MB instead of 232); unreadable = a loud warning, not silence
 const intakeAll = (() => {
@@ -60,7 +60,8 @@ const intakeAll = (() => {
   try { return JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, '')); }
   catch (e) { console.warn(`WARN intake.json unreadable (${e.message}): the defaults apply (no profile, no web keys)`); return {}; }
 })();
-const intakeWeb = intakeAll.web || {};
+const PROFILE_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'Plugins', 'WebShip', 'Templates', 'Profiles');
+const { web: intakeWeb, from: webKeysFrom } = webKeysFor(PROFILE_DIR, intakeAll);   // the profile's "web" keys, intake's over them
 const cap = Number(opt('cap', intakeWeb.texture_cap || 2048));
 const instanceMin = Number(opt('instance-min', intakeWeb.instance_min || 4));
 const normalCap = Number(opt('normal-cap', intakeWeb.normal_cap || POLICY_DEFAULTS.normal_cap));
@@ -68,6 +69,7 @@ const intakeZones = intakeAll.zones || null;
 const webCfg = { ...intakeWeb, normal_cap: normalCap };
 const numOr = (v, d) => (v === undefined || v === null || v === '' ? d : Number(v));
 const colorMode = opt('color', 'etc1s');
+console.log(`web keys: ${webKeysFrom}; colour cap ${cap}, normal cap ${normalCap}`);
 // (intakeAll: read above)
 if (!project) { console.error('usage: node compress.mjs <Project> [--cap 2048] [--color etc1s|uastc]'); process.exit(2); }
 
@@ -660,7 +662,7 @@ const limits = { fileLimitMB: fileLimit / MB, siteLimitMB: siteLimit / MB, files
 // web budgets of the profile (Quest tier): download = scene_c/ without the light layers (loaded on demand) + the data files the
 // first load reads; draw calls; colour Mpix after the cap. A WARN, never a failure.
 const budgets = (() => {
-  const { limits: lim, from } = budgetsFor(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'Plugins', 'WebShip', 'Templates', 'Profiles'), intakeAll);
+  const { limits: lim, from } = budgetsFor(PROFILE_DIR, intakeAll);
   const dl = [...sceneFiles.filter(f => !/^layers([\\/]|\.json$)/.test(path.relative(outDir, f.path))), ...dataFiles].reduce((n, f) => n + f.size, 0);
   const c = checkBudgets(lim, { download_mb: +(dl / MB).toFixed(1), draw_calls: questDrawCalls, mpix: +questMpix.toFixed(1) });
   return { profile: intakeAll.profile || null, from, ...c, foliage: questFoliage };

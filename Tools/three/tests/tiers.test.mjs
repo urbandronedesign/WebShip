@@ -12,7 +12,7 @@ import { Document, NodeIO } from '@gltf-transform/core';
 import sharp from 'sharp';
 import { chooseTier } from '../viewer/quality.js';
 import { createProgress, applyManifest, fileKey, collapseDots } from '../viewer/loading.js';
-import { BUDGET_DEFAULTS, budgetsFor, checkBudgets, encodingKey } from '../web_tiers.mjs';
+import { BUDGET_DEFAULTS, budgetsFor, webKeysFor, checkBudgets, encodingKey } from '../web_tiers.mjs';
 import { classifyTextures } from '../texture_policy.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -63,6 +63,17 @@ test('budgets per profile: the four shipped profiles carry web.budgets; unknown 
   assert.deepEqual(budgetsFor(PROFILES, { profile: '../interior' }).limits, BUDGET_DEFAULTS);   // a name, never a path
   const o = budgetsFor(PROFILES, { profile: 'product', web: { budgets: { draw_calls: 777 } } }).limits;   // intake overrides one item
   assert.deepEqual(o, { download_mb: 150, draw_calls: 777, mpix: 60 });
+});
+
+test('web keys: the interior profile caps the Quest tier (a batch-made project has no intake "web"); intake wins key by key', () => {
+  const none = webKeysFor(PROFILES, { profile: 'interior' });
+  assert.equal(none.web.texture_cap, 1024); assert.equal(none.web.normal_cap, 512);
+  assert.equal(none.web.budgets, undefined);                                   // budgets are budgetsFor's
+  const own = webKeysFor(PROFILES, { profile: 'interior', web: { texture_cap: 2048, grass_keep: 0.15 } }).web;
+  assert.equal(own.texture_cap, 2048); assert.equal(own.normal_cap, 512); assert.equal(own.grass_keep, 0.15);
+  assert.deepEqual(webKeysFor(PROFILES, {}).web, {});
+  assert.deepEqual(webKeysFor(PROFILES, { profile: '../interior' }).web, {}); // a name, never a path
+  assert.equal(webKeysFor(PROFILES, { profile: 'interior', web: { texture_cap: null } }).web.texture_cap, 1024);
 });
 
 test('encoding key: the same under both caps for a small texture and a lightmap, different above the lower cap', () => {

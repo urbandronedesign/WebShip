@@ -113,6 +113,9 @@ def check(udatasmith: str | Path, tm_path: str | Path | None = None, tm_inventor
     """tm_path: the project's .tm, read for the "tm-lost-<feature>" issues (fidelity.lost_issues); tm_inventory: an
     inventory already read (tm_intake reads it once for intake.json too); tm_error: why the caller could not read it
     (class + fixed reason, no path), reported as "tm-unreadable". None of them: only what the XML shows."""
+    if str(udatasmith).lower().endswith((".usd", ".usda", ".usdc", ".usdz")):
+        from webship import check_usd       # the USD reader (B3): same facts dictionary, from the sidecar + the stage
+        return check_usd.check(udatasmith)
     path = Path(udatasmith)
     root_dir = path.parent
     scene = ET.parse(path).getroot()
@@ -334,8 +337,11 @@ def check(udatasmith: str | Path, tm_path: str | Path | None = None, tm_inventor
 def to_markdown(facts: dict, classification: dict | None = None) -> str:
     mark = {"ok": "OK", "warn": "WARN", "fail": "FAIL", "info": "info"}
     lines = [f"# Scene check: {Path(facts['file']).name} ({mark[facts['status']]})", "",
-             f"Exported by {facts['host']} {facts['host_version']} (Datasmith SDK {facts['sdk']}). Triangle counts are "
-             "estimates from file sizes (about +-40%); the import survey gives exact numbers.", ""]
+             (f"Exported by {facts['host']} {facts['host_version']} ({facts['sdk']}). Triangle counts are "
+              + ("exact (read from the stage)." if facts.get("triangles_exact") else "estimates from the file size.")
+              + " The import survey gives the final numbers.") if facts.get("sdk", "").startswith("USD") else
+             (f"Exported by {facts['host']} {facts['host_version']} (Datasmith SDK {facts['sdk']}). Triangle counts are "
+              "estimates from file sizes (about +-40%); the import survey gives exact numbers."), ""]
     if classification:
         lines += [f"**Scene type: {classification['profile']}** (confidence {classification['confidence']:.0%})"
                   + (" - please confirm" if classification.get("ask") else ""), ""]
@@ -349,7 +355,7 @@ def to_markdown(facts: dict, classification: dict | None = None) -> str:
         lines += [f"- duplicate on its twin: {kept} / {dup}" for kept, dup in facts["duplicates"][:20]]
     lines += ["", "## Inventory", "",
               f"- Meshes: {facts['meshes']} unique, {facts['placed_copies']:,} placed copies, "
-              f"{facts['veg_instances']:,} vegetation instances; ~{facts['triangles_placed_est'] / 1e6:.1f} M triangles placed (estimate)",
+              f"{facts['veg_instances']:,} vegetation instances; ~{facts['triangles_placed_est'] / 1e6:.1f} M triangles placed" + ("" if facts.get("triangles_exact") else " (estimate)"),
               f"- Cameras: {len(facts['cameras'])} ({', '.join(c['label'] for c in facts['cameras'][:8])}), "
               f"spread {facts['camera_span_m'][0]} x {facts['camera_span_m'][1]} m",
               f"- Scene radius around the cameras (without backdrops): half the objects within {facts['radius_m']['p50']} m, "

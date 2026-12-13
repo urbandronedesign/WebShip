@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "blender": "5.3.0",
+  "scene": "mini",
+  "units": {"system": "METRIC", "scale_length": 1.0, "usd_meters_per_unit": 1.0, "up_axis": "Z"},
+  "usd": "mini.usda",
+  "objects": {
+    "/root/wall": {"role": "none", "frozen_from_rig": false, "blender_object": "wall", "kind": "mesh", "mesh_prim": "/root/wall/Quad"}
+  },
+  "lights": {
+    "lamp": {"type": "POINT", "power_w": 60.0, "color": [1, 1, 1], "size": 0.1, "prim": "/root/lamp/Light", "xform": "/root/lamp"},
+    "sun": {"type": "SUN", "power_w": 1.0, "color": [1, 1, 1], "size": 1.0, "prim": "/root/sun/Light", "xform": "/root/sun"}
+  },
+  "materials": {
+    "paint": {"kind": "baked", "prim": null, "mode": "uv", "textures": {"base_color": "textures/paint.png"}},
+    "pane": {"kind": "baked", "constants": {"opacity": 0.4}, "textures": {}}
+  },
+  "cameras": [{"name": "cam", "prim": "/root/cam/Camera", "xform": "/root/cam", "active": true}],
+  "sounds": [],
+  "material_atlases": []
+}

@@ -1,0 +1,142 @@
+# Plan: baking Blender scenes in Cycles, headless, triggered from WebShip
+
+Status: **proposed 2026-12-13**, decisions BC1–BC8 open (section 8). Spike SB2 (Cycles lightmaps + Unreal preview on
+the Classroom, `E:\UE5Projects\BlendCycles`) is running: its numbers fill section 2 and may change the sizes in
+section 6. Builds on [PLAN_BLENDER.md](PLAN_BLENDER.md) (USD intake, WebShip Export add-on, sidecar, material bake).
+
+## 1. Goal
+
+The best light a Blender scene can have on the web and in the Quest app: **the lighting the artist set up in Blender,
+rendered by Cycles**, baked into lightmaps, with the WebShip quality controls around it. WebShip (the panel, the menu,
+`tm-step`, the batch) starts the bake; Blender runs headless; the result goes into the existing web export and the
+native Quest app, and an Unreal preview map shows it for review.
+
+Two promises:
+- **Fidelity to Cycles.** Every bake is judged against a Cycles render of the original `.blend` from the same camera
+  (owner's rule). The Lightmass bake stays as the fallback and the A/B reference.
+- **No hand work in Blender.** The artist does not unwrap, bake or pack anything: WebShip prepares a temporary copy
+  of the scene in memory and never saves the `.blend`.
+
+## 2. Facts this plan rests on
+
+- **Unreal cannot use outside lightmaps** in its lighting system: Lightmass writes them into the map's built data.
+  So Cycles lightmaps serve the **web export and the native Quest app** (webxr-to-native runs the same viewer), and an
+  **Unreal preview map** (unlit material: base colour × Cycles lightmap on the lightmap UV) for review. The Unreal
+  level and the Unreal Quest app (WebShipXR) keep Lightmass.
+- **The viewer already decodes Unreal's HQ lightmap format**, directional (coefficient 0: log luminance + colour,
+  coefficient 1: dominant direction, `Tools/three/viewer/lightmap_decode.js`), per-node scale/bias into shared
+  atlases, instanced copies through a data texture, and light layers (`light_layers.js`). If Cycles results are
+  **encoded into the same format**, the viewer, light switches, compression and the Quest app need no new path.
+- **Cycles bakes per object** into an image on a UV map. It has no directional bake, no per-instance tiles and no
+  adaptive sampling for bakes; it has OptiX, light linking (Blender 4.0+), and OpenImageDenoise.
+- From spike SB1 and the Blender plan: the add-on already freezes rigs, adds missing UVs, bakes non-Principled
+  materials, writes a sidecar, and runs on Blender 4.2 LTS to 5.3. The Classroom has 56 collection instances, 860
+  placed meshes, 1.2 M triangles.
+- **Spike SB2 (running):** to be filled with bake time, texel counts, file sizes, the Unreal preview and the
+  side-by-side (Cycles render | Cycles lightmaps | Lightmass).
+
+## 3. Do we need a Blender plugin?
+
+**Yes, and we already have it: the WebShip Export add-on grows into "WebShip for Blender"**, one extension with three
+modules sharing one code path for the button and for headless runs:
+
+| Module | Does | Status |
+| --- | --- | --- |
+| `export` | USD + sidecar, rigs frozen, UVs added, roles, lights, cameras, speakers | done (Blender plan steps 2-6) |
+| `material_bake` | non-Principled materials to PBR textures | done (step 4) |
+| `light_bake` (new) | lightmap UVs, light bake in Cycles, encode, pack, layers | this plan |
+
+Scene preparation has to run inside Blender: realising instances, packing lightmap UVs, reading Cycles lights and
+light linking, rendering with Cycles. A standalone script would duplicate the add-on; a second add-on would split
+one contract in two. The UI part stays small: a **WebShip** sidebar panel with *Export*, *Bake preview* (a quick,
+low-sample bake viewed in Blender's own viewport, so the artist can judge lightmap resolution before the long bake),
+and role tags. Everything else is driven by WebShip.
+
+## 4. Architecture
+
+```
+Unreal editor (WebShip panel / menu)  ─┐
+tm-step.ps1 -Step cyclesbake            ├─► Tools/blender/bake_blend.py job.json ─► blender -b -Y scene.blend
+batch stage "cyclesbake" (slot gpu)    ─┘        (the same runner pattern as export_blend.py / blender_intake.py)
+                                                         │
+                         WebShip for Blender: light_bake │  prepare (in memory) → lightmap UVs → bake (OptiX)
+                                                         │  → denoise + dilate + stitch → encode UE HQ → pack
+                                                         ▼
+          <Project>/WebShip/cycles/  lightmaps (KTX2 later), bake.json (atlases, per-node scale/bias, layers, stats)
+                                                         │
+   export-all.ps1 step "cyclesmaps": swaps the lightmaps of scene.glb / scene_c  ─►  viewer, native Quest app
+   Unreal: /Game/Maps/<map>_CyclesPreview (unlit preview material)                 ─►  review in the editor
+```
+
+- **Contract: `job.json` in, `bake.json` + `WEBSHIP_BLENDER_LIGHTBAKE PASS|FAIL` out**, as for the export. The job
+  names the `.blend`, scene, quality preset, texel density bands (the profile's `bake` key), layers, output folder,
+  device. Progress lines (`WEBSHIP_BLENDER_PROGRESS n/N object`) let the Unreal panel show a progress bar through
+  the same Slate-tick watcher the Blender import uses.
+- **Same lightmap UVs everywhere.** The light bake makes the lightmap UV channel (`WSLightmap`) in Blender, the USD
+  carries it, and the Unreal intake uses it as the lightmap channel instead of generating one. Lightmass and Cycles
+  then bake into identical layouts, the A/B is exact, and the web export swaps textures without touching geometry.
+- **Where it runs:** the build node's GPU slot (shared with GPU Lightmass: one GPU bake at a time), or the artist's
+  workstation from the panel.
+
+## 5. Bake quality: what "best" means and how each part gets there
+
+| Part | Approach |
+| --- | --- |
+| What is baked | **Irradiance**: Cycles DIFFUSE, direct + indirect, colour off, linear float (EXR), so materials stay sharp in the viewer and lightmaps can be lower resolution than textures |
+| Directional detail | Normal maps and bevels must react to baked light, as with Unreal's HQ lightmaps. Three extra bakes against the tangent-space basis normals (radiosity normal mapping), fitted to Unreal's coefficient 1 (dominant direction): the viewer decodes it already |
+| Lightmap UVs | Blender's exact-shape island packing, margin from the resolution (2+ texels), one UV per mesh data block; texel density per class from the profile bands (structure 16-40 texels/m, props 8-20, ...), the same rules as the bake audit |
+| Instances | Geometry stays shared; **each placement gets its own atlas tile** (per-node scale/bias, as Unreal does). For the bake, placements are realised in the temporary copy and their UVs offset into their tile |
+| Noise | High samples (preset: Preview 64, Production 512, Final 2048), OptiX, then OpenImageDenoise guided by baked albedo and normal (also in UV space), the existing WebShip lightmap denoise as a second pass |
+| Seams and bleeding | Dilation into the margin, seam stitching (average texels across UV seams of the same edge), lightmap audit on the result |
+| Glass, cut-outs, emissive | Glass and cut-outs as decided by `usd_glass` (light passes, shadows tinted); emissive lamp shades light the room |
+| Light switches | One bake per light group with Cycles light linking (base = sun + sky, then each group alone), the same layers contract as Unreal's `bakelayers`, so the viewer's Lights menu works unchanged |
+| Reflections | Probes rendered by Cycles (equirectangular cameras at the probe positions) instead of Unreal captures: reflections then match the Cycles look too |
+| Sky and sun | Blender's own world and sun by default (the artist's lighting); WebShip's sky preset only when asked, as in the Blender plan |
+| Validation | Viewer shots against Cycles renders from the same cameras: median luminance within a third of a stop, SSIM threshold, lightmap black share and noise from the lightmap audit |
+
+## 6. Workstreams, order and size
+
+| # | Work | Size | Gate |
+| --- | --- | --- | --- |
+| C0 | Spike SB2 (running): Cycles lightmaps on the Classroom, Unreal preview, side-by-side | 1 d | the side-by-side; go / no-go |
+| C1 | Lightmap UVs in Blender (`WSLightmap`, density bands, packing, per-placement tiles) + Unreal intake uses them | 1.5 d | Lightmass on the Classroom bakes from Blender's UVs with no overlap warnings |
+| C2 | `light_bake` core: bake job, realise, irradiance bake, denoise, dilate, stitch, `bake.json`, the runner and its PASS line | 2 d | Classroom bake within budget; lightmap audit black share ≤ 0.03, noise below Lightmass's |
+| C3 | Encode to Unreal HQ format (coefficient 0) + `export-all` step `cyclesmaps` | 1 d | viewer shows the Cycles bake; luminance within a third of a stop of the Cycles render |
+| C4 | Directional term (3 basis bakes, coefficient 1) | 1.5 d | normal-mapped walls and floor react like Unreal's directional lightmaps |
+| C5 | Unreal preview map (unlit material, per-object instances) + panel button + progress | 1 d | owner reviews the preview in the editor |
+| C6 | Light layers by light linking + Cycles-rendered probes | 2 d | Lights menu works on a Cycles bake; reflections match |
+| C7 | Pipeline: `tm-step -Step cyclesbake`, batch stage, intake option `lighting.baker: "cycles" | "lightmass"`, installer checks, docs (manual EN/FR) | 1 d | a `.blend` batch job baked by Cycles end to end |
+| C8 | Validation on three scenes (Classroom, an Archiviz-type Principled interior, an exterior), Lightmass vs Cycles | 1 d | one report, the owner's look on desktop and headset |
+
+About 12 days after the spike, one opus agent per hard step (C1, C2, C4, C6), sonnet for wiring and docs, orchestrated
+as before; Blender runs can go in parallel, Unreal runs are serialised per project.
+
+## 7. Risks
+
+- **Bake time.** Per-object Cycles bakes with high samples on hundreds of placements: mitigated by density bands,
+  per-object caching (hash of the object, its materials and the lights that reach it), Preview preset for iteration,
+  and the build node's GPU.
+- **Memory on big scenes** (realised instances): bake in batches of objects, one atlas at a time.
+- **UV-space denoising** can smear across chart borders: albedo/normal guides, dilation before denoising, a seam test.
+- **Blender API drift** across 4.2–5.x (as the exporter found): arguments checked at run time; the light bake needs
+  Blender 4.2+ (light linking from 4.0).
+- **Two bakers to maintain.** The contract (`bake.json` = the same lightmap model as Unreal's) keeps the viewer, layers
+  and checks shared; only the producer differs.
+
+## 8. Decisions to take
+
+| # | Decision | Recommendation |
+| --- | --- | --- |
+| BC1 | Where Cycles lightmaps go | Web export + native Quest app + an Unreal preview map; the Unreal level and the WebShipXR app keep Lightmass |
+| BC2 | Default baker for Blender scenes | Lightmass until C3's gate passes on the three scenes, then **Cycles by default** for Blender scenes (intake `lighting.baker`) |
+| BC3 | Output format | Encode into Unreal's HQ directional format (no new viewer path; layers, compression, Quest unchanged) |
+| BC4 | Instances | Shared geometry, one atlas tile per placement (realised only inside the bake copy) |
+| BC5 | Quality presets | Preview 64 spp (minutes, for iteration and the panel's *Bake preview*), Production 512, Final 2048 + directional |
+| BC6 | The add-on | Extend WebShip Export into **WebShip for Blender** (one extension: export, material bake, light bake) |
+| BC7 | Lighting source | The artist's Blender lights and world by default; WebShip sky presets on request |
+| BC8 | Reflections | Cycles-rendered probes from C6 on; Unreal captures until then |
+
+## 9. Out of scope
+
+Animated lighting, volumetrics and caustics in lightmaps (Cycles bakes surfaces only), baking for the Unreal level
+itself, EEVEE as a baker, Blender versions before 4.2.

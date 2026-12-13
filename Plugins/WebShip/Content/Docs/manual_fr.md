@@ -61,6 +61,7 @@ WebShip fonctionne sous **Windows 10 ou 11** avec **Unreal Engine 5.9**.
 | Google Chrome | facultatif | Captures d'écran de l'export et cartes d'imposteurs de la végétation |
 | [FFmpeg](https://ffmpeg.org) | facultatif | Compresse les sons Twinmotion pour le web (environ 10 fois plus petits). Sans lui, les fichiers WAV d'origine sont livrés |
 | Twinmotion 2026.2 (2025.2 fonctionne aussi) | facultatif | Partir d'une scène Twinmotion ou SketchUp |
+| Blender 4.2 LTS ou plus récent | facultatif | Partir d'une scène `.blend` (chapitre 4 bis). L'installateur l'ajoute avec le module WebShip Export |
 | Android SDK, NDK et JDK 21 | facultatif | Uniquement pour l'APK Quest Unreal. La page web n'en a pas besoin |
 
 ### Installer sur une machine (une fois par PC)
@@ -88,7 +89,7 @@ Ce qu'il fait, dans cet ordre :
 1. Vérifie Windows 11, la carte NVIDIA RTX (8 Go ou plus) et son pilote, et 100 Go d'espace disque libre.
 2. Cherche **Unreal Engine 5.9** et **Twinmotion**. Il ne les installe jamais : installez-les depuis l'Epic Games Launcher
    (ouvrez Twinmotion une fois et connectez-vous) ; s'ils manquent, la ligne le dit.
-3. Installe avec winget ce qui manque : Git, Node.js LTS, 7-Zip, Google Chrome, Android platform-tools, FFmpeg.
+3. Installe avec winget ce qui manque : Git, Node.js LTS, 7-Zip, Google Chrome, Android platform-tools, FFmpeg, Blender (facultatif), puis installe le module WebShip Export dans chaque Blender 4.2 ou plus récent trouvé.
 4. Vérifie la boîte à outils (`Tools\webship.ps1`).
 5. Copie le plugin dans `Plugins\Marketplace\WebShip` du dossier du moteur et note sa version. Seule une boîte à outils
    de version (release) contient le plugin compilé. Elle copie aussi le modèle de projet **WebXR (WebShip)** dans
@@ -291,6 +292,171 @@ demande environ 30 à 45 minutes, l'essentiel pour le bake.
 indiquez `"profile": "interior"` pour précalculer un site classé en extérieur.
 
 **Contrôlez le rendu** dans l'éditeur : dans l'Outliner, clic droit sur une caméra Twinmotion ▸ **Pilot**.
+
+## 4 bis. Préparer une scène Blender
+
+Une scène construite dans Blender suit le même chemin qu'une scène Twinmotion : la même préparation, le même bake, la même
+page web et la même application Quest. Seule l'entrée change. Ce chapitre s'adresse à la personne qui construit la scène
+dans Blender ; le reste du manuel commence une fois la scène dans Unreal.
+
+### Ce que WebShip prend dans Blender
+
+WebShip ne lit pas le `.blend` lui-même. Le module **WebShip Export**, qui tourne dans Blender, écrit la scène en **USD**
+avec ses textures, plus un petit fichier compagnon, `webship_blender.json`, pour ce que l'USD ne transporte pas (rôles,
+valeurs des lampes, sons, matériaux cuits). WebShip importe l'USD dans Unreal en objets statiques ordinaires, leur donne
+des UV de lightmap, convertit les lampes, et les étapes habituelles prennent le relais.
+
+- **Blender 4.2 LTS ou plus récent.** En 4.2, l'exporteur écrit les objets répétés (la même chaise vingt fois) comme des
+  copies séparées : la scène fonctionne, mais les fichiers sont plus gros et l'import plus lent. Un Blender plus récent
+  garde un seul objet placé plusieurs fois.
+- Le module **n'enregistre jamais votre `.blend`** : il travaille sur une copie en mémoire et remet tout en place.
+- Non repris : l'animation, le lien direct Blender-Unreal, les effets propres au rendu Blender (volumes, bloom EEVEE),
+  Grease Pencil, les simulations. Les objets rigués ou en courbes sont figés (voir plus bas).
+
+### Installer le module
+
+`Install-WebShip.ps1` s'en charge (chapitre 2) : il installe Blender avec winget s'il manque, et place le module dans
+chaque Blender 4.2 ou plus récent trouvé. Rien à faire si vous avez lancé l'installateur.
+
+À la main, pour un Blender :
+
+1. Construisez le paquet depuis le dossier du module dans la boîte à outils (le zip doit contenir `blender_manifest.toml`
+   à sa racine) :
+   `blender -b --command extension build --source-dir C:\WebShip\Tools\blender\webship_export --output-filepath webship_export.zip`
+2. Dans Blender : **Edit ▸ Preferences ▸ Get Extensions**, ouvrez le menu fléché en haut à droite, **Install from Disk**,
+   choisissez le zip.
+
+### Exporter depuis Blender
+
+Dans la vue 3D, ouvrez la barre latérale (**N**) et l'onglet **WebShip**. Choisissez un **dossier de sortie** et appuyez sur
+**Export for WebShip**. Un message indique ce qui a été exporté, figé, et combien de cartes UV ont été ajoutées.
+
+Le dossier reçoit : `<scène>.usdc`, `textures/`, `audio/` (sons des haut-parleurs), `webship_blender.json`, et
+`export_report.md` / `export_report.json` (ce qui a été cuit, figé, doté d'une carte UV ou ignoré : à lire).
+
+Sans ouvrir Blender (ce que fait le batch), le même export tourne en mode headless ; `-Y` empêche les scripts d'un `.blend`
+téléchargé de s'exécuter tout seuls :
+
+```powershell
+blender -b -Y D:\Scenes\Loft.blend --python C:\WebShip\Tools\blender\export_blend.py -- --out D:\Exports\Loft
+```
+
+Options après `--` : `--scene <nom>`, `--no-bake` (pas de cuisson des matériaux), `--bake-variants N`,
+`--bake-cache <dossier>`, `--bake-device AUTO|GPU|CPU`. La dernière ligne affichée est `WEBSHIP_BLENDER_EXPORT PASS` ou
+`FAIL` avec la raison.
+
+### Que faire dans Blender
+
+- **Unités métriques.** Réglez le système d'unités de la scène sur Metric, échelle 1 (**Scene Properties ▸ Units**) et
+  modélisez à l'échelle réelle : la taille du visiteur, les portes et la téléportation en dépendent.
+- **Principled BSDF quand c'est possible.** Un Principled BSDF alimenté par des textures image part tel quel, et c'est ce que
+  le viewer rend le plus fidèlement. **Tout autre matériau est cuit automatiquement** : le module le rend dans Cycles en
+  textures simples (couleur, rugosité, métal, normales, émission, opacité) et exporte un matériau Principled qui les
+  utilise. Inutile de reconstruire d'anciens réseaux de nœuds. À savoir :
+  - Une fermeture brillante (Glossy) devient **métal seulement si sa couleur est claire** ; un plastique noir brillant reste
+    du plastique, un chrome est du métal.
+  - La **variation par objet** (un nœud qui utilise le Random, la Location ou la Color de l'objet, ou un attribut) est
+    conservée en 4 variantes au plus par groupe d'objets identiques, chacune cuite une fois ; les collections instanciées
+    reçoivent une copie par variante. Augmentez avec `--bake-variants` si quatre ne suffisent pas.
+  - Les cuissons sont gardées en cache : un second export de la même scène est bien plus rapide.
+  - Un matériau qui ne peut pas être cuit (pas d'UV pour cuire, un volume) retombe sur sa couleur de base et figure dans le
+    rapport.
+- **Cartes UV.** Un maillage qui n'en a pas en reçoit une automatiquement (smart UV project) ; la cuisson et les lightmaps
+  en ont besoin. Faites les vôtres là où la disposition de la texture compte.
+- **Rigs, shape keys, hooks, lattices, courbes, texte.** Ils sont **figés** à l'image courante en maillages simples (les
+  armatures et lattices sont laissés de côté). L'animation n'est pas exportée : placez d'abord la scène à l'image voulue.
+- **Bibliothèques liées.** Si le `.blend` lie d'autres fichiers (une bibliothèque d'assets liée) et que l'un est introuvable,
+  l'export **s'arrête** avec la liste des fichiers manquants : retrouvez-les, ou **File ▸ External Data ▸ Find Missing
+  Files**, puis exportez à nouveau. Rien n'est exporté à moitié.
+- **Caméras.** Toutes les caméras sont exportées. La **caméra active** de la scène est le point de départ ; les autres
+  deviennent des arrêts de visite. Placez-la où le visiteur doit se tenir, à hauteur d'yeux.
+- **Haut-parleurs.** Les objets **Speaker** de Blender (avec un son, empaqueté ou sur disque) deviennent des sons
+  d'ambiance : le fichier est copié dans le projet, joué dans le viewer web et l'application Quest, et s'éteint à la
+  distance maximale du haut-parleur (15 m si elle n'est pas réglée). Un haut-parleur sans son est signalé et ignoré. Utilisez
+  du WAV pour le son que vous voulez aussi entendre dans l'éditeur Unreal.
+- **Objets masqués.** Les objets masqués dans la vue ou désactivés pour le rendu ne sont pas exportés.
+
+### Les rôles : dire à WebShip ce qu'est un objet
+
+Donnez un **rôle** à un objet de deux façons : placez-le dans une collection dont le **nom contient** le mot du rôle
+(`hide`, `glass`, `vegetation`, `people`, `grabbable`, `backdrop` ; la collection la plus proche l'emporte), ou ajoutez à
+l'objet une propriété personnalisée **`webship_role`** dont la valeur est ce mot (`none` annule un rôle donné par la
+collection). Le rôle d'une collection instanciée couvre tout ce qu'elle apporte.
+
+| Rôle | Ce qu'il fait aujourd'hui |
+| --- | --- |
+| `grabbable` | L'objet peut être saisi dans le viewer web et l'application Quest (ajouté à `variants.json` ; exclu de la collision) |
+| `hide` | L'objet **n'est pas importé** : échafaudage, maillage de référence, tout ce qui ne fait pas partie du spectacle |
+| `glass`, `vegetation`, `people`, `backdrop` | Seulement **étiquetés** pour l'instant (`webship-role-<rôle>` sur l'acteur), pour qu'une étape ultérieure ou vous puissiez les retrouver. WebShip reconnaît déjà le verre et les plantes à leurs matériaux, et un fond à sa taille |
+
+### Lumières et ciel
+
+Les valeurs des lampes Blender (watts) ne sont pas celles d'Unreal. L'import convertit chaque lampe d'une seule façon
+documentée, par défaut en **gardant la force de chaque lampe relative au soleil de Blender**, le soleil de Blender tombant
+sur celui de WebShip : la scène garde l'équilibre que vous avez construit et un intérieur n'est pas cramé. Les types arrivent
+en lumières ponctuelle, spot, rectangulaire (area) et directionnelle (soleil), avec leur couleur, leur cône et leur taille.
+
+**Le soleil et le ciel viennent du préréglage d'éclairage de WebShip** (chapitre 6), pas de Blender : le monde et le soleil
+de Blender sont retirés pour que le préréglage les pilote. Réglez ces clés dans le bloc `"lighting"` de `intake.json`
+(chapitre 13) avant l'import :
+
+| Clé | Effet |
+| --- | --- |
+| `"blender_light_units"` | `"sun_matched"` (défaut, ci-dessus) ; `"spec"` : watts fois 683, la lecture physique, très lumineuse (pour une scène dont le soleil est aussi conservé et l'exposition réglée à la main) ; `"scene"` : les watts pris comme lumens, des lux pour le soleil |
+| `"keep_blender_sun"` : `true` | Garde le soleil de Blender au lieu de celui de WebShip |
+| `"drop_blender_lights"` : `["Nom", ...]` | Retire ces lampes Blender à l'import |
+
+**Lampes de ciel factice.** Dans Blender, un intérieur est souvent éclairé par une grande lumière area placée dehors devant la
+fenêtre, qui imite le ciel. Le ciel de WebShip éclaire déjà la pièce : cette lampe compte donc deux fois et la pièce ressort
+trop claire. Mettez son nom Blender dans `drop_blender_lights`. En ligne de commande, c'est `--drop-blender-light <nom>`
+(répétable).
+
+### L'amener dans Unreal
+
+Trois voies, qui aboutissent au même projet ; Blender 4.2 ou plus récent doit être sur le PC (l'installateur s'en charge).
+
+1. **Depuis un nouveau projet.** Créez un projet depuis **New Project ▸ Architecture ▸ WebXR (WebShip)**. À la première
+   ouverture, un message vous invite à amener votre scène : choisissez **WebShip ▸ Setup ▸ Import Blender scene into this
+   project...** et prenez le `.blend`. Un `.usd` / `.usdc` déjà exporté est importé tout de suite.
+2. **Dans n'importe quel projet WebShip :** la même entrée de menu. Blender exporte dans sa propre fenêtre console (quelques
+   minutes, davantage pour une grosse scène), puis l'éditeur importe le résultat dans une nouvelle carte et ouvre le rapport
+   d'import.
+3. **Depuis PowerShell**, en créant le projet pour vous (avec le Python du moteur, comme pour l'import Twinmotion) :
+
+   ```powershell
+   & "C:\Program Files\Epic Games\UE_5.9\Engine\Binaries\ThirdParty\Python3\Win64\python.exe" `
+       C:\WebShip\Tools\blender_intake.py D:\Scenes\Loft.blend --name Loft --drop-blender-light exterior_fillLight
+   ```
+
+   `--help` liste les options : `--out` choisit le dossier d'export, `--blender` le Blender à utiliser, `--project` importe
+   dans un projet existant (fermé), `--replace` remplace un import précédent du même nom.
+
+Après l'import, lancez les étapes à partir de **Lighting**, comme pour toute scène (chapitre 4, « La suite ») :
+`tm-step.ps1 -Project <dossier> -Step all -From lighting`. Vérifiez le rendu dans l'éditeur ; le rapport d'import liste ce qui
+a été converti, étiqueté, retiré et joué.
+
+Un projet plus ancien, créé avant la prise en charge de Blender, peut s'arrêter à l'import en disant que le plugin
+**USDImporter** n'est pas activé. L'import l'active lui-même dans le `.uproject` du projet ; redémarrez l'éditeur s'il
+était ouvert.
+
+**En batch.** Mettez le `.blend` comme `tm` dans le fichier de batch (chapitre 14) : Blender exporte en headless, puis la même
+chaîne s'exécute. Ajoutez `"intake": {"lighting": {"drop_blender_lights": ["Nom"]}}` au job pour une lampe de ciel factice. Un
+`.blend` déposé dans le dossier `inbox` est pris seul : utilisez un fichier de job s'il lie d'autres fichiers.
+
+### Quand quelque chose cloche
+
+| Symptôme | Que faire |
+| --- | --- |
+| L'onglet **WebShip** manque dans la barre latérale de Blender | Le module n'est pas installé ou pas activé : lancez `Install-WebShip.ps1`, ou installez-le depuis le disque (ci-dessus), puis **Edit ▸ Preferences ▸ Get Extensions** et vérifiez qu'il est activé. Appuyez sur **N** dans la vue 3D |
+| L'export s'arrête sur « Missing linked libraries » | Retrouvez les fichiers liés, ou **File ▸ External Data ▸ Find Missing Files**, puis exportez à nouveau |
+| Blender est « introuvable » | Installez Blender 4.2+ (`winget install --id BlenderFoundation.Blender --exact`), ou réglez `blender_exe` dans `%ProgramData%\WebShip\machine.json` |
+| Pas de son | Le haut-parleur n'a pas de fichier son, ou il est introuvable (voir le rapport d'export). Préférez le WAV ; vérifiez que le fichier est où le rapport le dit |
+| Murs tachetés ou plats | Le matériau n'était pas un Principled BSDF et la cuisson n'a pas pu suivre un réseau de nœuds complexe : lisez la liste des matériaux du rapport ; refaites ce matériau en Principled BSDF avec des textures image et exportez à nouveau |
+| La pièce est trop sombre | Les lampes sont arrivées faibles : réglez `"blender_light_units": "spec"` et réimportez, ou montez **Exposure** dans la carte Lighting (chapitre 6) |
+| La pièce est trop claire | Une lampe de ciel factice : mettez son nom dans `drop_blender_lights` et réimportez |
+| Des objets manquent | Ils étaient masqués dans Blender, ou ont le rôle `hide` |
+| « USDImporter » non activé | Voir plus haut : projet ancien ; l'import l'active, puis redémarrez l'éditeur |
+| Une grosse scène prend très longtemps | La cuisson des matériaux domine : le second export réutilise le cache ; `--no-bake` pour un essai rapide (les matériaux retombent sur leur couleur) |
 
 ## 5. Matériaux et vitrages
 

@@ -34,6 +34,10 @@ match (placements of bake.json -> nodes of the Unreal glTF export of the level i
        meshes (area mismatch), and those must not get a Cycles tile laid out for another layout.
   A node that fails is never left unlit: it keeps its Lightmass lightmap (fallback "lightmass"); a node with no
   lightmap at all stays as the export made it (the viewer's unlit fill).  Both are listed, with the reason.
+  Non-receivers (bake.json non_receivers: placements the bake left out BY DESIGN, at the node's matrix and box):
+  glass and emission-only objects (window glass, lamp shades) lose their lightmap (fallback "none": Cycles bakes no
+  light on them, their own glass / emissive material and the viewer's fill draw them; a Lightmass map baked under
+  other lights would be wrong there), camera-invisible helpers (a light portal) are not drawn (fallback "hidden").
   Writes {gain, matched: [{node, name, key, atlas, scale_bias, texCoord}], unmatched_nodes, unused_placements,
   counts}.  gain = intake blender_lights.per_watt: Cycles bakes Blender's units, the rest of the export (Lightmass
   fallbacks, probes, sky) is in Unreal's, which the intake converted with per_watt (the six-way comparison's unit
@@ -427,7 +431,7 @@ def match(js, bin_, bake: dict, unit=1.0) -> dict:
         if i in used_n or k in used_p:
             continue
         if not sok:
-            if bbs and i not in refused:
+            if bbs and i not in refused and lm_nodes[i] is not None:   # no lightmap: nothing was refused
                 refused[i] = k                         # remembered; a later pair cannot take the node (UVs failed)
             continue
         used_n.add(i)
@@ -438,6 +442,8 @@ def match(js, bin_, bake: dict, unit=1.0) -> dict:
                         "by": "matrix+uv" + ("+bbox" if had_bb else "") + ("+name" if name else "")})
     unmatched = []
     refused = {i: k for i, k in refused.items() if i not in used_n}
+    nrs = bake.get("non_receivers") or []
+    NG = [gltf_from_blender(r["matrix_world"], unit) for r in nrs]
     for i in nodes:
         if i in used_n:
             continue
@@ -450,10 +456,20 @@ def match(js, bin_, bake: dict, unit=1.0) -> dict:
             why = sig_close(sig_cache.get((mi, ch)), psig, row.get("res") or pls[k].get("res"))[1] if psig \
                 else "lightmap UV area differs from the bake's"
             why = "placement %s: %s" % (pls[k]["key"], why)
-        elif lm is None:
-            why = "no lightmap in the export (not lightmapped in Unreal)"
         else:
-            why = "no baked placement here (not a Cycles receiver, or a mesh the bake skipped)"
+            nr = non_receiver_at(W.get(i), bb_cache.get(js["nodes"][i]["mesh"]) or gltf_bbox(js, js["nodes"][i]["mesh"]),
+                                 nrs, NG, unit)
+            if nr is not None:
+                fb = "hidden" if nr["kind"] == "camera_invisible" else "none"
+                unmatched.append({"node": i, "name": js["nodes"][i].get("name"),
+                                  "mesh": js["meshes"][js["nodes"][i]["mesh"]].get("name"), "fallback": fb,
+                                  "why": "%s: not a Cycles receiver (%s)%s" % (
+                                      nr["object"], nr["kind"].replace("_", " "),
+                                      ": not drawn, as in Blender's camera" if fb == "hidden" else
+                                      ": no lightmap, its own material and the viewer's fill")})
+                continue
+            why = "no lightmap in the export (not lightmapped in Unreal)" if lm is None else \
+                "no baked placement here (a mesh the bake skipped)"
         unmatched.append({"node": i, "name": js["nodes"][i].get("name"),
                           "mesh": js["meshes"][js["nodes"][i]["mesh"]].get("name"),
                           "fallback": "lightmass" if lm is not None else "unlit fill", "why": why})
@@ -463,8 +479,27 @@ def match(js, bin_, bake: dict, unit=1.0) -> dict:
             "counts": {"mesh_nodes": len(nodes), "lightmapped_nodes": sum(1 for i in nodes if lm_nodes[i] is not None),
                        "matched": len(matched), "unmatched": len(unmatched),
                        "fallback_lightmass": sum(1 for u in unmatched if u["fallback"] == "lightmass"),
-                       "fallback_unlit": sum(1 for u in unmatched if u["fallback"] != "lightmass"),
+                       "fallback_unlit": sum(1 for u in unmatched if u["fallback"] == "unlit fill"),
+                       "non_receivers": sum(1 for u in unmatched if u["fallback"] == "none"),
+                       "hidden": sum(1 for u in unmatched if u["fallback"] == "hidden"),
                        "refused_uv": len(refused), "placements": len(pls), "unused_placements": len(unused)}}
+
+
+def non_receiver_at(w, gbb, nrs, NG, unit=1.0):
+    """The bake.json non_receivers row standing where a node stands (world matrix as in match(); the box, when both
+    have one, must agree too), else None.  w: the node's world matrix, gbb: its mesh's glTF box."""
+    if w is None:
+        return None
+    best = None
+    for r, g in zip(nrs, NG):
+        if not _close_matrix(w, g):
+            continue
+        bbok = _bbox_close(gbb, bbox_to_gltf(r["bbox"], unit)) if gbb and r.get("bbox") else None
+        if bbok is False:
+            continue
+        if best is None or (bbok and not best[0]):
+            best = (bool(bbok), r)
+    return best[1] if best else None
 
 
 def _area_only(g, row):

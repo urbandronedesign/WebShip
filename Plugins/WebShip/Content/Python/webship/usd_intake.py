@@ -259,11 +259,23 @@ def uv_stats(uvs: list) -> dict:
     return {"area": area, "lo": lo, "hi": hi}
 
 
+def row_areas(row: dict) -> list:
+    """The wsLightmap UV areas a row accepts: every distinct one the written stage holds ("uv_areas": a mesh shared by
+    objects written with different modifiers, lightmap_uv.stage_area_row), else its "uv_area"."""
+    out = [float(a) for a in (row.get("uv_areas") or []) if a]
+    return out or ([float(row["uv_area"])] if row.get("uv_area") else [])
+
+
+def area_gap(a: float, row: dict) -> float:
+    """Distance from a channel's UV area to the nearest area the row accepts (inf without one)."""
+    return min((abs(a - w) for w in row_areas(row)), default=math.inf)
+
+
 def uv_matches(st: dict, row: dict) -> bool:
-    """Is this channel the add-on's lightmap layout? Inside 0..1 and the UV area the add-on measured."""
-    a, want = st.get("area", 0.0), float(row.get("uv_area") or 0.0)
+    """Is this channel the add-on's lightmap layout? Inside 0..1 and a UV area the written stage holds."""
+    a = st.get("area", 0.0)
     in_range = min(st["lo"]) >= -LM_RANGE_TOL and max(st["hi"]) <= 1 + LM_RANGE_TOL
-    return in_range and want > 0 and abs(a - want) <= max(LM_AREA_TOL * want, LM_AREA_ABS)
+    return in_range and any(w > 0 and abs(a - w) <= max(LM_AREA_TOL * w, LM_AREA_ABS) for w in row_areas(row))
 
 
 def pick_lightmap_channel(stats: list, row: dict) -> tuple:
@@ -279,7 +291,7 @@ def pick_lightmap_channel(stats: list, row: dict) -> tuple:
     want = row.get("channel")
     if want in cands:
         return want, None
-    best = min(cands, key=lambda i: abs(stats[i]["area"] - float(row["uv_area"])))
+    best = min(cands, key=lambda i: area_gap(stats[i]["area"], row))
     return best, f"channel {best}, not the predicted {want}"
 
 
@@ -1168,6 +1180,10 @@ def _from_blender(mesh, row: dict, lib) -> dict:
     s = lib.get_lod_build_settings(mesh, 0)
     s.set_editor_property("generate_lightmap_u_vs", False)
     s.set_editor_property("min_lightmap_resolution", out["res_min"])
+    # full-precision UVs: the render data otherwise stores UVs as half floats (steps of 1/2048 near 1), which flattens
+    # the small charts of a many-island layout (text glyphs, a crumpled paper) to zero area: the state check then reads
+    # the channel as collapsed and the Cycles tile no longer lines up with what Unreal exports (C3b, 2026-12-13)
+    s.set_editor_property("use_full_precision_u_vs", True)
     lib.set_lod_build_settings(mesh, 0, s)
     mesh.set_editor_property("light_map_coordinate_index", ch)
     mesh.set_editor_property("light_map_resolution", out["res"])
@@ -1176,7 +1192,7 @@ def _from_blender(mesh, row: dict, lib) -> dict:
     if eal.get_metadata_tag(mesh, LM_FLOOR_TAG) != str(out["res_min"]):
         raise RuntimeError(f"the {LM_FLOOR_TAG} tag did not take")
     got = lib.get_lod_build_settings(mesh, 0)
-    if got.get_editor_property("generate_lightmap_u_vs") or \
+    if got.get_editor_property("generate_lightmap_u_vs") or not got.get_editor_property("use_full_precision_u_vs") or \
             mesh.get_editor_property("light_map_coordinate_index") != ch or \
             mesh.get_editor_property("light_map_resolution") != out["res"]:
         raise RuntimeError(f"the {LM_UV_SET} settings did not take (generate "

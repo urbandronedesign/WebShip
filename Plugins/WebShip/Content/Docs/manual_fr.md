@@ -409,7 +409,13 @@ Lightmass aujourd'hui, par Cycles ensuite), et la même disposition arrive jusqu
 - **Les objets placés plusieurs fois partagent une seule disposition** (vingt chaises, une carte UV de lightmap).
 - **Les modificateurs qui copient des faces** (Array, Mirror, Solidify, Geometry Nodes, Boolean...) empileraient les copies
   au même endroit : ces objets sont figés à l'export pour que chaque copie ait sa place. Subdivision et modificateurs de
-  déformation restent.
+  déformation restent ; une Subdivision Surface est exportée **appliquée à son niveau Render** (ce que Cycles rend) : un
+  niveau Render élevé ajoute des triangles à la scène web, baissez-le sur les petits objets si le rapport d'import en
+  montre trop.
+- **Comment une disposition est faite.** Chaque maillage est essayé de plusieurs façons (un dépliage automatique, sa
+  propre carte UV de texture réorganisée, un carré par face) et la disposition propre qui occupe le plus le carré
+  l'emporte. Un maillage fait de centaines de petits morceaux (du texte, une feuille froissée) reçoit plus de texels
+  quand ses morceaux en ont besoin.
 - **Les maillages de bibliothèques liées** sont exportés depuis une copie locale (les fichiers de la bibliothèque ne sont
   pas touchés).
 - Un maillage que le module ne sait pas disposer proprement ne reçoit pas de wsLightmap : Unreal génère ses UV de lightmap
@@ -483,8 +489,12 @@ l'essentiel de ce travail.
 Chaque objet du niveau Unreal est apparié à son carré Cycles par sa position, sa forme et ses UV de lightmap. Un objet
 qui ne correspond pas (par exemple un objet dont Unreal a fait lui-même les UV de lightmap) garde sa lightmap Unreal :
 rien ne reste sans lumière ; la liste et la raison de chacun sont dans `WebShip\three\cyclesmaps.json`, et la ligne de
-résultat de l'étape les compte. L'export d'Unreal est gardé dans `scene_lightmass.glb` ; remettez le cuiseur à
-`"lightmass"` et relancez l'étape (ou tout l'export) pour revenir en arrière. Les lightmaps Cycles sont déjà débruitées :
+résultat de l'étape les compte. Le verre et les objets qui ne font que briller (abat-jour) ne reçoivent pas de lumière
+dans une cuisson Cycles : sur la page web ils montrent leur propre matériau de verre ou lumineux, sans lightmap. Les
+objets cachés à la caméra dans Blender (le portail de lumière d'une fenêtre) ne sont pas dessinés. Avec le cuiseur
+Cycles, l'audit de cuisson ne fait plus passer les petits objets en éclairage volumétrique et ne refait plus leurs UV
+de lightmap (chacun a son propre carré Cycles) ; il les liste toujours. L'export d'Unreal est gardé dans
+`scene_lightmass.glb` ; remettez le cuiseur à `"lightmass"` et relancez l'étape (ou tout l'export) pour revenir en arrière. Les lightmaps Cycles sont déjà débruitées :
 le débruiteur de lightmaps de l'export est sauté, sauf avec `"web": {"denoise": true}`.
 
 Pas encore : le terme directionnel (les normal maps ne réagissent pas à la lumière Cycles), les interrupteurs de lumière

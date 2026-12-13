@@ -249,6 +249,75 @@ Cycles-units atlas so the 6 atlases go); the alphabet / papers / doorway on this
 lit by Blender's own lights (BlendCycles setup) and on C8's other scenes. C4: the directional term (coefficient 1). C5:
 the Unreal preview map from the same bake.json + match.
 
+### C3b (2026-12-13): every Blender mesh keeps its Cycles tile; the gate rerun with Blender's own lights
+
+C3's 54 Lightmass fallbacks had five causes, none in the encode:
+
+- **Layouts packed to dust** (alphabet, plank, the chairs' Cylinder813, the 13 paper balls): the add-on's ladder kept
+  the FIRST clean layout when none reached MIN_FILL, and a mesh of hundreds of islands at 32-128 texels gets margins
+  that eat the square (alphabet: UV area 0.0002, 889 islands). Unreal stores UVs as half floats, so those charts
+  flattened to zero area and the intake's state check called the channel collapsed. Fixed in the add-on
+  (`lightmap_uv.layout_mesh`): every method is tried at each level, plus **texture_uv** (the artist's texture UVs,
+  islands scaled to their 3D area and repacked, Unreal's own way: the paper ball goes from 220 folded islands to one
+  chart filling 0.75), the best clean layout wins (`better_layout`: clean, no tight texel, area >= MIN_FILL, no
+  stacked coplanar faces, then area), and `island_levels` raises a many-island mesh past RAISE_MAX (alphabet: 512).
+  The fold check takes 3D positions: overlapping COPLANAR faces in one island (a font's overlapping contours) bake one
+  light and are not folds (`same_place`; preferred against, since Lightmass still counts them as overlap). The
+  material bake's atlas UV (`WSBake`) is never a texture_uv source (the light bake has no material bake). The
+  intake also sets **full-precision UVs** on every wsLightmap mesh. coat and Loft01 now get layouts (texture_uv /
+  smart project): 246 of 246 laid out, 0 failed.
+- **Subdivision written two ways**: Blender's USD default (BEST_MATCH) wrote a trailing Catmull-Clark subsurf as a
+  scheme over the CAGE for scene objects but subdivided inside instanced collections; Unreal ignores the scheme, so
+  the thumbtacks were cages next to a subdivided bake, and the coat rack's sidecar area (cage) missed the stage's
+  (subdivided) by 2-4 %. The export now writes `export_subdivision: TESSELLATE` (the mesh Cycles renders; the
+  Classroom 1.20 -> 1.25 M triangles), the sidecar's `uv_area` is the WRITTEN STAGE's (`stage_area_row`), with
+  `uv_areas` when objects sharing a mesh carry different modifiers (Cylinder.005: three geometries), and the intake
+  accepts a channel matching any.
+- **Mirrored placements baked from the wrong side** (the left cork board's papers and thumbtacks, the door: negative
+  determinant): Join does not flip faces. The bake now puts each placement's matrix into its copy and flips a
+  mirrored one (`light_bake`), so the papers and the door are lit.
+- **Non-receivers** (glass, lamp shades, the hall-window portal, the camera-invisible window plane): bake.json
+  `non_receivers` records where they stand (`kind` glass / emission / camera_invisible); `cyclesmaps.py match` gives
+  those nodes fallback `none` (no lightmap: their own glass / emissive material and the viewer's fill) or `hidden`
+  (not drawn). In this run the materials step had already removed both portal helpers.
+- **The bake audit made small props volumetric** (647 of 836 components after a full `tm-step all`), and a
+  volumetric component exports without a lightmap slot. With `lighting.baker` "cycles" the audit now reports, and
+  does not apply, the actions that take a lightmap slot away or rewrite lightmap UVs (`bake_rules.for_baker`:
+  volumetric, movable, regen_uvs, lod_uv_copy).
+- Also: the layout cache shadowed linked meshes' local copies (the library original, without wsLightmap, came first
+  by name); `cyclesmaps.py match` no longer crashes on a lightmap-less node at a placement.
+
+**Gate rerun, `<projects_root>\BlendC1` / `ClassroomC3b`** (a fresh export and import with the fixes, Blender's own
+lights as BlendCycles had them: `keep_blender_sun`, no light dropped, `blender_sky` = the portal-sky HDR with Lightmass
+portals on Blender's portal planes; steps materials, impostors, lighting, effects, start, bake CPU Production; the
+audit was skipped in this run because the engine's plugin copy predates `for_baker`; export-all with `cyclesmaps`
+and `look`). The intake took **239 of 239 meshes from Blender** (0 generated); Lightmass: 836 meshes, one overlap
+warning (Loft01, 3.1 %; boiteLarge's 27 % went with the same-place rule). Cycles Production: 827 placements, one
+2048 atlas + one 256, 17 s with the export's layout cache (235 of 246 cached). **827 of 836 nodes on Cycles, 0
+Lightmass fallbacks, 0 refused, 9 non-receivers** (6 ceiling-lamp shades, the blackboard lamp, 2 glasses) without a
+lightmap. Shot from `renderCam` (`<data_root>\exports\ClassroomC3b\side_by_side.png`, all five in
+`side_by_side_all.png`):
+
+| | Median luma (stops) | SSIM vs Cycles | ceiling | windows | front wall | left wall | desks + floor | alphabet strip |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Cycles render | 0.129 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
+| C3 (day preset, 54 fallbacks) | 0.102 (-0.33) | 0.706 | 0.00 | -0.02 | -0.37 | -0.40 | -0.21 | -0.30 |
+| **C3b, viewer default path (Blender look, L1)** | 0.112 (**-0.20**) | **0.749** | +0.03 | -0.07 | -0.28 | -0.11 | -0.14 | -0.19 |
+| C3b, LinearToneMapping x 0.3185 | 0.111 (-0.22) | 0.748 | +0.03 | -0.08 | -0.28 | -0.13 | -0.17 | -0.19 |
+| SB2 spike (BlendCycles) | 0.112 (-0.20) | 0.757 | +0.02 | -0.18 | -0.25 | -0.13 | -0.13 | -0.01 |
+
+(regions: fixed boxes on the 1280 x 720 frame, median luminance, stops against the Cycles render.) **Luminance met
+(-0.20 stop); SSIM 0.749 is 0.008 under the spike's 0.757; zero Lightmass fallbacks.** The alphabet, the left cork
+board's papers, the door and the coat are lit now. What still differs: the chairs' chrome frames and the desk varnish
+reflect a dark room in the viewer where Cycles reflects the bright one (one sphere probe; C6's Cycles probes), the
+lamp shades are dimmer, the front wall stays a quarter stop low (C4's directional term and Cycles' 2 bounces vs the
+encode's constant 0.6 are the suspects), and the viewer's "Controls" button sits in every viewer shot.
+
+Open: the audit with `for_baker` needs the engine plugin synced (this run skipped the step); Loft01's 3.1 %
+Lightmass overlap (laid out clean at 128, lit lower by the lighting step); a texture_uv source the export made itself
+(a mesh with no UV map gets a smart-projected `UVMap` in the export, the light bake makes none: such meshes rely on
+the layout cache, which matched here).
+
 About 12 days after the spike, one opus agent per hard step (C1, C2, C4, C6), sonnet for wiring and docs, orchestrated
 as before; Blender runs can go in parallel, Unreal runs are serialised per project.
 

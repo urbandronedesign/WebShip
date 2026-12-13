@@ -154,6 +154,37 @@ c = r["counts"]
 check(c["matched"] == 3 and c["lightmapped_nodes"] == 4 and c["fallback_lightmass"] == 1 and c["fallback_unlit"] == 1
       and c["refused_uv"] == 1, "counts: %s" % c)
 
+# C3b: placements the bake left out by design (bake.json non_receivers): glass / emission lose their lightmap
+# (fallback "none"), a camera-invisible helper is not drawn ("hidden"); a node elsewhere still keeps Lightmass
+nr = json.loads(json.dumps(bake))
+nr["placements"] = [p for p in nr["placements"] if p["key"] != "|paper|"]
+nr["non_receivers"] = [{"object": "lampShade", "mesh": "paper", "kind": "emission", "matrix_world": blender_matrix((1, 1, 1)),
+                        "bbox": [[0, 0, 0], [1, 0, 1]]},
+                       {"object": "portal", "mesh": "wall", "kind": "camera_invisible", "matrix_world": blender_matrix((0, 50, 0)),
+                        "bbox": [[0, 0, 0], [1, 0, 1]]},
+                       {"object": "farGlass", "mesh": "wall", "kind": "glass", "matrix_world": blender_matrix((7, 7, 7)),
+                        "bbox": [[0, 0, 0], [1, 0, 1]]}]
+nodes_nr = nodes[:4] + [{"name": "portal_0", "mesh": 2, "translation": [0.0, 0.0, -50.0], "lightmap": 2}]
+js_nr, blob_nr = glb(nodes_nr, meshes, 4)
+r3 = C.match(js_nr, blob_nr, nr)
+un3 = {u["name"]: u for u in r3["unmatched_nodes"]}
+check(un3.get("paper_0", {}).get("fallback") == "none" and "emission" in un3["paper_0"]["why"],
+      "an emission-only shade: no lightmap: %s" % un3.get("paper_0"))
+check(un3.get("portal_0", {}).get("fallback") == "hidden", "a camera-invisible portal is not drawn: %s" % un3.get("portal_0"))
+check(r3["counts"]["non_receivers"] == 1 and r3["counts"]["hidden"] == 1 and r3["counts"]["fallback_lightmass"] == 0,
+      "counts: %s" % r3["counts"])
+bad_box = json.loads(json.dumps(nr))
+bad_box["non_receivers"][0]["bbox"] = [[0, 0, 0], [3, 0, 3]]
+r4 = C.match(js_nr, blob_nr, bad_box)
+check({u["name"]: u for u in r4["unmatched_nodes"]}["paper_0"]["fallback"] == "lightmass",
+      "a non-receiver of another box at that matrix is not this node: Lightmass kept")
+
+# a node with NO lightmap where a placement stands (Unreal made it volumetric): not "refused", no crash (C3b)
+js_nl, blob_nl = glb([{"name": "wall_0", "mesh": 2, "translation": [0.0, 0.0, -5.0]}], meshes, 0)
+r5 = C.match(js_nl, blob_nl, bake)
+check(r5["counts"]["refused_uv"] == 0 and r5["unmatched_nodes"][0]["fallback"] == "unlit fill",
+      "a lightmap-less node at a placement: unlit fill, not refused: %s" % r5["unmatched_nodes"])
+
 # an older bake.json (C2: uv_area only, no uv_sig / bbox): the area decides
 old = json.loads(json.dumps(bake))
 for k, m in old["meshes"].items():

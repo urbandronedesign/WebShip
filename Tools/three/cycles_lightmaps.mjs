@@ -141,6 +141,15 @@ export function injectCycles(json, bin, match, atlases, { name = 'Lightmap_Cycle
     e.lightmap = root.lightmaps.length - 1;
     swapped++;
   }
+  // non-receivers (cyclesmaps.py: glass, emission-only) lose their lightmap: their own material and the viewer's
+  // fill; camera-invisible helpers are not drawn (the node keeps its transform, without its mesh)
+  let unlit = 0, hidden = 0;
+  for (const u of match.unmatched_nodes || []) {
+    const n = json.nodes[u.node];
+    if (!n || (u.fallback !== 'none' && u.fallback !== 'hidden')) continue;
+    if (n.extensions && n.extensions[EXT]) { delete n.extensions[EXT]; if (!Object.keys(n.extensions).length) delete n.extensions; }
+    if (u.fallback === 'hidden') { delete n.mesh; hidden++; } else unlit++;
+  }
   // entries no node points at any more (the Lightmass ones every node left) are dropped, so compress.mjs prunes their
   // atlases (an image with no texture use is pruned) and the download holds only what is drawn
   const used = new Set(json.nodes.map(n => n.extensions && n.extensions[EXT] && n.extensions[EXT].lightmap).filter(v => v !== undefined));
@@ -149,7 +158,7 @@ export function injectCycles(json, bin, match, atlases, { name = 'Lightmap_Cycle
   root.lightmaps = keep;
   for (const n of json.nodes) if (n.extensions && n.extensions[EXT]) n.extensions[EXT].lightmap = remap.get(n.extensions[EXT].lightmap);
   json.buffers[0].byteLength = at;
-  return { json, bin: Buffer.concat(parts), swapped, entries: keep.length };
+  return { json, bin: Buffer.concat(parts), swapped, entries: keep.length, unlit, hidden };
 }
 
 // the lightmap textures still referenced, and which of them are Cycles' (for the report: Lightmass atlases left)
@@ -249,7 +258,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
     const mb = atlases.reduce((s, a) => s + a.png.length, 0) / 1048576;
     console.log(`scene.glb: ${out.swapped} nodes on ${atlases.length} Cycles atlas${atlases.length > 1 ? 'es' : ''} (${mb.toFixed(1)} MB PNG), ` +
       `${lmBefore} Lightmass atlases before, ${left.length} still used by fallback nodes (${left.map(t => t.name).join(', ') || '-'})`);
-    const warn = c.unmatched ? `; ${c.fallback_lightmass} nodes keep Lightmass, ${c.fallback_unlit} unlit fill, ${c.refused_uv} refused on their UVs (cyclesmaps.json)` : '';
+    const warn = c.unmatched ? `; ${c.fallback_lightmass} nodes keep Lightmass, ${c.fallback_unlit} unlit fill, ${c.refused_uv} refused on their UVs, ` +
+      `${out.unlit} non-receivers without a lightmap, ${out.hidden} camera-invisible not drawn (cyclesmaps.json)` : '';
     console.log(`WEBSHIP_CYCLESMAPS PASS ${c.matched} of ${c.lightmapped_nodes} lightmapped nodes on Cycles lightmaps x ${match.gain} ` +
       `(Unreal units)${warn}; ${c.unused_placements} of ${c.placements} placements unused; ${((Date.now() - t0) / 1000).toFixed(1)} s`);
   } catch (e) {

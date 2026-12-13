@@ -131,5 +131,38 @@ check(L.uv_hash_of([0.1, 0.2]) == L.uv_hash_of([0.100001, 0.2]) and L.uv_hash_of
       "uv_hash_of: 1e-5 grid, loop order matters")
 check(L.load_layout_cache(None) is None and L.load_layout_cache(os.path.join(HERE, "nope")) is None, "no cache: None")
 
+# --- C3b: the sidecar row gets the WRITTEN STAGE's areas (subdivision evaluated by the USD writer moves them)
+r = L.stage_area_row({"res": 64, "uv_area": 0.12545}, [0.12239])
+check(r["uv_area"] == 0.12239 and r["uv_areas"] == [0.12239] and r["layout_area"] == 0.12545, "stage area: %s" % r)
+r = L.stage_area_row({"res": 64, "uv_area": 0.2994}, [0.2797, 0.2994])
+check(r["uv_areas"] == [0.2797, 0.2994], "two geometries under one name: %s" % r)
+check(L.stage_area_row({"uv_area": 0.3}, None) == {"uv_area": 0.3}, "no stage areas: the row as it was")
+
+# --- C3b: the ladder keeps the best clean layout, never the first (a clean layout of UV area 0.0002 was kept for the
+#     alphabet, and Unreal's half-float UVs flattened it)
+ok = lambda a, tight=0: {"ok": True, "tight": tight, "uv_area": a}
+check(L.better_layout(ok(0.098), ok(0.0005)) and not L.better_layout(ok(0.0005), ok(0.098)), "larger area wins")
+check(L.better_layout(ok(0.05), ok(0.3, tight=4)), "no tight texel beats a larger tight layout")
+check(L.better_layout(ok(0.01), {"ok": False, "tight": 0, "uv_area": 0.9}), "clean beats a folded layout")
+check(L.better_layout(ok(0.01), None), "anything beats nothing")
+check(L.better_layout(ok(0.12), dict(ok(0.3), same_place=12)), "no stacked coplanar faces beats a larger stacked layout")
+check(L.better_layout(dict(ok(0.15), same_place=40), ok(0.0002)), "but never a layout packed to dust (the alphabet)")
+
+# --- C3b: a many-island mesh gets more resolution past raise_levels' cap (its margins, not its size, need texels)
+check(L.island_levels(128, 889, cfg) == [256, 512], "889 islands: up to 512: %s" % L.island_levels(128, 889, cfg))
+check(L.island_levels(128, 26, cfg) == [], "26 islands: 128 is enough")
+check(L.island_levels(512, 100000, cfg)[-1] <= cfg["lightmap_max"], "never over lightmap_max")
+
+# --- C3b: overlapping COPLANAR faces in one island (a glyph's overlapping contours) are not folds: one light
+tris_uv = [(0.1, 0.1, 0.6, 0.1, 0.1, 0.6), (0.2, 0.2, 0.7, 0.2, 0.2, 0.7)]
+flat = [(0.1, 0.1, 0, 0.6, 0.1, 0, 0.1, 0.6, 0), (0.2, 0.2, 0, 0.7, 0.2, 0, 0.2, 0.7, 0)]
+lifted = [flat[0], (0.2, 0.2, 0.5, 0.7, 0.2, 0.5, 0.2, 0.7, 0.5)]
+c0 = L.texel_check(tris_uv, [0, 0], 64)
+c1 = L.texel_check(tris_uv, [0, 0], 64, tri_pos=flat)
+c2 = L.texel_check(tris_uv, [0, 0], 64, tri_pos=lifted)
+check(c0["folds"] > 0 and not c0["ok"], "no positions: a fold")
+check(c1["folds"] == 0 and c1["same_place"] > 0 and c1["ok"], "same place in 3D: not a fold: %s" % c1)
+check(c2["folds"] > 0 and not c2["ok"], "the overlap 0.5 apart in 3D: a fold")
+
 print("WEBSHIP_LIGHTMAP_UV_TEST", "FAIL %d" % len(fails) if fails else "PASS")
 sys.exit(1 if fails else 0)

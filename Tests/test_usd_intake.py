@@ -469,6 +469,19 @@ def test_pick_lightmap_channel():
     assert ui.uv_matches({"area": 0.0, "lo": [0, 0], "hi": [0, 0]}, {"uv_area": 0}) is False
 
 
+def test_stage_areas():
+    # C3b: the sidecar's area is the written stage's, and a mesh shared by a subdivided thumbtack and plain ones holds
+    # two geometries under one prim name: a channel matching EITHER is the layout
+    row = {"uv_area": 0.2994, "uv_areas": [0.2797, 0.2994], "channel": 1}
+    tex = {"area": 3.5, "lo": [-1.0, 0.0], "hi": [4.0, 2.0]}
+    sub = {"area": 0.2797, "lo": [0.01, 0.01], "hi": [0.99, 0.99]}
+    assert ui.row_areas(row) == [0.2797, 0.2994]
+    assert ui.pick_lightmap_channel([tex, sub], row) == (1, None)
+    assert ui.pick_lightmap_channel([tex, sub], {"uv_area": 0.2994, "channel": 1})[0] is None   # 6.6 % off one area
+    assert ui.row_areas({"uv_area": 0.5}) == [0.5] and ui.row_areas({}) == []
+    assert ui.area_gap(0.28, row) < 0.001
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in list(globals().items()):

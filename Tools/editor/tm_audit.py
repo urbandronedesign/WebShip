@@ -9,6 +9,8 @@ never actions); a mesh regen_uvs cannot lay out goes volumetric instead (bake_ru
 3. a quick re-audit, so the report shows what REMAINS, with the fallback rows of step 2 carried into it
 (bake_rules.with_carried: a re-audit cannot see them)  4. save the map, record intake "steps"."audit" (with
 uv_handled: the meshes a UV fix or fallback ran on, which the bake report holds the engine's warnings against)
+With intake lighting.baker "cycles", the actions that take a lightmap slot away or rewrite lightmap UVs are reported,
+not applied (bake_rules.for_baker).
 5. log WEBSHIP_AUDIT PASS / FAIL by bake_rules.audit_outcome: FAIL only on "fail" rows (DCC-side problems, Fix in
 the source: "N source-side problems", among them the meshes regen_uvs could not fix, carried from step 2 because the
 re-audit sees them as plain warns) or a real action error ("N fixes applied, then: ...", N from ApplyError.applied),
@@ -24,8 +26,11 @@ import unreal
 from webship import bake_audit, bake_rules, intake, vr
 
 try:
-    world = vr.load_map(intake.load_intake()["map"])
+    data0 = intake.load_intake()
+    world = vr.load_map(data0["map"])
     first = bake_audit.audit(world, deep=True)
+    # a Cycles-baked scene keeps every lightmap slot and its wsLightmap layout (bake_rules.for_baker)
+    first["rows"] = bake_rules.for_baker(first["rows"], (data0.get("lighting") or {}).get("baker"))
     apply_error = None
     applied = 0
     try:

@@ -174,5 +174,9 @@ line = B.pass_line(bake_doc(), "out", 12.5)
 check(line.startswith("WEBSHIP_BLENDER_LIGHTBAKE PASS preset=preview spp=64 device=OPTIX placements=3 atlases=1")
       and "noise=0.002" in line and "seconds=12.5" in line, "PASS line: %s" % line)
 
+# --- uv_cache (C3): a path or null
+check(not B.job_from({"out_dir": "x", "uv_cache": "c/wsLightmap_cache.json"})[1], "uv_cache: a path")
+check(any("uv_cache" in p for p in B.job_from({"out_dir": "x", "uv_cache": 3})[1]), "uv_cache: not a number")
+
 print("WEBSHIP_LIGHT_BAKE_TEST", "FAIL %d" % len(fails) if fails else "PASS")
 sys.exit(1 if fails else 0)

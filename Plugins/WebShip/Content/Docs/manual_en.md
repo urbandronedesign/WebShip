@@ -394,8 +394,8 @@ generates every lightmap channel).
 ### Baking the lighting in Cycles
 
 The add-on can bake the scene's own lighting (your lamps, sun, world and emissive portals) with **Cycles** into
-lightmaps that use the same wsLightmap layout. **Not yet used by the web page or the Quest app**: the step that puts
-these lightmaps into the exported scene comes next. Today it is for judging the light and the lightmap sizes.
+lightmaps that use the same wsLightmap layout, and the web export can ship them in place of Unreal's (see "Cycles
+lightmaps on the web page" below).
 
 In the **WebShip** tab, choose the **Bake** quality and press **Bake lighting (Cycles)**. The bake runs in a second
 Blender in the background, on a saved copy of the file: your scene is not changed, you can keep working, and the status
@@ -427,6 +427,32 @@ The job file names at least the output folder: `{"out_dir": "D:\\Exports\\Loft\\
 other keys (`atlas_max`, the largest atlas side, 2048 by default; `texel_budget`; `lightmaps`, the density profile;
 `device`) are listed in `Tools\blender\README.md`. The last line is `WEBSHIP_BLENDER_LIGHTBAKE PASS` or `FAIL` with the
 reason. The bake uses the graphics card when there is one (OptiX, else CUDA) and says which.
+
+### Cycles lightmaps on the web page
+
+To ship the Cycles light instead of Unreal's, set the baker in the project's `WebShip\intake.json` (edit it with a text
+editor that saves UTF-8 without BOM):
+
+```json
+"lighting": { "baker": "cycles", "cycles": { "preset": "production" } }
+```
+
+The default stays `"lightmass"` for now. With `"cycles"`, the web export gets one more step, **cyclesmaps**, right after
+the lit scene is exported: it bakes in Blender when there is no bake yet or when the `.blend` or the `cycles` settings
+changed (in `<project>\WebShip\cycles\`), then puts the Cycles lightmaps into the exported scene in Unreal's own
+lightmap format, so the web page and the Quest app show them with nothing else to change. It needs the `.blend` the
+scene came from (`source_blend`, written by the Blender import, or `"blend"` inside `"cycles"`) and Blender 4.2 or newer.
+When the scene was exported with the add-on, the bake reuses the export's lightmap UVs and skips most of that work.
+
+Each object of the Unreal level is matched to its Cycles square by position, shape and lightmap UVs. An object that
+does not match (for example one whose lightmap UVs Unreal made itself) keeps its Unreal lightmap, so nothing is left
+unlit; the list and the reason for each is in `WebShip\three\cyclesmaps.json`, and the step's result line counts them.
+The Unreal export is kept as `scene_lightmass.glb`; set the baker back to `"lightmass"` and run the step (or the whole
+export) to go back. Cycles lightmaps are already denoised, so the export's own lightmap denoiser is skipped unless
+`"web": {"denoise": true}`.
+
+Not yet: the directional term (normal maps do not react to the Cycles light), light switches and reflection probes
+rendered by Cycles.
 
 ### Roles: telling WebShip what an object is
 

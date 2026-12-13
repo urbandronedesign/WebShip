@@ -410,9 +410,8 @@ canaux de lightmap).
 ### Cuire l'éclairage dans Cycles
 
 Le module sait cuire l'éclairage de la scène elle-même (vos lampes, soleil, monde et portails émissifs) avec **Cycles**
-dans des lightmaps qui utilisent la même disposition wsLightmap. **Pas encore utilisées par la page web ni par l'app
-Quest** : l'étape qui les place dans la scène exportée vient ensuite. Aujourd'hui, elles servent à juger la lumière et la
-taille des lightmaps.
+dans des lightmaps qui utilisent la même disposition wsLightmap, et l'export web peut les livrer à la place de celles
+d'Unreal (voir « Les lightmaps Cycles sur la page web » plus bas).
 
 Dans l'onglet **WebShip**, choisissez la qualité sous **Bake** et appuyez sur **Bake lighting (Cycles)**. La cuisson tourne
 dans un second Blender en arrière-plan, sur une copie enregistrée du fichier : votre scène n'est pas modifiée, vous pouvez
@@ -446,6 +445,33 @@ Le fichier de tâche nomme au moins le dossier de sortie : `{"out_dir": "D:\\Exp
 le profil de densité ; `device`) sont listées dans `Tools\blender\README.md`. La dernière ligne est
 `WEBSHIP_BLENDER_LIGHTBAKE PASS` ou `FAIL` avec la raison. La cuisson utilise la carte graphique quand il y en a une
 (OptiX, sinon CUDA) et dit laquelle.
+
+### Les lightmaps Cycles sur la page web
+
+Pour livrer la lumière de Cycles au lieu de celle d'Unreal, choisissez le cuiseur dans le `WebShip\intake.json` du projet
+(à modifier avec un éditeur de texte qui enregistre en UTF-8 sans BOM) :
+
+```json
+"lighting": { "baker": "cycles", "cycles": { "preset": "production" } }
+```
+
+La valeur par défaut reste `"lightmass"` pour l'instant. Avec `"cycles"`, l'export web gagne une étape, **cyclesmaps**,
+juste après l'export de la scène éclairée : elle lance la cuisson dans Blender quand il n'y en a pas encore ou quand le
+`.blend` ou les réglages `cycles` ont changé (dans `<projet>\WebShip\cycles\`), puis place les lightmaps Cycles dans la
+scène exportée, au format de lightmap d'Unreal : la page web et l'app Quest les affichent sans autre changement. Il faut
+le `.blend` d'origine (`source_blend`, écrit par l'import Blender, ou `"blend"` dans `"cycles"`) et Blender 4.2 ou plus
+récent. Quand la scène a été exportée avec le module, la cuisson reprend les UV de lightmap de l'export et s'épargne
+l'essentiel de ce travail.
+
+Chaque objet du niveau Unreal est apparié à son carré Cycles par sa position, sa forme et ses UV de lightmap. Un objet
+qui ne correspond pas (par exemple un objet dont Unreal a fait lui-même les UV de lightmap) garde sa lightmap Unreal :
+rien ne reste sans lumière ; la liste et la raison de chacun sont dans `WebShip\three\cyclesmaps.json`, et la ligne de
+résultat de l'étape les compte. L'export d'Unreal est gardé dans `scene_lightmass.glb` ; remettez le cuiseur à
+`"lightmass"` et relancez l'étape (ou tout l'export) pour revenir en arrière. Les lightmaps Cycles sont déjà débruitées :
+le débruiteur de lightmaps de l'export est sauté, sauf avec `"web": {"denoise": true}`.
+
+Pas encore : le terme directionnel (les normal maps ne réagissent pas à la lumière Cycles), les interrupteurs de lumière
+et les sondes de reflets rendues par Cycles.
 
 ### Les rôles : dire à WebShip ce qu'est un objet
 

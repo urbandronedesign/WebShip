@@ -87,6 +87,8 @@ DEFAULT_JOB = {
     "keep_raw": False,
     "lit_view": False,            # debug: also render the baked lighting from the scene camera (lit_view.png)            # also write the bake before denoise / dilation (WSLM_<n>_raw.exr) and measure it
     "blend": None,                # informational: the .blend the job is for (the runner warns on a mismatch)
+    "uv_cache": None,             # the export's wsLightmap_cache.json (or its folder): its layouts are put back on the
+                                  # same geometry instead of being made again (C3: ~108 s on the Classroom)
 }
 
 
@@ -141,6 +143,8 @@ def job_from(data):
                 probs.append("samples must be at least 1")
         except (TypeError, ValueError):
             probs.append("samples must be an integer or null")
+    if job["uv_cache"] is not None and not isinstance(job["uv_cache"], str):
+        probs.append("uv_cache must be a path or null")
     if job["lightmap_mode"] not in ("auto", "refresh"):
         probs.append("lightmap_mode %r: auto or refresh" % job["lightmap_mode"])
     try:
@@ -1118,7 +1122,10 @@ def bake(job, log=print, allow_interactive=False):
     n_frozen = _freeze(scene, vl, report)
     phase("prepare")
     progress(2, NPH, "lightmap UVs")
-    lm = lmu.make_lightmap_uvs(scene, cfg, job["lightmap_mode"], log=None)
+    cache = lmu.load_layout_cache(job.get("uv_cache")) if job.get("uv_cache") else None
+    if job.get("uv_cache") and cache is None:
+        report["warnings"].append("uv_cache %s not readable: every layout made again" % job["uv_cache"])
+    lm = lmu.make_lightmap_uvs(scene, cfg, job["lightmap_mode"], log=None, cache=cache)
     rows = lm["meshes"]
     for name, why in sorted(lm["failed"].items()):
         report["warnings"].append("mesh %s has no clean wsLightmap (%s): not baked" % (name, why))
@@ -1258,12 +1265,23 @@ def bake(job, log=print, allow_interactive=False):
     tmps = []
     seams = {}
     hashes = {}
+    sigs = {}                  # mesh -> lightmap_uv.uv_signature of wsLightmap on the mesh data block
+    tsigs, tbbs = {}, {}       # source object -> uv_signature / local box of its EVALUATED mesh (C3 compares the
+                               # channel and the box Unreal exported: the USD holds the evaluated mesh)
     for p in pls:
         tm, o, base = templates[p["src"]]
         if p["src"] not in seams:
             seams[p["src"]] = _seams(tm)
         if base.name not in hashes:
             hashes[base.name] = _uv_hash(base)
+            sigs[base.name] = lmu.signature_of(base)
+        if p["src"] not in tsigs:               # what the USD (and Unreal) gets: the EVALUATED mesh (subdivision...)
+            tsigs[p["src"]] = lmu.signature_of(tm)
+            co = np.empty(3 * len(tm.vertices), np.float64)
+            tm.vertices.foreach_get("co", co)
+            co = co.reshape(-1, 3)
+            tbbs[p["src"]] = [[round(float(v), 5) for v in co.min(axis=0)], [round(float(v), 5) for v in co.max(axis=0)]]
+        p["uv_sig"], p["bbox"] = tsigs[p["src"]], tbbs[p["src"]]
         me = tm.copy()
         me.materials.clear()
         for m in p["mats"]:
@@ -1451,7 +1469,8 @@ def bake(job, log=print, allow_interactive=False):
             "scale_bias_blender": p["scale_bias_blender"],
             "covered": fr.get("covered", 0), "black_share": _r(fr.get("black_share")), "noise": _r(fr.get("noise")),
             "lum_p50": _r(fr.get("p50")), "lum_p95": _r(fr.get("p95")),
-            "hq_black_share": _r(hr.get("black_share")), "hq_noise": _r(hr.get("noise"))})
+            "hq_black_share": _r(hr.get("black_share")), "hq_noise": _r(hr.get("noise")),
+            "uv_sig": p.get("uv_sig"), "bbox": p.get("bbox")})
     meshes = {}
     for p in pls:
         row = rows[p["mesh"]]
@@ -1459,6 +1478,7 @@ def bake(job, log=print, allow_interactive=False):
                                                                     "uv_area", "islands")})
         m["mesh_prim"] = _safe(p["mesh"])
         m["uv_hash"] = hashes.get(p["mesh"])
+        m["uv_sig"] = sigs.get(p["mesh"])
         m["placements"] = m.get("placements", 0) + 1
     q_float = summarize([dict(covered=r["covered"], black_share=r["black_share"], noise=r["noise"])
                          for r in placements])
@@ -1478,7 +1498,11 @@ def bake(job, log=print, allow_interactive=False):
                           "top row; the UVs 0..1 fill the tile's inner res - 2 texels (one texel of padding a side)",
             "scale_bias_blender": "the same in Blender's UV space (v up, image row 0 at the bottom)",
             "tile": "[x, y, width, height] in texels, y from the EXR's top row",
-            "matrix_world": "Blender world matrix, row-major, Z up, metres x the scene's unit scale"},
+            "matrix_world": "Blender world matrix, row-major, Z up, metres x the scene's unit scale",
+            "uv_sig": "wsLightmap's area and area-weighted centroid (Blender v up; lightmap_uv.uv_signature): order-free, "
+                      "so the web export can check the channel Unreal exported (uv_hash is in Blender's loop order). Per "
+                      "mesh: on the data block; per placement: on its evaluated mesh, what the USD holds",
+            "bbox": "per placement: its evaluated mesh's local bounding box [min, max], Blender units, its own frame"},
         "settings": {"atlas_max": job["atlas_max"], "texel_budget": job["texel_budget"],
                      "resolution_scale": job["resolution_scale"], "applied_scale": scale, "padding_texels": PAD,
                      "dilate_steps": DILATE_STEPS, "stitch": bool(job["stitch"]),

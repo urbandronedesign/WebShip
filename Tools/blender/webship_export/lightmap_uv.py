@@ -213,6 +213,21 @@ def uv_area(tri_uvs):
     return sum(abs((q[2] - q[0]) * (q[5] - q[1]) - (q[4] - q[0]) * (q[3] - q[1])) * 0.5 for q in tri_uvs)
 
 
+def uv_signature(tri_uvs):
+    """A layout's signature that survives any vertex / triangle order: {"area", "centroid": [u, v]} (the area-weighted
+    centroid of the triangles, Blender's v up).  The web export (Tools/three/cyclesmaps.py) recomputes it on the
+    channel Unreal exported and compares, so a placement is only lit by its Cycles tile when Unreal really kept this
+    layout: a loop-order hash (light_bake's uv_hash) cannot be compared after USD -> Unreal -> glTF re-indexes the
+    mesh, and the area alone misses islands moved without being resized."""
+    a = cu = cv = 0.0
+    for q in tri_uvs:
+        t = abs((q[2] - q[0]) * (q[5] - q[1]) - (q[4] - q[0]) * (q[3] - q[1])) * 0.5
+        a += t
+        cu += t * (q[0] + q[2] + q[4]) / 3.0
+        cv += t * (q[1] + q[3] + q[5]) / 3.0
+    return {"area": round(a, 7), "centroid": [round(cu / a, 6), round(cv / a, 6)] if a > AREA_EPS else [0.0, 0.0]}
+
+
 def _cells(ax, ay, bx, by, cx, cy, g):
     """Texels (ix, iy) of a g x g grid a triangle (in texel units) touches with positive area: its box, then the
     three edge half-planes (separating-axis test of the triangle against each texel square)."""
@@ -410,6 +425,122 @@ def measure(me, res, layer_name=LM_UV):
     return texel_check(quv, islands(vids, quv), res)
 
 
+def signature_of(me, layer_name=LM_UV):
+    """uv_signature of a mesh's layer (None without it)."""
+    if me.uv_layers.get(layer_name) is None:
+        return None
+    return uv_signature(_loop_tris(me, layer_name)[1])
+
+
+# ------------------------------------------------------------------------------- the layout cache (export -> bake)
+# The export and the light bake each made the lightmap UVs (~108 s each on the Classroom, C2's finding).  The export
+# writes what it made next to the USD (CACHE_NAME: an index + one float32 blob, wsLightmap per loop), and the bake
+# (light_bake job key `uv_cache`) puts a cached layout back on every mesh whose GEOMETRY is the same (geometry_hash:
+# loop -> vertex indices and positions), then checks the layer's uv_hash against the export's.  Deterministic either
+# way (the layouts are made the same way); the cache only saves the time, and anything that does not match is made
+# again.  Pure Python: no numpy needed to write or read it.
+CACHE_NAME = "wsLightmap_cache"
+CACHE_SCHEMA = 1
+
+
+def uv_hash_of(uv):
+    """A short hash of a layer's UVs in loop order (1e-5 grid): light_bake's uv_hash.  uv: the flat float list."""
+    import hashlib
+    import struct
+    q = [int(round(float(v) * 1e5)) for v in uv]
+    return hashlib.sha1(struct.pack("<%dq" % len(q), *q)).hexdigest()[:16]
+
+
+def geometry_hash(me):
+    """The mesh's topology and shape: loop -> vertex index and vertex positions (1e-5 grid)."""
+    import hashlib
+    import struct
+    lv = [0] * len(me.loops)
+    me.loops.foreach_get("vertex_index", lv)
+    co = [0.0] * (3 * len(me.vertices))
+    me.vertices.foreach_get("co", co)
+    h = hashlib.sha1(struct.pack("<2q", len(me.vertices), len(me.loops)))
+    h.update(struct.pack("<%di" % len(lv), *lv))
+    h.update(struct.pack("<%dq" % len(co), *[int(round(v * 1e5)) for v in co]))
+    return h.hexdigest()[:20]
+
+
+def save_layout_cache(out_dir, rows, meshes):
+    """Write <out_dir>/CACHE_NAME.json + .bin: rows = make_lightmap_uvs' rows (mesh name -> row), meshes = the bpy
+    meshes by name (those still carrying wsLightmap).  Returns the index path, or None when nothing was cached."""
+    import json
+    import os
+    import struct
+    index, blob, off = {}, [], 0
+    for name, row in sorted(rows.items()):
+        me = meshes.get(name)
+        if me is None or me.uv_layers.get(LM_UV) is None:
+            continue
+        uv = [0.0] * (2 * len(me.loops))
+        me.uv_layers[LM_UV].data.foreach_get("uv", uv)
+        b = struct.pack("<%df" % len(uv), *uv)
+        # the hash of the float32 values as stored (what the bake reads back), not of the float64 ones
+        uv32 = list(struct.unpack("<%df" % len(uv), b))
+        index[name] = {"geometry": geometry_hash(me), "loops": len(me.loops), "offset": off, "uv_hash": uv_hash_of(uv32),
+                       "row": {k: v for k, v in row.items() if not k.startswith("_")}}
+        blob.append(b)
+        off += len(b)
+    if not index:
+        return None
+    path = os.path.join(out_dir, CACHE_NAME + ".json")
+    with open(os.path.join(out_dir, CACHE_NAME + ".bin"), "wb") as f:
+        f.write(b"".join(blob))
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump({"schema": CACHE_SCHEMA, "uv_set": LM_UV, "bin": CACHE_NAME + ".bin", "meshes": index}, f, indent=0)
+    return path
+
+
+def load_layout_cache(path):
+    """{"meshes": {name: entry}, "bin": bytes} from save_layout_cache's index path (or its folder); None when absent
+    or unreadable (the bake then makes every layout)."""
+    import json
+    import os
+    if path and os.path.isdir(path):
+        path = os.path.join(path, CACHE_NAME + ".json")
+    if not path or not os.path.isfile(path):
+        return None
+    try:
+        with open(path, encoding="utf-8") as f:
+            d = json.load(f)
+        if d.get("schema") != CACHE_SCHEMA or d.get("uv_set") != LM_UV:
+            return None
+        with open(os.path.join(os.path.dirname(path), d.get("bin") or CACHE_NAME + ".bin"), "rb") as f:
+            d["bin_data"] = f.read()
+        return d
+    except (OSError, ValueError):
+        return None
+
+
+def _apply_cached(me, entry, data):
+    """Put a cached layout on `me` when its geometry is the one the export laid out; True when applied and its hash
+    checks out (else the layer is left as it was)."""
+    import struct
+    if entry.get("loops") != len(me.loops) or entry.get("geometry") != geometry_hash(me):
+        return False
+    n = 2 * len(me.loops)
+    off = int(entry["offset"])
+    if off + 4 * n > len(data):
+        return False
+    uv = list(struct.unpack_from("<%df" % n, data, off))
+    if uv_hash_of(uv) != entry.get("uv_hash"):
+        return False
+    lay = me.uv_layers.get(LM_UV)
+    if lay is None:
+        if len(me.uv_layers) >= MAX_UV_LAYERS:
+            return False
+        render0 = next((l.name for l in me.uv_layers if l.active_render), None)
+        active0 = me.uv_layers.active.name if me.uv_layers.active else None
+        lay = me.uv_layers.new(name=LM_UV, do_init=False)
+        _restore_maps(me, render0, active0)
+    lay.data.foreach_set("uv", uv)
+    return True
+
+
 def _mesh_surface_m2(me, unit):
     return sum(p.area for p in me.polygons) * unit * unit
 
@@ -588,12 +719,14 @@ def layout_mesh(scene, vl, me, plan, ops_props=None, log=None, cfg=None):
     return chosen
 
 
-def make_lightmap_uvs(scene=None, cfg=None, mode="auto", undo=None, report=None, log=None, meshes=None):
+def make_lightmap_uvs(scene=None, cfg=None, mode="auto", undo=None, report=None, log=None, meshes=None, cache=None):
     """wsLightmap on every mesh data block the scene renders (instances included).  mode "auto": a mesh whose
     wsLightmap already bakes cleanly at its res_min is kept (an artist's hand-made layout survives); "refresh": every
     one is made again.  undo: a list to append restore callables to (the export's), None = the change stays (the
     panel's button).  Returns {"meshes": {mesh name: row}, "failed": {mesh name: why}, "stats": {...}}; a row's keys
-    are those of entry() minus the USD names (exporter.py adds them)."""
+    are those of entry() minus the USD names (exporter.py adds them).  cache: load_layout_cache's dict (the light
+    bake): a mesh with the same geometry as the export's gets the export's layout and row back (method "cached",
+    counts["cached"]) instead of being laid out again; the export checked it, texel by texel and again on the USD."""
     import time
     scene = scene or bpy.context.scene
     vl = scene.view_layers[0]
@@ -604,7 +737,9 @@ def make_lightmap_uvs(scene=None, cfg=None, mode="auto", undo=None, report=None,
     users = placements_of(scene, vl, unit)
     ops_props = _ops_props()
     rows, failed = {}, {}
-    counts = {"made": 0, "kept": 0, "failed": 0, "linked": 0, "texels": 0}
+    counts = {"made": 0, "kept": 0, "failed": 0, "linked": 0, "texels": 0, "cached": 0}
+    cmeshes = (cache or {}).get("meshes") or {}
+    cdata = (cache or {}).get("bin_data") or b""
     want = None if meshes is None else {m.as_pointer() for m in meshes}
     for key, (me, pl) in sorted(users.items(), key=lambda kv: kv[1][0].name):
         if want is not None and key not in want:
@@ -614,6 +749,12 @@ def make_lightmap_uvs(scene=None, cfg=None, mode="auto", undo=None, report=None,
             counts["linked"] += 1
             continue
         plan = plan_resolution(_mesh_surface_m2(me, unit), pl, cfg)
+        ce = cmeshes.get(me.name)
+        if ce is not None and mode == "auto" and _apply_cached(me, ce, cdata):
+            rows[me.name] = dict(ce["row"], method="cached", made_as=ce["row"].get("method"))
+            counts["cached"] += 1
+            counts["texels"] += int(rows[me.name].get("res") or plan["res"]) ** 2
+            continue
         had = me.uv_layers.get(LM_UV) is not None
         if had and mode == "auto":
             chk = measure(me, plan["res_min"])

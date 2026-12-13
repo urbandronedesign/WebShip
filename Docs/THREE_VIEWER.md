@@ -19,6 +19,8 @@ Other docs:
 Unreal project (baked map)
   ├─ ws_collision.py ─► collision.glb + collision.json   walk / teleport / grab drop; start point
   ├─ ws_gltf.py ──────► scene.glb + scene.json           lit scene with UE lightmaps (EPIC_lightmap_textures)
+  ├─ cycles_lightmaps.mjs ► scene.glb (+ scene_lightmass.glb)  Blender scenes, intake lighting.baker "cycles": the
+  │                                                      Cycles bake encoded into UE's HQ format and swapped in (step cyclesmaps)
   ├─ denoise_lightmaps.mjs ► scene.glb (+ scene_raw.glb)  lightmap atlases denoised (Open Image Denoise) + dilated
   ├─ lightmap_audit.mjs ► lightmap_audit.json            measures the lightmaps of scene.glb (reports\bake_quality.md)
   ├─ ws_probes.py ────► probes.json                      reflection captures + planar mirrors
@@ -515,6 +517,7 @@ and the Lightmass bake already has the bounce and AO.
 | `impostor_bake.mjs <Project>` + `impostor_capture.js` | Foliage impostor atlases (section 1 table, "Impostors"); `impostor_capture.js` is the page half that runs in headless Chrome |
 | `inspect_textures.mjs <glb>` | Texture bytes by slot (base colour, normal, lightmap, ...) |
 | `denoise_lightmaps.mjs <Project>` + `lightmap_codec.mjs` | Denoises (Open Image Denoise) and dilates the lightmap atlases of `scene.glb` before compression (section 1); `lightmap_codec.mjs` is UE's HQ lightmap texel decode and its exact inverse |
+| `cycles_lightmaps.mjs <Project>` + `cyclesmaps.py` | Step `cyclesmaps` (Docs/PLAN_BLENDER_BAKE.md C3): `cyclesmaps.py plan` decides whether Blender bakes again (`<Project>\WebShip\cycles\`: job.json, bake.json, stamp.json), `cyclesmaps.py match` pairs bake.json placements with scene.glb nodes (world matrix, local box, lightmap UV signature), and the .mjs encodes each EXR atlas into UE's HQ lightmap format (coefficient 0 = colour x per_watt / 0.6; coefficient 1 neutral until C4: no `lightmapScale1`, the viewer's constant 0.6) and swaps it in. The Unreal export is kept as `scene_lightmass.glb`; nodes that do not match keep their Lightmass lightmap (`three\cyclesmaps.json` lists them and why); `--restore` puts the export back |
 | `lightmap_audit.mjs <Project>` | Scores the baked lightmaps per lightmapped node and per atlas: waste (allocated texels no triangle uses), black share, noise, clipping, UV islands, seam texels and DXT blockiness. It rasterises each node's lightmap UVs into its atlas region (`coordinateScaleBias`) and decodes the texels like `viewer\lightmap.js` (UE `GetLightMapColorHQ`, directionality 0.6, no normal needed). The thresholds and definitions are in `THRESHOLDS` at the top of the file. Also run by `tm-step.ps1` (steps `bakereport`, `testbake`) |
 | `test_walk.mjs <Project> [collision\|collision_raw] [x,y,z]` | Headless walker test: settle, 16 directions x 8 s, wall-crossing check, teleport |
 | `compare_collision.mjs` | Gap between `collision.glb` and the unsimplified `collision_raw.glb` |

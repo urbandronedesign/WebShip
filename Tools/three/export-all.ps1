@@ -3,7 +3,10 @@
   WebShip three.js / WebXR: export a map for the three.js viewer, preview it in a browser or on the Quest.
 
 .DESCRIPTION
-  Export = the five read-only exporters headless (collision, lit scene with lightmaps, probes, lights, tour), the
+  Export = the five read-only exporters headless (collision, lit scene with lightmaps, probes, lights, tour), then
+  (intake.json "lighting" baker "cycles": a Blender scene lit by Cycles, Docs/PLAN_BLENDER_BAKE.md C3) the Cycles lightmaps
+  (cyclesmaps: Blender bakes again when the .blend or the job changed, then cycles_lightmaps.mjs encodes the atlases into
+  Unreal's HQ lightmap format and swaps them into scene.glb, the Unreal export kept as scene_lightmass.glb), the
   lightmap denoiser (denoise: denoise_lightmaps.mjs, Open Image Denoise + chart dilation on scene.glb, which keeps the
   export as scene_raw.glb; dilation only without oidnDenoise.exe; intake.json "web" denoise false restores the export), the
   lightmap scorer (audit: lightmap_audit.mjs, a measurement of the lit scene: WebShip\three\lightmap_audit.json and
@@ -27,8 +30,9 @@
 param(
     [Parameter(Mandatory = $true)] [string] $Project,
     [string] $Map,
-    [string[]] $Only,                    # collision, gltf, denoise, audit, probes, lights, tour, audio, compress, impostors, shots
-                                         # (default: all but impostors, which runs by default only with intake.json "web" impostors true)
+    [string[]] $Only,                    # collision, gltf, cyclesmaps, denoise, audit, probes, lights, tour, audio, compress, impostors, shots
+                                         # (default: all but impostors, which runs by default only with intake.json "web" impostors true,
+                                         # and cyclesmaps, only with intake.json "lighting" baker "cycles")
     [switch] $Serve,                     # after the export: serve and open the browser
     [switch] $ServeOnly,                 # no export: serve the last one
     [switch] $Quest,                     # with -Serve / -ServeOnly: adb reverse so the Quest Browser opens localhost
@@ -138,13 +142,19 @@ function Start-Viewer {
 if ($ServeOnly) { Start-Viewer; exit 0 }
 
 # ---------------------------------------------------------------------------------------------- export
-$AllSteps = @("collision", "gltf", "denoise", "audit", "probes", "lights", "tour", "audio", "compress", "impostors", "shots")
+$AllSteps = @("collision", "gltf", "cyclesmaps", "denoise", "audit", "probes", "lights", "tour", "audio", "compress", "impostors", "shots")
 # impostors (Docs/VEGETATION.md plan item 7) is opt-in until the viewer draws them: it adds ~19 MB to Serre_GRP01's scene_c
-$steps = $AllSteps | Where-Object { $_ -ne "impostors" }
+# cyclesmaps (Docs/PLAN_BLENDER_BAKE.md C3) runs by default only when intake.json "lighting" "baker" is "cycles" (the
+# default baker stays "lightmass" until the owner flips it after C8)
+$steps = $AllSteps | Where-Object { $_ -notin "impostors", "cyclesmaps" }
+$baker = "lightmass"
 $intakeFile = Join-Path $ProjectDir "WebShip\intake.json"
 if (Test-Path $intakeFile) {
     $ji = Get-Content $intakeFile -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ($ji.web -and ($ji.web.PSObject.Properties.Name -contains "impostors") -and ($ji.web.impostors -eq $true)) { $steps = $AllSteps }
+    if ($ji.lighting -and ($ji.lighting.PSObject.Properties.Name -contains "baker") -and ("$($ji.lighting.baker)".ToLower() -eq "cycles")) { $baker = "cycles" }
+    $want = @($AllSteps | Where-Object { $_ -ne "impostors" -and ($_ -ne "cyclesmaps" -or $baker -eq "cycles") })
+    if ($ji.web -and ($ji.web.PSObject.Properties.Name -contains "impostors") -and ($ji.web.impostors -eq $true)) { $want += "impostors" }
+    $steps = $AllSteps | Where-Object { $_ -in $want }
 }
 if ($Only) { $steps = $Only | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim().ToLower() } | Where-Object { $_ } }
 $bad = @($steps | Where-Object { $_ -notin $AllSteps })   # check the step names before anything else (F16)
@@ -180,6 +190,69 @@ foreach ($s in $steps) {
         $report.steps[$s] = $r
         if (-not $r.ok) { $failed += $s; if ($s -in "collision", "gltf") { break } }
     }
+    elseif ($s -eq "cyclesmaps") {
+        # Cycles lightmaps (Docs/PLAN_BLENDER_BAKE.md C3). cyclesmaps.py plan reads intake.json (baker, the .blend, the job
+        # from "lighting" "cycles") and says whether <Project>\WebShip\cycles\bake.json is stale (no bake yet, the .blend or
+        # the job changed); then Blender bakes (Tools\blender\bake_blend.py, -b -Y: an untrusted .blend runs no script),
+        # then cycles_lightmaps.mjs pairs the placements with scene.glb's nodes (cyclesmaps.py match), encodes the atlases
+        # into Unreal's HQ lightmap format and swaps them in. Unmatched nodes keep their Lightmass lightmap (listed in
+        # three\cyclesmaps.json). Baker "lightmass" (asked for with -Only): a scene.glb swapped earlier is put back.
+        # A FAIL marks the step; the steps after it run on scene.glb as it is.
+        if (-not (Test-Path (Join-Path $Out "scene.glb"))) { Write-Host "== cyclesmaps: no scene.glb, skipped"; continue }
+        $log = Join-Path $LogDir ("three-cyclesmaps-{0:yyyyMMdd-HHmmss}.log" -f (Get-Date))
+        Write-Host ""
+        Write-Host "== cyclesmaps  (log: $log)"
+        $t0 = Get-Date
+        $ok = $false; $text = ""
+        $planLine = & $Python (Join-Path $ThreeTools "cyclesmaps.py") plan "$ProjectDir" | Where-Object { "$_" -match '^CYCLESMAPS_PLAN ' } | Select-Object -Last 1
+        Add-Content -Path $log -Value "$planLine"
+        if (-not $planLine) { $text = "cyclesmaps.py plan printed nothing (engine Python: $Python)" }
+        else {
+            $plan = ("$planLine" -replace '^CYCLESMAPS_PLAN ', '') | ConvertFrom-Json
+            if ($plan.baker -ne "cycles") {
+                Push-Location $ThreeTools
+                cmd /c "node cycles_lightmaps.mjs `"$ProjectDir`" --restore >> `"$log`" 2>&1"
+                Pop-Location
+                $ok = $true; $text = "baker is $($plan.baker) (intake.json lighting.baker): Lightmass lightmaps kept"
+            }
+            elseif ($plan.problems -and @($plan.problems).Count) { $text = (@($plan.problems) -join "; ") }
+            else {
+                $bakeOk = $true
+                if ($plan.stale) {
+                    if (-not $plan.blender) { $bakeOk = $false; $text = "no Blender 4.2+ found (machine.json blender_exe or Program Files)" }
+                    else {
+                        Write-Host "   Cycles bake: $($plan.stale) -> Blender $($plan.blender)"
+                        $blog = "$log.blender"
+                        $bp = Start-Process -FilePath $plan.blender -ArgumentList @("-b", "-Y", "`"$($plan.blend)`"", "--python",
+                            "`"$(Join-Path $WebShipDir 'Tools\blender\bake_blend.py')`"", "--", "`"$($plan.job)`"") -NoNewWindow -PassThru -Wait `
+                            -RedirectStandardOutput $blog -RedirectStandardError "$blog.err"
+                        $bl = Select-String -Path $blog -Pattern "WEBSHIP_BLENDER_LIGHTBAKE (PASS|FAIL)" | Select-Object -Last 1
+                        Add-Content -Path $log -Value "$($bl.Line)"
+                        if ($bl -and $bl.Line -match "WEBSHIP_BLENDER_LIGHTBAKE PASS") {
+                            & $Python (Join-Path $ThreeTools "cyclesmaps.py") stamp "$ProjectDir" | Add-Content -Path $log
+                            Write-Host ("   Cycles bake PASS in {0} s" -f [int]((Get-Date) - $t0).TotalSeconds)
+                        } else {
+                            $bakeOk = $false
+                            $text = "Cycles bake: " + $(if ($bl) { $bl.Line -replace '^.*?WEBSHIP_BLENDER_LIGHTBAKE (PASS|FAIL) ', '' } else { "no result line (exit code $($bp.ExitCode)): see $blog" })
+                        }
+                    }
+                } else { Write-Host "   Cycles bake is current ($($plan.bake_dir)\bake.json)" }
+                if ($bakeOk) {
+                    Push-Location $ThreeTools
+                    cmd /c "node cycles_lightmaps.mjs `"$ProjectDir`" --python `"$Python`" >> `"$log`" 2>&1"
+                    $code = $LASTEXITCODE
+                    Pop-Location
+                    $line = Select-String -Path $log -Pattern "WEBSHIP_CYCLESMAPS (PASS|FAIL)" | Select-Object -Last 1
+                    $ok = ($code -eq 0) -and $line -and ($line.Line -match "WEBSHIP_CYCLESMAPS PASS")
+                    $text = if ($line) { ($line.Line -replace "^.*?WEBSHIP_CYCLESMAPS (PASS|FAIL) ", '') } else { "exit code ${code}: " + ((Get-Content $log -Tail 3) -join " | ") }
+                }
+            }
+        }
+        $secs = [int]((Get-Date) - $t0).TotalSeconds
+        Write-Host ("   {0} in {1} s: {2}" -f $(if ($ok) { "PASS" } else { "FAIL" }), $secs, $text)
+        $report.steps["cyclesmaps"] = [ordered]@{ ok = [bool]$ok; seconds = $secs; result = $text; log = $log }
+        if (-not $ok) { $failed += "cyclesmaps" }
+    }
     elseif ($s -eq "denoise") {
         # lightmap denoising + chart dilation on scene.glb, before the audit (the score is of what ships) and compress.
         # node finds Open Image Denoise itself (WEBSHIP_OIDN, %LOCALAPPDATA%\WebShip\oidn-*, PATH); without it the step
@@ -194,9 +267,18 @@ foreach ($s in $steps) {
         }
         $intake = Join-Path $ProjectDir "WebShip\intake.json"
         $flags = ""
+        $forced = $false
         if (Test-Path $intake) {
             $j = Get-Content $intake -Raw -Encoding UTF8 | ConvertFrom-Json
             if ($j.web -and ($j.web.PSObject.Properties.Name -contains "denoise") -and ($j.web.denoise -eq $false)) { $flags = " --restore" }
+            if ($j.web -and ($j.web.PSObject.Properties.Name -contains "denoise") -and ($j.web.denoise -eq $true)) { $forced = $true }
+        }
+        # Cycles lightmaps are denoised in the bake (OpenImageDenoise in UV space, fill, seam stitch): a second pass only
+        # when "web" denoise is true
+        if ($baker -eq "cycles" -and -not $forced -and -not $flags) {
+            Write-Host ""; Write-Host "== denoise: skipped (Cycles lightmaps are denoised in the bake; intake.json web denoise true to run it)"
+            $report.steps["denoise"] = [ordered]@{ ok = $true; seconds = 0; result = "skipped: Cycles lightmaps (denoised in the bake)"; log = $null }
+            continue
         }
         $log = Join-Path $LogDir ("three-denoise-{0:yyyyMMdd-HHmmss}.log" -f (Get-Date))
         Write-Host ""
@@ -352,7 +434,7 @@ foreach ($s in $steps) {
         $report.steps["shots"] = [ordered]@{ ok = [bool]$ok; seconds = $secs; result = $text; log = $log }
         if (-not $ok) { $failed += "shots" }
     }
-    else { throw "Unknown step '$s' (collision, gltf, denoise, audit, probes, lights, tour, audio, compress, impostors, shots)" }
+    else { throw "Unknown step '$s' ($($AllSteps -join ', '))" }
 }
 
 # effects.json (tm-step effects: Twinmotion particle + sound anchors) travels with the export, next to lights.json. It is
@@ -368,7 +450,7 @@ if ((($steps -contains "lights") -or ($steps -contains "tour")) -and (Test-Path 
 $report.finished = (Get-Date).ToString("s")
 $report.ok = ($failed.Count -eq 0) -and -not ($report.steps.Values | Where-Object { -not $_.ok })
 $report.files = [ordered]@{}
-foreach ($f in "collision.glb", "scene.glb", "scene_raw.glb", "scene_c.glb", "probes.json", "lights.json", "effects.json", "tour.json", "credits.json") {
+foreach ($f in "collision.glb", "scene.glb", "scene_raw.glb", "scene_lightmass.glb", "scene_c.glb", "probes.json", "lights.json", "effects.json", "tour.json", "credits.json") {
     $p = Join-Path $Out $f
     if (Test-Path $p) { $report.files[$f] = [ordered]@{ mb = [math]::Round((Get-Item $p).Length / 1MB, 1); time = (Get-Item $p).LastWriteTime.ToString("s") } }
 }

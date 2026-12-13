@@ -121,5 +121,15 @@ check(row["channel"] == 1 and row["uv_sets"] == ["wsLightmap", "st"], "finish_ro
 sec = L.section({"Cube": row}, {}, cfg)
 check(sec["uv_set"] == "wsLightmap" and sec["margin_texels"] == 2 and sec["settings"]["lightmap_min"] == 32, "section")
 
+# --- the order-free layout signature (C3 compares it with the channel Unreal exported) and the cache's hash
+sig = L.uv_signature([(0, 0, 1, 0, 0, 1), (1, 0, 1, 1, 0, 1)])
+check(sig == {"area": 1.0, "centroid": [0.5, 0.5]}, "unit square: %s" % sig)
+check(L.uv_signature([(1, 0, 1, 1, 0, 1), (0, 1, 0, 0, 1, 0)]) == sig, "triangle and corner order do not matter")
+check(L.uv_signature([(0.5, 0, 1, 0, 0.5, 1)])["centroid"] == [round(2 / 3, 6), round(1 / 3, 6)], "a triangle's centroid")
+check(L.uv_signature([])["area"] == 0, "no triangles")
+check(L.uv_hash_of([0.1, 0.2]) == L.uv_hash_of([0.100001, 0.2]) and L.uv_hash_of([0.1, 0.2]) != L.uv_hash_of([0.2, 0.1]),
+      "uv_hash_of: 1e-5 grid, loop order matters")
+check(L.load_layout_cache(None) is None and L.load_layout_cache(os.path.join(HERE, "nope")) is None, "no cache: None")
+
 print("WEBSHIP_LIGHTMAP_UV_TEST", "FAIL %d" % len(fails) if fails else "PASS")
 sys.exit(1 if fails else 0)

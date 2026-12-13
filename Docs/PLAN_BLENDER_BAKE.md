@@ -150,6 +150,38 @@ Sources: [CPU Lightmass Global Illumination (Epic)](https://dev.epicgames.com/do
 [Lets make Lightmass EPIC (forum)](https://forums.unrealengine.com/t/lets-make-lightmass-epic-and-understandable/45505/444),
 [Archviz lighting (forum)](https://forums.unrealengine.com/t/archviz-lighting/217901).
 
+## 6c. GPU Lightmass at path-traced settings, and Unreal Path Tracer stills (owner, 2026-12-13)
+
+Unreal's Path Tracer renders images, not lightmaps. Its closest baker is **GPU Lightmass**, which traces light paths
+on the GPU with hardware ray tracing: run at settings that remove its shortcuts, it is the nearest thing to baking
+Unreal's path-traced light. And **Path Tracer stills** (Movie Render Queue, headless, from the scene camera) give
+Unreal's own ground truth next to the Cycles render, so a difference between images can be split into "renderer"
+and "bake". Both join the comparison, on `BlendCycles`, same lights and lightmap UVs, after the CPU reference bake.
+
+**GPU Lightmass "path-traced"** (a `PathTraced` level next to `QUALITY` in `webship/gpu_bake.py`, Production today):
+
+| Setting | Production today | Path-traced | Why |
+| --- | --- | --- | --- |
+| `use_irradiance_caching` | on | **off** | every texel from its own paths: no cache interpolation, no cache blotches or corner leaks (slower, noisier) |
+| `gi_samples` | 1024 | **4096**, 8192 if the noise test asks | convergence without leaning on the cache |
+| `stationary_light_shadow_samples` | 256 | **1024** | soft area-light shadows |
+| `use_first_bounce_ray_guiding` | off | **on** (one A/B run) | guides first-bounce rays toward the bright openings: interiors lit through windows converge faster |
+| `denoising_options` / `denoiser` | on completion, OIDN | **one run off, one run on** | Epic calls the built-in denoiser unreliable; with enough samples it may not be needed, or WebShip's own lightmap denoise runs after export |
+| `volumetric_lightmap_quality_multiplier` | 8 | 8 | |
+| lightmap resolution | profile bands | **x2** | as the CPU reference |
+
+Caveats: GPU Lightmass is in maintenance mode at Epic (forum, Feb 2026), and its material evaluation is simplified next
+to the Path Tracer (translucency, complex materials): the Path Tracer stills show what that costs.
+
+**Path Tracer stills:** Movie Render Queue headless (`-MoviePipelineConfig` or the Python executor), Path Tracer pass,
+4096 samples per pixel, the scene camera (`renderCam`, Blender's focal length mapped to the CineCamera), 1280x720, the
+same exposure as the viewer shot; Unreal's own denoiser on. Rendered twice: with the lights as Unreal has them (the
+Lightmass lights), and as the reference for both Lightmass bakes.
+
+**The comparison then has six images**, same camera, with median luminance, SSIM against Cycles, bake time and size:
+1. Cycles render (the artist's intent) | 2. Cycles lightmaps (spike SB2) | 3. CPU Lightmass reference (6b) |
+4. GPU Lightmass path-traced (this section) | 5. GPU Lightmass today's default | 6. Unreal Path Tracer still.
+
 ## 7. Risks
 
 - **Bake time.** Per-object Cycles bakes with high samples on hundreds of placements: mitigated by density bands,

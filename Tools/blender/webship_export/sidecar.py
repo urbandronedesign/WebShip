@@ -88,6 +88,37 @@ def build_sidecar(*, blender, scene, units, exported_at, usd, objects, lights, m
     }
 
 
+# `materials` kinds: principled (exported as it is), baked (a texture set written under
+# textures/baked/, or per-mesh atlases), fallback (could not bake: base colour only, and why),
+# other (not Principled, export run with the bake off).
+MATERIAL_KINDS = ("principled", "baked", "fallback", "other")
+TEXTURE_CHANNELS = ("base_color", "roughness", "metallic", "normal", "emission", "opacity")
+
+
+def _rel_path_ok(p):
+    return isinstance(p, str) and p and not p.startswith("/") and "\\" not in p and ":" not in p
+
+
+def validate_material(name, m):
+    errs = []
+    kind = m.get("kind")
+    if kind not in MATERIAL_KINDS:
+        return ["material %s: kind must be one of %s, got %r" % (name, "|".join(MATERIAL_KINDS), kind)]
+    if kind == "fallback" and not m.get("reason"):
+        errs.append("material %s: a fallback needs a reason" % name)
+    if kind == "baked":
+        sets = [m] + list(m.get("variants") or [])
+        if not (m.get("atlases") or any(isinstance(s.get("textures"), dict) for s in sets)):
+            errs.append("material %s: baked needs textures, variants or atlases" % name)
+        for s in sets:
+            for ch, p in (s.get("textures") or {}).items():
+                if ch not in TEXTURE_CHANNELS:
+                    errs.append("material %s: unknown texture channel %r" % (name, ch))
+                if not _rel_path_ok(p):
+                    errs.append("material %s: texture path %r must be relative, with /" % (name, p))
+    return errs
+
+
 def validate_sidecar(sc):
     """Return a list of problems (empty = valid).  Checks shape only, not the stage."""
     errs = []
@@ -118,8 +149,15 @@ def validate_sidecar(sc):
             if k not in l:
                 errs.append("light %s: missing %s" % (name, k))
     for name, m in sc["materials"].items():
-        if m.get("kind") not in ("principled", "other"):
-            errs.append("material %s: kind must be principled|other" % name)
+        errs.extend(validate_material(name, m))
+    for a in sc.get("material_atlases") or []:
+        if not a.get("mesh"):
+            errs.append("material atlas without a mesh")
+        if not a.get("error") and not isinstance(a.get("textures"), dict):
+            errs.append("material atlas %s: textures must be an object" % a.get("mesh"))
+        for p in (a.get("textures") or {}).values():
+            if not _rel_path_ok(p):
+                errs.append("material atlas %s: texture path %r must be relative, with /" % (a.get("mesh"), p))
     if not isinstance(sc["cameras"], list):
         errs.append("cameras must be a list")
     else:

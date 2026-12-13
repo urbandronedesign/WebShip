@@ -141,7 +141,7 @@ check(objs.get("/root/NoUvCube", {}).get("role") == "none", "default role none")
 check(objs.get("/root/SkinnedCube", {}).get("frozen_from_rig") is True, "rigged mesh recorded as frozen_from_rig")
 check(any(u["mesh"].startswith("Cube") for u in rep["uv_maps_added"]), "a UV map was added to the UV-less cube")
 check(sd["materials"].get("MatPrincipled", {}).get("kind") == "principled", "Principled material detected")
-check(sd["materials"].get("MatDiffuse", {}).get("kind") == "other", "Diffuse material marked other")
+check(sd["materials"].get("MatDiffuse", {}).get("kind") == "baked", "Diffuse material baked (material_bake)")
 check(sd["lights"]["PointLamp"]["type"] == "POINT" and sd["lights"]["PointLamp"]["power_w"] == 250.0, "light row")
 check(sd["cameras"] and sd["cameras"][0]["name"] == "MainCam" and sd["cameras"][0]["active"], "camera, active first")
 sp = sd["sounds"][0] if sd["sounds"] else {}

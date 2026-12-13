@@ -14,7 +14,8 @@ import { applyWind, noWindFor, isFoliage } from './wind.js';
 import { A2C, useA2C, A2C_ALPHATEST_GLSL, LEAF_THROUGH_GLSL, LEAF_SHADE, leafTransmittance, glslFloat, LEAF_VAR_OPTS, leafVarUniform, LEAF_VAR_VERT_DECL, LEAF_VAR_VERT_MAIN, LEAF_VAR_FRAG_DECL,
   LEAF_VAR_FRAG_COLOR, LEAF_VAR_FRAG_AO } from './foliage.js';
 import { DECODE_GLSL as DECODE, LIGHTMAP_COLOR_SPACE, SPEC_OCC_GLSL, SPEC_OCC, specOccUniforms, setSpecOcclusion, hasDirectional, coef1, LM_OPTS,
-  WS_LAYER_INST_GLSL, layerDeclGLSL, layerGLSL } from './lightmap_decode.js';
+  WS_LAYER_INST_GLSL, layerDeclGLSL, layerGLSL, PROBE_NORM, probeNormVec, patchProbeNorm, SPEC_AA, specAAChunk } from './lightmap_decode.js';
+import { probeShUniform } from './probes.js';
 import { layerRoom } from './light_layers_plan.js';
 import { PLANT_AMB_VERT_DECL, PLANT_AMB_VERT_MAIN, PLANT_AMB_FRAG_DECL, PLANT_AMB_MIX_GLSL, leafSpecFor } from './plant_ambient.js';
 import { CANOPY, CANOPY_OPTS, canopyWeight, canopyUp, CANOPY_VERT_DECL, CANOPY_VERT_MAIN, CANOPY_FRAG_DECL, CANOPY_BEGIN_GLSL, canopyReflection } from './canopy.js';
@@ -83,13 +84,21 @@ function patchedChunks() {
   const beginCanopy = (head + dirLine + tail.replace(re, re + leafCard)).replace(gLine, gLine + CANOPY_BEGIN_GLSL);
   const canopy = { fill: canopyReflection(fill, 'fill'), irr: canopyReflection(irr, 'irr'), irrPlant: canopyReflection(irrPlant, 'irrPlant'),
     begin: beginCanopy, end: canopyReflection(THREE.ShaderChunk.lights_fragment_end, 'lights_fragment_end') };
-  return { maps, mapsT, env, fill, irr, irrPlant, begin, shadowVert, canopy };
+  return { maps, mapsT, env, fill, irr, irrPlant, begin, shadowVert, canopy, physical: specAAChunk(THREE.ShaderChunk.lights_physical_fragment) };
 }
 let CHUNKS = null;
 
 // specular occlusion's shared uniforms (main.js setSpecOcclusion: the reference follows the exposure, k = ?specocc)
 const SO_UNIFORMS = { uWsSoRef: { value: specOccUniforms().ref }, uWsSoK: { value: specOccUniforms().k } };
 SPEC_OCC.listeners.add(({ k, ref }) => { SO_UNIFORMS.uWsSoRef.value = ref; SO_UNIFORMS.uWsSoK.value = k; });
+// probe normalisation (lightmap_decode.js PROBE_NORM) and specular AA (SPEC_AA): shared uniforms, set from PROBE_NORM /
+// SPEC_AA when a material is made (main.js sets both before the scene loads; a later change of the objects reaches the
+// next material made, and setProbeNormUniforms / setSpecAAUniforms push it to every one already made)
+const PN_UNIFORMS = { uWsPn: { value: new THREE.Vector3() }, uWsPnR: { value: new THREE.Vector2() } };
+export function setProbeNormUniforms() { const [a, b] = probeNormVec(PROBE_NORM); PN_UNIFORMS.uWsPn.value.set(...a); PN_UNIFORMS.uWsPnR.value.set(...b); }
+const SAA_UNIFORMS = { uWsSpecAA: { value: new THREE.Vector2() } };
+export function setSpecAAUniforms() { SAA_UNIFORMS.uWsSpecAA.value.set(SPEC_AA.sigma2, SPEC_AA.kappa); }
+setProbeNormUniforms(); setSpecAAUniforms();
 
 const materialCache = new Map();
 let glassHook = null;                       // glass.js: called with every glass material made (variant / scenario switches rebuild them)
@@ -325,6 +334,13 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null) {
     });
     c.defines = Object.assign({}, c.defines, { WS_BOX_PROBE: '' });
   }
+  // probe normalisation (lightmap_decode.js PROBE_NORM, 6e item 4): a lightmapped material with a probe; the probe's SH
+  // (probes.js probeShUniform: zero until probeSH has read it, and the shader then leaves the probe as it is)
+  const pn = !!(tex && probe && PROBE_NORM.on);
+  if (pn) Object.assign(u, PN_UNIFORMS, { wsProbeSh: { value: probeShUniform(probe) } });
+  // geometric specular anti-aliasing (lightmap_decode.js SPEC_AA, 6e item 7): every lit material made here
+  const saa = SPEC_AA.on;
+  if (saa) Object.assign(u, SAA_UNIFORMS);
   irr = tex ? null : irr;
   const fill = !tex && (FILL.on || !!irr);
   if (fill) {
@@ -395,12 +411,15 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null) {
       .replace('#include <lights_fragment_end>', canopy ? CHUNKS.canopy.end : '#include <lights_fragment_end>')
       .replace('#include <alphatest_fragment>', a2c ? A2C_ALPHATEST_GLSL : '#include <alphatest_fragment>')
       .replace('#include <opaque_fragment>', '#include <opaque_fragment>' + (glassF ? GLASS_FRESNEL_GLSL : glassM ? GLASS_MARKER_GLSL : ''));
+    if (pn) shader.fragmentShader = patchProbeNorm(shader.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 wsProbeSh[ 9 ];\nuniform vec3 uWsPn;\nuniform vec2 uWsPnR;'));
+    if (saa) shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec2 uWsSpecAA;')
+      .replace('#include <lights_physical_fragment>', CHUNKS.physical);
     if (ssr) shader.fragmentShader = patchSsr(shader.fragmentShader);
   };
   c.customProgramCacheKey = () => 'ws-lightmap' + (tex ? (inst ? '-lmi' : '-lm') : '') + (dir ? '-dir' : '') +
     (lay ? `-L${nLay}${layInst ? 'i' : ''}${dirLay ? 'd' : ''}` : '') + (probe ? '-box' : '') + (fill ? (irr ? '-irr' : '-fill') + c.defines.WS_WRAP : '') + (noDirect ? '-nd' : '') +
     (leaf ? '-leaf' : '') + (a2c ? '-a2c' : '') + (leafVar ? '-lv' : '') + (plantAmb ? (irr.ambInst ? '-pai' : '-pa') : '') + (canopy ? '-cn' : '') +
-    (glassF ? '-gf' : '') + (glassM ? '-gm' : '') + (ssr ? (SSR_OPTS.half ? '-ssrh' : '-ssr') : '');
+    (glassF ? '-gf' : '') + (glassM ? '-gm' : '') + (pn ? '-pn' : '') + (saa ? '-saa' : '') + (ssr ? (SSR_OPTS.half ? '-ssrh' : '-ssr') : '');
   applyWind(c, src);   // foliage sway (wind.js): chains the onBeforeCompile and the cache key above
   if (glassHook && (c.userData.wsGlass || c.transmission > 0)) glassHook(c);   // glass.js: the chosen tint survives a rebuild
   materialCache.set(key, c);

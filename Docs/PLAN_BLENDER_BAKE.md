@@ -472,6 +472,45 @@ Not now (evidence weak or unsupported on Quest Browser): UASTC HDR / ASTC HDR li
 the 'hdr' profile is exposed; else RGBA16F at 8 B/texel; Quest unverified; the log-luminance HQ encoding covers the
 range); TAA in WebXR; WebGPU for VR; adaptive probe volumes; SSGI on Quest.
 
+### 6e items 4 and 7 progress (2026-12-13): probe normalisation, specular anti-aliasing
+
+**Built** (Docs/THREE_VIEWER.md section 8, "Probe normalisation" and "Specular anti-aliasing"; `?probenorm=`, `?specaa=`):
+- **Item 4.** On lightmapped surfaces with a probe, the probe's specular radiance x clamp(lightmap irradiance / the probe's
+  own SH irradiance, both at the shading normal), weaker on mirror-like surfaces, both renderer paths, no pass and no
+  sampler (the probe's SH as a uniform array). Two findings changed the recipe: (a) the raw ratio is biased because the
+  lightmap holds the baked lamps' and the sun's direct light and the in-viewer capture sees neither (Classroom: 10-20 on the
+  open floor), so each probe is calibrated at load by the median lightmap / SH ratio on the surfaces under it (one GPU
+  read-back, WebGL and WebGPU; Classroom 1.2-2.4, Serre 0.46, as plant_ambient.js's `open`); (b) the ratio carries the
+  lightmap's direct sun, which must not brighten a reflection, so the clamp is 0.25..1 (darken only), not 0.25..4. With
+  it, Lagarde's specular occlusion takes only what normalisation did not apply (no double darkening).
+- **Item 7.** Tokuyoshi-Kaplanyan in the material on the shading normal (sigma2 0.5, kappa 0.3; Filament's 0.15 / 0.2
+  measured too weak), in place of three's geometric term; Toksvig roughness mips at export (`compress.mjs` step,
+  `toksvig_mips.mjs`) for metallicRoughness textures paired with exactly one normal map.
+
+**Measured** (Classroom renderCam, 1280x720, the C3 export, vs the Cycles render; stops of the median / SSIM; desktop with SSR):
+
+| | whole | floor | desk tops | chrome legs | window wall | under desks |
+| --- | --- | --- | --- | --- | --- | --- |
+| before | -0.32 / 0.708 | -0.33 / 0.736 | -0.50 / 0.772 | -0.04 / 0.505 | -0.03 / 0.658 | -0.16 / 0.542 |
+| item 4 | -0.32 / 0.707 | -0.33 / 0.734 | -0.50 / 0.772 | -0.05 / 0.503 | -0.03 / 0.664 | -0.16 / 0.538 |
+| item 7 | -0.32 / 0.709 | -0.33 / 0.736 | -0.50 / 0.772 | -0.05 / 0.501 | -0.03 / 0.658 | -0.17 / 0.535 |
+| both | -0.32 / 0.707 | -0.33 / 0.734 | -0.50 / 0.771 | -0.06 / 0.499 | -0.03 / 0.664 | -0.17 / 0.531 |
+
+The Quest tier (`?tier=quest`, no SSR) moves the same way (whole SSIM 0.706 -> 0.705 / 0.708 / 0.706). Shimmer (8 frames
+of sub-pixel projection jitter, temporal std of the luma on edge-free pixels, levels): chrome legs 1.16 -> 1.01 desktop,
+0.98 -> 0.93 Quest tier; whole frame 0.69 -> 0.67. GPU (timer query, 300 frames, two alternating runs): desktop
+0.84-0.94 -> 1.09 ms, Quest tier 0.70-0.71 -> 0.77 ms. Serre_GRP01 start view (vs before: 11 % of pixels change by more
+than 8 levels, mean luma 146 -> 144): against UE's render of the same camera the shaded gravel moves 0.17 stop closer,
+the sunlit gravel and the glass do not move, a trunk 0.02 stop further. The Classroom's Toksvig mips changed nothing visible
+in this view (7 of 8 textures qualify; the chair tubes' normal map is almost flat; only the bin grille's level 3 moves
+0.14 -> 0.21).
+
+**Reading.** Neither item moves the Classroom's score against Cycles by more than noise: what separates the viewer from
+the render there is the light (C3's open items, the black small-mesh lightmaps of the chair tubes: L2) and the probe
+content (in-viewer captures without lamps: L5(c)). Item 4 is in place for L5 (Cycles-baked probes then make the
+calibration nearly 1 and the brightening side usable); item 7 removes the tubes' speckle. Open: a scenario switch
+calibrates against the base bake's lightmap; the desktop cost (+0.2 ms) is more than the Quest tier's and not explained.
+
 ### Exterior validation scene (owner, 2026-12-13)
 After the 6d workstreams the whole pipeline is redone on an exterior and everything that breaks is fixed; the goal is the
 best quality in the web viewer AND on Quest, judged against a Cycles render of the original. Scene chosen by the owner:

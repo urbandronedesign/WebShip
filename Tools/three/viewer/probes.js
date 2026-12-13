@@ -6,7 +6,7 @@
 // bounds centre, re-evaluated when it has moved more than 20 cm (grab.js). The Static sun's direct light and shadow
 // map stay as they are.
 import * as THREE from 'three';
-import { instanceAmbient, mixingWeight, ambientColour, heightWeight, crownAdjust, PLANT_AMB_OPTS } from './plant_ambient.js';
+import { instanceAmbient, mixingWeight, ambientColour, heightWeight, crownAdjust, PLANT_AMB_OPTS, floorHits, readFloorIrradiance, openRatio } from './plant_ambient.js';
 
 // SH of every captured probe: one read-back of the 6 faces each. From the small irradiance cube (p.irrRT, 32 px,
 // reflections.js captureProbes: ~1 ms, then released) when there is one, else from the reflection cube p.cubeRT
@@ -17,7 +17,70 @@ export async function probeSH(renderer, probes) {
     const rt = p.irrRT || p.cubeRT;
     if (rt) p.sh = (await LightProbeGenerator.fromCubeRenderTarget(renderer, rt)).sh;
     if (p.irrRT) { p.irrRT.dispose(); p.irrRT = null; }
+    setProbeShUniform(p);
   }
+}
+
+// The probe's own SH as a material uniform (lightmap.js / lightmap_node.js probe normalisation, lightmap_decode.js
+// PROBE_NORM): one Vector3[9] per probe, made once and updated in place (probeSH, calibrateProbeNorm; a lighting
+// scenario's re-capture included), so every material reflecting this probe sees the new values without being re-made.
+// It holds the SH x the probe's calibration p.wsPnK (below), and stays ZERO until a calibration exists: the shader then
+// leaves the probe's radiance as it is (no normalisation on an uncalibrated probe).
+export function probeShUniform(p) {
+  if (!p.wsShU) { p.wsShU = Array.from({ length: 9 }, () => new THREE.Vector3()); setProbeShUniform(p); }
+  return p.wsShU;
+}
+function setProbeShUniform(p) {
+  if (!p.wsShU) return;
+  const k = p.sh && p.wsPnK > 0 ? p.wsPnK : 0;
+  p.wsShU.forEach((v, j) => (k ? v.copy(p.sh.coefficients[j]).multiplyScalar(k) : v.set(0, 0, 0)));
+}
+
+// Probe normalisation's calibration (6e item 4). The lightmap's irradiance holds the DIRECT light of every baked lamp and
+// of the sun on the surface; a probe's capture sees lit surfaces but not the lamps themselves (no emissive mesh) nor the
+// sun's disc, so its SH irradiance is systematically lower: the raw ratio lightmap / probe SH came out 10-20 on the
+// Classroom's open floor (lamps + sun, nothing in the capture), which made every reflection 4x brighter (the clamp).
+// Call of Duty compares two bakes of the same light; here the bias is measured instead, as plant_ambient.js does for the
+// plants (its `open` ratio): per probe, the lightmap's irradiance on the first lightmapped surface straight below a 3 x 3
+// grid around the probe (a third of its box apart: the open floor or a desk top of its room), over the probe's SH at that
+// surface's normal; the median of those (at least 3 readings, else the median of every probe's; held within 4x of that) is
+// p.wsPnK, by which the SH uniform is multiplied. The normalised ratio is then 1 where a surface sees what the open room's floor sees, below 1
+// under a desk or in a corner, above it in a sun streak. One GPU read-back at load (plant_ambient.js readFloorIrradiance,
+// WebGL; the WebGPU path passes lightmap_node.js readFloorIrradianceNode). Without a read-back the probes stay uncalibrated
+// and the normalisation is a no-op.
+// Returns { k: [per probe], open: the median, ms } or null.
+export async function calibrateProbeNorm({ renderer, entries, probes, read = readFloorIrradiance }) {
+  const t0 = performance.now();
+  const list = probes.filter(p => p.sh), origins = [], owner = [];
+  const size = new THREE.Vector3();
+  for (const p of list) {
+    p.box.getSize(size);
+    for (const dx of [-1, 0, 1]) for (const dz of [-1, 0, 1]) {
+      origins.push(new THREE.Vector3(p.position.x + dx * size.x / 3, p.position.y, p.position.z + dz * size.z / 3));
+      owner.push(p);
+    }
+  }
+  if (!origins.length) return null;
+  const hits = floorHits(origins, entries, { far: Math.max(3, ...list.map(p => p.position.y - p.box.min.y + 0.5)) });
+  const E = read ? await read(renderer, hits) : null;
+  if (!E) return null;
+  const e = new THREE.Vector3(), L = c => 0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z;
+  const ratio = hits.map((h, i) => {
+    if (!h || !Number.isFinite(E[3 * i])) return NaN;
+    const ref = L(owner[i].sh.getIrradianceAt(h.normal, e));
+    const fl = 0.2126 * E[3 * i] + 0.7152 * E[3 * i + 1] + 0.0722 * E[3 * i + 2];
+    return ref > 1e-6 && fl > 0 ? fl / ref : NaN;
+  });
+  const open = openRatio(ratio);
+  const k = list.map(p => {
+    const own = ratio.filter((r, i) => owner[i] === p && Number.isFinite(r) && r > 0);
+    // held within 4x of the median: a probe whose readings all landed in the dark (under a deck) or in a sun patch would
+    // otherwise brighten / darken its whole box (Serre: two probes at 0.02-0.03 against a median of 0.46)
+    p.wsPnK = own.length >= 3 && open ? Math.min(Math.max(openRatio(own), open / 4), open * 4) : open || 0;
+    setProbeShUniform(p);
+    return +p.wsPnK.toFixed(3);
+  });
+  return { k, open: open && +open.toFixed(3), hits: hits.filter(Boolean).length, of: hits.length, ms: +(performance.now() - t0).toFixed(1) };
 }
 
 // irradianceAt(point, out?) -> SphericalHarmonics3. Weights: per probe a tent over one box size around its position

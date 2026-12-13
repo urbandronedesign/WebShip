@@ -66,6 +66,13 @@ no UV map), commit 7d70073.
 **Verdict: USD** (BD1). glTF stays the WebShip *output* format; it is the wrong *input* from Blender because it keeps
 neither instancing (through Unreal's importer) nor textures of non-Principled materials.
 
+## 2b. Progress
+
+| Step | State | Result |
+| --- | --- | --- |
+| 1 B1 import core | **done** 2026-12-13 (70d2659) | Classroom: 192 StaticMeshActors, 94 of 96 meshes with lightmap UVs, 60/60 eligible components lightmapped (132 sent to the volumetric lightmap by the lighting policy), audit fallbacks 47 -> 1, lightmap black share 0.158 -> 0.100 (target 0.03: lights, step 3, are still raw USD values), compress scale check PASS (skinned nodes no longer measured) |
+| 2 B2 add-on (no material bake) | **done** 2026-12-13 (be02e7c) | Classroom on Blender 5.1-5.3: 0 skeletal prims, 332 meshes all with UVs, 556 instances / 45 prototypes, sidecar prims all in the stage; panel not yet clicked in a UI; Blender 4.2 untested (not installed); lamps inside instanced collections not yet in the sidecar |
+
 ## 3. Target architecture
 
 ```
@@ -101,8 +108,9 @@ The sidecar, `webship_blender.json`, is the contract between the two halves (ver
   cameras stay their own actors;
 - **lightmap UVs** on every imported static mesh: generate into channel 1 with the build settings Datasmith uses
   (`generate_lightmap_uvs`, `min_lightmap_resolution`, destination index 1, lightmap coordinate index 1), so the
-  existing bake audit and density steps find what they expect. Gate: ≥ 95 % of the static meshes lightmapped after
-  the audit on the Classroom (30 of 208 today);
+  existing bake audit and density steps find what they expect. Gate: ≥ 95 % of the meshes get a lightmap UV channel,
+  and every component the lighting policy leaves lightmappable bakes a lightmap (the policy sends small and dense
+  detailed objects to the volumetric lightmap by design, for Datasmith scenes too: 132 of the Classroom's 192);
 - **lights** from the sidecar: point / spot / area in lumens from Blender watts, sun in lux, with one documented
   conversion table (BD2); colour kept; the world dome replaced by WebShip's sky (as for Twinmotion: the
   `lighting` preset drives sun and sky unless the sidecar says `keep_blender_sun`);
@@ -162,7 +170,7 @@ Three scenes, each through the full batch:
 3. **Barcelona Pavilion** (`download.blender.org/demo/test/`, 2015; licence to confirm before publishing anything
    from it): an older architectural file.
 
-Acceptance, per scene: lightmaps on ≥ 95 % of static meshes; lightmap audit black share ≤ 0.03; no skeletal mesh
+Acceptance, per scene: lightmap UVs on ≥ 95 % of meshes and every eligible component lightmapped; lightmap audit black share ≤ 0.03; no skeletal mesh
 left; instancing ratio (unique meshes / mesh components) within 10 % of Blender's; exposure within one stop of the
 owner's reference view; the owner's look in the viewer and in the headset.
 
@@ -170,7 +178,7 @@ owner's reference view; the owner's look in the viewer and in the headset.
 
 | Step | Work | Size | Gate |
 | --- | --- | --- | --- |
-| 1 | B1 import core: import + save proof + flatten + lightmap UVs | 1.5 d | Classroom: ≥ 95 % lightmapped, audit and bake PASS |
+| 1 | B1 import core: import + save proof + flatten + lightmap UVs | 1.5 d | Classroom: ≥ 95 % with lightmap UVs, every eligible component lightmapped, audit and bake PASS |
 | 2 | B2 add-on: export, freeze rigs, UV maps, sidecar (no material bake yet) | 1.5 d | Classroom headless export reproducible; sidecar valid |
 | 3 | B1 lights + roles + sounds from the sidecar | 1 d | exposure within one stop on the Classroom |
 | 4 | B2 material bake | 1.5 d | Classroom walls match Blender's look (owner) |

@@ -16,7 +16,8 @@ import crypto from 'node:crypto';
 export const TIER_DEFAULTS = { texture_cap_hd: 2048, normal_cap_hd: 1024, near_colour_mb_hd: 400 };
 
 // the profile's numbers when its json has none (and for a project without a profile): interior's. Starting points, not laws.
-export const BUDGET_DEFAULTS = { download_mb: 250, draw_calls: 900, mpix: 120 };
+// mpix 300 (was 120): Serre as an interior is 257-259 Mpix at the 1024 / 512 Quest caps, hand-tuned or batch-made (2026-12-13).
+export const BUDGET_DEFAULTS = { download_mb: 250, draw_calls: 900, mpix: 300 };
 export const BUDGET_ITEMS = ['download_mb', 'draw_calls', 'mpix'];
 
 const ceil4 = n => Math.ceil(n / 4) * 4;

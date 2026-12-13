@@ -55,7 +55,7 @@ test('budget check: over is strictly above the limit, every item reports limit /
 });
 
 test('budgets per profile: the four shipped profiles carry web.budgets; unknown / absent profile falls back to interior', () => {
-  const want = { interior: [250, 900, 120], exterior: [350, 1200, 160], large_site: [350, 1200, 160], product: [150, 400, 60] };
+  const want = { interior: [250, 900, 300], exterior: [350, 1200, 160], large_site: [350, 1200, 160], product: [150, 400, 60] };
   for (const [name, [dl, dc, mp]] of Object.entries(want))
     assert.deepEqual(budgetsFor(PROFILES, { profile: name }).limits, { download_mb: dl, draw_calls: dc, mpix: mp }, name);
   assert.deepEqual(budgetsFor(PROFILES, {}).limits, BUDGET_DEFAULTS);

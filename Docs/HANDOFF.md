@@ -306,7 +306,7 @@ UE_TO_WEBXR; the viewer: THREE_VIEWER.
 
 **Open doubts the authors raised:**
 - **HD tier size:** 438 MB on Serre_GRP01 with 1024 normal maps (site 613 of 1024 MB); with 2048 normals it was 685 MB (site 859 of 1024 MB), close to the GitHub Pages limit. Opt-in only.
-- **Web budgets** (interior 250 MB / 900 draw calls / 120 Mpix, etc.) are starting points calibrated on one scene.
+- **Web budgets** (interior 250 MB / 900 draw calls / 300 Mpix, etc.; interior's Mpix raised from 120 on 2026-12-13, Serre is 257-259 at the Quest caps) are starting points calibrated on one scene.
 - **Black-share limit 0.15** of the measured gate is calibrated on Serre_GRP01 only (capped black share 0.095 Preview,
   0.108 Production, judged good by eye; uncapped 0.27 would have failed it).
 - **A Preview test bake reports noise 0**, so `noise_max` 0.08 bites only at Medium quality or above.

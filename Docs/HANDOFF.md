@@ -29,8 +29,9 @@ for WebShip, and where things stand (pushed: main 8e4baa7 and 20c392f):
   owner ran `Install-WebShip.ps1 -Update` (elevated), now 0.4.0 for 61469031, identical to the toolkit.
 - **Installer fix:** step 4 used to skip a same-version engine plugin. Now a build-id or file mismatch is a WARN, and
   `-Update` re-mirrors it. End state: `WEBSHIP_INSTALL PASS` (0 warnings), `WEBSHIP_MACHINE_REPORT PASS`.
-- **Not rebuilt:** the other UE projects with their own C++ module (Desert, RealtimeArchviz, Serre_GRP01, SUITE_1,
-  TMSpike, webproject): built for 60351404, the editor offers to rebuild them on first open.
+- **Also rebuilt (evening):** the other UE projects with their own C++ module, Desert, RealtimeArchviz, Serre_GRP01,
+  SUITE_1, TMSpike and webproject: all Succeeded for 61469031, no compiler warning. Every 5.9 project here is on the
+  new build.
 
 ## Read first: state at the end of 2026-12-14 (Blender scenes baked in Cycles)
 

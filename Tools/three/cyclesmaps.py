@@ -67,7 +67,7 @@ LIN_TOL = 1e-3
 BBOX_TOL = 2e-3          # metres, plus BBOX_REL of the box's largest side: the box only tells apart the parts of one
 BBOX_REL = 0.1           # instance at one matrix; it differs by millimetres when the bake's and the USD's evaluation do
 JOB_IGNORE = ("uv_cache", "out_dir", "oidn_dir")   # job keys that do not change the bake's result
-BAKE_REV = "L3-wg"       # the bake code's revision for the job (light_bake.py DEFAULT_JOB rev): a new one re-bakes
+BAKE_REV = "X1"          # the bake code's revision for the job (light_bake.py DEFAULT_JOB rev): a new one re-bakes
 
 
 # =============================================================================================== intake / plan
@@ -175,6 +175,8 @@ def staleness(bake_dir: str, job: dict, blend: str | None) -> str | None:
             return "atlas %s missing" % a.get("file")
         if a.get("dir_file") and not os.path.isfile(os.path.join(bake_dir, a["dir_file"])):
             return "direction %s missing" % a.get("dir_file")
+        if a.get("sun_file") and not os.path.isfile(os.path.join(bake_dir, a["sun_file"])):
+            return "sun mask %s missing" % a.get("sun_file")
     return None
 
 
@@ -601,6 +603,20 @@ def sidecar_of(intake: dict) -> dict:
     return read_json(p, {}) if p and os.path.isfile(p) else {}
 
 
+def sun_for_viewer(sun: dict | None, gain: float) -> dict | None:
+    """X1: bake.json's sun row in the viewer's terms (cycles_lightmaps.mjs puts it in asset.extras.webship_cycles.sun):
+    to_sun in the glTF frame (Blender (x, y, z) -> (x, z, -y)), irradiance = three's units of the sun on an unshadowed
+    facing surface: the bake's value (strength x colour / pi) x pi (three's irradiance x albedo / pi) x gain (the
+    lightmaps' Unreal units: intake blender_lights.per_watt), i.e. strength x colour x gain."""
+    if not sun:
+        return None
+    x, y, z = sun["to_sun"]
+    return {"light": sun.get("light"), "to_sun": [round(x, 6), round(z, 6), round(-y, 6)],
+            "irradiance": [round(v * math.pi * gain, 6) for v in sun["bake_irradiance"]],
+            "mask_scale": sun.get("mask_scale"), "strength": sun.get("strength"), "colour": sun.get("colour"),
+            "angle_deg": sun.get("angle_deg")}
+
+
 def match_files(glb: str, bake_json: str, out: str, intake_path: str | None = None) -> dict:
     js, bin_ = read_glb(glb)
     bake = read_json(bake_json)
@@ -617,7 +633,12 @@ def match_files(glb: str, bake_json: str, out: str, intake_path: str | None = No
                            "width": a["width"], "height": a["height"],
                            # C4: the MonoSH direction (light_bake.py WSLM_<n>_dir.exr), when the bake wrote one
                            "dir_file": (os.path.join(os.path.dirname(os.path.abspath(bake_json)), a["dir_file"])
-                                        if a.get("dir_file") else None)} for a in bake.get("atlases") or []]})
+                                        if a.get("dir_file") else None),
+                           # X1: the sun's visibility (light_bake.py WSLM_<n>_sun.png), when the bake took the sun out
+                           "sun_file": (os.path.join(os.path.dirname(os.path.abspath(bake_json)), a["sun_file"])
+                                        if a.get("sun_file") else None),
+                           "sun_scale": a.get("sun_scale")} for a in bake.get("atlases") or []],
+              "sun": sun_for_viewer(bake.get("sun"), gain_of(intake))})
     with open(out, "w", encoding="utf-8") as f:
         json.dump(r, f, indent=1)
     return r

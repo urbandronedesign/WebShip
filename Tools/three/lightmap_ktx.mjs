@@ -19,10 +19,13 @@ import sharp from 'sharp';
 
 // ktx create arguments for one lightmap PNG. encode: 'uastc' (the shipped one: level 2, zstd 18, no RDO: the log-luminance
 // in alpha must stay precise) or 'none' (raw texels: tests read the mip chain back exactly).
-export function lightmapKtxParams({ src, dst, filter = 'lanczos4', encode = 'uastc', threads = 2, mipmaps = true }) {
+// linear: a linear-data texture of the same family (X1's sun visibility mask: V in R, linear by definition), R8G8B8A8_UNORM
+// with the linear transfer function, its mips averaging V itself
+export function lightmapKtxParams({ src, dst, filter = 'lanczos4', encode = 'uastc', threads = 2, mipmaps = true, linear = false }) {
   return ['create', ...(mipmaps ? ['--generate-mipmap', '--mipmap-filter', filter] : []),
     ...(encode === 'uastc' ? ['--encode', 'uastc', '--uastc-quality', '2', '--zstd', '18'] : []),
-    '--assign-tf', 'srgb', '--assign-primaries', 'bt709', '--format', 'R8G8B8A8_SRGB', '--threads', String(threads), src, dst];
+    ...(linear ? ['--assign-tf', 'linear', '--assign-primaries', 'bt709', '--format', 'R8G8B8A8_UNORM']
+      : ['--assign-tf', 'srgb', '--assign-primaries', 'bt709', '--format', 'R8G8B8A8_SRGB']), '--threads', String(threads), src, dst];
 }
 
 const runKtx = params => new Promise(res => {
@@ -36,7 +39,10 @@ const ceil4 = v => (v <= 4 ? 4 : 4 * Math.ceil(v / 4));
 export async function encodeLightmapKtx(png, opts = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-lmktx-'));
   try {
-    let img = sharp(Buffer.from(png.buffer, png.byteOffset, png.byteLength), { limitInputPixels: false }).ensureAlpha();
+    let img = sharp(Buffer.from(png.buffer, png.byteOffset, png.byteLength), { limitInputPixels: false });
+    // a grey mask (X1) to RGB first: V in every channel, so any transcoded format's R holds it
+    if (opts.linear) img = img.toColourspace('srgb');
+    img = img.ensureAlpha();
     const { width, height } = await img.metadata();
     if (width % 4 || height % 4) img = img.resize(ceil4(width), ceil4(height), { fit: 'fill', kernel: 'lanczos3' });
     const src = path.join(tmp, 'in.png'), dst = path.join(tmp, 'out.ktx2');

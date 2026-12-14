@@ -23,7 +23,8 @@ def test_lists_come_from_the_manifest():
     pf = json.loads((ROOT / "Tools" / "three" / "publish_files.json").read_text(encoding="utf-8"))
     assert [n for n, _ in three.SCENE_FILES] == [f["name"] for f in pf["scene"]["files"]]
     assert dict(three.SCENE_FILES)["variants.json"] == "../variants.json"
-    assert three.SCENE_DIRS == ("scene_c", "scene_c_hd", "audio")
+    assert three.SCENE_DIRS == tuple(d["name"] for d in pf["scene"]["dirs"])
+    assert three.SCENE_DIRS[:3] == ("scene_c", "scene_c_hd", "audio")
     assert three.SCENE_DIR_MARKERS["audio"] == "audio.json"
     assert "scene.glb" in three.NEVER_PUBLISH
 

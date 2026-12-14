@@ -15,7 +15,7 @@ import { A2C, useA2C, A2C_ALPHATEST_GLSL, LEAF_THROUGH_GLSL, LEAF_SHADE, leafTra
   LEAF_VAR_FRAG_COLOR, LEAF_VAR_FRAG_AO } from './foliage.js';
 import { DECODE_GLSL as DECODE, LIGHTMAP_COLOR_SPACE, SPEC_OCC_GLSL, SPEC_OCC, specOccUniforms, setSpecOcclusion, hasDirectional, coef1, LM_OPTS,
   WS_LAYER_INST_GLSL, layerDeclGLSL, layerGLSL, PROBE_NORM, probeNormVec, patchProbeNorm, SPEC_AA, specAAChunk,
-  lmDirMode, SH_SPEC, SH_SPEC_GLSL, shSpecVec, WS_POS_VERT } from './lightmap_decode.js';
+  lmDirMode, SH_SPEC, SH_SPEC_GLSL, shSpecVec, WS_POS_VERT, SUN_MASK, sunMaskBegin, SO_AO_LINE, SO_AO_SUN, PN_RAW_LINE, PN_RAW_SUN } from './lightmap_decode.js';
 import { probeShUniform } from './probes.js';
 import { layerRoom } from './light_layers_plan.js';
 import { BICUBIC, BICUBIC_GLSL, bicubicChunk } from './lightmap_bicubic.js';
@@ -24,7 +24,7 @@ import { CANOPY, CANOPY_OPTS, canopyWeight, canopyUp, CANOPY_VERT_DECL, CANOPY_V
 import { SSR_OPTS, SSR_U, ssrDefines, ssrWanted, patchSsr } from './ssr.js';
 import { VEG, isVegMaterial, vegUniforms, vegHasAttr, VEG_VERT_DECL, VEG_VERT_MAIN, VEG_FRAG_DECL, VEG_GLSL } from './vegetation.js';
 import { GLASS_OPTS, glassRule, glassMarker, markerGlass, GLASS_FRESNEL_GLSL, GLASS_MARKER_GLSL, markFlatGlass, responseUniforms, GLASS_CYCLES_DECL, GLASS_CYCLES_GLSL, GLASS_LINEAR_MIN_M2, markGlassAreas } from './transparency.js';
-export { LM_OPTS, setSpecOcclusion, WS_POS_VERT };
+export { LM_OPTS, setSpecOcclusion, WS_POS_VERT, SUN_MASK };
 
 // box projection: intersect the reflection ray from the shaded point with the probe box, look up the direction
 // from the capture point to that hit (world space)
@@ -89,7 +89,9 @@ function patchedChunks() {
   const veg = noIbl + VEG_GLSL + SPEC_OCC_GLSL;
   const canopy = { fill: canopyReflection(fill, 'fill'), irr: canopyReflection(irr, 'irr'), irrPlant: canopyReflection(irrPlant, 'irrPlant'),
     begin: beginCanopy, end: canopyReflection(THREE.ShaderChunk.lights_fragment_end, 'lights_fragment_end') };
-  return { maps, mapsT, env, fill, irr, irrPlant, veg, begin, shadowVert, canopy, physical: specAAChunk(THREE.ShaderChunk.lights_physical_fragment) };
+  // X1 (lightmap_decode.js SUN_MASK): a masked Cycles material takes the scene's sun live, times its baked visibility
+  const beginSun = sunMaskBegin(begin);
+  return { maps, mapsT, env, fill, irr, irrPlant, veg, begin, beginSun, shadowVert, canopy, physical: specAAChunk(THREE.ShaderChunk.lights_physical_fragment) };
 }
 let CHUNKS = null;
 
@@ -102,6 +104,16 @@ SPEC_OCC.listeners.add(({ k, ref }) => { SO_UNIFORMS.uWsSoRef.value = ref; SO_UN
 const PN_UNIFORMS = { uWsPn: { value: new THREE.Vector3() }, uWsPnR: { value: new THREE.Vector2() } };
 export function setProbeNormUniforms() { const [a, b] = probeNormVec(PROBE_NORM); PN_UNIFORMS.uWsPn.value.set(...a); PN_UNIFORMS.uWsPnR.value.set(...b); }
 const SAA_UNIFORMS = { uWsSpecAA: { value: new THREE.Vector2() } };
+// X1 (SUN_MASK): shared by every masked material. uWsSunK = the bake's sun irradiance over the scene light's (main.js
+// setSunMaskUniforms, 1 until then), uWsSunE = the bake's sun irradiance (three's units: specular occlusion's ao),
+// uWsSunNear = (radius, inner radius, on, the sun's specular scale ?sunspec=) of the near shadow map
+export const SUN_U = { uWsSunK: { value: new THREE.Color(1, 1, 1) }, uWsSunE: { value: new THREE.Color(0, 0, 0) },
+  uWsSunNear: { value: new THREE.Vector4(0, 0, 0, 1) } };
+export function setSunMaskUniforms({ k, e } = {}) {
+  if (k) SUN_U.uWsSunK.value.copy(k);
+  if (e) SUN_U.uWsSunE.value.copy(e);
+  SUN_U.uWsSunNear.value.set(SUN_MASK.near, SUN_MASK.near * (1 - SUN_MASK.fade), SUN_MASK.near > 0 ? 1 : 0, SUN_MASK.spec);
+}
 // SH specular (lightmap_decode.js SH_SPEC, C4): one shared uniform (k, rough0, rough1, share)
 const SHS_UNIFORMS = { uWsShSpec: { value: new THREE.Vector4(...shSpecVec()) } };
 export function setShSpecUniforms() { SHS_UNIFORMS.uWsShSpec.value.set(...shSpecVec(SH_SPEC)); }
@@ -406,6 +418,15 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null, mesh = nu
   // geometric specular anti-aliasing (lightmap_decode.js SPEC_AA, 6e item 7): every lit material made here
   const saa = SPEC_AA.on;
   if (saa) Object.assign(u, SAA_UNIFORMS);
+  // X1: a Cycles lightmap whose atlas has the sun's visibility (lm.wsSunMask, applyEpicLightmaps): the sun is not in the
+  // lightmap, three's directional loop adds it times the mask (lightmap_decode.js SUN_MASK). Not under lighting layers
+  // (their bakes keep their sun), not on Cycles glass (no live sun there, see noDirect)
+  const sunM = !!(tex && lm && lm.wsSunMask && !lay && !SUN_MASK.flat);
+  if (sunM) {
+    Object.assign(u, SUN_U, { uWsSunDir: FILL.uWsSunDir });
+    if (SUN_MASK.on) u.wsSunMask = { value: lm.wsSunMask };
+    c.defines = Object.assign({}, c.defines, { WS_SUN_MASK: '' }, SUN_MASK.on ? { WS_SUN_MASK_ON: '' } : {});
+  }
   irr = tex ? null : irr;
   const fill = !veg && !tex && (FILL.on || !!irr);
   if (fill) {
@@ -451,7 +472,7 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null, mesh = nu
   // Cycles glass (a white mirror weighed by R) takes no live sun either: three's sun on a roughness-0 mirror is a sheet of
   // glints (widened by specular AA over the panes' normal maps) that read the Pavilion's glazing white; Cycles' sun lamp
   // only shows where a pane mirrors its disc exactly, and its panoramas hold the sky the panes mirror
-  const noDirect = !!(tex && FILL.shadowedSun) || veg || glassC;   // the live sun is for the unlit meshes; this one has it baked
+  const noDirect = (!!(tex && FILL.shadowedSun) && !sunM) || veg || glassC;   // the live sun is for the unlit meshes; this one has it baked (X1: not when masked)
   if (noDirect) c.defines = Object.assign({}, c.defines, { WS_NO_DIRECT: '' });
   // the shared lightmap-less copy: probes.js swaps it per mesh for one with irr once the probes' SH exist
   if (!tex && !irr && !veg) c.userData.wsMake = { src, lmIndex, probe };
@@ -481,13 +502,20 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null, mesh = nu
       // when the bake had no Static sun, the environment's diffuse part as the only ambient light
       .replace('#include <lights_fragment_maps>', veg ? CHUNKS.veg : tex ? mapsLm : canopy ? CHUNKS.canopy[irr ? (plantAmb ? 'irrPlant' : 'irr') : 'fill']
         : irr ? (plantAmb ? CHUNKS.irrPlant : CHUNKS.irr) : fill ? CHUNKS.fill : '#include <lights_fragment_maps>')
-      .replace('#include <lights_fragment_begin>', canopy ? CHUNKS.canopy.begin : noDirect || leaf ? CHUNKS.begin : '#include <lights_fragment_begin>')
+      .replace('#include <lights_fragment_begin>', canopy ? CHUNKS.canopy.begin : sunM && !glassC ? CHUNKS.beginSun : noDirect || leaf ? CHUNKS.begin : '#include <lights_fragment_begin>')
       .replace('#include <lights_fragment_end>', canopy ? CHUNKS.canopy.end : '#include <lights_fragment_end>')
       .replace('#include <alphatest_fragment>', a2c ? A2C_ALPHATEST_GLSL : '#include <alphatest_fragment>')
       .replace('#include <transmission_fragment>', glassL ? '' : '#include <transmission_fragment>')
       .replace('#include <opaque_fragment>', '#include <opaque_fragment>' + (glassF ? GLASS_FRESNEL_GLSL : glassM ? GLASS_MARKER_GLSL : glassC ? GLASS_CYCLES_GLSL : ''));
     if (shSpec) shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec4 uWsShSpec;');
+    if (sunM && !glassC) {
+      shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 uWsSunK;\nuniform vec3 uWsSunE;\nuniform vec4 uWsSunNear;' +
+        (SUN_MASK.on ? '\nuniform sampler2D wsSunMask;' : ''));
+      // specular occlusion's ao with the sun (with probe normalisation the ratio takes it instead: PN_RAW_SUN below)
+      if (!pn && shader.fragmentShader.includes(SO_AO_LINE)) shader.fragmentShader = shader.fragmentShader.replace(SO_AO_LINE, SO_AO_SUN);
+    }
     if (pn) shader.fragmentShader = patchProbeNorm(shader.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 wsProbeSh[ 9 ];\nuniform vec3 uWsPn;\nuniform vec2 uWsPnR;'));
+    if (pn && sunM && !glassC) shader.fragmentShader = shader.fragmentShader.replace(PN_RAW_LINE, PN_RAW_SUN);
     if (saa) shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec2 uWsSpecAA;')
       .replace('#include <lights_physical_fragment>', CHUNKS.physical);
     if (ssr) shader.fragmentShader = patchSsr(shader.fragmentShader);
@@ -495,7 +523,7 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null, mesh = nu
   c.customProgramCacheKey = () => 'ws-lightmap' + (tex ? (inst ? '-lmi' : '-lm') : '') + (dir ? '-dir' : '') +
     (lay ? `-L${nLay}${layInst ? 'i' : ''}${dirLay ? 'd' : ''}` : '') + (probe ? '-box' : '') + (fill ? (irr ? '-irr' : '-fill') + c.defines.WS_WRAP : '') + (noDirect ? '-nd' : '') +
     (leaf ? '-leaf' : '') + (a2c ? '-a2c' : '') + (leafVar ? '-lv' : '') + (plantAmb ? (irr.ambInst ? '-pai' : '-pa') : '') + (canopy ? '-cn' : '') +
-    (glassF ? '-gf' : '') + (glassM ? '-gm' : '') + (glassC ? (glassL ? '-gcl' : '-gc') : '') + (pn ? '-pn' : '') + (saa ? '-saa' : '') + (dirMode !== 'n' ? `-d${dirMode}` : '') + (shSpec ? (shAA ? '-shsaa' : '-shs') : '') + (bicubic ? '-bc' : '') + (ssr ? (SSR_OPTS.half ? '-ssrh' : '-ssr') + (ssrBaked ? 'b' : '') : '') + (veg ? (vegAo ? '-vegao' : '-veg') : '');
+    (glassF ? '-gf' : '') + (glassM ? '-gm' : '') + (glassC ? (glassL ? '-gcl' : '-gc') : '') + (pn ? '-pn' : '') + (saa ? '-saa' : '') + (dirMode !== 'n' ? `-d${dirMode}` : '') + (shSpec ? (shAA ? '-shsaa' : '-shs') : '') + (bicubic ? '-bc' : '') + (sunM && !glassC ? (SUN_MASK.on ? '-sun' : '-sun1') : '') + (ssr ? (SSR_OPTS.half ? '-ssrh' : '-ssr') + (ssrBaked ? 'b' : '') : '') + (veg ? (vegAo ? '-vegao' : '-veg') : '');
   applyWind(c, src);   // foliage sway (wind.js): chains the onBeforeCompile and the cache key above
   if (glassHook && (c.userData.wsGlass || c.transmission > 0)) glassHook(c);   // glass.js: the chosen tint survives a rebuild
   materialCache.set(key, c);
@@ -527,6 +555,21 @@ export async function applyEpicLightmaps(gltf, make = makeMaterial) {
     return textures.get(`${idx}/${channel}`);
   };
 
+  // X1: the sun's visibility per atlas (cycles_lightmaps.mjs: lightmap entry webshipSunMask = { index, texCoord }),
+  // linear data, same UV channel as its lightmap
+  const masks = new Map();
+  const getMask = async (idx, channel) => {
+    if (!masks.has(`${idx}/${channel}`)) {
+      masks.set(`${idx}/${channel}`, parser.getDependency('texture', idx).then(t => {
+        t = t.clone();
+        t.colorSpace = THREE.NoColorSpace;
+        t.channel = channel;
+        t.needsUpdate = true;
+        return t;
+      }));
+    }
+    return masks.get(`${idx}/${channel}`);
+  };
   const entries = [];
   const lmOfMesh = new Map();
   for (let n = 0; n < json.nodes.length; n++) {
@@ -536,6 +579,9 @@ export async function applyEpicLightmaps(gltf, make = makeMaterial) {
     const lm = ext.lightmaps[e.lightmap];
     if (!lm) continue;
     const tex = await getTexture(lm.texture.index, lm.texture.texCoord || 0);
+    if (lm.webshipSunMask && !lm.wsSunMask && !SUN_MASK.flat) {
+      lm.wsSunMask = await getMask(lm.webshipSunMask.index, lm.webshipSunMask.texCoord ?? (lm.texture.texCoord || 0));
+    }
     // the node's own primitives: the node object itself, or its mesh children that aren't other nodes
     const meshes = obj.isMesh ? [obj] : obj.children.filter(c => c.isMesh && !(parser.associations.get(c) || {}).nodes);
     for (const mesh of meshes) {
@@ -556,6 +602,9 @@ export async function applyEpicLightmaps(gltf, make = makeMaterial) {
   // C4: Cycles lightmaps (WebShip's bake, cycles_lightmaps.mjs marks the scene) carry a MonoSH direction made for the
   // decode's reconstruction modes and SH specular; Lightmass scenes keep UE's decode untouched
   LM_OPTS.cycles = !!(json.asset && json.asset.extras && json.asset.extras.webship_cycles);
+  // X1: the bake's sun (cycles_lightmaps.mjs): { to_sun (glTF frame), irradiance [r, g, b] three's units, mask_scale }
+  LM_OPTS.sun = (LM_OPTS.cycles && json.asset.extras.webship_cycles.sun) || null;
+  LM_OPTS.sunMasks = (ext.lightmaps || []).filter(l => l.webshipSunMask).length;
   const withDir = (ext.lightmaps || []).filter(hasDirectional).length;
   console.log(`[webship] directional lightmaps: ${withDir} of ${(ext.lightmaps || []).length} entries carry coefficient 1's ` +
               `scale / add` + (LM_OPTS.directional ? (withDir ? '' : ' (constant 0.6 for the rest)') : ', off (?dirlm=0)') +

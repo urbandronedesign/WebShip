@@ -35,7 +35,7 @@ export const SH_DC = 0.282095;               // LightMapAdd[1].w (the SH band-0 
 // leafLight: the baked sun through and onto both sides of foliage (lightmap.js WS_TRANSLUCENT; ?leaflight=0 off);
 // leafSpec: an override of the probe reflection's strength on foliage without a lightmap (?leafspec=<k>; null = the default,
 // plant_ambient.js leafSpecFor: 1 with the plant ambient's capture mixing, the old 0.25 stopgap under ?plantamb=0)
-export const LM_OPTS = { directional: true, leafLight: true, leafSpec: null, dirMode: null, cycles: false };
+export const LM_OPTS = { directional: true, leafLight: true, leafSpec: null, dirMode: null, cycles: false, sun: null, sunMasks: 0 };
 
 // ---- the directional term's reconstruction, and SH specular (Docs/PLAN_BLENDER_BAKE.md C4, 6e item 6) ---------------
 // Coefficient 1 holds a luminance L1 over its L0 (MonoSH). The decode above is UE's: linear, at the SHADING normal
@@ -393,6 +393,114 @@ export function specAAChunk(physical) {
   if (physical.split(SPEC_AA_THREE).length !== 2) throw new Error('three.js lights_physical_fragment changed: update SPEC_AA');
   return physical.replace(SPEC_AA_THREE, SPEC_AA_GLSL);
 }
+
+// ---- X1: the exterior sun as a shadowmask (Docs/PLAN_BLENDER_BAKE.md "X1 sun") ---------------------------------------
+// A Cycles bake of an exterior can take its sun OUT of the lightmap (light_bake.py job sun_mask): the colour atlas then
+// holds the sky, the bounces and every other lamp (the MonoSH direction and SH specular with them), and a second texture
+// per atlas, the sun's VISIBILITY V (0..1: the fraction of the sun's disc a texel sees, leaf cut-outs and soft penumbrae
+// included, baked by Cycles at sun_mask scale x the lightmap's density, same UVs: the lightmap entry's own
+// coordinateScaleBias, uv' = uv * sb.xy + sb.zw over the whole mask). The viewer adds the sun back LIVE through three's
+// own directional loop (RE_Direct: the shading normal, normal maps, GGX specular), its light times V:
+//   E_sun = uWsSunK x (the scene's sun light: colour x intensity) x V x max(0, n . s)
+// uWsSunK = the bake's sun irradiance over the light's (cycles_lightmaps.mjs asset.extras.webship_cycles.sun.irradiance;
+// 1 when lights.json says the same, which the intake makes it). Near the visitor (?sunnear=<radius m>[,<map px>]) the
+// sun's real-time shadow map (main.js: the baked-sun light's ortho box re-centred on the viewer) takes over from the mask:
+//   V' = mix( V, shadow map, w ),  w = 1 - smoothstep( radius x (1 - fade), radius, |p - camera| )
+// so plant shadows and leaf dapples are as sharp as the map near the viewer and the baked mask carries the distance.
+// ?sunmask=0: the live sun with V = 1 (debug: no shadow at all); ?sunmask=flat: the old path, the sun's light not added
+// (the atlas lacks it: debug only).
+export const SUN_MASK = { on: true, flat: false, near: 0, mapSize: 2048, fade: 0.3, spec: 1 };
+export function sunMaskOptions(maskParam, nearParam, specParam = null) {
+  const o = { on: true, flat: false, near: 0, mapSize: 2048, fade: 0.3, spec: 1 };
+  if (specParam !== null && specParam !== undefined && specParam !== '' && Number(specParam) >= 0) o.spec = Number(specParam);
+  if (maskParam === 'flat') { o.on = false; o.flat = true; }
+  else if (maskParam === '0' || maskParam === 'off') o.on = false;
+  const v = String(nearParam ?? '').split(',').filter(x => x !== '').map(Number);
+  if (v.length && v[0] > 0) o.near = v[0];
+  if (v.length > 1 && v[1] >= 256) o.mapSize = 2 ** Math.round(Math.log2(Math.min(v[1], 8192)));
+  if (v.length > 2 && v[2] > 0 && v[2] <= 1) o.fade = v[2];
+  return o;
+}
+// JS twins (tests): the near weight at a distance from the camera, and the visibility the shader ends with
+export function sunNearWeight(dist, o = SUN_MASK) {
+  if (!(o.near > 0)) return 0;
+  const a = o.near * (1 - o.fade), b = o.near;
+  const t = Math.min(Math.max((dist - a) / Math.max(b - a, 1e-6), 0), 1);
+  return 1 - t * t * (3 - 2 * t);
+}
+export function sunVisibility(mask, shadow, dist, o = SUN_MASK) {
+  const v = o.on ? mask : 1;
+  const w = sunNearWeight(dist, o);
+  return v + (shadow - v) * w;
+}
+// the ortho box of the near shadow map: centred on the viewer, re-centred when the viewer has moved a quarter radius;
+// half-width 1.3 radius covers every point within `radius` of the viewer from anywhere within that quarter.
+// Returns { recentre: bool, half } for the viewer at `pos` (Vector3-like) given the box centre now (or null).
+export function sunNearBox(pos, centre, o = SUN_MASK) {
+  const half = o.near * 1.3;
+  if (!centre) return { recentre: true, half };
+  const dx = pos.x - centre.x, dy = pos.y - centre.y, dz = pos.z - centre.z;
+  return { recentre: Math.sqrt(dx * dx + dy * dy + dz * dz) > 0.25 * o.near, half };
+}
+// GLSL, at the head of lights_fragment_begin for a masked material (lightmap.js WS_SUN_MASK): the mask at this
+// fragment, the near weight, and the masked sun's irradiance (for specular occlusion's ao, SO_AO_SUN). uWsSunDir = the
+// direction toward the sun (lightmap.js FILL), uWsSunE = the bake's sun irradiance (three's units), uWsSunNear = (radius,
+// inner radius, on, 0). Instanced copies read uLmScaleBias from their varying (same name).
+export const SUN_MASK_GLSL = /* glsl */`
+	#ifdef WS_SUN_MASK
+		#ifdef WS_SUN_MASK_ON
+			float wsSunVis = texture2D( wsSunMask, vLightMapUv * uLmScaleBias.xy + uLmScaleBias.zw ).r;
+		#else
+			float wsSunVis = 1.0;
+		#endif
+		float wsSunNear = uWsSunNear.z > 0.0 ? 1.0 - smoothstep( uWsSunNear.y, uWsSunNear.x, distance( vWsPos, cameraPosition ) ) : 0.0;
+		vec3 wsSunIrr = uWsSunE * wsSunVis * max( dot( inverseTransformDirection( normal, viewMatrix ), uWsSunDir ), 0.0 );
+		float wsSunR = 0.0;   // the directional loop's own roughness, put back after the sun (unrolled: declared once here)
+		vec3 wsSunS = vec3( 0.0 );   // the specular before the sun: its GGX x uWsSunNear.w (?sunspec=)
+		vec3 wsSunD = vec3( 0.0 );   // the diffuse before the sun: its share x (1 - the specular layer's albedo at N.V)
+	#endif
+`;
+// three's shadow line in the directional loop (r186) and what a masked material does instead: the mask, the shadow map
+// over it near the viewer, times uWsSunK (the bake's sun over the light's)
+export const SUN_SHADOW_THREE = 'directLight.color *= ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) : 1.0;';
+const SUN_INFO_THREE = 'getDirectionalLightInfo( directionalLight, directLight );';
+// lights_fragment_begin (as lightmap.js patches it) -> the masked material's: the prefix, then in the directional loop
+// either the shadow line replaced (a shadow map is compiled: USE_SHADOWMAP) or the mask alone (none)
+export function sunMaskBegin(begin) {
+  if (begin.split(SUN_SHADOW_THREE).length !== 2 || begin.split(SUN_INFO_THREE).length !== 2) {
+    throw new Error('three.js lights_fragment_begin changed: update lightmap_decode.js SUN_MASK');
+  }
+  const masked = '\n\t\t#ifdef WS_SUN_MASK\n\t\tdirectLight.color *= uWsSunK * mix( wsSunVis, ( directLight.visible && receiveShadow ) ? ' +
+    SUN_SHADOW_THREE.slice(SUN_SHADOW_THREE.indexOf('getShadow'), SUN_SHADOW_THREE.lastIndexOf(':')).trim() +
+    ' : 1.0, wsSunNear );\n\t\t#else\n\t\t' + SUN_SHADOW_THREE + '\n\t\t#endif\n';
+  const noMap = '\n\t\t#if defined( WS_SUN_MASK ) && !( defined( USE_SHADOWMAP ) && ( UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS ) )\n' +
+    '\t\tdirectLight.color *= uWsSunK * wsSunVis;\n\t\t#endif\n';
+  const out = begin.replace(SUN_SHADOW_THREE, masked).replace(SUN_INFO_THREE, SUN_INFO_THREE + noMap);
+  // the sun's GGX lobe at the material's OWN roughness (roughnessFactor: factor x map), not the one specular AA widened:
+  // a thin polished frame (the Pavilion's glazing mullions) widened to 0.5-1 caught the sun's 0.5-degree disc over its
+  // whole viewer-facing side, bright lines Cycles does not have (glass regions +0.07 to +0.20 stop; the Fidelity pass met
+  // the same on the Classroom's chrome under SH specular). Only the directional loop's first RE_Direct, i.e. the sun
+  const [head, tail] = [out.slice(0, out.indexOf(SUN_INFO_THREE)), out.slice(out.indexOf(SUN_INFO_THREE))];
+  if (!tail.includes(SUN_RE_DIRECT)) throw new Error('three.js lights_fragment_begin changed: update lightmap_decode.js SUN_MASK (RE_Direct)');
+  return SUN_MASK_GLSL + head + tail.replace(SUN_RE_DIRECT, SUN_RE_DIRECT_OWN);
+}
+// The sun's diffuse also takes the view-dependent energy split three's INDIRECT diffuse has (RE_IndirectSpecular_Physical:
+// diffuse x (1 - single - multiple scattering of the dielectric specular at N.V), Cycles' Principled does the same for
+// any light): as part of the lightmap the sun had it; through RE_Direct alone ((1 - F) at V.H) a glossy floor seen at a
+// grazing angle read 0.09 stop over its pre-X1 level (the Pavilion pool view's travertine, grass and hills)
+const SUN_RE_DIRECT = 'RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );';
+const SUN_RE_DIRECT_OWN = '\n\t\t#ifdef WS_SUN_MASK\n\t\twsSunR = material.roughness;\n\t\twsSunS = reflectedLight.directSpecular;\n\t\twsSunD = reflectedLight.directDiffuse;\n\t\tmaterial.roughness = clamp( roughnessFactor, 0.0525, 1.0 );\n\t\t' +
+  SUN_RE_DIRECT + '\n\t\tmaterial.roughness = wsSunR;\n\t\treflectedLight.directSpecular = wsSunS + uWsSunNear.w * ( reflectedLight.directSpecular - wsSunS );\n\t\t{\n\t\t\tvec3 wsSs = vec3( 0.0 ), wsMs = vec3( 0.0 );\n\t\t\tcomputeMultiscattering( material.dfg, material.specularColor, material.specularF90, wsSs, wsMs );\n\t\t\treflectedLight.directDiffuse = wsSunD + ( reflectedLight.directDiffuse - wsSunD ) * ( 1.0 - ( wsSs + wsMs ) );\n\t\t}\n\t\t#else\n\t\t' + SUN_RE_DIRECT + '\n\t\t#endif\n';
+// specular occlusion's ao on a masked material without probe normalisation: the sun moved out of the lightmap is still
+// light on the surface (the ao the lightmap gave before X1); with normalisation the ratio stays the lightmap's (indirect
+// on both sides: probes.js calibrates on the same lightmap)
+export const SO_AO_SUN = 'float soAo = saturate( dot( irradiance + wsSunIrr, vec3( 0.2126, 0.7152, 0.0722 ) ) / uWsSoRef );';
+// ... and probe normalisation's ratio on a masked material: the lightmap's irradiance + the masked sun, as the lightmap
+// held it before X1 (plant_ambient.js FLOOR_SUN gives the calibration's floor readings the same sun). Measured: with the
+// ratio on the sun-less lightmap the calibration dropped and every reflection in shade brightened (the Pavilion's glass
+// regions, which look at its glossy interior, +0.1 to +0.2 stop)
+export const PN_RAW_LINE = 'float pnRaw = max( dot( irradiance, vec3( 0.2126, 0.7152, 0.0722 ) ), 0.0 ) / pnPr;';
+export const PN_RAW_SUN = 'float pnRaw = max( dot( irradiance + wsSunIrr, vec3( 0.2126, 0.7152, 0.0722 ) ), 0.0 ) / pnPr;';
 
 // The shaded point in world space (vWsPos: lightmap.js BOX_PROJECT, SSR's ray origin), written after three's
 // worldpos_vertex. An InstancedMesh's copies are placed by instanceMatrix (compress.mjs instancing: desks, chairs; grass;

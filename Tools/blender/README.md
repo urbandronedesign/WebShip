@@ -106,7 +106,9 @@ viewer lights plants with the vegetation volume below when the export has one, t
 Blender world, besides the scene's cameras and their walk grid),
 `directional` (C4, MonoSH: three more bakes against normals tilted `dir_tilt` degrees, default 45, and
 `lightmaps/WSLM_<n>_dir.exr` = per texel the light's tangential gradient d, Blender world frame, and k = 1; null = the
-preset's: production and final), `rev`
+preset's: production and final), `sun_mask` (X1, `Docs/PLAN_BLENDER_BAKE.md` "X1 sun": null = on for the `exterior`
+lightmap profile when the scene has a render-visible Sun lamp, off otherwise, an interior's window sun stays baked;
+true / false force it) and `sun_mask_scale` (1, 2 or 4, default 2: mask texels per lightmap texel side), `rev`
 (informational), `device` (`AUTO` = OptiX, else CUDA / HIP /
 oneAPI / Metal, else CPU), `samples` (overrides the preset), `uv_cache` (the export's `wsLightmap_cache.json`: its
 layouts are put back on meshes of the same geometry instead of being made again; Classroom: lightmap UVs 108 s -> 35 s,
@@ -131,6 +133,18 @@ an Unreal Engine's in a child process), fill again, seam stitch, scores, EXR. Pl
 written), a NORMAL bake gives their texels' world normals, and `fit_tiny` keeps E(n) = rgb (1 + d . n) in bake.json
 (`tiny`: rgb, dir in Blender's world frame). Receivers: meshes with a diffuse material that the camera sees; metals bake as white diffuse; glass,
 emission-only and camera-invisible objects are not lightmapped but still light the scene.
+
+**The sun as a mask (X1).** With `sun_mask` on, after the main and the tilted bakes, one more Cycles DIFFUSE bake of the
+strongest Sun lamp ALONE (world off, the other lamps hidden, direct light only) with every receiver's BSDF normal turned
+toward the sun (`_sun_group`), into images `sun_mask_scale` x each real atlas (same UVs): per texel strength x colour /
+pi x V, V the visible fraction of the sun's disc (leaf cut-outs through their alpha, soft penumbrae from the lamp's
+angle). V's direct share, E x V x max(0, n . s) at the texel's normal (and at each tilted normal), is subtracted from the
+main bake and the three tilted ones before they are cleaned, so the colour atlas and its MonoSH direction hold the sky,
+the bounces (the sun's included) and the other lamps; the tiny props and plants (scratch atlases) keep their sun. V is
+written as `lightmaps/WSLM_<n>_sun.png` (8-bit linear grey, the gutters filled like the colour), bake.json `sun` (the lamp,
+`to_sun`, `bake_irradiance` = strength x colour / pi, `mask_scale`, the sun's share of the light, `clipped_share`: texels
+the subtraction drove under zero) and per atlas `sun_file`. The web export carries the mask per atlas
+(`cycles_lightmaps.mjs`, `--sun-scale k` resamples it) and the viewer adds the sun live x V (`Docs/THREE_VIEWER.md`).
 
 **Texel density (L3, `webship_export/texel_density.py`, `Docs/PLAN_BLENDER_BAKE.md` "L3 texel density").** With
 `density` `importance` the band rule's tiles are the BUDGET, not the answer: the same atlases (count and size; their free
@@ -279,6 +293,7 @@ python Tools/three/tests/test_cyclesmaps.py                                     
 blender -b -Y --factory-startup --python Tools/blender/tests/test_export.py             # builds a scene in code
 blender -b -Y --factory-startup --python Tools/blender/tests/test_material_bake.py      # the material bake
 blender -b -Y --factory-startup --python Tools/blender/tests/test_light_bake_blender.py # the light bake (runner)
+blender -b -Y --factory-startup --python Tools/blender/tests/test_sun_mask_blender.py --python-exit-code 1   # X1: units, mask, the sun taken out
 blender -b -Y --factory-startup --python Tools/blender/tests/test_look_blender.py       # the look LUT (Standard, AgX, Filmic)
 python Tools/blender/tests/test_probe_place.py                                         # probe placement rules, no Blender
 python Tools/three/tests/test_blender_probes.py                                         # blenderprobes plan / stamp, no Blender

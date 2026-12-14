@@ -455,12 +455,13 @@ const logToksvig = (stats, label = '') => {
 // Lightmaps: their own step (lightmap_ktx.mjs): the exported RGB is sRGB-encoded, so the KTX2 is an sRGB format and the mips
 // are filtered in linear light; toktx would tag it linear (a lightmap has no material slot) and average the codes.
 const lightmapStep = pol => async doc => {
-  const jobs = [...pol].filter(([t, p]) => p.cls === 'lightmap' && p.mode === 'uastc' && !p.reuse && t.getMimeType() === 'image/png');
+  // X1's sun masks (texture_policy.mjs class sunmask) the same way, as linear data
+  const jobs = [...pol].filter(([t, p]) => (p.cls === 'lightmap' || p.cls === 'sunmask') && p.mode === 'uastc' && !p.reuse && t.getMimeType() === 'image/png');
   let next = 0;
   await Promise.all(Array.from({ length: Math.min(2, jobs.length) }, async () => {
     for (let j = next++; j < jobs.length; j = next++) {
-      const [t] = jobs[j];
-      t.setImage(await encodeLightmapKtx(t.getImage(), { filter, threads: Math.max(2, Math.round(os.cpus().length / 4)) })).setMimeType('image/ktx2');
+      const [t, p] = jobs[j];
+      t.setImage(await encodeLightmapKtx(t.getImage(), { filter, threads: Math.max(2, Math.round(os.cpus().length / 4)), linear: p.cls === 'sunmask' })).setMimeType('image/ktx2');
       if (t.getURI()) t.setURI(path.basename(t.getURI()) + '.ktx2');
     }
   }));

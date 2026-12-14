@@ -380,6 +380,9 @@ Combine with `&`, e.g. `?xrscale=0.8&mirrors=0`.
 | `dirlm=0` | on | UE's constant lightmap Directionality 0.6 instead of the directional term (A/B; the directional term needs coefficient 1's scale / add in the export, see 8) |
 | `bicubic=0` | on | Bilinear lightmap sampling. Default: a cubic B-spline (`lightmap_bicubic.js`, 4 bilinear taps per coefficient, each tap decoded and the taps weighted in linear light, taps clamped to the lightmap tile), WebGL, WebXR / Quest and the WebGPU path alike (see 8, "Bicubic lightmaps") |
 | `sunshadow=0` | on | The baked sun lights the meshes without a lightmap unshadowed (default: a real light with a static shadow map, for those meshes only; lightmapped materials skip directional lights) |
+| `sunmask=0\|flat` | on (an export whose bake masked its sun) | X1 (Docs/PLAN_BLENDER_BAKE.md "X1 sun"): `0` = the sun live but unmasked (V = 1, no shadow at all: debug); `flat` = the sun not added (the masked atlases lack it: debug only). Exports without a sun mask (Lightmass, interiors) never take this path |
+| `sunnear=<radius m>[,<map px>[,<fade>]]` | off | X1: a real-time shadow map of the sun re-centred on the viewer (the baked sun light's ortho box, half-width 1.3 x radius, rendered again when the viewer has moved a quarter radius) over the baked mask within `radius` (blend over the outer `fade`, default 0.3); refracting Cycles glass (the pool's water) casts, transparent panes do not. Measured worse than the mask alone on the Pavilion (THREE_VIEWER.md section 8, "Sun as a shadowmask"): kept as an option |
+| `sunspec=<k>` | 1 | X1: the live sun's GGX specular x k on masked materials (0 = diffuse sun only; measured: 1 is closest) |
 | `leaflight=0` | on | Foliage under the shadowed baked sun: no light through the leaf (UE's two-sided foliage shape: a wrapped back face, a scatter lobe toward the sun, a transmittance per material class) and three's own shadow offset (a double-sided leaf whose front faces away from the sun then shadows itself); see [VEGETATION.md](VEGETATION.md) |
 | `leafvar=0\|<k>` | on (1) | Foliage without a lightmap: no per-plant colour variation (hue +-5.7 degrees, value +-8 %, from a hash of the plant's position) and no darkening of the indirect light toward the plant's base; a number scales both (2 = twice as strong) |
 | `a2c=0` | on with MSAA | Foliage cut-outs alpha-tested only. Default: alpha-to-coverage when the renderer draws with MSAA (the desktop canvas, the WebXR layer), with the ramp centred on the cutoff; the shadow map keeps the alpha test |
@@ -1165,6 +1168,35 @@ the fill, the probes' SH and three's directional lights are left aside (`WS_VEG`
 - The probe reflection stays (leaf roughness), dimmed by Lagarde's specular occlusion on the volume's irradiance; no SSR
   on plants; foliage cut-outs alpha-to-coverage with MSAA (`?a2c=`), as M_WS_Foliage.
 - Not on the WebGPU path (`?post=`): the light bake's constants there.
+
+**Sun as a shadowmask (Docs/PLAN_BLENDER_BAKE.md "X1 sun"; `lightmap_decode.js` `SUN_MASK`; `?sunmask=`, `?sunnear=`, `?sunspec=`).**
+An exterior's Cycles bake (light_bake.py job `sun_mask`, on by default for the `exterior` profile with a Sun lamp) takes
+the sun's DIRECT light out of the atlases (colour and MonoSH direction: they hold the sky, every bounce and the other
+lamps) and bakes its visibility V per atlas at `sun_mask_scale` x the lightmap's density (default 2), same UVs: one more
+texture per atlas, `Lightmap_Cycles_<n>_sun` (8-bit linear grey PNG in scene.glb; UASTC linear in scene_c, compress.mjs
+class `sunmask`), named by each lightmap entry as `webshipSunMask { index, texCoord }`; the bake's sun is
+`asset.extras.webship_cycles.sun` (`to_sun` glTF frame, `irradiance` three's units = strength x colour x per_watt,
+`mask_scale`). What the viewer does, WebGL path, no pass and one more sampler per masked material:
+- *The sun is live*: the scene's baked-sun light (lights.json's Static sun, `WS_BakedSun_unlit`, already there for the
+  meshes without a lightmap) lights the masked materials too (no `WS_NO_DIRECT` for them) through three's own directional
+  loop, so the shading normal, normal maps and GGX specular see it; its shadow line is replaced by
+  `uWsSunK x mix(V, shadow map, w)` (`sunMaskBegin`): V = the mask at `vLightMapUv x sb.xy + sb.zw` (instanced and merged
+  copies alike: the same scale-bias the lightmap uses), w = the near weight (0 without `?sunnear`), uWsSunK = the bake's
+  sun irradiance over the light's (logged; 1.000 on the Pavilion: the intake converted the same Blender sun).
+- *Its BRDF as the lightmap's was*: the GGX lobe at the material's OWN roughness (`roughnessFactor`), not the one
+  specular AA widened (thin polished frames otherwise caught the sun's disc along their whole side), and its diffuse x
+  (1 - the specular layer's albedo at N.V), the split three's indirect diffuse has (the sun inside the lightmap had it;
+  without it a glossy floor at a grazing view read 0.09 stop over).
+- *Everything that read the lightmap's level still sees the sun*: probe normalisation's ratio and specular occlusion's
+  ao use lightmap + E V max(0, n . s) (`PN_RAW_SUN`, `SO_AO_SUN`), and the calibration's floor readings add the same
+  (plant_ambient.js `FLOOR_SUN`). Measured: with a sun-less ratio the calibration fell and the reflections in shade
+  brightened (the glass regions, which look at the glossy interior, +0.1 to +0.2 stop).
+- The tiny props and the plants keep their sun (their constants; the vegetation volume already adds it with its own V);
+  a Lightmass scene, an interior and an export without masks compile exactly as before.
+- WebGPU (`?post=`): the masked sun is added as diffuse irradiance x V (`lightmap_node.js`), no sun specular.
+Cost on the Pavilion (RTX 5090, 1280 x 720): +0.02-0.03 ms a frame on either tier; download +8.6 MB at x2 (x1 +3.5,
+x4 +19.5). The near shadow map (`?sunnear`) was measured worse than the mask (plants' cut-outs at the shadow map's
+alpha test and its bias against Cycles' own visibility; it also costs a shadow render each re-centring): an option.
 
 ### Blender look (Docs/PLAN_BLENDER_BAKE.md L1)
 

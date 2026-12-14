@@ -179,11 +179,20 @@ r4 = C.match(js_nr, blob_nr, bad_box)
 check({u["name"]: u for u in r4["unmatched_nodes"]}["paper_0"]["fallback"] == "lightmass",
       "a non-receiver of another box at that matrix is not this node: Lightmass kept")
 
-# a node with NO lightmap where a placement stands (Unreal made it volumetric): not "refused", no crash (C3b)
+# a node with NO lightmap where a placement stands (Unreal made it volumetric, or an exterior lit dynamically: no
+# Lightmass bake at all): the channel carrying the bake's layout is found by its signature, the node gets a NEW entry
 js_nl, blob_nl = glb([{"name": "wall_0", "mesh": 2, "translation": [0.0, 0.0, -5.0]}], meshes, 0)
 r5 = C.match(js_nl, blob_nl, bake)
-check(r5["counts"]["refused_uv"] == 0 and r5["unmatched_nodes"][0]["fallback"] == "unlit fill",
-      "a lightmap-less node at a placement: unlit fill, not refused: %s" % r5["unmatched_nodes"])
+m5 = r5["matched"][0] if r5["matched"] else {}
+check(r5["counts"]["matched"] == 1 and m5.get("new_entry") and m5.get("texCoord") == 1 and r5["counts"]["new_entries"] == 1
+      and r5["counts"]["lightmapped_nodes"] == 0, "a lightmap-less node at a placement: its channel found, new entry: %s" % r5)
+check(C.uv_channels(js_nl, 2) == [1, 0], "lightmap-likely channels first: %s" % C.uv_channels(js_nl, 2))
+# ... and when no channel carries the layout (another mesh's UVs): refused, unlit fill, the reason names the channels
+js_nb, blob_nb = glb([{"name": "paper_0", "mesh": 2, "translation": [1.0, 1.0, -1.0]}], meshes, 0)
+r6 = C.match(js_nb, blob_nb, bake)
+u6 = r6["unmatched_nodes"][0] if r6["unmatched_nodes"] else {}
+check(not r6["matched"] and u6.get("fallback") == "unlit fill" and "TEXCOORD_1" in u6.get("why", "")
+      and r6["counts"]["refused_uv"] == 1, "no channel fits: refused, unlit fill: %s" % r6)
 
 # an older bake.json (C2: uv_area only, no uv_sig / bbox): the area decides
 old = json.loads(json.dumps(bake))
@@ -262,13 +271,38 @@ try:
     with open(os.path.join(p["bake_dir"], "a_dir.exr"), "w") as f:
         f.write("x")
     check(C.plan(proj)["stale"] is None, "C4: with its direction atlas: current")
-    check(C.BAKE_REV == "C4", "the bake revision moved with C4 (a Production bake made before re-bakes)")
+    check(C.BAKE_REV == "C4-veg", "the bake revision moved with vegetation off the atlas (a bake made before re-bakes)")
     d["lighting"]["cycles"]["blend"] = os.path.join(tmp, "missing.blend")
     with open(intake, "w", encoding="utf-8") as f:
         json.dump(d, f)
     check(any("does not exist" in x for x in C.plan(proj)["problems"]), "lighting.cycles.blend wins, and must exist")
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
+
+# a Cycles bake holds every lamp, the sun and the world: lights.json marks them baked (an exterior's Unreal level is lit
+# dynamically, and the viewer would add its Movable sun on top of the lightmaps), once only
+lj = {"lights": [{"name": "Sun", "type": "directional", "mobility": "movable"}, {"name": "Sky", "type": "sky", "mobility": "movable"},
+                 {"name": "Lamp", "type": "point", "mobility": "static"}]}
+check(C.mark_lights_baked(lj) == 3 and all(l["mobility"] == "static" and l["baked_by"] == "cycles" for l in lj["lights"])
+      and lj["lights"][0]["mobility_unreal"] == "movable", "every light marked baked: %s" % lj)
+check(C.mark_lights_baked(lj) == 0 and lj["lights"][0]["mobility_unreal"] == "movable", "a second run changes nothing")
+tmpd = tempfile.mkdtemp()
+os.makedirs(os.path.join(tmpd, "WebShip", "three"))
+with open(os.path.join(tmpd, "WebShip", "three", "lights.json"), "w") as f:
+    json.dump({"lights": [{"name": "Sun", "type": "directional", "mobility": "movable"}]}, f)
+js_l, blob_l = glb([{"name": "wall_0", "mesh": 0, "translation": [0.0, 0.0, 0.0]}], [quad("SM_wall")], 0)
+def write_glb(path, js_):
+    jb = json.dumps(js_).encode(); jb += b" " * (-len(jb) % 4); bb = blob_l + b"\0" * (-len(blob_l) % 4)
+    with open(path, "wb") as f:
+        f.write(struct.pack("<III", 0x46546C67, 2, 12 + 8 + len(jb) + 8 + len(bb)) + struct.pack("<II", len(jb), 0x4E4F534A) + jb
+                + struct.pack("<II", len(bb), 0x004E4942) + bb)
+write_glb(os.path.join(tmpd, "WebShip", "three", "scene.glb"), js_l)
+check(C.lights_step(tmpd)["changed"] == 0, "no Cycles lightmaps in scene.glb: lights.json left alone")
+js_l["asset"]["extras"] = {"webship_cycles": {"matched": 1}}
+write_glb(os.path.join(tmpd, "WebShip", "three", "scene.glb"), js_l)
+check(C.lights_step(tmpd)["changed"] == 1 and C.read_json(os.path.join(tmpd, "WebShip", "three", "lights.json"))["lights"][0]["mobility"] == "static",
+      "Cycles scene: the Movable sun is marked baked")
+shutil.rmtree(tmpd, ignore_errors=True)
 
 print("test_cyclesmaps: %d failures" % len(fails) if fails else "test_cyclesmaps: all passed")
 sys.exit(1 if fails else 0)

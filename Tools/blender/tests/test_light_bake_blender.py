@@ -166,6 +166,10 @@ chrome.data.materials.append(mat("Chrome", "metal"))
 glass = mesh_obj("Glass", bpy.ops.mesh.primitive_uv_sphere_add, radius=0.4, location=(1, -1, 0.4))
 tack = mesh_obj("Tack", bpy.ops.mesh.primitive_uv_sphere_add, radius=0.03, location=(-1, -1, 0.03))
 glass.data.materials.append(mat("Glass", "glass"))
+# a shrub in a "vegetation" collection (the export's role by collection name): off the atlas, one colour + direction
+veg_coll = bpy.data.collections.new("Vegetation_beds")
+scene.collection.children.link(veg_coll)
+shrub = mesh_obj("Shrub", bpy.ops.mesh.primitive_ico_sphere_add, coll=veg_coll, radius=0.5, location=(-2, -2, 0.5))
 bpy.ops.object.light_add(type="SUN", rotation=(0.6, 0.2, 0.3))
 bpy.context.object.data.energy = 3.0
 blend = os.path.join(tmp, "room.blend")
@@ -187,13 +191,17 @@ if os.path.isfile(os.path.join(out, B.BAKE_JSON)):
     d = json.load(open(os.path.join(out, B.BAKE_JSON), encoding="utf-8"))
     check(B.validate_bake(d, out) == [], "bake.json valid: %s" % B.validate_bake(d, out))
     objs = sorted(p["object"] for p in d["placements"])
-    check(objs == ["Box", "Box", "Chrome", "Floor", "Tack", "Wall"], "placements: two boxes, chrome, floor, tack, wall: %s"
+    check(objs == ["Box", "Box", "Chrome", "Floor", "Shrub", "Tack", "Wall"], "placements: two boxes, chrome, floor, shrub, tack, wall: %s"
           % objs)
     tk = next(p for p in d["placements"] if p["object"] == "Tack")
     check(tk["tiny"] and tk["atlas"] is None and tk["tile"] is None and tk["res"] == 0 and tk["tiny"]["texels"] > 0
           and sum(tk["tiny"]["rgb"]) > 0.05 and tk["tiny"]["dir"][2] > 0.1,
           "the 6 cm tack is tiny: no tile, a lit colour, lit from above: %s" % tk["tiny"])
-    check(d["counts"]["tiny"] == 1 and d["texels"]["tiny_scratch"] > 0 and len(d["atlases"]) == 1,
+    sh = next(p for p in d["placements"] if p["object"] == "Shrub")
+    check(sh["tiny"] and sh["atlas"] is None and sh["tiny"]["why"] == "vegetation" and sh["tiny"]["scratch_res"] <= B.VEG_SCRATCH_RES
+          and sum(sh["tiny"]["rgb"]) > 0.05 and d["counts"]["vegetation_constant"] == 1,
+          "the shrub (vegetation collection) is off the atlas: %s %s" % (sh["tiny"], d["counts"]))
+    check(d["counts"]["tiny"] == 2 and d["texels"]["tiny_scratch"] > 0 and len(d["atlases"]) == 1,
           "the tiny scratch atlas is not written: %s %s" % (d["counts"], d["texels"]))
     check(d["settings"]["denoise_filter"] in ("RTLightmap", "RT") and d["counts"]["charts"] >= 5,
           "denoised per chart: %s, %s charts" % (d["denoiser"], d["counts"]["charts"]))

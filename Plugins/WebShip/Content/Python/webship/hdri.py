@@ -183,7 +183,7 @@ def rotation_for(hdr_path: str | Path | None, rotation_deg: float | None = None,
 
 
 def build_dome_material(cube, report: list, name: str = "M_WS_HDRISky", rotation_deg: float = 0.0,
-                        ground: dict | None = None):
+                        ground: dict | None = None, intensity: float = 1.0):
     """name: another asset for a map copy with another sky (the lighting scenarios): the cube is the material's default
     texture, so rebuilding the shared M_WS_HDRISky would change the real map's dome too. rotation_deg: the scalar
     parameter "Rotation", the sky turned about the vertical so its content moves to a larger yaw (the lookup direction is
@@ -260,7 +260,7 @@ def build_dome_material(cube, report: list, name: str = "M_WS_HDRISky", rotation
     mel.connect_material_expressions(xyz, "", tex, "UVs")
     inten = mel.create_material_expression(mat, unreal.MaterialExpressionScalarParameter, -500, 250)
     inten.set_editor_property("parameter_name", "Intensity")
-    inten.set_editor_property("default_value", 1.0)
+    inten.set_editor_property("default_value", float(intensity))   # a Blender world's sky: strength x per_watt
     mul = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply, -250, 0)
     rgb_src, rgb_out = tex, "RGB"
     if ground is not None:
@@ -708,7 +708,8 @@ SITE_M = 150.0                    # a "house" box wider than this is a site (Ser
 def apply(world=None, hdr_path: str | Path | None = None, exposure_bias: float = 2.0,
           portals: bool | None = None, dome_material: str = "M_WS_HDRISky", reuse_cube: bool = False,
           rotation_deg: float | None = None, aim: tuple | None = None, twinmotion_angle: float | None = None,
-          backdrop: dict | None = None, keep_suns: bool = False, dome: bool = True) -> list:
+          backdrop: dict | None = None, keep_suns: bool = False, dome: bool = True,
+          dome_intensity: float = 1.0) -> list:
     """backdrop: the ground-projected backdrop (webship/backdrop.py: {"center" [x, y] m, "radius" m, "ground_z" m,
     "projection_height" m, "photo_ground"}, as lighting._backdrop resolved it): the dome is then centred on the building at the ground,
     with that radius, and M_WS_HDRIBackdrop projects the image onto the ground plane from the projection centre. None:
@@ -743,7 +744,8 @@ def apply(world=None, hdr_path: str | Path | None = None, exposure_bias: float =
         if dome_material == "M_WS_HDRISky":
             dome_material = "M_WS_HDRIBackdrop"
     # no dome: no dome material either (rebuilding the shared M_WS_HDRISky would change another map's dome)
-    mat = build_dome_material(cube, report, dome_material, turn, ground=ground) if dome else None
+    extra = {"intensity": float(dome_intensity)} if float(dome_intensity) != 1.0 else {}
+    mat = build_dome_material(cube, report, dome_material, turn, ground=ground, **extra) if dome else None
     if note:
         _log(report, note)
     eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)

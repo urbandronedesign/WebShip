@@ -397,7 +397,17 @@ def _keep_blender_lights(world, report):
                   f"({n} changed from Stationary): fully baked, like WebShip's")
 
 
-def _apply_blender_sky(world, cfg, sky, report, portals: bool):
+def dynamic_sky_source(bsky, hdri_ok: bool) -> str:
+    """The dynamic (exterior) path's sky: "blender" when keep_blender_sun knows Blender's world (usd_intake.blender_sky,
+    not None), as the baked path does; else "hdri" when the settings want one, else "engine". Before 2026-12-14 the
+    dynamic path never looked at Blender's world: the Pavilion garden (Cycles lightmaps, exterior profile) got a WebShip
+    preset sky in the viewer instead of its own (Docs/PLAN_BLENDER_BAKE.md, exterior baseline). Pure."""
+    if bsky is not None:
+        return "blender"
+    return "hdri" if hdri_ok else "engine"
+
+
+def _apply_blender_sky(world, cfg, sky, report, portals: bool, dome: bool = False):
     """keep_blender_sun with a known Blender world (usd_intake.blender_sky): the sky light is Blender's, not a preset's.
     "none" (black world): no sky light lights the bake, no dome. "color" / "hdri": hdri.apply with that image (a colour is
     written as a constant .hdr in WebShip/hdri), no visible dome (the camera sees Blender's world the way Cycles does,
@@ -429,7 +439,9 @@ def _apply_blender_sky(world, cfg, sky, report, portals: bool):
     boxes = usd_intake.portal_boxes_cm(sky.get("portal_boxes_m")) if portals else []
     report.extend(hdri.apply(world, hdr_path=hdr, exposure_bias=float(cfg.get("hdri_exposure", 2.0)) + cfg.get("look_ev", 0.0),
                              portals=portals and not boxes, backdrop=None, rotation_deg=sky["rotation_deg"], keep_suns=True,
-                             dome=False))
+                             dome=dome, dome_intensity=float(sky["intensity"])))
+    # the dome (an exterior's visible sky) in Unreal's units like the sky light and the lamps: strength x per_watt. At 1
+    # the viewer's sky.hdr (in Blender's units) was x 1/per_watt too bright under the look's exposure (Pavilion: +1 stop)
     if boxes:                                        # Blender's own portal planes: the Lightmass portals go exactly there
         hdri.place_portals(world, boxes, report)
     for a in _actors(world, unreal.SkyLight):
@@ -899,7 +911,12 @@ def setup(world=None) -> dict:
             kind = "interior" if profile in ("interior", "product") else "exterior"
             report.append(f"scene profile {profile}: lighting {mode}")
         if (mode == "dynamic") or (mode is None and kind == "exterior" and cfg["exterior_mode"] == "dynamic"):
-            if hdri_applies(cfg, dynamic=True):        # before _make_dynamic: a sky light it adds is made Movable too
+            src = dynamic_sky_source(bsky, hdri_applies(cfg, dynamic=True))
+            if src == "blender":                       # keep_blender_sun + Blender's world: its sky, as on the baked path
+                # with its dome: an exterior SEES its sky (lights_export copies the dome's .hdr as the viewer's sky.hdr;
+                # without one the viewer's sky was black); an interior's baked path keeps none
+                _apply_blender_sky(world, cfg, bsky, report, portals=False, dome=bsky.get("kind") == "hdri")
+            elif src == "hdri":                        # before _make_dynamic: a sky light it adds is made Movable too
                 sky_turn = _apply_hdri(world, cfg, report, portals=False)
             else:
                 _engine_sky(world, cfg, report)

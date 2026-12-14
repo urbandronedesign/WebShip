@@ -100,7 +100,7 @@ try:
 except Exception:  # Blender always ships numpy; the guard keeps the import error readable
     np = None
 
-BAKE_VERSION = 4                        # part of every cache key: bump it when the rewrite rules change
+BAKE_VERSION = 7                        # part of every cache key: bump it when the rewrite rules change (5: Add Shader opacity, 6: Add Transparent, 7: its tint)
 GLASS_OPACITY = 0.2                     # glass has no preview-surface equivalent: a see-through tint
 BAKED_DIR = "textures"                  # relative to the USD (= the exporter's own textures folder)
 UV_ATLAS = "WSBake"
@@ -592,11 +592,13 @@ class _Rewriter:
             return out
         if kb == {"transparent"} and ka:                # a cut-out: only the opacity drops
             take(a)
-            out["opacity"] = self.lerp(nt, fac, a["opacity"], ("c", 0.0), False) if not add else a["opacity"]
+            out["opacity"] = self.lerp(nt, fac, a["opacity"], ("c", 0.0), False) if not add else \
+                self.add_transparent(a, out)
             return out
         if ka == {"transparent"} and kb:
             take(b)
-            out["opacity"] = self.lerp(nt, fac, ("c", 0.0), b["opacity"], False) if not add else b["opacity"]
+            out["opacity"] = self.lerp(nt, fac, ("c", 0.0), b["opacity"], False) if not add else \
+                self.add_transparent(b, out)
             return out
         if kb == {"emission"} and (ka & SURFACE_KINDS):  # a glow on a surface
             take(a)
@@ -604,10 +606,50 @@ class _Rewriter:
         if ka == {"emission"} and (kb & SURFACE_KINDS):
             take(b)
             return out
-        for ch in ("base_color", "roughness", "metallic", "opacity"):
+        for ch in ("base_color", "roughness", "metallic"):
             out[ch] = L(ch, a, b)
+        # an Add Shader's TRANSPARENCIES add (Cycles: each closure's transparent weight), so its opacity is
+        # clamp(op_a + op_b - 1): a cut-out Principled added to an opaque Translucent keeps its cut-outs. A 50 / 50 lerp
+        # gave 0.5 op_a + 0.5: Poly Haven's plant group (Add(Principled alpha, Mix(Translucent))) baked its cut texels
+        # at 0.5, so no leaf was ever cut and every plant became glass (Pavilion garden)
+        out["opacity"] = self.add_opacity(nt, a["opacity"], b["opacity"]) if add else L("opacity", a, b)
         out["emission"] = emission
         return out
+
+    def add_transparent(self, other, out):
+        """Add Shader(Transparent, other): full transparency under the other closure. Over a glossy-only side it is the
+        classic "fake glass" (reflections over a see-through surface: the Barcelona Pavilion's glass_architectural,
+        Mix(Facing, Add(Transparent, Glossy), Glossy)), which bakes as glass at GLASS_OPACITY (WebShip's glass: clear,
+        reflective); else the transparencies add (clamp(op + 0 - 1) = 0). Before 2026-12-14 it kept the other side's
+        opacity: the pavilion's glazing baked opaque 1.0 and read as black panels in the viewer."""
+        kinds = other["kinds"]
+        if kinds & {"glossy", "metal"} and not (kinds & {"diffuse", "emission"}):
+            out["glass"] = True
+            # the glossy colour is the pane's REFLECTANCE (the pavilion's: 0.011, a dielectric's F0), not a tint: what
+            # shows through is clear, so the glass tint is white (a dark tint made every pane read near black)
+            out["base_color"] = ("c", (1.0, 1.0, 1.0))
+            out["metallic"] = ("c", 0.0)
+            return ("c", GLASS_OPACITY)
+        return ("c", 0.0)
+
+    def add_opacity(self, nt, a, b):
+        """The opacity of Add Shader(a, b): clamp(a + b - 1) (transparencies add)."""
+        if a[0] == "c" and b[0] == "c":
+            return ("c", max(0.0, min(1.0, a[1] + b[1] - 1.0)))
+        if b[0] == "c" and b[1] >= 1.0:
+            return a
+        if a[0] == "c" and a[1] >= 1.0:
+            return b
+        n = nt.nodes.new("ShaderNodeMath")
+        n.operation = "ADD"
+        self.put(nt, n.inputs[0], a, False)
+        self.put(nt, n.inputs[1], b, False)
+        m = nt.nodes.new("ShaderNodeMath")
+        m.operation = "SUBTRACT"
+        m.use_clamp = True
+        nt.links.new(n.outputs[0], m.inputs[0])
+        m.inputs[1].default_value = 1.0
+        return ("s", m.outputs[0])
 
     def group(self, nt, node, fs, depth):
         if node.node_tree is None:

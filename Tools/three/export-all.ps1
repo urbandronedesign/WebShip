@@ -190,6 +190,12 @@ foreach ($s in $steps) {
     if ($def.ContainsKey($s)) {
         $d = $def[$s]
         $r = Invoke-Exporter $s $d[0] $d[1] $d[2]
+        # a Cycles bake holds every lamp, the sun and the world: lights.json marks them baked, so the viewer does not add
+        # a Movable sun (an exterior profile lights the Unreal level dynamically) on top of the lightmaps (cyclesmaps.py lights)
+        if ($s -eq "lights" -and $r.ok -and $baker -eq "cycles") {
+            $ll = & $Python (Join-Path $ThreeTools "cyclesmaps.py") lights "$ProjectDir" | Where-Object { "$_" -match '^CYCLESMAPS_LIGHTS ' } | Select-Object -Last 1
+            if ($ll) { Write-Host "   Cycles: $(("$ll" -replace '^CYCLESMAPS_LIGHTS ', ''))"; Add-Content -Path $r.log -Value "$ll" }
+        }
         $report.steps[$s] = $r
         if (-not $r.ok) { $failed += $s; if ($s -in "collision", "gltf") { break } }
     }

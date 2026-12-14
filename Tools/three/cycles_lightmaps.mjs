@@ -248,10 +248,17 @@ export function encodeTiny(rows, gain = 1) {
 // ------------------------------------------------------------------------------------------------ the swap
 // json / bin = the source GLB (parseGlb), match = cyclesmaps.py's output, atlases = [{ png (bytes), entry }] by index.
 // Adds one image + texture per atlas (at the end of the binary chunk) and one lightmap entry per matched node.
+// A scene.glb with no lightmaps at all (an exterior lit dynamically in Unreal: no Lightmass bake) gets the extension,
+// and a matched node without an entry (cyclesmaps.py `new_entry`: its channel found by the bake's UV signature) gets one.
 // Returns { json, bin } (bin: a new Buffer) and the counts.
 export function injectCycles(json, bin, match, atlases, { name = 'Lightmap_Cycles' } = {}) {
-  const root = json.extensions && json.extensions[EXT];
-  if (!root) throw new Error('scene.glb has no EPIC_lightmap_textures: export the lit scene (a baked map) first');
+  if (!(json.extensions && json.extensions[EXT])) {
+    if (!match.matched.some(m => m.new_entry)) throw new Error('scene.glb has no EPIC_lightmap_textures and no node was matched on its own UVs');
+    json.extensions = Object.assign(json.extensions || {}, { [EXT]: { lightmaps: [] } });
+    json.extensionsUsed = [...new Set([...(json.extensionsUsed || []), EXT])];
+  }
+  const root = json.extensions[EXT];
+  json.images = json.images || []; json.textures = json.textures || [];
   const binLen = json.buffers[0].byteLength;
   const parts = [bin.subarray(0, binLen)];
   let at = binLen;
@@ -271,9 +278,10 @@ export function injectCycles(json, bin, match, atlases, { name = 'Lightmap_Cycle
     json.textures.push({ name: nm, source: json.images.length - 1, sampler });
     texOf.push(json.textures.length - 1);
   });
-  let swapped = 0;
+  let swapped = 0, added = 0;
   for (const m of match.matched) {
     const n = json.nodes[m.node];
+    if (n && m.new_entry && !(n.extensions && n.extensions[EXT])) n.extensions = Object.assign(n.extensions || {}, { [EXT]: {} });
     const e = n && n.extensions && n.extensions[EXT];
     const a = atlases[m.atlas];
     if (!e || !a) throw new Error(`match names node ${m.node} / atlas ${m.atlas}, which the scene / bake do not have`);
@@ -282,6 +290,7 @@ export function injectCycles(json, bin, match, atlases, { name = 'Lightmap_Cycle
       ...(a.entry.lightmapScale1 ? { lightmapScale1: a.entry.lightmapScale1, lightmapAdd1: a.entry.lightmapAdd1 } : {}) });
     e.lightmap = root.lightmaps.length - 1;
     swapped++;
+    if (m.new_entry) added++;
   }
   // non-receivers (cyclesmaps.py: glass, emission-only) lose their lightmap: their own material and the viewer's
   // fill; camera-invisible helpers are not drawn (the node keeps its transform, without its mesh)
@@ -300,7 +309,7 @@ export function injectCycles(json, bin, match, atlases, { name = 'Lightmap_Cycle
   root.lightmaps = keep;
   for (const n of json.nodes) if (n.extensions && n.extensions[EXT]) n.extensions[EXT].lightmap = remap.get(n.extensions[EXT].lightmap);
   json.buffers[0].byteLength = at;
-  return { json, bin: Buffer.concat(parts), swapped, entries: keep.length, unlit, hidden };
+  return { json, bin: Buffer.concat(parts), swapped, added, entries: keep.length, unlit, hidden };
 }
 
 // the lightmap textures still referenced, and which of them are Cycles' (for the report: Lightmass atlases left)
@@ -423,7 +432,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
     const tinyNote = c.tiny ? ` (${c.tiny} tiny props as one colour + direction)` : '';
     const warn = c.unmatched ? `; ${c.fallback_lightmass} nodes keep Lightmass, ${c.fallback_unlit} unlit fill, ${c.refused_uv} refused on their UVs, ` +
       `${out.unlit} non-receivers without a lightmap, ${out.hidden} camera-invisible not drawn (cyclesmaps.json)` : '';
-    console.log(`WEBSHIP_CYCLESMAPS PASS ${c.matched} of ${c.lightmapped_nodes} lightmapped nodes on Cycles lightmaps x ${match.gain} ` +
+    const of = out.added ? `${c.mesh_nodes} mesh nodes (${out.added} without a Lightmass lightmap: new entries)` : `${c.lightmapped_nodes} lightmapped nodes`;
+    console.log(`WEBSHIP_CYCLESMAPS PASS ${c.matched} of ${of} on Cycles lightmaps x ${match.gain} ` +
       `(Unreal units)${tinyNote}${warn}; ${c.unused_placements} of ${c.placements} placements unused; ${((Date.now() - t0) / 1000).toFixed(1)} s`);
   } catch (e) {
     console.error(e.stack || e);

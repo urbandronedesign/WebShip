@@ -751,13 +751,30 @@ def island_levels(last, islands, cfg):
     island pays MARGIN_TEXELS on each side whatever its size, so a layout of n islands needs about sqrt(n) x
     ISLAND_TEXELS texels across before the margins stop eating the square (the Classroom's alphabet: 889 islands,
     planned 32, dust up to 128).  Doubles from `last` up to that, never over lightmap_max; [] when `last` is enough."""
-    need = math.sqrt(max(0, int(islands))) * ISLAND_TEXELS + UNREAL_PAD
+    need = island_need(islands)
     cap = int(cfg.get("lightmap_max", 1024))
     out, r = [], int(last)
     while r < need and r * 2 <= cap:
         r *= 2
         out.append(r)
     return out
+
+
+ISLAND_GIVE_UP = 2.0         # a mesh whose islands need more than this x lightmap_max texels across (island_need) is
+                             # given up after the first level: no layout of it can be clean at any allowed resolution.
+                             # Pavilion garden (exterior baseline): a 1.85 M triangle jacaranda, 509 k leaf islands,
+                             # ~8.6 k texels needed against 1024: the ladder ran ~30 attempts of 8 s + 15 s each for
+                             # nothing, and the light bake ran them again (a failed mesh is not in the layout cache)
+
+
+def island_need(islands):
+    """Texels across a layout of `islands` islands needs before its margins stop eating the square (island_levels)."""
+    return math.sqrt(max(0, int(islands))) * ISLAND_TEXELS + UNREAL_PAD
+
+
+def too_many_islands(islands, cfg):
+    """True when even lightmap_max cannot hold `islands` islands with their margins (ISLAND_GIVE_UP)."""
+    return island_need(islands) > ISLAND_GIVE_UP * int((cfg or DEFAULT_SETTINGS).get("lightmap_max", 1024))
 
 
 def layout_mesh(scene, vl, me, plan, ops_props=None, log=None, cfg=None):
@@ -800,6 +817,11 @@ def layout_mesh(scene, vl, me, plan, ops_props=None, log=None, cfg=None):
         tries = [t for t in tries if t[1] < 0.25] or [("smart_project", 0.2)]   # a margin eating the square
         level = None
         for method, margin in tries:
+            if method != "texture_uv" and most and too_many_islands(most, cfg):
+                continue        # more margin or Lightmap Pack (one island per face pair) cannot hold fewer islands
+            if method == "lightmap_pack" and too_many_islands(len(me.polygons) // 2, cfg):
+                continue        # Lightmap Pack makes ~one island per face pair: it cannot fit, and on a 142 k-face
+                                # sapling the operator alone ran minutes at every level (Pavilion garden)
             _uv_ops(scene, vl, me, method, margin, ops_props, src)
             chk = measure(me, rm)
             last = (method, margin, rm)
@@ -816,6 +838,12 @@ def layout_mesh(scene, vl, me, plan, ops_props=None, log=None, cfg=None):
         if level is not None and level[0]["tight"] == 0 and not level[0].get("same_place") and \
                 level[0]["uv_area"] >= MIN_FILL:
             chosen = level
+            break
+        if best is None and too_many_islands(most, cfg):
+            # foliage-like (hundreds of thousands of leaf cards): no level can hold it; stop now (X2: probes / vertex
+            # sky occlusion light such meshes, not a lightmap)
+            chk = dict(chk, why="%d islands need ~%d texels across, over %g x lightmap_max %d: no clean lightmap "
+                       "layout possible" % (most, island_need(most), ISLAND_GIVE_UP, int(cfg.get("lightmap_max", 1024))))
             break
         if i == len(levels):
             levels += island_levels(levels[-1], most, cfg)
@@ -855,6 +883,7 @@ def make_lightmap_uvs(scene=None, cfg=None, mode="auto", undo=None, report=None,
     users = placements_of(scene, vl, unit)
     ops_props = _ops_props()
     rows, failed = {}, {}
+    slow = []
     counts = {"made": 0, "kept": 0, "failed": 0, "linked": 0, "texels": 0, "cached": 0}
     cmeshes = (cache or {}).get("meshes") or {}
     cdata = (cache or {}).get("bin_data") or b""
@@ -884,7 +913,10 @@ def make_lightmap_uvs(scene=None, cfg=None, mode="auto", undo=None, report=None,
                 continue
         saved = _save_uv(me, LM_UV)
         added_uvmap = not len(me.uv_layers)
+        t_mesh = time.time()
         chk, method, margin, rm = layout_mesh(scene, vl, me, plan, ops_props, log, cfg)
+        # the slowest layouts, for the report (a scene's few dense meshes dominate: Docs/PLAN_BLENDER_BAKE.md exterior)
+        slow.append((round(time.time() - t_mesh, 1), me.name, len(me.polygons), chk.get("islands"), method))
         if undo is not None:
             def _back(me=me, saved=saved, added_uvmap=added_uvmap):
                 lay = me.uv_layers.get(LM_UV)
@@ -918,6 +950,8 @@ def make_lightmap_uvs(scene=None, cfg=None, mode="auto", undo=None, report=None,
         counts["texels"] += plan["res"] ** 2
     counts["seconds"] = round(time.time() - t0, 1)
     counts["meshes"] = len(rows)
+    counts["slowest"] = [{"seconds": t, "mesh": n, "faces": f, "islands": i, "method": m}
+                         for t, n, f, i, m in sorted(slow, key=lambda r: -r[0])[:10]]
     if report is not None:
         report["lightmap_uvs"] = {"counts": counts, "failed": failed}
     return {"meshes": rows, "failed": failed, "stats": counts}

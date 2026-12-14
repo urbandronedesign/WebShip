@@ -809,6 +809,108 @@ folder's `sources/blender/pavilion`), extended by WebShip into a garden exterior
 grass, ground materials) and a Poly Haven HDRI sky with a sun. The extension is built by a script (reproducible, credited
 in the scene's credits) so the test covers vegetation, water, glass, marble and a large sunlit site.
 
+### Exterior baseline (Pavilion garden, 2026-12-14)
+
+The whole Blender route on the exterior validation scene, unchanged in method: `pavilion_garden.blend` (Blender 5.3,
+AgX, exposure -0.5, a sun-free HDRI world + a Sun lamp; 1,348 objects, 10,207 instances of 85 prototypes, 147 unique
+meshes, 24 M realised triangles), the add-on headless (`-b -Y`, loaded from the repo), the exterior profile, intake
+`lighting` = `keep_blender_sun`, baker `cycles`, preset `production`; scratch project `<projects_root>\BlendPavilion`,
+map `/Game/Maps/Pavilion`; data, logs, shots and side by sides in `<data_root>\exports\PavilionBaseline\`.
+
+**What broke, and the fixes (each with a test):**
+
+| # | Breakage (measured) | Cause | Fix |
+| --- | --- | --- | --- |
+| 1 | Export never finished (stopped after 29 min, single core) | the lightmap UV ladder ran ~30 attempts of 8 s Smart UV + 15 s pure-Python texel check on a 1.85 M-triangle jacaranda of **509 k leaf islands** (no layout can be clean at 1024: ~8.6 k texels needed), and Blender's Lightmap Pack ran minutes per level on a 142 k-face sapling; the light bake repeated it (failed meshes are not in the layout cache) | `lightmap_uv`: give up after the first level when the islands need more than 2 x `lightmap_max` (`too_many_islands`), skip the other Smart UV margins and Lightmap Pack when they cannot fit; the report lists the 10 slowest layouts. Lightmap UVs 199 s, export 511 s |
+| 2 | Every plant material became `M_WS_Glass` (translucent foliage) | Poly Haven's plant group is Add(Principled alpha, Mix(Translucent)); the material bake took an Add Shader as a 50 / 50 mix, so cut texels baked at **0.5** (opacity min 0.5, nothing ever cut) | `material_bake`: an Add Shader's transparencies add, opacity = clamp(a + b - 1); cache version 5. 60 cut-out materials now `M_WS_Masked` |
+| 3 | The pavilion's glazing opaque (opacity 1.0), black | `glass_architectural` = Mix(Facing, Add(Transparent, Glossy), Glossy): Add(Transparent, x) kept x's opacity | Add(Transparent, glossy-only) is glass at GLASS_OPACITY with a white tint (the glossy colour, 0.011, is the pane's F0, not a tint); else the add rule. Cache versions 6, 7 |
+| 4 | The light bake's tiles scaled **x 0.25** (texel budget), ground 256, pavilion 1.3 % of the texels, noise median 0.076, 886 s, 4 atlases | 9.6 k plants (+ 6.7 k pebble instances, all vegetation-tagged) took 95 % of the tile texels | bake job `vegetation` "constant" (default): vegetation-role placements leave the atlas as one colour + an L1 direction each (the tiny-prop path, 16-texel scratch tiles). 10,190 plants constant; 115 receivers on 2048^2 + 2048 x 1024 at scale 1 (ground 1024, paths / hedges 256-512); noise median 0.0033; **365 s** |
+| 5 | `cycles_lightmaps.mjs` threw "no EPIC_lightmap_textures" | the exterior profile lights the Unreal level dynamically: no Lightmass bake, so scene.glb has no lightmap entries | `cyclesmaps.py match` finds a lightmap-less node's channel by the bake's UV signature over its TEXCOORD sets and marks `new_entry`; `injectCycles` adds the extension and the node entries. 10,302 of 10,316 nodes on Cycles lightmaps, no Lightmass at all |
+| 6 | The Movable sun (dynamic exterior) would be added live on top of lightmaps that hold it | lights.json kept Unreal's mobility | export-all, after `lights` on a Cycles scene: `cyclesmaps.py lights` marks every light baked (`mobility` static, `mobility_unreal`, `baked_by`) |
+| 7 | Black sky in every viewer shot (sky region -4.3 to -4.7 stops) | the dynamic path never used Blender's world (`keep_blender_sun`), and the Blender-sky path builds no dome, so lights.json had no `sky` | `lighting.dynamic_sky_source`: Blender's world on the dynamic path too, with its visible dome; the dome's intensity = strength x per_watt (`hdri.apply(dome_intensity)`; at 1 the sky was +1 stop); the viewer turns a sky without a sun pixel by the dome's own turn |
+| 8 | Collision **17.6 M triangles, 481 MB, 12 min** | Blender plants are on M_WS_Masked + the `webship-role-vegetation` tag; collision only dropped M_WS_Foliage plants | `collision_export`: the vegetation tag also means a plant: **58,752 triangles, 1.3 MB, 24 s**; site 209.6 -> 144.6 MB |
+
+Also met: `blender_intake.py` from Git Bash needs `MSYS_NO_PATHCONV=1` (else `/Game/...` becomes a Git install path);
+without `keep_blender_sun` the intake replaces Blender's sun by WebShip's preset one (the viewer's fill for unlit meshes
+then shades from the wrong direction); export-all's `shots` step serves on 8962 by default. Not broken: memory (bake
+peak 20.4 GB RAM, 11 GB GPU before fix 4, 9.5 GB after), instancing (10,207 instances, 85 prototypes kept), the USD
+import (10,315 actors, 407-643 s), the look (AgX LUT), Cycles probes (25 auto-placed, 76 s).
+
+**Timings (RTX 5090, Ryzen 9 9950X):** Blender export 511 s (material bake 280 s uncached / 10 s cached, lightmap UVs
+199 s); Unreal import 407-643 s; materials 303 s, lighting 31 s, audit 169 s (one source-side FAIL, `Cube_099_frozen_0`);
+Cycles bake 365 s (UVs 51, build 52, bake 18, normals 4, tilted bakes 47, buried 16, denoise 17, dilate 11, charts 28,
+directional solve 48 s); export-all gltf 93 s (262.6 MB GLB, 10,316 nodes), cyclesmaps 8 s, blenderprobes 81 s,
+compress 46 s. **Sizes:** site 144.6 MB; the page downloads 176.3 MB desktop / 153.8 MB `?tier=quest` (Cycles probes
+31.0 / 8.5 MB of it); lightmaps KTX2 5.3 + 2.0 MB + the plant constants 0.19 MB; geometry 75 MB, textures 66 MB; 153
+draw calls (budget 1,200). **GPU per frame** (timer query, 300 frames, 1280 x 720, RTX 5090): desktop 1.90 / 2.20 / 1.10
+/ 1.31 ms, Quest tier 1.78 / 2.05 / 1.02 / 1.17 ms (approach / garden / terrace / pool view), 69-147 calls; load 7.6 s
+desktop, 5.6 s Quest tier (local server).
+
+**Scores** (`score_regions.mjs`, viewer default path vs the Cycles reference at each camera; regions in
+`<data_root>\exports\PavilionBaseline\regions\<camera>.regions.json`, eyeballed boxes; stops of the median / SSIM;
+side by sides `scores_final\<camera>_side_by_side.png`):
+
+| camera | tier | whole | sky | marble | glass | travertine | trav. floor | roof soffit | white wall | pool water | paving | sunlit ground | shaded ground | canopy | shrubs | hedges | grass | hills |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| approach | desktop | -0.01 / 0.676 | -0.01 / 0.961 | -0.23 / 0.808 | -4.36 / 0.338 | -0.01 / 0.763 | | | | | | +0.18 / 0.523 | -0.52 / 0.479 | +1.06 / 0.493 | -1.03 / 0.343 | -0.23 / 0.638 | -0.44 / 0.357 | |
+| approach | quest | -0.01 / 0.677 | -0.01 / 0.961 | -0.23 / 0.809 | -4.37 / 0.337 | -0.01 / 0.763 | | | | | | +0.18 / 0.523 | -0.52 / 0.479 | +1.06 / 0.493 | -1.03 / 0.343 | -0.23 / 0.638 | -0.44 / 0.357 | |
+| garden | desktop | +0.19 / 0.665 | +0.10 / 0.997 | -0.14 / 0.791 | -1.06 / 0.417 | +0.03 / 0.779 | | | +0.12 / 0.926 | | | +0.11 / 0.669 | -0.10 / 0.432 | +1.07 / 0.511 | -0.17 / 0.374 | -0.61 / 0.460 | +0.12 / 0.747 | |
+| garden | quest | +0.19 / 0.665 | +0.10 / 0.997 | -0.14 / 0.790 | -1.06 / 0.418 | +0.04 / 0.778 | | | +0.12 / 0.926 | | | +0.11 / 0.668 | -0.10 / 0.432 | +1.07 / 0.511 | -0.17 / 0.374 | -0.61 / 0.460 | +0.12 / 0.747 | |
+| terrace | desktop | +0.44 / 0.703 | +1.26 / 0.823 | | | | | | | | -0.12 / 0.634 | +0.08 / 0.647 | +0.17 / 0.498 | +1.24 / 0.553 | -0.23 / 0.532 | -0.32 / 0.743 | +0.08 / 0.600 | +0.11 / 0.465 |
+| terrace | quest | +0.44 / 0.703 | +1.26 / 0.823 | | | | | | | | -0.12 / 0.634 | +0.07 / 0.647 | +0.17 / 0.498 | +1.24 / 0.553 | -0.23 / 0.531 | -0.32 / 0.743 | +0.08 / 0.600 | +0.11 / 0.465 |
+| pool (Camera) | desktop | +0.89 / 0.674 | +0.52 / 0.980 | +0.41 / 0.594 | -1.76 / 0.413 | +0.08 / 0.889 | +0.60 / 0.376 | +0.03 / 0.951 | | +2.54 / 0.514 | | | | +0.45 / 0.646 | | | +0.24 / 0.386 | |
+| pool (Camera) | quest | +0.89 / 0.675 | +0.52 / 0.980 | +0.41 / 0.593 | -1.50 / 0.435 | +0.08 / 0.888 | +0.61 / 0.376 | +0.03 / 0.951 | | +2.54 / 0.514 | | | | +0.45 / 0.646 | | | +0.24 / 0.386 | |
+
+Whole-frame progression (desktop, stops / SSIM; approach, garden, terrace, pool): before fixes 7 (black sky) -2.29 /
+0.398, -1.84 / 0.397, -3.19 / 0.436, +0.13 / 0.470; sky with dome intensity 1 +0.58 / 0.662, +0.59 / 0.648, +0.45 / 0.686,
++1.22 / 0.659; final -0.01 / 0.676, +0.19 / 0.665, +0.44 / 0.703, +0.89 / 0.674. The Quest tier equals desktop within
+0.002 SSIM everywhere but the glass (SSR off: -1.50 against -1.76 on the pool view). **The Cycles light itself
+carries**: travertine -0.01 to +0.08 stop (SSIM 0.76-0.89), the white wall +0.12 (0.93), the soffit +0.03 (0.95), sunlit
+ground +0.07 to +0.18, paving -0.12.
+
+**Gap list, ranked by measured impact:**
+
+1. **Pool water** (pool view +2.54 stops, SSIM 0.51, 40 % of the frame): drawn as an opaque reflector. With live
+   probes (`?bprobes=0`) the water turns black, with the Cycles panoramas white (`shots_water\water_ab.png`): nothing is
+   transmitted, so the pebble bed (a texture on `Plane_003`) never shows, and the unlit fill's sun shadow lands on the
+   surface. Cycles' water is a Glass BSDF with a bump map over that bed. **New item W** (water as a refracting /
+   transmitting surface over a lightmapped bed, Fresnel by angle, the pool's own probe or a planar reflection); touches
+   X3 for the reflected sky.
+2. **Glass and the pavilion seen through it** (glass region -1.06 to -4.37 stops, SSIM 0.34-0.44): the panes are glass
+   now (fix 3), but what is behind them reads near black. Candidates, not separated yet: the interior's lightmaps (the
+   pavilion pieces' black share per placement 0.18-0.26, against 0 on the Classroom: shade under the roof judged against
+   a sunlit p95, or the buried-texel pass on thin walls), the thin-glass draw (opacity 0.15 + Fresnel 0.5 over a dark
+   probe), and no probe inside the pavilion (the auto-placer joins the roofed rooms to the open podium, L5's open item).
+   **New item G** (exterior glass), with L5.
+3. **Vegetation** (canopy +0.45 to +1.24 stops, SSIM 0.49-0.65; shrubs -0.17 to -1.03, SSIM 0.34-0.53; grass SSIM
+   0.36-0.75; shaded ground under plants -0.52 / 0.48): every plant is one colour + one direction (fix 4's interim), with
+   no sky occlusion inside the crowns, no leaf translucency, no contact shadow from a plant onto the lawn other than the
+   bake's; the 9 large trees (jacaranda, island tree: no lightmap layout possible) get the viewer's unlit fill; the
+   jacaranda and pine materials stay `M_WS_Glass` because their **mesh-mode material-bake atlas cannot hold leaf alpha**
+   (2048 px: 76 % binary, under the 80 % mask rule; the pine at 256 px for 116 k faces: a blur). **X2** (probe grid +
+   vertex sky occlusion, then impostors far) and a **new item MB-foliage** (UV-mode bake or the artist's leaf textures
+   kept for dense foliage).
+4. **Sky toward the horizon** (pool view sky +0.52, terrace +1.26 stops; hills +0.11): the dome shows the sun-free HDRI
+   without Cycles' horizon haze; the dome's orientation follows the world's rotation (fix 7) but was not checked against
+   a feature (a clear sky has none). **X3** (Blender's world rendered by Cycles as the viewer's sky, aerial perspective).
+5. **Hedges** (-0.23 to -0.61 stop, SSIM 0.46-0.74): Cycles shows a mottled procedural noise, the viewer a flat green
+   (the material bake of the hedge's object-space noise, at the bake's resolution). **New item MB-procedural** (material
+   bake resolution / texture space for large procedural surfaces).
+6. **Sun shadows near the visitor**: sunlit ground and paving are within 0.2 stop, but contact and plant shadows are as
+   soft as the lightmap (ground 1024 over 800 m: ~1.3 texels / m) and the 9 unlit trees take the fill's shadow map.
+   **X1** (sun as shadowmask, analytic near the visitor).
+7. **Quest**: 153.8 MB to download on the Quest tier (Cycles probes 8.5 MB, 25 probes), 10,316 nodes, GPU 1.0-2.1 ms on
+   the RTX at 1280 x 720 (headset not measured). **Q** (budgets, probe count / size for exteriors, plant constants vs
+   per-instance cost).
+8. Smaller, seen by eye: the roof's fascia reads black (desktop and Quest), a glass lantern box above the roof shows
+   grey (Cycles: near invisible); the audit's `black share` is relative to the brightest 5 %, which flags plain shade on
+   a sunlit exterior (C2's metric, to revisit for exteriors); export-all's `shots` step defaults to port 8962
+   (collides with a running preview); the bake audit's one source-side FAIL (`Cube_099_frozen_0`).
+
+**Installed plugin**: fixes 7 and 8 are in the plugin's Python (`lighting.py`, `hdri.py`, `collision_export.py`); the
+baseline ran them through a worktree wrapper. Until the engine's copy is synced, export-all and tm-step reproduce the
+black sky and the 17.6 M-triangle collision.
+
 ## 7. Risks
 
 - **Bake time.** Per-object Cycles bakes with high samples on hundreds of placements: mitigated by density bands,

@@ -36,6 +36,8 @@ _, probs = B.job_from({"preset": "ultra", "atlas_max": 3000, "resolution_scale":
 for want in ("unknown job keys", "preset", "out_dir", "atlas_max", "resolution_scale", "device", "lightmaps"):
     check(any(want in p for p in probs), "a bad job names %s: %s" % (want, probs))
 check(B.job_from([])[1] == ["the job is not a JSON object"], "a job that is not an object")
+check(B.job_from({"out_dir": "x"})[0]["vegetation"] == "constant", "vegetation off the atlas by default")
+check(any("vegetation" in x for x in B.job_from({"out_dir": "x", "vegetation": "probes"})[1]), "vegetation: constant or atlas")
 _, probs = B.job_from({"out_dir": "x", "texel_budget": None, "resolution_scale": 0.5, "device": "optix"})
 check(not probs, "no budget, half resolution, device case: %s" % probs)
 

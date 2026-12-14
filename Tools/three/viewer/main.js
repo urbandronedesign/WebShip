@@ -408,7 +408,12 @@ function orientSky(tex, data) {
   // three background yaw, so the turn is 90 deg - rotation. hdri.py turns the HDRI-aimed sun with the sky, so with a
   // sun both agree; the warning below shows when they don't (a sun aimed elsewhere: a date, a hand rotation).
   const domeYaw = THREE.MathUtils.degToRad(90 - (sky.rotation_deg || 0));
-  if (sun) {
+  // a sky with no sun pixel of its own (a Blender world painted sun-free, the Blender sun a lamp: keep_blender_sun) but
+  // with the dome's turn: the turn, not the brightest pixel (a cloud or the horizon glow would turn the sky anywhere)
+  if (sun && !sky.sun_uv && sky.rotation_deg !== undefined) {
+    scene.backgroundRotation.set(0, domeYaw, 0);
+    scene.environmentRotation.set(0, domeYaw, 0);
+  } else if (sun) {
     const phiSky = (uv[0] - 0.5) * 2 * Math.PI;
     const toSun = new THREE.Vector3(...sun.direction).negate();
     const yaw = phiSky - Math.atan2(toSun.z, toSun.x);

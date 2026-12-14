@@ -396,7 +396,8 @@ def test_setup_asks_for_the_engine_sky_only_when_no_hdri_applies():
     """lighting.setup's two branches call _engine_sky exactly where hdri_applies is False (static source check, as the
     verify scripts read source)."""
     src = (PY / "webship" / "lighting.py").read_text(encoding="utf-8")
-    assert src.count("if hdri_applies(cfg, dynamic=") == 2 and src.count("else:\n                _engine_sky(world, cfg, report)") == 2
+    assert src.count("if hdri_applies(cfg, dynamic=") == 1 and "dynamic_sky_source(bsky, hdri_applies(cfg, dynamic=True))" in src \
+        and src.count("else:\n                _engine_sky(world, cfg, report)") == 2
 
 
 def test_a_preset_sky_reaches_a_dynamic_exterior():
@@ -413,10 +414,10 @@ def test_a_preset_sky_reaches_a_dynamic_exterior():
         world["actors"].append("WS_HDRISky")
         return ["sky dome WS_HDRISky"]
 
-    def run(light):
+    def run(light, blender_lights=None):
         calls.clear(), world["actors"].clear()
         cfg = {**lighting.DEFAULTS, **light, "sun_source": "preset", "aim_sun": False}
-        data = {"profile": "exterior", "lighting": light}
+        data = {"profile": "exterior", "lighting": light, **({"blender_lights": blender_lights} if blender_lights else {})}
         with mock.patch.object(lighting, "settings", lambda: cfg), mock.patch.object(lighting._zones, "get", lambda w: {}), \
                 mock.patch.object(lighting, "_post_process", lambda *a: None), \
                 mock.patch.object(lighting, "_lights", lambda *a: "exterior"), \
@@ -424,6 +425,7 @@ def test_a_preset_sky_reaches_a_dynamic_exterior():
                 mock.patch.object(lighting, "_make_dynamic", lambda *a: calls.append(("dynamic", "WS_HDRISky" in world["actors"]))), \
                 mock.patch.object(hdri, "apply", fake_apply), mock.patch.object(hdri, "rotation_for", lambda *a, **k: (0.0, "")), \
                 mock.patch.object(hdri, "remove", lambda *a, **k: calls.append(("remove",)) or False), \
+                mock.patch.object(hdri, "resolve_hdr", lambda p: p), mock.patch.object(lighting, "_keep_blender_lights", lambda *a: None), \
                 mock.patch.object(intake, "load_intake", lambda: data), mock.patch.object(intake, "save_intake", lambda d: None), \
                 mock.patch.object(intake, "write_report", lambda *a: "r.md"), mock.patch("webship.profiles.load", lambda n: {"lighting": "dynamic"}):
             lighting.setup(mock.MagicMock())
@@ -434,6 +436,13 @@ def test_a_preset_sky_reaches_a_dynamic_exterior():
     assert got == [("apply", day["hdri"], False), ("dynamic", True)], got       # dome first, no portals, then Movable lights
     got = run({})
     assert got == [("remove",), ("dynamic", False)], got                       # no hdri key: the engine sky
+    # keep_blender_sun with Blender's world (a Cycles-lit exterior, Pavilion garden): Blender's own HDRI, not the preset,
+    # still before _make_dynamic, no portals
+    bl = {"per_watt": 0.5, "world": {"kind": "hdri", "hdri": "garden_nosun.hdr", "strength": 1.0, "rotation_deg": -256.0}}
+    got = run({"preset": "day", "hdri": day["hdri"], "keep_blender_sun": True}, bl)
+    assert got[0] == ("apply", "garden_nosun.hdr", False) and got[-1][0] == "dynamic", got
+    assert lighting.dynamic_sky_source(None, True) == "hdri" and lighting.dynamic_sky_source(None, False) == "engine"
+    assert lighting.dynamic_sky_source({"kind": "hdri"}, False) == "blender"
 
 
 def lp_mod():

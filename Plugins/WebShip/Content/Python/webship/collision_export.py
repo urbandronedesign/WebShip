@@ -191,7 +191,19 @@ def _play_box() -> tuple | None:
     return (lo[0] - PLAY_MARGIN_CM, lo[1] - PLAY_MARGIN_CM, hi[0] + PLAY_MARGIN_CM, hi[1] + PLAY_MARGIN_CM)
 
 
-def _is_plant(comp) -> bool:
+VEGETATION_TAG = "webship-role-vegetation"    # usd_intake.ROLE_TAG_PREFIX + "vegetation": a Blender scene's plants
+
+
+def vegetation_tagged(tags) -> bool:
+    """An actor the Blender intake tagged with the vegetation role (the sidecar's roles: webship_role, else a collection
+    name). Its plants are on M_WS_Masked, not M_WS_Foliage, so the material test alone missed them: the Pavilion garden's
+    collision was 17.6 M triangles, 481 MB, 12 min, nearly all flowers and grass. Pure."""
+    return any(str(t) == VEGETATION_TAG for t in (tags or []))
+
+
+def _is_plant(comp, actor=None) -> bool:
+    if actor is not None and vegetation_tagged(actor.tags):
+        return True
     from webship import impostors
     return impostors.FOLIAGE_MASTER in {impostors._root_name(x) for x in comp.get_materials() if x}
 
@@ -207,9 +219,9 @@ def _placements(world, stats: dict):
             mesh = comp.static_mesh
             if mesh is None or not comp.is_visible():
                 continue
-            # plants (any M_WS_Foliage material): walked through, and their leaves were most of the triangles
+            # plants (any M_WS_Foliage material, or a Blender actor tagged with the vegetation role): walked through, and their leaves were most of the triangles
             # (Serre_GRP01: 19.8 M with trees and 17k grass clumps)
-            if _is_plant(comp):
+            if _is_plant(comp, actor):
                 stats["left_out"]["plant"] += 1
                 continue
             name = mesh.get_name()

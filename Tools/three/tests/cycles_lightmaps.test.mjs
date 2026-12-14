@@ -146,6 +146,23 @@ test('injectCycles: a non-receiver loses its lightmap, a camera-invisible helper
   assert.equal(out.json.extensions[EXT].lightmaps.length, 1, 'only the Cycles entry is left');
 });
 
+test('injectCycles: a scene with no Lightmass bake (dynamic exterior) gets the extension and new node entries', async () => {
+  const { json, bin } = await fixtureGlb();
+  delete json.extensions; delete json.extensionsUsed;
+  for (const n of json.nodes) delete n.extensions;
+  const rgb = new Float32Array(8 * 8 * 3).fill(0.4);
+  const enc = encodeAtlas(rgb, 8, 8, 2);
+  const png = await sharp(Buffer.from(enc.px), { raw: { width: 8, height: 16, channels: 4 } }).png().toBuffer();
+  const out = injectCycles(json, bin, { matched: [{ node: 3, key: 'k3', atlas: 0, scale_bias: [0.5, 0.5, 0, 0], texCoord: 1, new_entry: true }] },
+    [{ png, entry: enc.entry }]);
+  assert.equal(out.swapped, 1); assert.equal(out.added, 1);
+  assert.ok(out.json.extensionsUsed.includes(EXT));
+  const e = out.json.extensions[EXT].lightmaps[out.json.nodes[3].extensions[EXT].lightmap];
+  assert.equal(e.texture.texCoord, 1);
+  assert.equal(out.json.textures[e.texture.index].name, 'Lightmap_Cycles_0');
+  assert.equal(out.json.nodes[0].extensions, undefined, 'unmatched nodes stay without a lightmap');
+});
+
 test('injectCycles refuses a scene without lightmaps and a match naming what is not there', async () => {
   const { json, bin } = await fixtureGlb();
   assert.throws(() => injectCycles({ ...json, extensions: {} }, bin, { matched: [] }, []), /EPIC_lightmap_textures/);

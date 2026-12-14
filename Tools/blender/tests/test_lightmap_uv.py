@@ -152,6 +152,11 @@ check(L.better_layout(dict(ok(0.15), same_place=40), ok(0.0002)), "but never a l
 check(L.island_levels(128, 889, cfg) == [256, 512], "889 islands: up to 512: %s" % L.island_levels(128, 889, cfg))
 check(L.island_levels(128, 26, cfg) == [], "26 islands: 128 is enough")
 check(L.island_levels(512, 100000, cfg)[-1] <= cfg["lightmap_max"], "never over lightmap_max")
+# fail fast: the Pavilion garden's jacaranda (509 k leaf islands) can never be clean at lightmap_max; the Classroom's
+# alphabet (889) and a 20 k-island mesh still get the whole ladder
+check(L.too_many_islands(509298, cfg) and not L.too_many_islands(889, cfg) and not L.too_many_islands(20000, cfg),
+      "too_many_islands: %s" % [L.island_need(n) for n in (509298, 889, 20000)])
+check(L.too_many_islands(20000, dict(cfg, lightmap_max=512)), "the cap follows lightmap_max")
 
 # --- C3b: overlapping COPLANAR faces in one island (a glyph's overlapping contours) are not folds: one light
 tris_uv = [(0.1, 0.1, 0.6, 0.1, 0.1, 0.6), (0.2, 0.2, 0.7, 0.2, 0.2, 0.7)]

@@ -197,6 +197,41 @@ nt.links.new(tr.outputs[0], ms.inputs[1])
 nt.links.new(d.outputs[0], ms.inputs[2])
 nt.links.new(ms.outputs[0], out.inputs["Surface"])
 
+# a plant the Poly Haven way (their shrub group): Add Shader(Principled with a cut-out Alpha, Mix(nothing, Translucent))
+mat_plant, nt, out = fresh_material("MatPlantAdd")
+pp = nt.nodes.new("ShaderNodeBsdfPrincipled")
+tl = nt.nodes.new("ShaderNodeBsdfTranslucent")
+mx = nt.nodes.new("ShaderNodeMixShader")
+ad = nt.nodes.new("ShaderNodeAddShader")
+ck2 = nt.nodes.new("ShaderNodeTexChecker")
+ck2.inputs["Scale"].default_value = 4.0
+tc2 = nt.nodes.new("ShaderNodeTexCoord")
+nt.links.new(tc2.outputs["UV"], ck2.inputs["Vector"])
+nt.links.new(ck2.outputs["Fac"], pp.inputs["Alpha"])
+nt.links.new(ck2.outputs["Fac"], mx.inputs[0])
+nt.links.new(tl.outputs[0], mx.inputs[2])
+nt.links.new(pp.outputs[0], ad.inputs[0])
+nt.links.new(mx.outputs[0], ad.inputs[1])
+nt.links.new(ad.outputs[0], out.inputs["Surface"])
+
+# the Barcelona Pavilion's glass: Mix(Layer Weight Facing, Add(Transparent, Glossy), Glossy) = reflections over a
+# see-through pane ("fake glass"): glass, not an opaque glossy panel
+mat_fglass, nt, out = fresh_material("MatFakeGlass")
+tr2 = nt.nodes.new("ShaderNodeBsdfTransparent")
+g1 = nt.nodes.new("ShaderNodeBsdfGlossy")
+g2 = nt.nodes.new("ShaderNodeBsdfGlossy")
+for _g in (g1, g2):
+    _g.inputs["Color"].default_value = (0.011, 0.011, 0.011, 1.0)    # a dielectric's F0, as the pavilion's
+ad2 = nt.nodes.new("ShaderNodeAddShader")
+mx2 = nt.nodes.new("ShaderNodeMixShader")
+lw = nt.nodes.new("ShaderNodeLayerWeight")
+nt.links.new(tr2.outputs[0], ad2.inputs[0])
+nt.links.new(g1.outputs[0], ad2.inputs[1])
+nt.links.new(lw.outputs["Facing"], mx2.inputs[0])
+nt.links.new(ad2.outputs[0], mx2.inputs[1])
+nt.links.new(g2.outputs[0], mx2.inputs[2])
+nt.links.new(mx2.outputs[0], out.inputs["Surface"])
+
 img = bpy.data.images.new("checker_src", 64, 64)
 img.generated_type = "COLOR_GRID"
 img.filepath_raw = os.path.join(tmp, "checker_src.png")
@@ -236,6 +271,8 @@ add("sphere", "ChromeBall", mat_chrome, (18, 0, 1))
 flat = add("plane", "UniformPlane", mat_flat, (21, 0, 1))
 add("plane", "GlossyCheckerPlane", mat_gtex, (24, 0, 1))
 add("plane", "CutoutPlane", mat_cut, (30, 0, 1))
+add("plane", "PlantAddPlane", mat_plant, (34, 0, 1))
+add("plane", "FakeGlassPlane", mat_fglass, (38, 0, 1))
 mat_uv2 = mat_uv.copy()                              # the same look under another name: one file
 mat_uv2.name = "MatNoiseUV2"
 add("plane", "UvPlane2", mat_uv2, (27, 0, 1))
@@ -450,6 +487,15 @@ check(0.0 < op_glass.get("constant", 1.0) < 0.99, "glass: opacity constant below
 cut = (M.get("MatCutout") or {}).get("opacity") or {}
 check("texture" in cut and cut.get("min", 1.0) < 0.05 and 0.3 < cut.get("mean", 0.0) < 0.7
       and (cut.get("texture") or "").startswith("textures/"), "cut-out: an opacity map with min ~0 and mean ~0.5: %s" % cut)
+pa = (M.get("MatPlantAdd") or {}).get("opacity") or {}
+check("texture" in pa and pa.get("min", 1.0) < 0.05 and 0.3 < pa.get("mean", 0.0) < 0.7,
+      "Add Shader plant: its cut-outs stay cut (min ~0, not 0.5: transparencies add): %s" % pa)
+fg = M.get("MatFakeGlass") or {}
+fgo = fg.get("opacity") or {}
+fgc = (fg.get("constants") or {}).get("base_color")
+check(fgc is None or min(fgc) > 0.9, "the fake glass is clear (white tint), not its glossy reflectance: %s" % fg.get("constants"))
+check(fg.get("glass") and (fgo.get("constant", fgo.get("mean", 1.0)) or 0) < 0.5,
+      "Add(Transparent, Glossy) under a Facing mix is glass, see-through: %s" % {k: fg.get(k) for k in ("glass", "opacity")})
 mo = (M.get("MatUniformGenerated") or {}).get("opacity") or {}
 check(M.get("MatUniformGenerated", {}).get("mode") == "mesh" and abs(mo.get("constant", -1) - 0.5) < 0.02,
       "mesh-mode material: opacity from its atlas (uniform 0.5): %s" % M.get("MatUniformGenerated"))

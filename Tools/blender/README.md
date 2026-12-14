@@ -81,6 +81,9 @@ measured worse on the Classroom, see PLAN_BLENDER_BAKE L2),
 `denoise_scope` (`chart`: each UV chart alone, in its own extension; `atlas`: C2's whole-atlas pass), `oidn_dir` (a folder
 with an OpenImageDenoise that has the RTLightmap weights; else `WEBSHIP_OIDN_DIR`, else the Unreal Engine installs),
 `tiny_m` (placements smaller than this leave the atlas as one colour + an L1 direction; default 0.1, 0 = off),
+`vegetation` (`constant`, the default: placements with the vegetation role, the export's rule: `webship_role` on the
+object or its instancer, else a collection name, leave the atlas the same way, fitted to a 16-texel scratch tile; `atlas`: a
+tile each, as before; the Pavilion garden's 9.6 k plants took 95 % of the tile texels and quartered every other tile),
 `directional` (C4, MonoSH: three more bakes against normals tilted `dir_tilt` degrees, default 45, and
 `lightmaps/WSLM_<n>_dir.exr` = per texel the light's tangential gradient d, Blender world frame, and k = 1; null = the
 preset's: production and final), `rev`

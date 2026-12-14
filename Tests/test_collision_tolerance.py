@@ -47,6 +47,9 @@ check("0.5 cm: no rung above the request", C.tolerance_ladder(0.5) == [0.5, 0.3,
 check("0.05 cm: the request alone", C.tolerance_ladder(0.05) == [0.05], C.tolerance_ladder(0.05))
 check("deviation at 1 cm stays 2 cm", C.deviation_max(1.0) == 2.0)
 check("deviation at 5 cm grows with it (7.5 cm)", abs(C.deviation_max(5.0) - 7.5) < 1e-9, C.deviation_max(5.0))
+check("a Blender plant (vegetation role tag) is a plant", C.vegetation_tagged(["webship-role-vegetation"]))
+check("other role tags / none are not", not C.vegetation_tagged(["webship-role-glass", "WS"]) and not C.vegetation_tagged(None))
+check("the tag is usd_intake's prefix + role", C.VEGETATION_TAG == "webship-role-" + "vegetation")
 
 print(f"\n{'FAIL' if failures else 'PASS'}: {len(failures)} failure(s)")
 sys.exit(1 if failures else 0)

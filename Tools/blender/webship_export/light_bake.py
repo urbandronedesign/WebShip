@@ -71,6 +71,9 @@ DENOISERS = ("RT", "RTLightmap")
 DENOISE_GUARD = 8                 # texels of a chart's own extension around it in its denoise crop
 TINY_TILE = 4                     # texels a side of a tiny placement's constant tile in the web atlas (cycles_lightmaps.mjs:
                                   # one UASTC / BC block, so block compression keeps the colour exact)
+VEG_SCRATCH_RES = 16              # texels a side of a vegetation placement's scratch tile (job vegetation "constant"): enough
+                                  # for one colour + an L1 direction; the Pavilion garden's 9.6 k plants at their band
+                                  # sizes would need 55 M scratch texels
 TINY_RIDGE = 0.02                 # the L1 fit's ridge on d (x the texel count): a prop seen from one side keeps no direction
 TINY_DIR_MAX = 2.0                # |d| of E(n) = c (1 + d.n): 2 = a single distant light's clamped cosine
 # C4 (MonoSH): the irradiance against the surface normal n0 and three normals tilted DIR_TILT_DEG from it (azimuths
@@ -113,6 +116,11 @@ DEFAULT_JOB = {
     "directional": None,          # C4 MonoSH: also bake three tilted normals and write WSLM_<n>_dir.exr (None: the
                                   # preset's; production and final bake it)
     "dir_tilt": DIR_TILT_DEG,     # degrees between the surface normal and the tilted bake normals
+    "vegetation": "constant",     # placements with the vegetation role (sidecar roles: the object's / its instancer's
+                                  # webship_role, else a collection name): "constant" = off the atlas like tiny props,
+                                  # one colour + an L1 direction per plant (X2 replaces it with a probe grid); "atlas" =
+                                  # a tile each, as any mesh. Pavilion garden: 9.6 k plants took 95 % of the tile
+                                  # texels, the texel budget then quartered every tile (ground 256, pavilion ~1 %)
     "tiny_m": 0.1,                # placements smaller than this (metres, the box's largest side) leave the atlas: their
                                   # light is one colour + an L1 direction (fitted to a scratch bake), 0 = off
     "stitch": True,
@@ -188,6 +196,8 @@ def job_from(data):
         probs.append("denoise_scope %r: chart or atlas" % job["denoise_scope"])
     if job["oidn_dir"] is not None and not isinstance(job["oidn_dir"], str):
         probs.append("oidn_dir must be a path or null")
+    if job["vegetation"] not in ("constant", "atlas"):
+        probs.append("vegetation %r: constant or atlas" % job["vegetation"])
     try:
         job["tiny_m"] = float(job["tiny_m"] or 0.0)
         if job["tiny_m"] < 0:
@@ -1697,6 +1707,15 @@ def bake(job, log=print, allow_interactive=False):
     dg = _depsgraph(scene, vl)
     templates = {}             # source object pointer -> (template mesh, source object, base mesh)
     kinds = {}
+    from . import exporter as _ex          # the export's role rule (object / instancer property, collection names)
+    parents = _ex._collection_parents(scene)
+    roles = {}
+
+    def role_of(x):
+        k = x.as_pointer()
+        if k not in roles:
+            roles[k] = _ex._role_of(x, scene, parents)
+        return roles[k]
     pls = []
     skipped = {}
     boxes = {}
@@ -1759,11 +1778,13 @@ def bake(job, log=print, allow_interactive=False):
             surf = row["_surface"] = sum(p.area for p in base.polygons) * unit * unit
         side = math.sqrt(max(surf * lmu.scale_area(sx, sy, sz), 0.0))
         ip, prim = _predicted_prims(o, inst)
+        veg = (inst.is_instance and inst.parent is not None and role_of(inst.parent.original) == "vegetation") or \
+            role_of(o) == "vegetation"
         pid = [int(x) for x in inst.persistent_id if x != 0x7fffffff] if inst.is_instance else []
         pls.append({"src": key, "object": o.name, "instancer": inst.parent.original.name if inst.is_instance and
                     inst.parent is not None else None, "persistent_id": pid, "instancer_prim": ip, "prim": prim,
                     "mesh": base.name, "matrix": M, "mats": mats, "side_m": round(side, 4), "size_m": round(size, 4),
-                    "res_band": placement_res(row, side, size, cfg)})
+                    "res_band": placement_res(row, side, size, cfg), "veg": bool(veg)})
     for name, why in sorted(skipped.items()):
         report.setdefault("skipped", []).append({"object": name, "why": why})
     if not pls:
@@ -1783,7 +1804,7 @@ def bake(job, log=print, allow_interactive=False):
     # tiny placements (job tiny_m) leave the atlas: they are baked into SCRATCH atlases after the real ones (the same
     # Cycles bake, so the same light), fitted to one colour + an L1 direction (fit_tiny) and never written
     for p in pls:
-        p["tiny"] = bool(job["tiny_m"]) and p["size_m"] < job["tiny_m"]
+        p["tiny"] = (bool(job["tiny_m"]) and p["size_m"] < job["tiny_m"]) or (p["veg"] and job["vegetation"] == "constant")
     main = [p for p in pls if not p["tiny"]]
     tiny = [p for p in pls if p["tiny"]]
     if not main:
@@ -1795,7 +1816,8 @@ def bake(job, log=print, allow_interactive=False):
                                   "texels)" % (job["texel_budget"], scale, lmu.MARGIN_TEXELS))
     places, shapes = pack_tiles(res_list, job["atlas_max"])
     n_real = len(shapes)
-    tiny_res = [scaled_res(p["res_band"], scale, job["atlas_max"]) for p in tiny]
+    tiny_res = [min(scaled_res(p["res_band"], scale, job["atlas_max"]), VEG_SCRATCH_RES) if p["veg"] else
+                scaled_res(p["res_band"], scale, job["atlas_max"]) for p in tiny]
     tplaces, tshapes = pack_tiles(tiny_res, job["atlas_max"]) if tiny else ([], [])
     shapes = shapes + tshapes
     for p, r, (a, x, y) in list(zip(main, res_list, places)) + [(p, r, (a + n_real, x, y)) for p, r, (a, x, y) in
@@ -2187,7 +2209,7 @@ def bake(job, log=print, allow_interactive=False):
             "scale_bias_blender": None if tiny_row else p["scale_bias_blender"],
             "tiny": ({"rgb": [_r(v) for v in p["tiny_fit"]["rgb"]], "dir": [_r(v) for v in p["tiny_fit"]["dir"]],
                       "texels": p["tiny_fit"]["texels"], "fit_rmse": p["tiny_fit"]["fit_rmse"],
-                      "scratch_res": p["res"]} if tiny_row else None),
+                      "scratch_res": p["res"], "why": "vegetation" if p["veg"] else "tiny_m"} if tiny_row else None),
             "covered": fr.get("covered", 0), "black_share": _r(fr.get("black_share")), "noise": _r(fr.get("noise")),
             "lum_p50": _r(fr.get("p50")), "lum_p95": _r(fr.get("p95")),
             "hq_black_share": _r(hr.get("black_share")), "hq_noise": _r(hr.get("noise")),
@@ -2240,6 +2262,7 @@ def bake(job, log=print, allow_interactive=False):
                      "denoise_filter": den_info["filter"] if den_info else None,
                      "denoise_library": (den_info["where"] if den_info else None), "input_scale": in_scale,
                      "denoise_guard": DENOISE_GUARD, "tiny_m": job["tiny_m"], "tiny_tile": TINY_TILE,
+                     "vegetation": job["vegetation"],
                      "dir_tilt": job["dir_tilt"] if tilts is not None else None,
                      "lightmaps": cfg, "lightmap_mode": job["lightmap_mode"],
                      "cycles": {"max_bounces": cy.max_bounces, "diffuse_bounces": cy.diffuse_bounces,
@@ -2256,7 +2279,8 @@ def bake(job, log=print, allow_interactive=False):
                    "covered": int(sum(r["covered"] for r in placements)),
                    "atlas": int(sum(a["width"] * a["height"] for a in atlas_rows)),
                    "budget": job["texel_budget"]},
-        "counts": {"placements": len(pls), "tiny": sum(1 for p in pls if p["tiny"]), "charts": n_charts,
+        "counts": {"placements": len(pls), "tiny": sum(1 for p in pls if p["tiny"]),
+                   "vegetation_constant": sum(1 for p in pls if p["tiny"] and p["veg"]), "charts": n_charts,
                    "meshes": len(meshes), "source_objects": len(templates),
                    "skipped_objects": len(skipped), "made_local": n_local, "frozen": n_frozen,
                    "lightmap_uvs": lm["stats"], "triangles": n_tris, "materials": len(copies)},

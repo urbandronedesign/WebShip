@@ -266,6 +266,28 @@ MB, mean luminance}; `placement` stats; `bake` device / seconds; `scenarios` {} 
 scenario) + `probes_blender/`. Last line `WEBSHIP_BLENDER_PROBES PASS|FAIL`. The web export runs it as step
 `blenderprobes` (Tools/three/blender_probes.py; Docs/THREE_VIEWER.md).
 
+## A WebShip web export back into Blender (`from_webship.py`)
+
+To judge an Unreal scene's two lighting routes against Cycles (`Docs/PLAN_BLENDER_BAKE.md`, "Vol3 through Blender"), its
+web export is turned into a .blend that Cycles renders and that this add-on can export again:
+
+```
+blender -b -Y --factory-startup --python Tools/blender/from_webship.py -- --export <project>/WebShip/three
+        --out <file.blend> [--glb <scene.glb>] [--lights <lights.json>] [--per-watt 1]
+        [--viewer-exposure X | --exposure <stops>] [--view-transform "ACES 1.3"] [--samples 512]
+```
+
+scene.glb through Blender's glTF importer (WebShip's baked materials); sky shells (WebShip's dome, an unlit sphere
+holding everything) and the actor empties removed; constant-alpha BLEND materials become Cycles glass (thin: Mix(Fresnel
+1.5, Transparent, Glossy) when a user mesh is an open sheet after welding, else Principled transmission); emissive
+materials stay (they light the room in Cycles, not in Lightmass); lights.json converted by the inverse of
+`usd_intake`'s LIGHT TABLE (sun W/m2 = lux / k, point and spot W = 4 pi cd / k, rect W = pi cd / k; the rect's height
+along the light's `up`), invisible to the camera; the sky image as the world, strength intensity / k, turned
+rotation_deg - 90; a camera per tour stop plus `start` (the viewer's start view); ACES 1.3 at log2(X k / 0.6) stops, X
+the viewer's exposure (three.js ACESFilmic within 0.64 8-bit levels mean). Textures are unpacked next to the .blend; a
+report `<stem>_from_webship.json` lists what was removed, the glass, the emitters' flux beside the lamps', the lights and
+what is lost (the attenuation radius' fade, barn doors, IES, Unreal's glass opacity, "lower hemisphere is black").
+
 ## Tests
 
 ```
@@ -283,6 +305,8 @@ blender -b -Y --factory-startup --python Tools/blender/tests/test_look_blender.p
 python Tools/blender/tests/test_probe_place.py                                         # probe placement rules, no Blender
 python Tools/three/tests/test_blender_probes.py                                         # blenderprobes plan / stamp, no Blender
 blender -b -Y --factory-startup --python Tools/blender/tests/test_probes_blender.py     # rooms, authored probe, panorama layout
+python Tools/blender/tests/test_from_webship.py                                         # web export -> Blender rules, no Blender
+blender -b -Y --factory-startup --python Tools/blender/tests/test_from_webship_blender.py --python-exit-code 1   # end to end
 python Tools/blender/tests/test_veg_place.py                                            # vegetation volume rules, no Blender
 python Tools/three/tests/test_veg_volume.py                                             # vegvolume plan / stamp, no Blender
 blender -b -Y --factory-startup --python Tools/blender/tests/test_veg_volume_blender.py  # the volume, sun visibility, vertex occlusion

@@ -443,6 +443,12 @@ def test_a_preset_sky_reaches_a_dynamic_exterior():
     assert got[0] == ("apply", "garden_nosun.hdr", False) and got[-1][0] == "dynamic", got
     assert lighting.dynamic_sky_source(None, True) == "hdri" and lighting.dynamic_sky_source(None, False) == "engine"
     assert lighting.dynamic_sky_source({"kind": "hdri"}, False) == "blender"
+    # the visible dome for Blender's world: an image yes (seen through the windows), a colour or black no; BOTH paths
+    # ask the same helper (the baked one made none: Vol3 through Blender showed black behind its windows)
+    assert lighting.blender_sky_dome({"kind": "hdri"}) and not lighting.blender_sky_dome({"kind": "color"})
+    assert not lighting.blender_sky_dome({"kind": "none"}) and not lighting.blender_sky_dome(None)
+    src = (PY / "webship" / "lighting.py").read_text(encoding="utf-8")
+    assert src.count("dome=blender_sky_dome(bsky)") == 2
 
 
 def lp_mod():

@@ -6,6 +6,7 @@ Run with the engine Python:
                              [--map /Game/Maps/Name] [--content /Game/Blender/Name] [--profile interior] [--replace]
     python blender_intake.py <scene.blend> [--out <export folder>] [--blender <blender.exe>] [--scene <name>]
                              [--bake-variants ...] [--no-bake] [--bake-cache <dir>] [--drop-blender-light <light>]
+                             [--keep-blender-sun] [--baker cycles|lightmass]   (intake lighting, set before the import)
     python blender_intake.py <scene.blend> --export-only --result <result.json> --out <export folder>   (batch)
 
 What happens:
@@ -280,6 +281,28 @@ def sidecar_counts(result: dict) -> dict:
             "sounds": so.get("speakers", 0), "sounds_missing": len(so.get("missing") or [])}
 
 
+def seed_lighting(intake_file: Path, keep_sun: bool = False, baker: str | None = None) -> dict | None:
+    """intake.json "lighting" keys the IMPORT reads (usd_intake.run): written before the import, so that a new project
+    keeps Blender's sun (keep_blender_sun; without it the import removes the sun and the lighting step puts WebShip's
+    preset sun in its place) and bakes with the baker asked for ("cycles": cyclesmaps in export-all, the preset
+    production unless the intake has one). Docs/PLAN_BLENDER_BAKE.md "Vol3 through Blender": a fresh BlendVol3 lost its
+    sun because the key could only be set by hand after the project existed. Returns the lighting written, or None when
+    nothing was asked for (the file is then not touched)."""
+    if not keep_sun and not baker:
+        return None
+    intake_file.parent.mkdir(parents=True, exist_ok=True)
+    data = json.loads(intake_file.read_text(encoding="utf-8-sig")) if intake_file.is_file() else {}
+    lt = data.setdefault("lighting", {})
+    if keep_sun:
+        lt["keep_blender_sun"] = True
+    if baker:
+        lt["baker"] = baker
+        if baker == "cycles":
+            lt.setdefault("cycles", {}).setdefault("preset", "production")
+    intake_file.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    return lt
+
+
 def write_intake(uproject: Path, source: Path, usd: Path, result: dict, proof: dict, profile: str | None,
                  blend: Path | None, drop_lights: list[str] | None = None) -> Path:
     """intake.json: what the import made (the steps after it read "map"); an existing profile is kept unless one is
@@ -336,6 +359,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--result", help="with --export-only: write {ok, usd, reason} here (the batch reads it)")
     ap.add_argument("--drop-blender-light", action="append", default=[], metavar="LIGHT",
                     help="intake lighting.drop_blender_lights: a Blender light the lighting step removes (repeatable)")
+    ap.add_argument("--keep-blender-sun", action="store_true",
+                    help="intake lighting.keep_blender_sun before the import: Blender's sun and world stay (the Cycles route)")
+    ap.add_argument("--baker", choices=("cycles", "lightmass"),
+                    help="intake lighting.baker before the import (cycles: export-all bakes the lightmaps in Cycles)")
     ap.add_argument("--no-open", action="store_true", help="don't open the import report at the end (batch runs)")
     args = ap.parse_args(argv)
     if args.engine:
@@ -389,6 +416,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.replace:
         for p in remove_previous(uproject, map_path, content):
             say(f"  replaced: deleted {p}")
+    seeded = seed_lighting(uproject.parent / "WebShip" / "intake.json", args.keep_blender_sun, args.baker)
+    if seeded:
+        say(f"intake lighting before the import: keep_blender_sun {bool(seeded.get('keep_blender_sun'))}, "
+            f"baker {seeded.get('baker', 'lightmass (default)')}")
     result = run_import(uproject, usd, map_path, content)
     fl, lm = result["flatten"], result["lightmap"]
     if result.get("lights"):

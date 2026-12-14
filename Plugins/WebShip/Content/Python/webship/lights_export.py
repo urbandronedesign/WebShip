@@ -5,8 +5,9 @@ Stationary lights have their bounce baked but their DIRECT light computed at run
 baked at all. Every light is listed with its mobility so the viewer can add the unbaked direct light.
 
 Per light: type (spot | point | rect | directional | sky), mobility, position, direction (forward, glTF frame),
-color (linear 0-1), intensity + units as set in UE (converted in the viewer), range
-(attenuation radius, m), inner/outer cone (degrees, spot), source radius / width / height (m), cast_shadows,
+up (the light's up axis, glTF frame: a rect light's height runs along it), color (linear 0-1), intensity + units as
+set in UE (converted in the viewer), range (attenuation radius, m), inner/outer cone (degrees, spot), source radius /
+width / height (m), source_angle (degrees, directional), cast_shadows,
 ies (texture name if any), use_temperature/temperature. Read-only.
 
 "sky" (when the map has WebShip's HDRI dome, webship/hdri.py): the dome's .hdr is copied next to lights.json as
@@ -82,8 +83,12 @@ def export(world, out_dir: str | None = None) -> dict:
                 pass
             e["position"] = _vec(comp.get_world_location())
             e["direction"] = _dir(comp.get_forward_vector())
+            # the light's roll: a rect light's height runs along it (Tools/blender/from_webship.py turns a WebShip export
+            # back into a Blender scene; the direction alone leaves a ceiling strip's long axis unknown)
+            e["up"] = _dir(comp.get_up_vector())
             if isinstance(comp, unreal.DirectionalLightComponent):
                 e["type"] = "directional"
+                e["source_angle"] = comp.get_editor_property("light_source_angle")     # degrees, the sun disc's width
             elif isinstance(comp, unreal.RectLightComponent):
                 e["type"] = "rect"
                 e["width"] = comp.get_editor_property("source_width") / 100.0

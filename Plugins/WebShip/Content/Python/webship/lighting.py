@@ -407,6 +407,14 @@ def dynamic_sky_source(bsky, hdri_ok: bool) -> str:
     return "hdri" if hdri_ok else "engine"
 
 
+def blender_sky_dome(bsky) -> bool:
+    """A visible sky dome for Blender's world (keep_blender_sun), on the baked and the dynamic path alike: yes when the
+    world is an image, which Cycles shows through every window and opening. The baked (interior) path used to make none,
+    so lights.json had no sky and the viewer drew black behind the windows (Docs/PLAN_BLENDER_BAKE.md, "Vol3 through
+    Blender"); the dynamic path had it since the exterior baseline's fix 7. A colour world stays without one. Pure."""
+    return bool(bsky) and bsky.get("kind") == "hdri"
+
+
 def _apply_blender_sky(world, cfg, sky, report, portals: bool, dome: bool = False):
     """keep_blender_sun with a known Blender world (usd_intake.blender_sky): the sky light is Blender's, not a preset's.
     "none" (black world): no sky light lights the bake, no dome. "color" / "hdri": hdri.apply with that image (a colour is
@@ -916,7 +924,7 @@ def setup(world=None) -> dict:
             if src == "blender":                       # keep_blender_sun + Blender's world: its sky, as on the baked path
                 # with its dome: an exterior SEES its sky (lights_export copies the dome's .hdr as the viewer's sky.hdr;
                 # without one the viewer's sky was black); an interior's baked path keeps none
-                _apply_blender_sky(world, cfg, bsky, report, portals=False, dome=bsky.get("kind") == "hdri")
+                _apply_blender_sky(world, cfg, bsky, report, portals=False, dome=blender_sky_dome(bsky))
             elif src == "hdri":                        # before _make_dynamic: a sky light it adds is made Movable too
                 sky_turn = _apply_hdri(world, cfg, report, portals=False)
             else:
@@ -953,7 +961,8 @@ def setup(world=None) -> dict:
                 _lamps_back_on(world, report)
             if bsky is not None:                         # keep_blender_sun + Blender's world: its sky, not a preset's
                 _apply_blender_sky(world, cfg, bsky, report, portals=bool(
-                    cfg.get("portals", False) if bsky.get("portals") is None else bsky["portals"]))
+                    cfg.get("portals", False) if bsky.get("portals") is None else bsky["portals"]),
+                    dome=blender_sky_dome(bsky))
             elif hdri_applies(cfg, dynamic=False):
                 sky_turn = _apply_hdri(world, cfg, report, portals=bool(cfg.get("portals", False)))
             else:

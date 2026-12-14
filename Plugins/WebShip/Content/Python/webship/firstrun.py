@@ -147,7 +147,7 @@ def import_twinmotion_here() -> bool:
     result = os.path.join(out, "_driver", "driver.json")
     if os.path.isfile(result):
         os.remove(result)                                     # a previous attempt's result must not be read as this one
-    py = os.path.join(machine.load()["engine_dir"], "Binaries", "ThirdParty", "Python3", "Win64", "python.exe")
+    py = str(machine.engine_python(machine.load()["engine_dir"]))
     driver = os.path.join(menu.webship_root(), "Tools", "twinmotion", "driver.py")
     subprocess.Popen([py, "-I", "-B", driver, "export", tm, out, "--fallback-assisted"],
                      creationflags=subprocess.CREATE_NEW_CONSOLE)
@@ -270,7 +270,7 @@ def import_blender_here(path: str | None = None) -> bool:
     result = os.path.join(out, "result.json")
     if os.path.isfile(result):
         os.remove(result)                                     # a previous attempt's result must not be read as this one
-    py = os.path.join(machine.load()["engine_dir"], "Binaries", "ThirdParty", "Python3", "Win64", "python.exe")
+    py = str(machine.engine_python(machine.load()["engine_dir"]))
     script = os.path.join(_toolkit(), "Tools", "blender_intake.py")
     subprocess.Popen([py, "-I", "-B", script, path, "--export-only", "--out", out, "--result", result, "--no-open"],
                      creationflags=subprocess.CREATE_NEW_CONSOLE)

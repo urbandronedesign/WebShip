@@ -76,6 +76,17 @@ def main():
         finally:
             del os.environ["WEBSHIP_MACHINE"]
 
+    # the engine's Python: Python3/Win64 before the 5.9 hotfix (CL 61469031), Python3/<version>/Win64 since
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp) / "Binaries" / "ThirdParty" / "Python3"
+        check("engine_python: none -> the old path", m.engine_python(tmp) == base / "Win64" / "python.exe")
+        for v in ("3.9", "3.13"):
+            (base / v / "Win64").mkdir(parents=True)
+            (base / v / "Win64" / "python.exe").write_bytes(b"")
+        (base / "Win64" / "Lib").mkdir(parents=True)                  # the hotfix leaves the old folder, without python.exe
+        check("engine_python: newest versioned folder", m.engine_python(tmp) == base / "3.13" / "Win64" / "python.exe")
+        (base / "Win64" / "python.exe").write_bytes(b"")
+        check("engine_python: the old place first", m.engine_python(tmp) == base / "Win64" / "python.exe")
     print("PASS" if not FAILS else f"FAIL ({len(FAILS)})")
     return 0 if not FAILS else 1
 

@@ -78,8 +78,16 @@ class Context:
 
 
 def engine_python(engine_dir: str) -> str | None:
-    p = Path(engine_dir) / "Binaries" / "ThirdParty" / "Python3" / "Win64" / "python.exe"
-    return str(p) if p.is_file() else None
+    """The engine's python.exe, or None: Python3/Win64 before the 5.9 hotfix (CL 61469031), Python3/<version>/Win64
+    (3.13) since; the newest versioned folder wins (webship.machine.engine_python, Get-EnginePython)."""
+    base = Path(engine_dir) / "Binaries" / "ThirdParty" / "Python3"
+    cands = [base / "Win64" / "python.exe"]
+    try:
+        vers = [d for d in base.iterdir() if d.is_dir() and all(x.isdigit() for x in d.name.split("."))]
+        cands += [d / "Win64" / "python.exe" for d in sorted(vers, key=lambda d: tuple(int(x) for x in d.name.split(".")), reverse=True)]
+    except OSError:
+        pass
+    return next((str(p) for p in cands if p.is_file()), None)
 
 
 def project_dir(ctx: Context, ps) -> Path:

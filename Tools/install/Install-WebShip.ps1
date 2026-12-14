@@ -390,7 +390,26 @@ if (-not (Test-Path -LiteralPath $dll)) {
     }
     elseif ($inV -and $tkV -and $tkV -lt $inV) { Say WARN "Engine plugin" "installed $installedVer is newer than this toolkit ($tkVersion): not downgraded" }
     elseif ($installedVer -and $Update -and $installedVer -ne $tkVersion) { $needCopy = $true; $reason = "update $installedVer -> $tkVersion" }
-    else { Say OK "Engine plugin" "version $installedVer in $pluginDst" }
+    else {
+        # Same version number, but not necessarily the same plugin: an engine hotfix (5.9 CL 61469031, 2026-12-14) left
+        # a 0.x plugin compiled for the previous build, which the editor refuses to load ("module 'WebShipEditor' could
+        # not be found"), and a fix committed after the last copy changes files without a version bump. -Update always
+        # re-mirrors (robocopy /MIR only copies what differs); without it a mismatch is a WARN that says so.
+        $bid = { param($dir) $f = Join-Path $dir "Binaries\Win64\UnrealEditor.modules"; if (Test-Path -LiteralPath $f) { try { (Get-Content -LiteralPath $f -Raw | ConvertFrom-Json).BuildId } catch { $null } } }
+        $engBid = $null
+        try { $engBid = "$((Get-Content -LiteralPath (Join-Path $EngineDir "Build\Build.version") -Raw | ConvertFrom-Json).Changelist)" } catch { }
+        $inBid = & $bid $pluginDst
+        $tkBid = & $bid $pluginSrc
+        $dllSame = (Test-Path -LiteralPath (Join-Path $pluginDst "Binaries\Win64\UnrealEditor-WebShipEditor.dll")) -and
+            ((Get-FileHash -LiteralPath $dll).Hash -eq (Get-FileHash -LiteralPath (Join-Path $pluginDst "Binaries\Win64\UnrealEditor-WebShipEditor.dll")).Hash)
+        $diff = @(& robocopy $pluginSrc $pluginDst /L /MIR /XD Intermediate Saved .git __pycache__ /XF .webship-version /NJH /NJS /NDL /NP | Where-Object { "$_".Trim() }).Count
+        $stale = if ($engBid -and $inBid -and $inBid -ne $engBid) { "built for engine build $inBid, this engine is $engBid" }
+                 elseif (-not $dllSame -or $diff -gt 0) { "same version, but $diff file(s) differ from the toolkit" }
+                 else { $null }
+        if ($Update -and $stale) { $needCopy = $true; $reason = "refresh $installedVer ($stale)" }
+        elseif ($stale) { Say WARN "Engine plugin" "version $installedVer in $pluginDst is $stale$(if ($tkBid -and $tkBid -ne $engBid) { ' (rebuild the toolkit plugin for this engine first)' }): run again with -Update" }
+        else { Say OK "Engine plugin" "version $installedVer in $pluginDst" }
+    }
 
     if ($needCopy) {
         if ($CheckOnly) { Say WARN "Engine plugin" "$reason (a real run copies it to $pluginDst)" }

@@ -95,6 +95,25 @@ def save(data: dict, file: str | Path | None = None) -> Path:
     return p
 
 
+def engine_python(engine_dir: str | Path) -> Path:
+    """The engine's own python.exe. Its folder moved in the 5.9 hotfix (CL 61469031, 2026-12-14): Python 3.11 lived in
+    Binaries/ThirdParty/Python3/Win64, Python 3.13 lives in Binaries/ThirdParty/Python3/3.13/Win64 (the old folder keeps
+    only stale __pycache__). The old place, then the newest versioned folder; the old path when neither exists, so a
+    "missing" message names a real place to look. Same rule as Get-EnginePython in Tools/install/machine.ps1."""
+    base = Path(engine_dir) / "Binaries" / "ThirdParty" / "Python3"
+    flat = base / "Win64" / "python.exe"
+    if flat.is_file():
+        return flat
+    try:
+        vers = [d for d in base.iterdir() if d.is_dir() and re.fullmatch(r"\d+(\.\d+)+", d.name)]
+    except OSError:
+        return flat
+    for d in sorted(vers, key=lambda d: tuple(int(x) for x in d.name.split(".")), reverse=True):
+        if (d / "Win64" / "python.exe").is_file():
+            return d / "Win64" / "python.exe"
+    return flat
+
+
 BLENDER_MIN = (4, 2)                  # the extension format and the USD exporter the add-on needs (Docs/PLAN_BLENDER.md BD4)
 
 

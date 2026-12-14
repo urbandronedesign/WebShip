@@ -160,7 +160,7 @@ def collect(settings: dict | None = None, engine_dir: str | None = None, run=Non
     # Unreal
     uv = ue_version(engine)
     versions["unreal"] = uv
-    py = engine / "Binaries" / "ThirdParty" / "Python3" / "Win64" / "python.exe"
+    py = _machine.engine_python(engine)
     if uv is None:
         checks.append(_check("Unreal Engine", "fail", f"no Engine\\Build\\Build.version in {engine}: install UE 5.9 from the Epic Games Launcher"))
     elif not uv.startswith("5.9"):

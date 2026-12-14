@@ -216,6 +216,18 @@ check(rt["counts"]["tiny"] == 1 and rt["counts"]["refused_uv"] == 0 and rt["coun
       "tiny counted as matched: %s" % rt["counts"])
 check(C.engine_oidn_dir(os.path.join(tempfile.gettempdir(), "python.exe")) is None, "no engine: no OIDN dir")
 
+# L3: a placement whose charts the bake scaled apart still pairs on its ORIGINAL layout (uv_sig) and hands its per-chart
+# map to cycles_lightmaps.mjs (lightmap_repack.mjs rewrites the node's UVs)
+rb = json.loads(json.dumps(bake))
+rp = next(p for p in rb["placements"] if p["key"] == "chair|seat|0")
+rp["uv_repack"] = {"charts": [{"box": [0, 0, 0.5, 0.5], "s": 1.5, "o": [0, 0]}, {"box": [0.5, 0.5, 1, 1], "s": 0.5, "o": [0, 0]}],
+                   "tol": 0.004, "k": 1.5}
+rr = C.match(js, blob, rb)
+mr = {m["name"]: m for m in rr["matched"]}
+check(mr.get("Mesh_003_0", {}).get("uv_repack") == rp["uv_repack"] and rr["counts"]["matched"] == r["counts"]["matched"]
+      and not any("uv_repack" in m for m in rr["matched"] if m["name"] != "Mesh_003_0"),
+      "uv_repack passed through on the matched row only: %s" % mr.get("Mesh_003_0"))
+
 
 # ------------------------------------------------------------------------------------------------- the plan
 tmp = tempfile.mkdtemp(prefix="ws_cyclesmaps_")
@@ -271,7 +283,7 @@ try:
     with open(os.path.join(p["bake_dir"], "a_dir.exr"), "w") as f:
         f.write("x")
     check(C.plan(proj)["stale"] is None, "C4: with its direction atlas: current")
-    check(C.BAKE_REV == "C4-veg", "the bake revision moved with vegetation off the atlas (a bake made before re-bakes)")
+    check(C.BAKE_REV == "L3", "the bake revision moved with L3's texel density (a bake made before re-bakes)")
     d["lighting"]["cycles"]["blend"] = os.path.join(tmp, "missing.blend")
     with open(intake, "w", encoding="utf-8") as f:
         json.dump(d, f)

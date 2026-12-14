@@ -28,6 +28,9 @@
 // The source: scene.glb as Unreal exported it, kept as scene_lightmass.glb (asset.extras.webship_cycles marks the
 // swapped scene.glb; a re-run starts again from the kept copy, and a scene.glb denoised by an earlier run starts from
 // its scene_raw.glb). Unmatched nodes keep their Lightmass lightmap (listed in cyclesmaps.json): never left unlit.
+// L3 (texel density): a placement whose lightmap UV charts the bake scaled apart (bake.json uv_repack) gets the same
+// per-chart map on its node's lightmap UVs first (lightmap_repack.mjs); a node whose charts cannot all be paired is
+// left without a Cycles lightmap and reported (its tile holds the new layout).
 //   node cycles_lightmaps.mjs <ProjectDir> [--python <python.exe>] [--bake <dir>] [--restore] [--keep-png] [--no-dir]
 // --no-dir: ignore the bake's direction (C3's encode, constant 0.6), for A/B.
 // --restore: the Unreal export back over a swapped scene.glb (the baker went back to Lightmass).
@@ -39,6 +42,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { encodeTexel, LUMA709, linearToSrgb } from './lightmap_codec.mjs';
 import { DIRECTIONALITY_OFF, LOG_BLACK_POINT, SH_DC } from './viewer/lightmap_decode.js';
 import { parseGlb, rebuildGlb } from './denoise_lightmaps.mjs';
+import { applyRepacks } from './lightmap_repack.mjs';
 
 export const MARKER = 'webship_cycles';            // asset.extras key of a scene.glb carrying Cycles lightmaps
 export const EXT = 'EPIC_lightmap_textures';
@@ -416,8 +420,17 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
       console.log(`tiny props: ${tinyRows.length} placements off the atlas -> ${TINY_ATLAS_NAME} ${enc.width}x${enc.height} ` +
         `(${TINY_TILE}x${TINY_TILE} constant tiles, colour + L1 direction on coefficient 1), PNG ${(png.length / 1024).toFixed(1)} KB`);
     }
-    // 3. the swap
-    const { json, bin } = parseGlb(fs.readFileSync(src));
+    // 3. the swap; L3 first: nodes whose lightmap UV charts the bake scaled apart get the same map on their UVs, and
+    // a node whose charts cannot all be paired gets no Cycles lightmap (its tile holds the new layout)
+    const parsed = parseGlb(fs.readFileSync(src));
+    const rp = applyRepacks(parsed.json, parsed.bin, match.matched);
+    const { json, bin } = rp;
+    if (rp.failed.length) {
+      const bad = new Set(rp.failed.map(f => f.node));
+      match.matched = match.matched.filter(m => !bad.has(m.node));
+      for (const f of rp.failed) console.log(`L3 repack: node ${f.node} (${json.nodes[f.node].name}) left without a Cycles lightmap: ${f.why}`);
+    }
+    if (rp.rewritten || rp.failed.length) console.log(`L3 repack: ${rp.rewritten} node${rp.rewritten === 1 ? '' : 's'} with lightmap UV charts scaled apart, ${rp.failed.length} failed`);
     const lmBefore = lightmapTextures(json).length;
     const out = injectCycles(json, bin, match, atlases);
     const left = lightmapTextures(out.json).filter(t => !/Cycles/.test(t.name));
@@ -433,8 +446,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
     const warn = c.unmatched ? `; ${c.fallback_lightmass} nodes keep Lightmass, ${c.fallback_unlit} unlit fill, ${c.refused_uv} refused on their UVs, ` +
       `${out.unlit} non-receivers without a lightmap, ${out.hidden} camera-invisible not drawn (cyclesmaps.json)` : '';
     const of = out.added ? `${c.mesh_nodes} mesh nodes (${out.added} without a Lightmass lightmap: new entries)` : `${c.lightmapped_nodes} lightmapped nodes`;
-    console.log(`WEBSHIP_CYCLESMAPS PASS ${c.matched} of ${of} on Cycles lightmaps x ${match.gain} ` +
-      `(Unreal units)${tinyNote}${warn}; ${c.unused_placements} of ${c.placements} placements unused; ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+    const rpNote = rp.rewritten || rp.failed.length ? `; L3: ${rp.rewritten} nodes' lightmap UVs repacked` +
+      (rp.failed.length ? `, ${rp.failed.length} REFUSED (no Cycles lightmap)` : '') : '';
+    console.log(`WEBSHIP_CYCLESMAPS PASS ${c.matched - rp.failed.length} of ${of} on Cycles lightmaps x ${match.gain} ` +
+      `(Unreal units)${tinyNote}${warn}${rpNote}; ${c.unused_placements} of ${c.placements} placements unused; ${((Date.now() - t0) / 1000).toFixed(1)} s`);
   } catch (e) {
     console.error(e.stack || e);
     console.log(`WEBSHIP_CYCLESMAPS FAIL ${e.message}`);

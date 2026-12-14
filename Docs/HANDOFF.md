@@ -3,7 +3,70 @@
 Read this first when resuming. The approved plan is in [PLAN.md](PLAN.md). Background knowledge from the earlier
 manual work is in `E:\UE5Projects\webproject\RUNBOOK.md` (§1–13) and `E:\UE5Projects\webproject\CLAUDE.md`.
 
-## Read first: state at the end of 2026-12-12
+## Read first: state at the end of 2026-12-14 (Blender scenes baked in Cycles)
+
+The Blender route is the current work. Its plan, decisions and every measured step are in
+[PLAN_BLENDER_BAKE.md](PLAN_BLENDER_BAKE.md) (progress notes from C1 to W + G, section 8 = the owner's decisions).
+**Goal (owner, 2026-12-13):** the web viewer and the Quest look as close as possible to a Cycles camera render of the
+Blender scene, proven on an interior (Classroom) and an exterior (Barcelona Pavilion + garden). Every result is scored
+against a Cycles render, by region (`Tools/three/score_regions.mjs`), on the desktop and the Quest tier.
+
+**Pushed (main a6f9520, 2026-12-14):** C4 directional lightmaps + SH specular, the viewer fidelity pass (instanced world
+position, SH specular gate), the Pavilion baseline's 8 pipeline fixes, X2 vegetation (Cycles irradiance volume, vertex
+sky occlusion, foliage material bake), X3 sky (Blender world turn -> Unreal dome, a quarter turn), L3 importance-driven
+texel density, W + G (Cycles glass and water, particle instancers, glazing in the light bake).
+
+**Scores (median stops / SSIM vs Cycles, desktop; Quest tier within ~0.01 unless noted):**
+
+| Scene / camera | Start of the route | Now (integrated run, main) | With X1 (branch, unreviewed) |
+| --- | --- | --- | --- |
+| Classroom renderCam | -0.20 / 0.757 (spike) | -0.078 / 0.7895 | unchanged (interior: no sun mask) |
+| Pavilion approach | -0.01 / 0.676 (baseline) | +0.03 / 0.784 | +0.03 / 0.791 |
+| Pavilion garden | +0.19 / 0.665 | +0.01 / 0.784 | +0.01 / 0.797 |
+| Pavilion terrace | +0.44 / 0.703 | +0.01 / 0.866 | +0.02 / 0.876 |
+| Pavilion pool view | +0.89 / 0.674 | +0.10 / 0.725 (Quest 0.663) | +0.10 / 0.726 |
+
+**Unfinished: branch `wip/x1-sun-shadowmask` (28ebb93, on a6f9520).** X1 sun shadowmask and the integrated-run note, stopped
+by the owner just before its report, so **unreviewed and untested by me**. What it holds (its notes at the end of
+PLAN_BLENDER_BAKE section 6): the sun baked alone as a visibility mask at 2x the atlas, subtracted from the lightmap and
+its MonoSH direction, added back live in the viewer (Quest +0.03 ms, download +8.6 MB, BAKE_REV "X1"); a near real-time
+shadow map tried and kept only as `?sunnear=`. Gate misses: terrace shaded ground -0.28 stop (the tree's root mound drawn by
+the vegetation path), approach shaded ground -0.10. It also touched `Tests/test_three_publish.py` (that test fails on main
+on `SCENE_DIRS`, already before this work).
+
+**Waiting on the owner:**
+- Desktop glass/water through the transmission pass costs about +1.7 ms GPU and doubles draw calls (still under 4 ms on
+  the RTX 5090); Quest keeps the blended UE glass because it scored better. Kept as is unless the owner says otherwise.
+- The Quest pass (6e item Q) needs the headset: frame time at 72/90 Hz, framebuffer scale, foveation, MSAA, the
+  154-173 MB Pavilion download, the 25 probes, bicubic lightmaps.
+- The owner is trying the add-on in Blender (2026-12-14). Their Blender profile has an older "WebShip Export" installed
+  (export button only); the current add-on is loaded per session from the repo (`Tools/blender`, `import webship_export;
+  webship_export.register()`), or installed from a zip (Tools/blender/README.md, "Install in Blender").
+
+**Next session, in order:**
+1. Owner's feedback on the add-on in Blender (UX, errors, timings); fix what they hit.
+2. Review `wip/x1-sun-shadowmask`: private-path scan, py_compile with the engine Python, `node --test tests/` in
+   Tools/three, Blender tests (`--python-exit-code 1`, incl. the new `test_sun_mask_blender.py`), then merge `--no-ff`.
+3. Remaining Pavilion gaps: the pool water (+0.58: reflected sky at the right edge, the bed without its 20,000 pebbles);
+   the island tree's root mound in the vegetation path; the lily leaves' 12 colour maps as one tint (-10 MB).
+4. Q, with the owner and the headset.
+5. Smaller: lightmap UASTC LogL quantisation (~0.03 stop), polished-metal highlight lines lost to specular AA, L3 demand
+   without occlusion (multi-room interiors), a world Mapping node of type TEXTURE (turns the other way), the export's
+   lightmap-UV step scaling with object count, `test_three_publish.py`.
+
+**Data on this PC (not in the repo), under `E:\WebShipData\`:** sources `sources\blender\pavilion_garden\` (the .blend,
+`build_garden.py`, `reference\` = the four Cycles renders + `reference.json`) and `sources\blender\classroom\`; regions
+`exports\PavilionBaseline\regions\`, Classroom reference `exports\ClassroomCompare\cycles\cycles_render.png` (+ regions);
+the latest full exports `exports\PavilionAll\` (integrated, main) and `exports\PavilionX1\` (the WIP branch), Classroom
+`exports\ClassroomAll\`. Serve one with `python Tools\three\serve.py --project <project folder> --port <port>` (the
+Unreal project folder inside, e.g. `exports\PavilionAll\BlendPavilion`). Unreal projects: `E:\UE5Projects\BlendC1`
+(Classroom), `E:\UE5Projects\BlendPavilion` (the Pavilion's first run; its sky is a quarter turn off until re-run).
+
+**Leftover worktrees:** `agent-a6290ddec08b19e76` (spike, uncommitted code, kept), `agent-ace326d8d55309663` (holds a
+`Tools\three\node_modules` junction: remove it with `cmd /c rmdir` before removing the worktree), `agent-a9e6b701c8e5aa80b`
+(Pavilion baseline, merged; locked), `agent-ae31512a6035cfd4d` (X1, saved as the branch above).
+
+## State at the end of 2026-12-12
 
 Everything below is merged; the late vegetation work (after 2bb9b36) is merged locally and waits for a push. Two editor runs, one owner decision
 and the vegetation plan are what is left.

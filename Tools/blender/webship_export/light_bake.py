@@ -1847,6 +1847,8 @@ def _lit_view(scene, vl, copies, exr_paths, path, exposure=1.0, size=(1280, 720)
         return None
     imgs = [bpy.data.images.load(p, check_existing=False) for p in exr_paths]
     for (name, a), c in copies.items():
+        if not 0 <= a < len(imgs):
+            continue        # a tiny prop's scratch atlas (never written): it keeps its own material
         nt = c.node_tree
         for n in list(nt.nodes):
             nt.nodes.remove(n)

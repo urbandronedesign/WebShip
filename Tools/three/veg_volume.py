@@ -11,7 +11,7 @@ Engine Python or any Python 3.9+: no numpy, no bpy.
 
 plan
   Only for a scene that came from Blender (intake.json source_blend / a .blend source) and unless intake.json
-  `lighting.vegetation_volume` is false; else `skip`.  The job (Tools/blender/webship_export/veg_volume.py DEFAULT_JOB) =
+  `lighting.vegetation_volume` is false, and when the export's sidecar lists no vegetation; else `skip`.  The job (Tools/blender/webship_export/veg_volume.py DEFAULT_JOB) =
   intake.json `lighting.vegetation` (place, samples, ao_samples, ...) + out_dir = <Project>/WebShip/three, gain =
   blender_lights.per_watt (the lightmaps' units), glb = three/scene.glb, work_dir = <Project>/WebShip/cycles/veg and the
   fine cascade's box = the play zone's near box (intake zones.play shrunk by play_margin_m, as compress's texture policy
@@ -132,6 +132,21 @@ def glb_counts(path: str, rows: list):
     return out
 
 
+def has_vegetation(intake: dict):
+    """Whether the export's sidecar (webship_blender.json next to the USD the level came from) lists an object with the
+    vegetation role (the export's rule: webship_role, the instancer's, a collection name; the bake reads the same rule).
+    None when there is no sidecar to read (then Blender decides). Without this an interior with no plant (Archviz Vol3
+    through Blender) FAILed the step: "no vegetation in scene" from Blender, after a Blender start for nothing."""
+    usd = intake.get("source_usd") or intake.get("source")
+    if not usd:
+        return None
+    side = cm.read_json(os.path.join(os.path.dirname(str(usd)), "webship_blender.json"))
+    objs = (side or {}).get("objects")
+    if not isinstance(objs, dict):
+        return None
+    return any(isinstance(o, dict) and o.get("role") == "vegetation" for o in objs.values())
+
+
 def plan(project: str) -> dict:
     intake_path = os.path.join(project, "WebShip", "intake.json")
     intake = cm.read_json(intake_path, {}) or {}
@@ -145,6 +160,9 @@ def plan(project: str) -> dict:
         return out
     if ((intake.get("lighting") or {}).get("vegetation_volume")) is False:
         out["skip"] = "intake.json lighting.vegetation_volume is false"
+        return out
+    if has_vegetation(intake) is False:
+        out["skip"] = "no vegetation in the scene (no object with the vegetation role in the export's sidecar)"
         return out
     job = job_for(intake, three, work)
     out.update(blend=blend, job=os.path.join(cyc, "veg_job.json"), stamp=os.path.join(cyc, "veg_stamp.json"),

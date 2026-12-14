@@ -1458,6 +1458,121 @@ a uniform scale; the near shadow map's cut-outs against Cycles' (a coverage bias
 CSM); the WebGPU path has the masked sun as diffuse only (no sun specular) and its probe calibration does not add the sun;
 lighting layers / scenarios on a masked export keep their own suns (not exercised: the Pavilion has none).
 
+### Vol3 through Blender (2026-12-14): an Unreal interior through both routes, judged by Cycles
+
+The owner: "can we test on the archviz project but using blender and compare". Archviz Interior Vol3 (Epic's sample;
+none of its content enters the repo) already had a Lightmass web export (GPU Lightmass Production, 1 min). The same
+interior was turned into a .blend, rendered by Cycles from four cameras (the judges), sent through the add-on route
+(scratch project `<projects_root>\BlendVol3`, map `/Game/Maps/Vol3`, interior profile, baker `cycles`, preset
+production) and both web exports scored by region against the renders. Everything ran on copies: the sample's project
+was only read (its web export copied, a project copy for the headless Unreal steps). Data, logs, shots, regions, side by
+sides: `<data_root>\exports\Vol3Blender\` (`compare\<camera>_side_by_side.png`: reference | Lightmass | Cycles route, both
+tiers; scripts in `scripts\`).
+
+**Into Blender: `Tools/blender/from_webship.py`** (new, generic; Tools/blender/README.md). The web export's scene.glb
+(WebShip's baked base colour / normal / ORM per material) through Blender's glTF importer, lights.json, the sky and the
+tour. Unreal's own USD level export was tried headless on the copy (22 s): it keeps the lights' full transforms but its
+materials are references to Unreal assets unless material baking is set up, so the glb won; what the USD had that
+lights.json lacked (a rect light's roll, the sun's source angle) is now in lights.json (`lights_export`: `up`,
+`source_angle`). Rules: sky shells (WS_HDRISky, the engine sky sphere: unlit and holding everything) and the 63 actor
+empties removed; the three BLEND materials (window panes, lamp shades, decor glass) become Cycles glass, thin
+(Mix(Fresnel 1.5, Transparent(tint), Glossy)) because some of their meshes are open sheets after welding; the emissive
+materials stay emissive; lights by the inverse of usd_intake's LIGHT TABLE (k = per_watt = 1 here: sun W/m2 = lux,
+point / spot W = 4 pi cd, rect W = pi cd; Cycles' own factors measured: area radiance P / (pi A), point P / 4 pi sr,
+sun E / pi on white, all to 1e-5), invisible to the camera, no-shadow lights kept so; world = sky.hdr x 1, turned
+140 - 90 = 50 deg (checked against the HDRI's sun pixel and Unreal's sun direction: the same azimuth); cameras from
+tour.json + the viewer's start; look ACES 1.3 at log2(3.1643 / 0.6) = +2.40 stops (three.js' ACESFilmic divides by 0.6:
+Blender's ACES 1.3 then matches it within 0.64 / 2.1 / 6.7 8-bit levels mean / p95 / max on 2,460 colours, AgX /
+Filmic / Khronos 8-13 levels mean). Tests: `test_from_webship.py` (incl. a round trip through `convert_light`),
+`test_from_webship_blender.py`.
+**What the conversion loses or changes** (measured where it moves light): Unreal's emissives do not light the Lightmass
+bake (no "Use Emissive for Static Lighting" on any mesh) but light the Cycles render: the LED strips' 0.95 m2 at radiance
+10 give ~30 W against the lamps' ~144 W (renders without emission: -0.27 / -0.37 / -0.28 / -0.90 stop whole frame,
+start / kitchen / living / bedroom); Unreal's sky light has its lower hemisphere black (Cycles lights with the whole
+image: 0.00-0.05 stop); the HDRI's own sun (5 lux on a sun-facing plane) is kept beside the 10 lux directional light,
+as Unreal has both; the attenuation radius' fade, barn doors, the glass' constant opacity (0.5) and metallic shades.
+
+**The judges**: `start` (the viewer's start, living room to the window), `CameraActor2` (kitchen), `CameraActor4`
+(living room to the kitchen), `CameraActor8` (bedroom with its window), 1280 x 720, 1024 spp, OIDN, 10-12 s each on the
+RTX 5090. Regions (eyeballed, `regions\<camera>.regions.json`): walls dark / wood, ceiling, floor, window blinds, view
+outside, furniture, lamps, metals, marble, small props, the glow strips, plant, mirror.
+
+**Scores** (median stops / SSIM vs the Cycles render; desktop, the Quest tier within 0.03 stop and 0.02 SSIM except the
+kitchen's glow strip; full tables in `compare\<camera>.md`):
+
+| camera | route | whole | walls dark | walls wood | ceiling | floor | blinds | outside | furniture | lamps | metals | marble | props |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| start | Lightmass | +0.75 / 0.792 | +0.50 / 0.863 | +0.69 / 0.930 | +0.21 / 0.986 | | -0.15 / 0.512 | -0.23 / 0.587 | -0.09 / 0.697 | -0.12 / 0.574 | | | -0.02 / 0.260 |
+| start | Cycles route | +1.24 / 0.737 | +0.77 / 0.744 | +1.04 / 0.783 | +0.09 / 0.974 | | +0.78 / 0.594 | +0.45 / 0.523 | +1.20 / 0.741 | -0.47 / 0.817 | | | +0.60 / 0.531 |
+| kitchen | Lightmass | +0.45 / 0.767 | +0.41 / 0.739 | +0.09 / 0.944 | +0.48 / 0.987 | -0.09 / 0.830 | -0.33 / 0.529 | -0.38 / 0.800 | +1.18 / 0.710 | +0.96 / 0.486 | +0.61 / 0.702 | +0.46 / 0.734 | +0.13 / 0.603 |
+| kitchen | Cycles route | +1.09 / 0.693 | +1.32 / 0.684 | +0.47 / 0.863 | +1.15 / 0.949 | +0.29 / 0.790 | +0.80 / 0.407 | +0.54 / 0.179 | +1.11 / 0.699 | +2.11 / 0.442 | +5.38 / 0.233 | +0.94 / 0.502 | +0.81 / 0.467 |
+| living | Lightmass | +0.41 / 0.783 | -0.14 / 0.820 | +0.38 / 0.944 | +0.49 / 0.941 | +0.71 / 0.857 | | | +0.20 / 0.690 | +0.35 / 0.349 | -0.56 / 0.689 | +0.59 / 0.692 | -0.29 / 0.528 |
+| living | Cycles route | +0.74 / 0.703 | -0.12 / 0.783 | +0.21 / 0.791 | +0.73 / 0.911 | +0.58 / 0.770 | | | +0.93 / 0.608 | +2.04 / 0.302 | +2.99 / 0.221 | +0.16 / 0.561 | +0.74 / 0.469 |
+| bedroom | Lightmass | +0.44 / 0.775 | +0.24 / 0.858 | +0.18 / 0.849 | +0.38 / 0.970 | +0.36 / 0.872 | +0.17 / 0.586 | +0.87 / 0.496 | +0.86 / 0.746 | +0.29 / 0.925 | +0.47 / 0.644 | | |
+| bedroom | Cycles route | -0.60 / 0.737 | -0.23 / 0.857 | -0.56 / 0.741 | +0.16 / 0.944 | -0.15 / 0.753 | +0.55 / 0.560 | +0.43 / 0.751 | +0.01 / 0.727 | +0.08 / 0.918 | -0.05 / 0.548 | | |
+
+On this interior **the Lightmass route is the closer of the two** (SSIM 0.77-0.79 against 0.69-0.74; median +0.4 to
++0.75 stop, the Cycles route -0.6 to +1.24). Also the bedroom mirror: Lightmass +1.00 / 0.602 (a planar reflection actor
+in the level), Cycles route -1.74 / 0.562 (probes only).
+
+**The Cycles route's light bake is the gap, and it is not the renderer.** The bake's lightmaps, drawn from the start
+camera (`lit_view`), against the same Cycles scene's Diffuse Direct + Indirect passes, region means: +0.4 to +1.1 stops
+(walls dark +1.08, wood +0.99, furniture +0.68, ceiling +0.42). Split by light: the sun + sky alone +2 to +3 stops,
+the lamps alone +0.4 to +1.1; per lamp the regions its light reaches directly agree (RectLight4 on the blinds: -0.02) and
+those it reaches by bounces are 1.1 to 1.8 stops high. Ruled out one by one, each re-baked or re-rendered: metals as
+white diffuse (the bake's rule: render with it, no change), the buried-texel fill, OIDN and the seam stitch (all off:
+the same), texel density (4 x the texels: whole frame +1.27 / +1.07 / +0.74 / -0.67, the same), the window glass (render
+without it: the same), an explicit UV node on every texture (bit-identical bake), the images' colour spaces (unchanged
+through the bake), Cycles itself (a textured closed room, sRGB bounce surfaces: bake / render 0.997; one area / point
+light, shadow and camera visibility on or off: 0.96, the edge texels). **With every material a constant grey the bake
+and the render agree** (-0.3 to 0.0 stop); a render whose base-colour images are read as Non-Color matches the
+textured bake within 0.1-0.4 stop. So in the bake session the textured materials of this glTF-imported scene bounce
+as if their albedo were much higher. Not yet found where; reproduction: `scripts\diag_*.py`, `variant_*.py`,
+`room_test_tex.py` in the data folder. This is the first item of the list below; the Classroom and the Pavilion did not
+show it (white or untextured interiors; exteriors are direct-lit).
+
+**Timings and sizes** (RTX 5090, Ryzen 9 9950X):
+
+| | Lightmass route (existing) | Cycles route |
+| --- | --- | --- |
+| scene into Blender | - | from_webship 2 s; Cycles references 10-12 s each |
+| Blender export | - | 459 s (lightmap UVs 346 s for 80 meshes: SM_Blinds_3 62 s, SM_Kitchen_Table_Decor 50 s, the sofa 35 s; material bake 88 s, 27 materials re-baked because the importer's KHR_texture_transform Mapping is not "image into Principled") |
+| Unreal | (existing project) | import 250 s, materials 152, impostors 23, lighting 25 (47 with the dome), audit 17, effects 9, start 8, collision 179 |
+| bake | GPU Lightmass Production ~1 min, 1 atlas 4096^2, 29 of 118 nodes lightmapped | Cycles 177 s (directional 94, charts 67, denoise 45), 1 atlas 2048^2 + a 128^2 tiny-prop atlas, 113 of 117 nodes |
+| export-all | gltf 127 s, compress 39 s | gltf 405 s first (120 s again), cyclesmaps 4 s (bake cached), blenderprobes 18 s (4 Cycles panoramas, 5.1 / 1.4 MB) |
+| download | 172.4 MB both tiers (sky.hdr 97.7 MB of it) | 153.4 MB desktop, 149.6 MB Quest tier (the same 97.7 MB sky) |
+| GPU ms (start / kitchen / living / bedroom), desktop | 0.41 / 0.74 / 2.77 / 2.14 (SSR, planar reflection), 130-312 calls | 0.23 / 0.52 / 0.91 / 0.40, 40-187 calls |
+| GPU ms, Quest tier | 0.34 / 0.55 / 2.64 / 1.84 | 0.11 / 0.33 / 0.65 / 0.30 |
+
+**What broke, and the fixes (each with a test):**
+
+| # | Breakage | Fix |
+| --- | --- | --- |
+| 1 | A new project from `blender_intake.py` lost Blender's sun: the import reads `lighting.keep_blender_sun` from intake.json, which only exists after the import ("sun removed 1") | `--keep-blender-sun` and `--baker cycles|lightmass` write those keys before the import (`seed_lighting`; Tests/test_usd_intake.py) |
+| 2 | An interior with an image world showed black behind every window: the baked path's Blender sky made no dome, so lights.json had no sky (the dynamic path got one in the exterior baseline's fix 7) | `lighting.blender_sky_dome`, used by both paths (Tests/test_lighting_presets.py); the rerun's dome turned +140 deg, the original project's own number |
+| 3 | export-all's `vegvolume` FAILed a scene without plants ("no vegetation in scene", after a Blender start for nothing) | `veg_volume.py plan` skips when the export's sidecar lists no vegetation role (`has_vegetation`; tests/test_veg_volume.py) |
+| 4 | The light bake's `lit_view` debug image failed ("list index out of range") on any scene with tiny props | their scratch atlases are skipped (light_bake.py, 2 lines) |
+
+**Ranked gaps** (by measured impact):
+1. The light bake over-brightens bounced light under textured glTF-imported materials (+0.4 to +1.8 stops on this
+   interior; above). Root cause open; the next step is to bake the textured room test through `light_bake.run` itself
+   (not `bpy.ops.object.bake`) and bisect the session's steps (freeze, copies, join, strip_normals) on it.
+2. The Lightmass route is +0.4 to +0.75 stop over Cycles although its bake has no emissive light (worth 0.3-0.9 stop
+   in Cycles): its indirect light is high here; not separated (GPU Lightmass settings, the sky light's cubemap of an
+   HDRI with its sun, the viewer's exposure rule).
+3. Metals and lamp glass in the Cycles route (+2 to +5 stops, SSIM 0.22-0.44): the thin-glass shades bake to
+   GLASS_OPACITY glass over an emitter and glow; chrome with probes only. The mirror: -1.7 stops without the planar
+   reflection the Lightmass level has.
+4. Emissive surfaces light Cycles but not Lightmass: an Unreal scene converted for Cycles gets brighter where its
+   artist added rect lights to fake the strips' light (here 0.3-0.9 stop); a converter option (emission seen, not
+   lighting) would make the reference Unreal's intent instead of physics.
+5. Export lightmap UVs: 346 s for 80 meshes (texture_uv method on 20-50 k-face meshes).
+6. One wall mesh for the whole apartment (10,104 islands in a 1024 tile; the floor 256 for ~70 m2): 4 x the texels
+   moved medians by under 0.1 stop, SSIM by +0.01-0.11 (start blinds).
+7. The 8k sky.hdr is 97.7 MB of each download (both routes).
+8. export-all's tour shots of the original export show the "Start", CameraActor3 and CameraActor5 stops from above the
+   ceiling (not investigated); the region shots set each view directly and are not affected.
+
 ## 7. Risks
 
 - **Bake time.** Per-object Cycles bakes with high samples on hundreds of placements: mitigated by density bands,

@@ -503,6 +503,26 @@ def test_stage_areas():
     assert ui.area_gap(0.28, row) < 0.001
 
 
+def test_seed_lighting_before_the_import():
+    """blender_intake --keep-blender-sun / --baker: the keys the import reads are in intake.json before it runs (a new
+    project had none, so the import removed Blender's sun: Docs/PLAN_BLENDER_BAKE.md "Vol3 through Blender")."""
+    import json
+    import tempfile
+    import blender_intake as bi
+    with tempfile.TemporaryDirectory() as d:
+        f = Path(d) / "WebShip" / "intake.json"
+        assert bi.seed_lighting(f) is None and not f.exists()            # nothing asked: nothing written
+        lt = bi.seed_lighting(f, keep_sun=True, baker="cycles")
+        assert lt == {"keep_blender_sun": True, "baker": "cycles", "cycles": {"preset": "production"}}
+        assert json.loads(f.read_text(encoding="utf-8"))["lighting"] == lt
+        f.write_text(json.dumps({"map": "/Game/Maps/X", "lighting": {"cycles": {"preset": "final"}, "hdri": "a.hdr"}}),
+                     encoding="utf-8")
+        bi.seed_lighting(f, baker="cycles")
+        got = json.loads(f.read_text(encoding="utf-8"))
+        assert got["map"] == "/Game/Maps/X" and got["lighting"]["hdri"] == "a.hdr"          # the rest is kept
+        assert got["lighting"]["cycles"]["preset"] == "final" and "keep_blender_sun" not in got["lighting"]
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in list(globals().items()):

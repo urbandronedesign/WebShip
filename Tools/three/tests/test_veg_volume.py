@@ -53,6 +53,19 @@ try:
     open(blend, "wb").write(b"BLENDER")
     json.dump({"source_blend": blend, "lighting": {"vegetation_volume": False}}, open(intake, "w"))
     check("skip" in vv.plan(proj), "lighting.vegetation_volume false: skipped")
+    # the export's sidecar lists no vegetation role: skipped (an interior with no plant FAILed in Blender before)
+    exp = os.path.join(tmp, "export")
+    os.makedirs(exp)
+    usd = os.path.join(exp, "s.usdc")
+    json.dump({"objects": {"/root/Wall": {"role": "none"}, "/root/Lamp": {"role": "glass"}}},
+              open(os.path.join(exp, "webship_blender.json"), "w"))
+    json.dump({"source_blend": blend, "source_usd": usd}, open(intake, "w"))
+    p = vv.plan(proj)
+    check("no vegetation" in (p.get("skip") or ""), "no vegetation role in the sidecar: skipped (%r)" % p.get("skip"))
+    check(vv.has_vegetation({"source_usd": usd}) is False and vv.has_vegetation({}) is None
+          and vv.has_vegetation({"source_usd": os.path.join(tmp, "nowhere", "x.usdc")}) is None, "has_vegetation: False / unknown")
+    json.dump({"objects": {"/root/Tree": {"role": "vegetation"}}}, open(os.path.join(exp, "webship_blender.json"), "w"))
+    check(vv.has_vegetation({"source_usd": usd}) is True and "skip" not in vv.plan(proj), "a plant: planned")
     json.dump({"source_blend": blend, "blender_lights": {"per_watt": 0.5},
                "zones": {"play": {"min": [-6600.0, -2900.0], "max": [5400.0, 7100.0]}, "play_margin_m": 30.0}},
               open(intake, "w"))

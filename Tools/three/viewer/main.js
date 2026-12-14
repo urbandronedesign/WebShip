@@ -100,12 +100,20 @@ const UA = NATIVE ? nativeUa(navigator.userAgent, GPU) : navigator.userAgent;
 // before / after on one export; ?glass=old ignores it too)
 GLASS_OPTS.old = params.get('glass') === 'old';
 GLASS_OPTS.marker = params.get('glassmarker') !== '0';
+// ?glasscycles=0: a Blender scene's glass by the marker's UE look instead of Cycles' response (transparency.js glassResponse)
+GLASS_OPTS.cycles = params.get('glasscycles') !== '0';
+GLASS_OPTS.blend = params.get('glasscycles') === 'blend';
+// ?glasslinearres=<0.25..1>: the transmission pass's resolution (three's transmissionResolutionScale), for its cost
+if (!WGPU && Number(params.get('glasslinearres')) > 0) renderer.transmissionResolutionScale = Math.min(1, Math.max(0.25, Number(params.get('glasslinearres'))));
 // the DEVICE's tier (a headset, phone or software renderer = quest; ?tier= forces it): SSR below, the reflection probes'
 // cube size and which of a Blender probe's panoramas is loaded (L5)
 const DEVICE_TIER = foliageTier({ ua: UA, gpu: GPU, query: params.get('tier'), native: NATIVE,
   coarse: typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches });
 if (!WGPU) {
   const tier0 = DEVICE_TIER;
+  // Cycles glass composited in scene-linear light on the desktop tier (transparency.js GLASS_CYCLES_GLSL, WS_GLASS_LINEAR:
+  // three's transmission pass, one more opaque render), blended on the Quest tier; ?glasslinear=0|1 forces it
+  GLASS_OPTS.linear = params.get('glasslinear') ? params.get('glasslinear') !== '0' : tier0 !== 'quest';
   const o = ssrOptions(params.get('ssr'), params.get('ssrq'), { tier: tier0 });
   Object.assign(SSR_OPTS, { on: o.on, half: o.half, roughBaked: ssrRoughParam(params.get('ssrbaked')) });
   console.log(`[webship] screen-space reflections ${o.on ? `on (${o.half ? 'half' : 'full'})` : 'off'}: ${o.why}`);

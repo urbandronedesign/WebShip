@@ -1135,6 +1135,12 @@ def classify_material(m):
         return "glass"
     if (t & DIFFUSE_NODES) and not ("_METAL" in t and not other_diffuse):
         return "diffuse"
+    # "fake glass" (a Transparent BSDF under reflections, no diffuse, no image: the Pavilion's glass_architectural,
+    # Mix(Facing, Add(Transparent, Glossy), Glossy)) is glass, not a metal: as a "metal" each pane's bake copy became
+    # white diffuse and the panes boxed the pavilion in during the bake (interior black shares 0.37-0.73). An image in
+    # the tree makes it a cut-out metal (the Classroom's dustBin_wireframe: its mask is an image): it stays a metal
+    if "BSDF_TRANSPARENT" in t and t & GLOSSY_NODES and "TEX_IMAGE" not in t:
+        return "glass"
     if t & GLOSSY_NODES or "_METAL" in t:
         return "metal"
     return "glass" if t & GLASS_NODES else "skip"
@@ -1818,6 +1824,11 @@ def bake(job, log=print, allow_interactive=False):
     # ---- 1. prepare ------------------------------------------------------------------------------------------
     progress(1, NPH, "prepare")
     n_local = _make_local(report)
+    # the export's particle rule (exporter.particles_to_instancers): particles become collection instances under the
+    # same names, an emitter Cycles does not render is hidden. Before, _freeze froze the Pavilion's lotus emitter into
+    # a plain opaque plane over the pool, which baked the pool bed under it black (black share 0.60)
+    from . import exporter as _ex_p
+    _ex_p.particles_to_instancers(scene, vl, None, report)
     _render_visibility(scene, vl)
     n_frozen = _freeze(scene, vl, report)
     phase("prepare")

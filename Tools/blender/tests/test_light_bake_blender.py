@@ -170,6 +170,29 @@ glass.data.materials.append(mat("Glass", "glass"))
 veg_coll = bpy.data.collections.new("Vegetation_beds")
 scene.collection.children.link(veg_coll)
 shrub = mesh_obj("Shrub", bpy.ops.mesh.primitive_ico_sphere_add, coll=veg_coll, radius=0.5, location=(-2, -2, 0.5))
+# W + G: a "fake glass" pane (Mix(Facing, Add(Transparent, Glossy), Glossy): the Pavilion's glazing) is glass, not a
+# metal baked as an opaque white copy; a particle emitter Cycles does not render places 3 stones (exporter's rule)
+fg = bpy.data.materials.new("FakeGlass")
+fg.use_nodes = True
+nt = fg.node_tree
+for n in list(nt.nodes):
+    if n.type != "OUTPUT_MATERIAL":
+        nt.nodes.remove(n)
+tr, g1, g2 = nt.nodes.new("ShaderNodeBsdfTransparent"), nt.nodes.new("ShaderNodeBsdfGlossy"), nt.nodes.new("ShaderNodeBsdfGlossy")
+ad, mx, lw = nt.nodes.new("ShaderNodeAddShader"), nt.nodes.new("ShaderNodeMixShader"), nt.nodes.new("ShaderNodeLayerWeight")
+nt.links.new(tr.outputs[0], ad.inputs[0]); nt.links.new(g1.outputs[0], ad.inputs[1])
+nt.links.new(lw.outputs["Facing"], mx.inputs[0]); nt.links.new(ad.outputs[0], mx.inputs[1]); nt.links.new(g2.outputs[0], mx.inputs[2])
+nt.links.new(mx.outputs[0], next(n for n in nt.nodes if n.type == "OUTPUT_MATERIAL").inputs["Surface"])
+pane = mesh_obj("FakePane", bpy.ops.mesh.primitive_plane_add, size=2, location=(3, -3, 1.5), rotation=(1.5708, 0, 0))
+pane.data.materials.append(fg)
+stones = bpy.data.collections.new("Stones")                 # placed by the particles only
+stone = mesh_obj("Stone", bpy.ops.mesh.primitive_cube_add, coll=stones, size=0.3, location=(0, 0, 0))
+pond = mesh_obj("Pond", bpy.ops.mesh.primitive_plane_add, size=2, location=(-3, 3, 0.01))
+pond.modifiers.new("ps", "PARTICLE_SYSTEM")
+pst = pond.particle_systems[0].settings
+pst.count, pst.frame_start, pst.frame_end = 3, 1, 1
+pst.render_type, pst.instance_collection, pst.emit_from = "COLLECTION", stones, "FACE"
+pond.show_instancer_for_render = False
 bpy.ops.object.light_add(type="SUN", rotation=(0.6, 0.2, 0.3))
 bpy.context.object.data.energy = 3.0
 blend = os.path.join(tmp, "room.blend")
@@ -191,8 +214,13 @@ if os.path.isfile(os.path.join(out, B.BAKE_JSON)):
     d = json.load(open(os.path.join(out, B.BAKE_JSON), encoding="utf-8"))
     check(B.validate_bake(d, out) == [], "bake.json valid: %s" % B.validate_bake(d, out))
     objs = sorted(p["object"] for p in d["placements"])
-    check(objs == ["Box", "Box", "Chrome", "Floor", "Shrub", "Tack", "Wall"], "placements: two boxes, chrome, floor, shrub, tack, wall: %s"
-          % objs)
+    check(objs == ["Box", "Box", "Chrome", "Floor", "Shrub", "Stone", "Stone", "Stone", "Tack", "Wall"],
+          "placements: two boxes, chrome, floor, shrub, three particle stones (not the pond), tack, wall: %s" % objs)
+    st_ = [p for p in d["placements"] if p["object"] == "Stone"]
+    check(all(p["instancer"] and p["instancer"].startswith("Pond_ps_") for p in st_),
+          "the stones are instanced by the export's empties: %s" % [p["instancer"] for p in st_])
+    nr = {r["object"]: r["kind"] for r in d.get("non_receivers", [])}
+    check(nr.get("FakePane") == "glass" and "FakePane" not in objs, "the fake-glass pane is glass, no receiver: %s" % nr)
     tk = next(p for p in d["placements"] if p["object"] == "Tack")
     check(tk["tiny"] and tk["atlas"] is None and tk["tile"] is None and tk["res"] == 0 and tk["tiny"]["texels"] > 0
           and sum(tk["tiny"]["rgb"]) > 0.05 and tk["tiny"]["dir"][2] > 0.1,
@@ -201,7 +229,7 @@ if os.path.isfile(os.path.join(out, B.BAKE_JSON)):
     check(sh["tiny"] and sh["atlas"] is None and sh["tiny"]["why"] == "vegetation" and sh["tiny"]["scratch_res"] <= B.VEG_SCRATCH_RES
           and sum(sh["tiny"]["rgb"]) > 0.05 and d["counts"]["vegetation_constant"] == 1,
           "the shrub (vegetation collection) is off the atlas: %s %s" % (sh["tiny"], d["counts"]))
-    check(d["counts"]["tiny"] == 2 and d["texels"]["tiny_scratch"] > 0 and len(d["atlases"]) == 1,
+    check(d["counts"]["tiny"] == 5 and d["texels"]["tiny_scratch"] > 0 and len(d["atlases"]) == 1,   # tack, shrub, 3 stones
           "the tiny scratch atlas is not written: %s %s" % (d["counts"], d["texels"]))
     check(d["settings"]["denoise_filter"] in ("RTLightmap", "RT") and d["counts"]["charts"] >= 5,
           "denoised per chart: %s, %s charts" % (d["denoiser"], d["counts"]["charts"]))

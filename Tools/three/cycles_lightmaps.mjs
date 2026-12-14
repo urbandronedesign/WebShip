@@ -316,6 +316,23 @@ export function injectCycles(json, bin, match, atlases, { name = 'Lightmap_Cycle
   return { json, bin: Buffer.concat(parts), swapped, added, entries: keep.length, unlit, hidden };
 }
 
+// Cycles' glass (Docs/PLAN_BLENDER_BAKE.md "W + G"): every material carrying the export's glass marker whose Unreal
+// name points at a Blender material with a response (cyclesmaps.py glass_by_leaf: {USD material prim leaf: response})
+// gets it as extras.webship_glass.cycles (viewer/transparency.js glassResponse). The instance is MI_<leaf>, with
+// Unreal's "_<n>_TwoSided" suffix when it made one. Returns how many materials took one.
+export const MI_LEAF = /^MI_(.+?)(_\d+_TwoSided)?$/;
+export function injectGlass(json, glassByLeaf) {
+  let n = 0;
+  for (const m of json.materials || []) {
+    const k = m.extras && m.extras.webship_glass;
+    const leaf = (MI_LEAF.exec(m.name || '') || [])[1];
+    if (!k || typeof k !== 'object' || !leaf || !glassByLeaf || !glassByLeaf[leaf]) continue;
+    k.cycles = glassByLeaf[leaf];
+    n++;
+  }
+  return n;
+}
+
 // the lightmap textures still referenced, and which of them are Cycles' (for the report: Lightmass atlases left)
 export function lightmapTextures(json) {
   const root = (json.extensions && json.extensions[EXT]) || { lightmaps: [] };
@@ -433,6 +450,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
     if (rp.rewritten || rp.failed.length) console.log(`L3 repack: ${rp.rewritten} node${rp.rewritten === 1 ? '' : 's'} with lightmap UV charts scaled apart, ${rp.failed.length} failed`);
     const lmBefore = lightmapTextures(json).length;
     const out = injectCycles(json, bin, match, atlases);
+    const nGlass = injectGlass(out.json, match.glass);
+    if (nGlass) console.log(`glass: ${nGlass} materials draw Cycles' glass response (${Object.keys(match.glass).length} in the sidecar)`);
     const left = lightmapTextures(out.json).filter(t => !/Cycles/.test(t.name));
     const c = match.counts;
     out.json.asset.extras = Object.assign(out.json.asset.extras || {}, { [MARKER]: {

@@ -67,7 +67,7 @@ LIN_TOL = 1e-3
 BBOX_TOL = 2e-3          # metres, plus BBOX_REL of the box's largest side: the box only tells apart the parts of one
 BBOX_REL = 0.1           # instance at one matrix; it differs by millimetres when the bake's and the USD's evaluation do
 JOB_IGNORE = ("uv_cache", "out_dir", "oidn_dir")   # job keys that do not change the bake's result
-BAKE_REV = "L3"          # the bake code's revision for the job (light_bake.py DEFAULT_JOB rev): a new one re-bakes
+BAKE_REV = "L3-wg"       # the bake code's revision for the job (light_bake.py DEFAULT_JOB rev): a new one re-bakes
 
 
 # =============================================================================================== intake / plan
@@ -563,6 +563,44 @@ def _area_only(g, row):
     return abs(g["area"] - row["uv_area"]) <= AREA_TOL * row["uv_area"]
 
 
+def safe_leaf(name: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_]", "_", name or "")
+
+
+def glass_by_leaf(sidecar: dict) -> dict:
+    """{USD material prim leaf: glass response} of a Blender export's sidecar (exporter.py writes a material's
+    `glass_response`, webship_export/glass_response.py): the row's own prim, its variants' and its mesh-mode atlases'
+    prims (the Unreal material instances are named after those leaves: MI_<leaf>[_<n>_TwoSided]; plugin
+    webship/usd_glass.py prim_index reads them the same way). Pure."""
+    out = {}
+    mats = (sidecar or {}).get("materials") or {}
+    atlases = (sidecar or {}).get("material_atlases") or []
+    for name, row in mats.items():
+        if not isinstance(row, dict) or not isinstance(row.get("glass_response"), dict):
+            continue
+        resp = row["glass_response"]
+        prims = [row.get("prim")] + [v.get("prim") for v in row.get("variants") or [] if isinstance(v, dict)]
+        for a in atlases:
+            if a.get("mesh") in (row.get("atlases") or []) and name in (a.get("materials") or [name]):
+                prims += list(a.get("prims") or [])
+        leaves = {p.rsplit("/", 1)[-1] for p in prims if p}
+        if not leaves:
+            leaves = {safe_leaf(name)}
+        for leaf in leaves:
+            out[leaf] = resp
+    return out
+
+
+def sidecar_of(intake: dict) -> dict:
+    """The Blender export's sidecar the level was imported from (intake.json steps.import.sidecar, else next to the
+    USD), or {}."""
+    p = (((intake or {}).get("steps") or {}).get("import") or {}).get("sidecar")
+    if not p:
+        usd = (intake or {}).get("source_usd") or (intake or {}).get("source")
+        p = os.path.join(os.path.dirname(usd), "webship_blender.json") if usd else None
+    return read_json(p, {}) if p and os.path.isfile(p) else {}
+
+
 def match_files(glb: str, bake_json: str, out: str, intake_path: str | None = None) -> dict:
     js, bin_ = read_glb(glb)
     bake = read_json(bake_json)
@@ -571,6 +609,8 @@ def match_files(glb: str, bake_json: str, out: str, intake_path: str | None = No
     intake = read_json(intake_path, {}) if intake_path else {}
     r = match(js, bin_, bake)
     r.update({"glb": os.path.abspath(glb), "bake": os.path.abspath(bake_json), "gain": gain_of(intake),
+              # Cycles' glass for the viewer (W + G): cycles_lightmaps.mjs injectGlass puts it in the materials' markers
+              "glass": glass_by_leaf(sidecar_of(intake)),
               "uv_sig": all(p.get("uv_sig") or ((bake.get("meshes") or {}).get(p.get("mesh")) or {}).get("uv_sig")
                             for p in bake.get("placements") or []),
               "atlases": [{"index": a["index"], "file": os.path.join(os.path.dirname(os.path.abspath(bake_json)), a["file"]),

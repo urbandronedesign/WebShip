@@ -185,6 +185,33 @@ bpy.ops.mesh.primitive_cube_add(size=1, location=(0, -6, 1.5))
 wall = bpy.context.active_object
 wall.name = "Wall"
 wall.scale = (8.0, 0.2, 3.0)
+# 11. a particle emitter Cycles does not render (Show Instancer: Render off) placing a small collection, as the Pavilion's
+#     lotus pond: its particles become collection instances, its own plane stays out; and a material-less wall
+#     (Cycles' default surface)
+protos = bpy.data.collections.new("PondPlants")        # not in the scene: only placed by the particles
+bpy.ops.mesh.primitive_cube_add(size=0.2, location=(0, 0, 0))
+leaf = bpy.context.active_object
+leaf.name = "PondLeaf"
+for c in list(leaf.users_collection):
+    c.objects.unlink(leaf)
+protos.objects.link(leaf)
+leaf.data.materials.append(mat_p)
+bpy.ops.mesh.primitive_plane_add(size=4, location=(0, 12, 0))
+pond = bpy.context.active_object
+pond.name = "PondEmitter"
+pond.modifiers.new("ps", "PARTICLE_SYSTEM")
+pst = pond.particle_systems[0].settings
+pst.count, pst.frame_start, pst.frame_end = 12, 1, 1
+pst.render_type, pst.instance_collection, pst.emit_from = "COLLECTION", protos, "FACE"
+pst.display_percentage = 50                  # the viewport shows half: the export must place what a render places
+pond.show_instancer_for_render = False
+bpy.ops.mesh.primitive_cube_add(size=1, location=(6, 12, 1))
+bare = bpy.context.active_object
+bare.name = "BareWall"
+check(exporter.needs_default_surface(bare) and not exporter.needs_default_surface(cube), "needs_default_surface")
+check(exporter.instancer_hidden(pond) and not exporter.instancer_hidden(cube), "instancer_hidden")
+check(exporter.plan_particles(12) == "convert" and exporter.plan_particles(20000) == "drop"
+      and exporter.plan_particles(0) == "drop", "plan_particles")
 uvnames_before = {o.name: [l.name for l in o.data.uv_layers] for o in scene.objects if o.type == "MESH"}
 
 dirty_before = bpy.data.is_dirty
@@ -295,6 +322,20 @@ check(not nost, "every mesh has primvar st: %s" % nost)
 nolm = [str(p.GetPath()) for p in st.Traverse()
         if p.GetTypeName() == "Mesh" and not UsdGeom.PrimvarsAPI(p).GetPrimvar("wsLightmap").IsDefined()]
 check(not nolm, "every mesh has primvar wsLightmap: %s" % nolm)
+
+# 11: the pond: 12 particle placements as collection instances, no emitter mesh; the bare wall on Cycles' default
+prow = next((r for r in rep.get("particles", []) if r["emitter"] == "PondEmitter"), {})
+check(prow.get("action") == "convert" and prow.get("placed") == 12 and not prow.get("emitter_rendered"),
+      "the pond's 12 particles converted (a render's count, not the viewport's 50 %%): %s" % prow)
+pond_paths = [str(p.GetPath()) for p in st.Traverse() if "PondEmitter" in str(p.GetPath())]
+check(not any(st.GetPrimAtPath(p).GetTypeName() == "Mesh" and p.rstrip("/").endswith(("PondEmitter", "Plane"))
+              and p.count("/") <= 3 for p in pond_paths), "no emitter plane in the stage: %s" % pond_paths[:4])
+check(len([p for p in pond_paths if p.count("/") == 2 and "_ps_" in p]) == 12, "12 instancer prims: %s" % pond_paths[:4])
+check("BareWall" in rep.get("default_surface", []) and "ws_default_surface" in sd["materials"],
+      "the bare wall exported on Cycles' default surface: %s" % rep.get("default_surface"))
+check(not any(o.name.startswith("PondEmitter_ps_") for o in bpy.data.objects) and pond.particle_systems
+      and pond.modifiers["ps"].show_render and not pond.hide_render and pst.display_percentage == 50
+      and not bare.data.materials, "the pond and the bare wall put back after the export")
 
 nouv_layers_after_export = len(nouv.data.uv_layers)
 

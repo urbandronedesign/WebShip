@@ -100,8 +100,9 @@ try:
 except Exception:  # Blender always ships numpy; the guard keeps the import error readable
     np = None
 
-BAKE_VERSION = 8                        # part of every cache key: bump it when the rewrite rules change (5: Add Shader opacity, 6: Add Transparent, 7: its tint,
-                                        # 8: atlases read the mesh's own UVs, view-dependent inputs frozen, UV attributes, mixed slots)
+BAKE_VERSION = 9                        # part of every cache key: bump it when the rewrite rules change (5: Add Shader opacity, 6: Add Transparent, 7: its tint,
+                                        # 8: atlases read the mesh's own UVs, view-dependent inputs frozen, UV attributes, mixed slots,
+                                        # 9: a metal-strength gloss mix, strong_coat)
 # Texture Coordinate outputs that depend on the view, not the surface: no texture space can hold them (an artist's
 # camera-space noise for colour variation, Poly Haven's jacaranda / island tree leaves).  Not a reason for an atlas: the
 # part of the tree that reads only them is replaced by its mean over a span of camera-space points (_freeze_view).
@@ -382,6 +383,28 @@ def metallic_from_color(rgb):
     return round(t * t * (3.0 - 2.0 * t), 6)
 
 
+STRONG_COAT = 0.25                       # a gloss mix mirroring this much at normal incidence is not a coat (below)
+
+
+def strong_coat(w, diffuse_rgb, glossy_rgb):
+    """A Mix(diffuse, Glossy) with a CONSTANT glossy weight `w` and constant colours whose reflectance w x lum(glossy)
+    is STRONG_COAT or more (three times the densest dielectric's F0; the coat idiom mixes 5-15 % of a white gloss):
+    not a dielectric coat but a partly metallic surface. The coat
+    rule (base and metallic from the diffuse side) gave the Pavilion's black_glossy (Mix 0.5 of a black Diffuse and a
+    0.8 Glossy: 40 % reflectance at every angle in Cycles) a black dielectric, F0 0.04: its roof fascia read black
+    where Cycles shows the sky in it. Returns (base rgb, metallic) of the Principled that keeps both the diffuse albedo
+    (1 - metallic) x base = (1 - w) x diffuse and the reflectance metallic x base = w x glossy (by luminance), or None
+    (a real coat: keep the coat rule). Pure."""
+    w = max(0.0, min(1.0, float(w)))
+    if w * luminance(glossy_rgb) < STRONG_COAT:
+        return None
+    base = tuple((1.0 - w) * float(diffuse_rgb[i]) + w * float(glossy_rgb[i]) for i in range(3))
+    lb = luminance(base)
+    if lb <= 0.0:
+        return None
+    return base, round(min(1.0, w * luminance(glossy_rgb) / lb), 6)
+
+
 class _Rewriter:
     """Rewrites a closure tree, in a COPY of the material, into per-channel values.
     A value is ('c', const) or ('s', socket)."""
@@ -600,13 +623,16 @@ class _Rewriter:
                 out[ch] = src[ch]
             out["emission"] = emission
 
-        if "diffuse" in ka and kb == {"glossy"}:        # a gloss coat over a diffuse base
-            take(a)
-            out["roughness"] = b["roughness"]
-            return out
-        if "diffuse" in kb and ka == {"glossy"}:
-            take(b)
-            out["roughness"] = a["roughness"]
+        for d, g, wg in ((a, b, "b"), (b, a, "a")):    # a gloss coat over a diffuse base
+            if not ("diffuse" in d["kinds"] and g["kinds"] == {"glossy"}):
+                continue
+            take(d)
+            out["roughness"] = g["roughness"]
+            if not add and fac[0] == "c" and d["base_color"][0] == "c" and g["base_color"][0] == "c":
+                w = fac[1] if wg == "b" else 1.0 - fac[1]
+                sc = strong_coat(w, d["base_color"][1], g["base_color"][1])
+                if sc is not None:
+                    out["base_color"], out["metallic"] = ("c", sc[0]), ("c", sc[1])
             return out
         if kb == {"transparent"} and ka:                # a cut-out: only the opacity drops
             take(a)

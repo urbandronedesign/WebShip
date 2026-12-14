@@ -93,6 +93,20 @@ nt.links.new(d.outputs[0], mx.inputs[1])
 nt.links.new(g.outputs[0], mx.inputs[2])
 nt.links.new(mx.outputs[0], out.inputs["Surface"])
 
+# the Pavilion's black_glossy: Mix 0.5 of a black Diffuse and a 0.8 Glossy (40 % reflectance at every angle)
+mat_scoat, nt, out = fresh_material("MatStrongCoat")
+d = nt.nodes.new("ShaderNodeBsdfDiffuse")
+d.inputs["Color"].default_value = (0.0, 0.0, 0.0, 1)
+g = nt.nodes.new("ShaderNodeBsdfGlossy")
+g.inputs["Color"].default_value = (0.8, 0.8, 0.8, 1)
+g.inputs["Roughness"].default_value = 0.447
+mx = nt.nodes.new("ShaderNodeMixShader")
+mx.inputs[0].default_value = 0.5
+nt.links.new(d.outputs[0], mx.inputs[1])
+nt.links.new(g.outputs[0], mx.inputs[2])
+nt.links.new(mx.outputs[0], out.inputs["Surface"])
+
+
 def glossy(name, rgb, rough):
     m, nt, out = fresh_material(name)
     g = nt.nodes.new("ShaderNodeBsdfGlossy")
@@ -264,6 +278,7 @@ def add(prim, name, mat, loc, coll=None):
 add("plane", "UvPlane", mat_uv, (0, 0, 0))
 add("sphere", "EmitSphere", mat_emit, (3, 0, 1))
 add("sphere", "CoatSphere", mat_coat, (6, 0, 1))
+add("sphere", "StrongCoatSphere", mat_scoat, (6, 4, 1))
 add("cube", "PrincipledCube", mat_p, (9, 0, 1))
 add("plane", "GlassPane", mat_glass, (12, 0, 1))
 add("sphere", "BlackGlossyBall", mat_black, (15, 0, 1))
@@ -472,6 +487,13 @@ check(cb is not None and abs(cb[1] - 0.6) < 0.02 and cb[0] < 0.15,
       "coat: base colour is the diffuse colour, not darkened by the gloss: %s" % cb)
 check(abs(float((coat.get("constants") or {}).get("roughness", -1)) - 0.3) < 0.02, "coat: roughness from the gloss")
 check(float((coat.get("constants") or {}).get("metallic", -1)) == 0.0, "coat: metallic 0")
+sco = (M.get("MatStrongCoat", {}).get("constants") or {})
+check(sco.get("base_color") is not None and abs(sco["base_color"][0] - 0.4) < 0.02 and abs(float(sco.get("metallic", -1)) - 1.0) < 0.01
+      and abs(float(sco.get("roughness", -1)) - 0.447) < 0.02,
+      "a 40 %% gloss mix over black: base 0.4, metallic 1, the gloss roughness (Pavilion fascia): %s" % sco)
+check(material_bake.strong_coat(0.15, (0.1, 0.6, 0.1), (0.8, 0.8, 0.8)) is None, "a 12 % gloss mix stays a coat")
+b_, m_ = material_bake.strong_coat(0.5, (0.2, 0.2, 0.2), (0.8, 0.8, 0.8))
+check(abs(b_[0] - 0.5) < 1e-6 and abs(m_ - 0.8) < 1e-6, "strong coat keeps albedo and reflectance: %s %s" % (b_, m_))
 emit = M.get("MatEmit", {})
 ec = (emit.get("constants") or {}).get("emission")
 check(ec is not None and abs(ec[0] - 5.0) < 0.05 and abs(ec[1] - 2.5) < 0.05,

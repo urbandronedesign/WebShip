@@ -419,6 +419,9 @@ Combine with `&`, e.g. `?xrscale=0.8&mirrors=0`.
 | `ssrq=half\|full` | `full` | SSR quality: `half` marches against a half-resolution history with at most 32 steps instead of 64 (see the cost table in section 8) |
 | `glass=old` | | The glass as before the transparency fixes of 2026-12-12 (section 8 "Transparency"): single-sided, the constant 0.08 dimming at every angle, the narrower glass rule, three's own transparent sort, the export's glass marker ignored. `ssr=0&glass=old` is the viewer before SSR |
 | `glassmarker=0` | on | Ignore the export's glass marker (`extras.webship_glass`, section 8 "Transparency") and draw that glass by the heuristics, as the viewer did before the marker: a before / after on one export |
+| `glasscycles=0` | on | A Blender scene's glass by the marker's UE look instead of Cycles' response (`extras.webship_glass.cycles`, section 8 "Transparency", *Cycles glass*): a before / after on one export |
+| `glasslinear=0\|1` | desktop 1, Quest 0 | Cycles glass composited in linear light through three's transmission pass (desktop) or not (the tier then keeps the UE look); section 8 "Transparency", *Cycles glass* |
+| `glasslinearres=<0.25..1>` | 1 | The transmission pass's resolution (three's `transmissionResolutionScale`) for the linear composite of Cycles glass |
 | `glass=real\|clear` | `clear` in a headset, `real` on the desktop | Materials with `KHR_materials_transmission`: `real` keeps three's transmission pass, `clear` replaces it by the clear-glass look (opacity + Fresnel, no full-screen pass) |
 | `glass=<preset>` | none (the material's own look) | A glass tint preset from `Templates\Glass\presets.json`: `clear`, `light_grey`, `bronze`, `blue_green`, `dark` (or the label, `Blue-green`). Any value other than `real` / `clear` is read as a preset id; an unknown one is ignored. Chosen later in the menu's Glass tab; the choice survives a variant or lighting scenario switch (section 8) |
 | `lights=<group>:<w>,...` | every group 1 | Light switches (with `scene_c/layers.json`): initial weight 0..1 (or `50%`) per lamp group, by name or id; `all:<w>` sets every group. Entries without `:` are ignored, so `lights=0` keeps its meaning above |
@@ -494,7 +497,7 @@ and the Lightmass bake already has the bounce and AO.
 | `backdrop.js` | The ground-projected sky: `backdropParams` (the `sky.backdrop` contract, `?backdrop=`, the radius kept under the far plane), `makeBackdrop` (three's `GroundedSkybox` at the projection centre, drawn first without depth, like a background), `syncBackdrop` (the background's turn and intensity) |
 | `post.js` | GTAO / SSR / SSGI pipelines (WebGPU only) |
 | `ssr.js` | Screen-space reflections on the WebGL path (`?ssr=`, `?ssrq=`): the switches per tier (`ssrOptions`), the march (GLSL, run inside the lit materials where the probe reflection is), the pipeline (`createSSR`: offscreen MSAA target, history, canvas copy), the ACES inverse of the history pass; pure weights and helpers for the tests (`tests\ssr.test.mjs`) |
-| `transparency.js` | Glass and blended materials (`?glass=old`, `?glassmarker=0`): the export's glass marker and the precedence rule (`glassRule`), the clear-glass heuristics, the pane's Fresnel alpha (heuristic and marker), the world-distance transparent sort, the per-mesh single pass of flat double-sided panes (`tests\transparency.test.mjs`, `tests\glass_marker.test.mjs`) |
+| `transparency.js` | Glass and blended materials (`?glass=old`, `?glassmarker=0`, `?glasscycles=0`): the export's glass marker and the precedence rule (`glassRule`), Cycles' glass response of a Blender scene (`glassResponse`, `responseTR`, `GLASS_CYCLES_GLSL`), the clear-glass heuristics, the pane's Fresnel alpha (heuristic and marker), the world-distance transparent sort, the per-mesh single pass of flat double-sided panes (`tests\transparency.test.mjs`, `tests\glass_marker.test.mjs`, `tests\glass_cycles.test.mjs`) |
 | `xr.js` | WebXR: rig on `local-floor`, controllers, hands, pinch, teleport arc, stick walking (capsule walker), snap / smooth turn, comfort vignette, grab and menu input |
 | `lod.js` | Distance culling: wraps the nodes carrying `extras.wsCullDistance` in a `THREE.LOD` once the frozen sun shadow map has been rendered; `shadowState`, `installLod` |
 | `grab.js` | Grabbables: matching, pick, drop with a ballistic fall against "solid", reset |
@@ -837,6 +840,32 @@ on Serre_GRP01 (143 glass meshes: the greenhouse film `plastic_serre6`, bottles,
     water; the heuristics did not treat it as glass at all (roughness 1, not named glass).
   - compress.mjs keeps the marker and `KHR_materials_ior` (glTF-Transform's dedup compares extras: two materials differing
     only in the marker stay apart; merge_static.mjs never merges materials and leaves BLEND ones alone).
+  - *Cycles glass (a Blender scene, Docs/PLAN_BLENDER_BAKE.md "W + G").* The Blender export reads, per glass material, how
+    Cycles splits the light between what it lets through (T) and what it mirrors (R) as a function of N.V
+    (`Tools/blender/webship_export/glass_response.py`, the sidecar's `glass_response`); the `cyclesmaps` step puts it in
+    the marker as `extras.webship_glass.cycles` (`cyclesmaps.py glass_by_leaf`, `cycles_lightmaps.mjs injectGlass`, by
+    the instance name `MI_<material prim leaf>`). Two models: `fresnel` (a Glass / Refraction BSDF or a Principled with
+    transmission: R the exact dielectric Fresnel at the material's IOR, one interface, T = (1 - R) x the tint's
+    luminance) and `mix` (a Mix Shader of Transparent / Glossy closures by a Layer Weight Facing / Fresnel, a Fresnel
+    node or a constant f: T = t0 (1 - f) + t1 f, R = r0 (1 - f) + r1 f; the "fake glass" idiom). With it the pane is a
+    white mirror (metalness 1: its outgoing light is the probe's / SSR's reflection at full strength, on the geometric
+    normal: no normal map, and no live sun, whose glints on a mirror read the Pavilion's panes white) weighed by R in the
+    fragment; both faces are drawn (a slab pane is crossed twice in Cycles: back faces then front, two passes; a sheet
+    such as a pool's surface, marker `double_sided`, one pass, with a polygon offset so what floats on it wins).
+    **Desktop tier (`?glasslinear=1`): composited in linear light.** three tone-maps and sRGB-encodes in every material's
+    shader, so a blended pane would add its reflection to the view behind in display space (a concave curve: up to a stop
+    too bright on the Pavilion's pool). The material takes three's transmission (`transmission` 1, `thickness` 0: the
+    transmission pass renders the opaque scene once more into a linear target: on the Pavilion's pool view 1.7 -> 3.4 ms
+    on the RTX at 1280 x 720 and 130 -> 266 draw calls; `?glasslinearres=0.5` halves its resolution, about 0.5 ms; glass
+    whose meshes hold under `GLASS_LINEAR_MIN_M2`, 2 m2, never takes it) and writes R x reflection + T x the scene behind before
+    the tone curve, alpha 1; three's own transmission term is removed. **Quest tier: the marker's UE look** (below) is
+    kept: blended, the response measured worse than it (`?glasscycles=blend` draws it, for measuring). UE's model (the bullets above) dimmed what is behind by the opacity and gave back an F0
+    0.04 reflection weighed by that alpha: a pane removed light. Not drawn this way: a rough glass (`roughness` over
+    0.3) or one frosted by a bump / normal map (`scatter`: the Classroom's `frostedGlass`), since a blend cannot blur
+    the view behind; a coloured tint is reduced to its luminance (the blend cannot tint per channel and add the
+    reflection); there is no refraction offset (the pool's IOR 1.1 shifts its bed by a few centimetres). `?glasscycles=0`
+    draws the marker's UE look. A scene without the entry (Twinmotion, an older Blender export) is drawn exactly as
+    before (Serre_GRP01's start view pixel-identical on both tiers).
   Checked on six views (start, inside toward the west, north and north-west walls, the glass-wall grazing view,
   outside): Serre's live export (no marker) renders pixel-identical to the viewer before the marker, and the marked
   export with `?glassmarker=0` within 1 level of 255. Start view draw calls 449 -> 434 with the marker (the film's
@@ -1199,6 +1228,11 @@ Classroom (`renderCam`, 1280x720, the C3 export, compared with the Cycles render
   (the export's glass marker: read and cleaned, the precedence rule both ways, UE's Fresnel opacity, the material wiring
   with and without the marker and with `?glassmarker=0`, no double-siding twice, the Glass tab, and the marker +
   `KHR_materials_ior` through compress.mjs's dedup and write): no browser.
+- **Cycles glass:** `tests\glass_cycles.test.mjs` (the marker's `cycles` response read and cleaned, frosted and rough glass
+  refused, the Fresnel and Blender's facing factor against the Blender side's numbers, T and R, the uniforms, the wiring
+  with and without `?glasscycles=0`, `injectGlass` by instance name, the response through compress.mjs's dedup + write),
+  `tests\test_cyclesmaps.py` (`glass_by_leaf`, `sidecar_of`) and, Blender side, `Tools\blender\tests\test_glass_response.py`
+  (plain Python: the Pavilion's two glasses from duck-typed node trees, the Fresnel, what is refused).
 - **Glass presets, photo, pose:** `tests\glass_photo.test.mjs` (pose encode / decode / share link, preset application on a
   material-like object, the presets file against the built-in list, the photo file name + sizes + tone map): no browser.
 - **Quality tiers and budgets:** `tests\tiers.test.mjs` (the tier choice by user agent / GPU / `?tier=`, the budget check and the

@@ -23,7 +23,7 @@ import { PLANT_AMB_VERT_DECL, PLANT_AMB_VERT_MAIN, PLANT_AMB_FRAG_DECL, PLANT_AM
 import { CANOPY, CANOPY_OPTS, canopyWeight, canopyUp, CANOPY_VERT_DECL, CANOPY_VERT_MAIN, CANOPY_FRAG_DECL, CANOPY_BEGIN_GLSL, canopyReflection } from './canopy.js';
 import { SSR_OPTS, SSR_U, ssrDefines, ssrWanted, patchSsr } from './ssr.js';
 import { VEG, isVegMaterial, vegUniforms, vegHasAttr, VEG_VERT_DECL, VEG_VERT_MAIN, VEG_FRAG_DECL, VEG_GLSL } from './vegetation.js';
-import { GLASS_OPTS, glassRule, glassMarker, markerGlass, GLASS_FRESNEL_GLSL, GLASS_MARKER_GLSL, markFlatGlass } from './transparency.js';
+import { GLASS_OPTS, glassRule, glassMarker, markerGlass, GLASS_FRESNEL_GLSL, GLASS_MARKER_GLSL, markFlatGlass, responseUniforms, GLASS_CYCLES_DECL, GLASS_CYCLES_GLSL, GLASS_LINEAR_MIN_M2, markGlassAreas } from './transparency.js';
 export { LM_OPTS, setSpecOcclusion, WS_POS_VERT };
 
 // box projection: intersect the reflection ray from the shaded point with the probe box, look up the direction
@@ -221,6 +221,36 @@ function makeClearGlass(c, src) {
     c.side = g.side === 'double' ? THREE.DoubleSide : THREE.FrontSide;
     c.forceSinglePass = g.singlePass;          // one sheet of triangles: two-sided in ONE draw (the contract)
     c.userData.wsGlassMarker = { fresnel: g.fresnel, tint: k.tint };
+    // Cycles glass (transparency.js glassResponse): a white mirror weighed by R in the shader, the view behind kept by
+    // T. Both faces: Cycles' light crosses a slab pane twice (the Pavilion's panes are 3 cm boxes), so a one-sided
+    // marker pane is drawn back faces then front (two passes); a sheet (the pool's surface) stays one pass
+    // only composited in linear light (desktop): blended in display space (the Quest tier) the response read +1.2 to +1.9
+    // stops on the Pavilion's glass and +1.3 on its pool, worse than the UE look, which that tier keeps (?glasslinear=1
+    // takes the transmission pass there too; ?glasscycles=blend forces the blend, for measuring)
+    const big = !((src.userData && src.userData.wsGlassM2) < GLASS_LINEAR_MIN_M2);   // unknown surface: big
+    if (k.response && GLASS_OPTS.cycles && ((GLASS_OPTS.linear && big) || GLASS_OPTS.blend)) {
+      c.color.setRGB(1, 1, 1);
+      c.metalness = 1;
+      c.side = THREE.DoubleSide;
+      // the reflection on the geometric normal: the Pavilion panes' baked normal maps (a 2 % noise bump in Blender, on
+      // the grazing gloss only) turned a mirror into sheets of glints (glass +2.4 stops); UE's look hid them under its
+      // 0.04 x alpha reflection
+      c.normalMap = null;
+      c.userData.wsGlassCycles = responseUniforms(k.response);
+      // desktop: composited in scene-linear light. Blended, the pane adds R x its reflection to the view behind AFTER
+      // both went through the tone curve and the sRGB encode (three tone-maps in every material's shader): a concave
+      // curve, so the sum read up to a stop over Cycles' on the Pavilion pool. three's transmission pass gives the opaque
+      // scene behind in linear light (one more opaque render per frame); the pane then writes R x reflection + T x behind
+      // itself, alpha 1. The Quest tier keeps the UE look (no extra pass; see above)
+      // a sheet (the pool's surface) gives way to what floats on it: the Pavilion's lotus leaves sit 4 mm over the water
+      // and drew under it at a distance (depth precision), faded by the water's reflection
+      if (k.doubleSided) { c.polygonOffset = true; c.polygonOffsetFactor = 2; c.polygonOffsetUnits = 2; }
+      if (GLASS_OPTS.linear && big) {
+        c.transmission = 1;
+        c.thickness = 0;                       // alpha 1 under the premultiplied blend below: the pane's own value
+        c.userData.wsGlassLinear = true;
+      }
+    }
   } else {
     c.opacity = Math.min(c.opacity, GLASS_ALPHA);
     if ('ior' in c) c.ior = 1.5;
@@ -278,10 +308,18 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null, mesh = nu
   if (glassRule(src)) makeClearGlass(c, src);
   // the pane's Fresnel dims what is behind it (transparency.js): every clear-look glass, not with real transmission;
   // the marker's glass by its own Fresnel opacity (a uniform: one program for every marked pane), never both
-  const glassM = !!c.userData.wsGlassMarker && !(c.transmission > 0);
-  const glassF = !glassM && !GLASS_OPTS.old && !!c.userData.wsGlass && !(c.transmission > 0);
+  const glassC = !!c.userData.wsGlassCycles && (!(c.transmission > 0) || !!c.userData.wsGlassLinear);
+  const glassL = glassC && !!c.userData.wsGlassLinear;
+  const glassM = !glassC && !!c.userData.wsGlassMarker && !(c.transmission > 0);
+  const glassF = !glassC && !glassM && !GLASS_OPTS.old && !!c.userData.wsGlass && !(c.transmission > 0);
   if (glassF) c.defines = Object.assign({}, c.defines, { WS_GLASS_FRESNEL: '' });
   if (glassM) { c.defines = Object.assign({}, c.defines, { WS_GLASS_MARKER: '' }); u.uWsGlassFresnel = { value: c.userData.wsGlassMarker.fresnel }; }
+  if (glassC) {
+    const g = c.userData.wsGlassCycles;
+    c.defines = Object.assign({}, c.defines, { WS_GLASS_CYCLES: '' }, glassL ? { WS_GLASS_LINEAR: '' } : {});
+    u.uWsGlassC0 = { value: new THREE.Vector4(...g.c0) };
+    u.uWsGlassC1 = { value: new THREE.Vector4(...g.c1) };
+  }
   // screen-space reflections (ssr.js, desktop): where the specular-occlusion chunk adds the probe, not on foliage
   const ssr = ssrWanted({ on: SSR_OPTS.on, foliage: isFoliage(src) || veg }) && !!(tex || FILL.on || irr);
   // a probe drawn from its Cycles panorama: SSR on the near-mirrors only (ssr.js SSR_ROUGH_BAKED)
@@ -410,7 +448,10 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null, mesh = nu
     c.defines = Object.assign({}, c.defines, { WS_CANOPY: '', WS_CANOPY_V0: glslFloat(CANOPY.view[0]), WS_CANOPY_V1: glslFloat(CANOPY.view[1]) });
     u.uWsCanopy = { value: new THREE.Vector2(cw, canopyUp(src.name)) };
   }
-  const noDirect = !!(tex && FILL.shadowedSun) || veg;   // the live sun is for the unlit meshes; this one has it baked
+  // Cycles glass (a white mirror weighed by R) takes no live sun either: three's sun on a roughness-0 mirror is a sheet of
+  // glints (widened by specular AA over the panes' normal maps) that read the Pavilion's glazing white; Cycles' sun lamp
+  // only shows where a pane mirrors its disc exactly, and its panoramas hold the sky the panes mirror
+  const noDirect = !!(tex && FILL.shadowedSun) || veg || glassC;   // the live sun is for the unlit meshes; this one has it baked
   if (noDirect) c.defines = Object.assign({}, c.defines, { WS_NO_DIRECT: '' });
   // the shared lightmap-less copy: probes.js swaps it per mesh for one with irr once the probes' SH exist
   if (!tex && !irr && !veg) c.userData.wsMake = { src, lmIndex, probe };
@@ -429,7 +470,7 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null, mesh = nu
         (leafVar ? LEAF_VAR_VERT_MAIN : '') + (plantAmb ? PLANT_AMB_VERT_MAIN : '') + (canopy ? CANOPY_VERT_MAIN : '') + (vegAo ? VEG_VERT_MAIN : ''))
       .replace('#include <shadowmap_vertex>', leaf ? CHUNKS.shadowVert : '#include <shadowmap_vertex>');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWsPos;\nuniform vec3 uWsSunDir;\nuniform vec3 uWsSun;\nuniform vec3 uWsSky;\nuniform vec3 uWsGround;' + (glassM ? '\nuniform float uWsGlassFresnel;' : '') + (inst ? LM_INST_FRAG_DECL + (instDir ? LM_INST_DIR_FRAG_DECL : '') : layInst ? '' : LM_DECL) +
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWsPos;\nuniform vec3 uWsSunDir;\nuniform vec3 uWsSun;\nuniform vec3 uWsSky;\nuniform vec3 uWsGround;' + (glassM ? '\nuniform float uWsGlassFresnel;' : '') + (glassC ? GLASS_CYCLES_DECL : '') + (inst ? LM_INST_FRAG_DECL + (instDir ? LM_INST_DIR_FRAG_DECL : '') : layInst ? '' : LM_DECL) +
         (lay ? layerDeclGLSL(nLay, { inst: layInst, dir: dirLay }) : '') + '\nuniform vec3 uProbeMin;\nuniform vec3 uProbeMax;\nuniform vec3 uProbePos;\nuniform float uWsSoRef;\nuniform float uWsSoK;' + (irr ? '\nuniform vec3 wsSh[ 9 ];' : '') +
         (leafVar ? LEAF_VAR_FRAG_DECL : '') + (leaf ? '\nuniform float uWsLeafT;' : '') + (plantAmb ? PLANT_AMB_FRAG_DECL : '') + (canopy ? CANOPY_FRAG_DECL : '') +
         (bicubic ? BICUBIC_GLSL : '') + (veg ? VEG_FRAG_DECL : ''))
@@ -443,7 +484,8 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null, mesh = nu
       .replace('#include <lights_fragment_begin>', canopy ? CHUNKS.canopy.begin : noDirect || leaf ? CHUNKS.begin : '#include <lights_fragment_begin>')
       .replace('#include <lights_fragment_end>', canopy ? CHUNKS.canopy.end : '#include <lights_fragment_end>')
       .replace('#include <alphatest_fragment>', a2c ? A2C_ALPHATEST_GLSL : '#include <alphatest_fragment>')
-      .replace('#include <opaque_fragment>', '#include <opaque_fragment>' + (glassF ? GLASS_FRESNEL_GLSL : glassM ? GLASS_MARKER_GLSL : ''));
+      .replace('#include <transmission_fragment>', glassL ? '' : '#include <transmission_fragment>')
+      .replace('#include <opaque_fragment>', '#include <opaque_fragment>' + (glassF ? GLASS_FRESNEL_GLSL : glassM ? GLASS_MARKER_GLSL : glassC ? GLASS_CYCLES_GLSL : ''));
     if (shSpec) shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec4 uWsShSpec;');
     if (pn) shader.fragmentShader = patchProbeNorm(shader.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 wsProbeSh[ 9 ];\nuniform vec3 uWsPn;\nuniform vec2 uWsPnR;'));
     if (saa) shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec2 uWsSpecAA;')
@@ -453,7 +495,7 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null, mesh = nu
   c.customProgramCacheKey = () => 'ws-lightmap' + (tex ? (inst ? '-lmi' : '-lm') : '') + (dir ? '-dir' : '') +
     (lay ? `-L${nLay}${layInst ? 'i' : ''}${dirLay ? 'd' : ''}` : '') + (probe ? '-box' : '') + (fill ? (irr ? '-irr' : '-fill') + c.defines.WS_WRAP : '') + (noDirect ? '-nd' : '') +
     (leaf ? '-leaf' : '') + (a2c ? '-a2c' : '') + (leafVar ? '-lv' : '') + (plantAmb ? (irr.ambInst ? '-pai' : '-pa') : '') + (canopy ? '-cn' : '') +
-    (glassF ? '-gf' : '') + (glassM ? '-gm' : '') + (pn ? '-pn' : '') + (saa ? '-saa' : '') + (dirMode !== 'n' ? `-d${dirMode}` : '') + (shSpec ? (shAA ? '-shsaa' : '-shs') : '') + (bicubic ? '-bc' : '') + (ssr ? (SSR_OPTS.half ? '-ssrh' : '-ssr') + (ssrBaked ? 'b' : '') : '') + (veg ? (vegAo ? '-vegao' : '-veg') : '');
+    (glassF ? '-gf' : '') + (glassM ? '-gm' : '') + (glassC ? (glassL ? '-gcl' : '-gc') : '') + (pn ? '-pn' : '') + (saa ? '-saa' : '') + (dirMode !== 'n' ? `-d${dirMode}` : '') + (shSpec ? (shAA ? '-shsaa' : '-shs') : '') + (bicubic ? '-bc' : '') + (ssr ? (SSR_OPTS.half ? '-ssrh' : '-ssr') + (ssrBaked ? 'b' : '') : '') + (veg ? (vegAo ? '-vegao' : '-veg') : '');
   applyWind(c, src);   // foliage sway (wind.js): chains the onBeforeCompile and the cache key above
   if (glassHook && (c.userData.wsGlass || c.transmission > 0)) glassHook(c);   // glass.js: the chosen tint survives a rebuild
   materialCache.set(key, c);
@@ -530,6 +572,7 @@ export async function applyEpicLightmaps(gltf, make = makeMaterial) {
     });
   });
   // glass meshes that are all flat: their double-sided clear look in one pass (transparency.js)
+  markGlassAreas(entries);   // Cycles glass: the linear composite only for glass with surface (transparency.js GLASS_LINEAR_MIN_M2)
   if (!GLASS_OPTS.old) { const g = markFlatGlass(entries); if (g.flat + g.other) console.log(`[webship] glass: ${g.flat + g.other} meshes double-sided, ${g.flat} flat (one pass)`); }
   assignMaterials(entries, () => null, make);
   return { lit, skipped, entries };

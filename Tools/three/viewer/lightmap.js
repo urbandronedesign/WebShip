@@ -15,7 +15,7 @@ import { A2C, useA2C, A2C_ALPHATEST_GLSL, LEAF_THROUGH_GLSL, LEAF_SHADE, leafTra
   LEAF_VAR_FRAG_COLOR, LEAF_VAR_FRAG_AO } from './foliage.js';
 import { DECODE_GLSL as DECODE, LIGHTMAP_COLOR_SPACE, SPEC_OCC_GLSL, SPEC_OCC, specOccUniforms, setSpecOcclusion, hasDirectional, coef1, LM_OPTS,
   WS_LAYER_INST_GLSL, layerDeclGLSL, layerGLSL, PROBE_NORM, probeNormVec, patchProbeNorm, SPEC_AA, specAAChunk,
-  lmDirMode, SH_SPEC, SH_SPEC_GLSL, shSpecVec } from './lightmap_decode.js';
+  lmDirMode, SH_SPEC, SH_SPEC_GLSL, shSpecVec, WS_POS_VERT } from './lightmap_decode.js';
 import { probeShUniform } from './probes.js';
 import { layerRoom } from './light_layers_plan.js';
 import { BICUBIC, BICUBIC_GLSL, bicubicChunk } from './lightmap_bicubic.js';
@@ -23,7 +23,7 @@ import { PLANT_AMB_VERT_DECL, PLANT_AMB_VERT_MAIN, PLANT_AMB_FRAG_DECL, PLANT_AM
 import { CANOPY, CANOPY_OPTS, canopyWeight, canopyUp, CANOPY_VERT_DECL, CANOPY_VERT_MAIN, CANOPY_FRAG_DECL, CANOPY_BEGIN_GLSL, canopyReflection } from './canopy.js';
 import { SSR_OPTS, SSR_U, ssrDefines, ssrWanted, patchSsr } from './ssr.js';
 import { GLASS_OPTS, glassRule, glassMarker, markerGlass, GLASS_FRESNEL_GLSL, GLASS_MARKER_GLSL, markFlatGlass } from './transparency.js';
-export { LM_OPTS, setSpecOcclusion };
+export { LM_OPTS, setSpecOcclusion, WS_POS_VERT };
 
 // box projection: intersect the reflection ray from the shaded point with the probe box, look up the direction
 // from the capture point to that hit (world space)
@@ -341,7 +341,8 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null) {
   if (dirMode === 'geo') c.defines = Object.assign({}, c.defines, { WS_LM_GEO: '' });
   if (dirMode === 'nl') c.defines = Object.assign({}, c.defines, { WS_LM_NL: '' });
   const shSpec = !!(dir && !lay && LM_OPTS.cycles && SH_SPEC.on);
-  if (shSpec) { c.defines = Object.assign({}, c.defines, { WS_SH_SPEC: '' }); Object.assign(u, SHS_UNIFORMS); }
+  const shAA = shSpec && SH_SPEC.aa;   // ?shspecaa=1: the gate on the AA-widened roughness (lightmap_decode.js SH_SPEC)
+  if (shSpec) { c.defines = Object.assign({}, c.defines, { WS_SH_SPEC: '' }, shAA ? { WS_SH_SPEC_AA: '' } : {}); Object.assign(u, SHS_UNIFORMS); }
   if (probe) {
     c.envMap = probe.envMap;
     c.envMapIntensity = 1;
@@ -410,7 +411,7 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null) {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWsPos;' + (leaf ? '\nuniform vec3 uWsSunDir;' : '') + (inst ? LM_INST_VERT_DECL : '') + (instDir ? LM_INST_DIR_VERT_DECL : '') +
         (layInst ? '\nvarying float vWsInst;' : '') + (leafVar ? LEAF_VAR_VERT_DECL : '') + (plantAmb ? PLANT_AMB_VERT_DECL : '') + (canopy ? CANOPY_VERT_DECL : ''))
-      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWsPos = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;' +
+      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>' + WS_POS_VERT +
         (inst ? LM_INST_VERT_MAIN : '') + (instDir ? LM_INST_DIR_VERT_MAIN : '') + (layInst ? '\nvWsInst = float( gl_InstanceID );' : '') +
         (leafVar ? LEAF_VAR_VERT_MAIN : '') + (plantAmb ? PLANT_AMB_VERT_MAIN : '') + (canopy ? CANOPY_VERT_MAIN : ''))
       .replace('#include <shadowmap_vertex>', leaf ? CHUNKS.shadowVert : '#include <shadowmap_vertex>');
@@ -439,7 +440,7 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null) {
   c.customProgramCacheKey = () => 'ws-lightmap' + (tex ? (inst ? '-lmi' : '-lm') : '') + (dir ? '-dir' : '') +
     (lay ? `-L${nLay}${layInst ? 'i' : ''}${dirLay ? 'd' : ''}` : '') + (probe ? '-box' : '') + (fill ? (irr ? '-irr' : '-fill') + c.defines.WS_WRAP : '') + (noDirect ? '-nd' : '') +
     (leaf ? '-leaf' : '') + (a2c ? '-a2c' : '') + (leafVar ? '-lv' : '') + (plantAmb ? (irr.ambInst ? '-pai' : '-pa') : '') + (canopy ? '-cn' : '') +
-    (glassF ? '-gf' : '') + (glassM ? '-gm' : '') + (pn ? '-pn' : '') + (saa ? '-saa' : '') + (dirMode !== 'n' ? `-d${dirMode}` : '') + (shSpec ? '-shs' : '') + (bicubic ? '-bc' : '') + (ssr ? (SSR_OPTS.half ? '-ssrh' : '-ssr') + (ssrBaked ? 'b' : '') : '');
+    (glassF ? '-gf' : '') + (glassM ? '-gm' : '') + (pn ? '-pn' : '') + (saa ? '-saa' : '') + (dirMode !== 'n' ? `-d${dirMode}` : '') + (shSpec ? (shAA ? '-shsaa' : '-shs') : '') + (bicubic ? '-bc' : '') + (ssr ? (SSR_OPTS.half ? '-ssrh' : '-ssr') + (ssrBaked ? 'b' : '') : '');
   applyWind(c, src);   // foliage sway (wind.js): chains the onBeforeCompile and the cache key above
   if (glassHook && (c.userData.wsGlass || c.transmission > 0)) glassHook(c);   // glass.js: the chosen tint survives a rebuild
   materialCache.set(key, c);
@@ -503,7 +504,7 @@ export async function applyEpicLightmaps(gltf, make = makeMaterial) {
   const withDir = (ext.lightmaps || []).filter(hasDirectional).length;
   console.log(`[webship] directional lightmaps: ${withDir} of ${(ext.lightmaps || []).length} entries carry coefficient 1's ` +
               `scale / add` + (LM_OPTS.directional ? (withDir ? '' : ' (constant 0.6 for the rest)') : ', off (?dirlm=0)') +
-              (LM_OPTS.cycles ? `; Cycles bake: reconstruction ${lmDirMode()}, SH specular ${SH_SPEC.on ? shSpecVec(SH_SPEC).join(',') : 'off'}` : ''));
+              (LM_OPTS.cycles ? `; Cycles bake: reconstruction ${lmDirMode()}, SH specular ${SH_SPEC.on ? shSpecVec(SH_SPEC).join(',') + (SH_SPEC.aa ? ' (gate: AA roughness)' : '') : 'off'}` : ''));
   let lit = 0, skipped = 0;
   gltf.scene.traverse(mesh => {
     if (!mesh.isMesh) return;

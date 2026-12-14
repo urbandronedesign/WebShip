@@ -56,6 +56,7 @@ import { clusterInstancedMesh } from './instance_clusters.js';
 import { isLeafCard, CANOPY, canopyWeight } from './canopy.js';
 import { leafClass, A2C, useA2C } from './foliage.js';
 import { isFoliage } from './wind.js';
+import { WS_POS_VERT } from './lightmap_decode.js';
 import { isGrassMaterialName, thinHash, thinList, thinUntouched, thinUniformValues, patchThin, THIN_LIST } from './grass_thin.js';
 
 // ---- settings
@@ -325,9 +326,10 @@ export function patchImpostorShader(shader, { nearest = false } = {}) {
     .replace('#include <beginnormal_vertex>', IMP_VERT_BEGIN)
     .replace('#include <begin_vertex>', 'vec3 transformed = wsImpP;')
     .replace('#include <fog_vertex>', '#include <fog_vertex>' + IMP_VERT_END);
-  // lightmap.js's world position for the box-projected probe (modelMatrix x the geometry point; the meshes' own line)
-  const wsPos = 'vWsPos = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;';
-  if (v.includes(wsPos)) v = v.replace(wsPos, 'vWsPos = ( modelMatrix * ( uWsImpGeoInv * vec4( transformed, 1.0 ) ) ).xyz;');
+  // lightmap.js's world position for the box-projected probe (WS_POS_VERT): the card's point through its placement
+  // (wsImpPW = model x instance, as the card itself is drawn). It used to be modelMatrix x uWsImpGeoInv x the point,
+  // which left out the instance: every card reflected as if it stood at the mesh's origin.
+  if (v.includes(WS_POS_VERT)) v = v.replace(WS_POS_VERT, '\nvWsPos = ( wsImpPW * vec4( transformed, 1.0 ) ).xyz;');
   for (const x of ['#include <map_pars_fragment>', '#include <clipping_planes_fragment>', '#include <map_fragment>', '#include <normal_fragment_maps>']) need(f, x, 'the fragment shader');
   // after map_pars_fragment: the atlas sampler is three's `map`
   f = f.replace('#include <map_pars_fragment>', '#include <map_pars_fragment>' + IMP_FRAG_DECL)

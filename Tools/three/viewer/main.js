@@ -766,9 +766,10 @@ async function main() {
     Object.assign(PROBE_NORM, probeNormOptions(params.get('probenorm')));
     Object.assign(SPEC_AA, specAAOptions(params.get('specaa')));
     // C4 (Cycles lightmaps only): the directional term's reconstruction (?lmdir=0 at the geometric normal, =nl
-    // non-linear, =1 linear at the shading normal) and SH specular (?shspec=0 off, =k[,rough0,rough1[,share]])
+    // non-linear, =1 linear at the shading normal) and SH specular (?shspec=0 off, =k[,rough0,rough1[,share]]; ?shspecaa=1
+    // gates it on the specular-AA-widened roughness instead of the material's own, as C4 did)
     LM_OPTS.dirMode = lmDirParam(params.get('lmdir'));
-    Object.assign(SH_SPEC, shSpecOptions(params.get('shspec')));
+    Object.assign(SH_SPEC, shSpecOptions(params.get('shspec')), { aa: params.get('shspecaa') === '1' });
     console.log(`[webship] probe normalisation ${PROBE_NORM.on ? `on (ratio ${PROBE_NORM.lo}-${PROBE_NORM.hi}, glossy x${PROBE_NORM.glossy})` : 'off'}; ` +
       `specular AA ${SPEC_AA.on ? `on (sigma2 ${SPEC_AA.sigma2}, kappa ${SPEC_AA.kappa})` : 'off'}`);
     if (WGPU) { const n = await import('./lightmap_node.js'); n.setProbeNormNodeUniforms(); n.setSpecAANodeUniforms(); n.setShSpecNodeUniforms(); makeMat = n.makeNodeMaterial; }

@@ -183,9 +183,11 @@ if bpy is not None:
                         "lighting step does)")
         bpy.types.Scene.webship_bake_preset = bpy.props.EnumProperty(
             name="Bake preset", default="preview",
-            items=[("preview", "Preview", "64 samples: minutes, to judge the lightmap resolution"),
-                   ("production", "Production", "512 samples"),
-                   ("final", "Final", "2048 samples (the directional term comes later)")],
+            items=[("preview", "Preview", "64 samples, texel density by size bands: minutes, to judge the lightmap "
+                                          "resolution"),
+                   ("production", "Production", "512 samples, the light's direction, texel density by importance (where "
+                                                "the scene's cameras look and the light changes)"),
+                   ("final", "Final", "2048 samples, the light's direction, texel density by importance")],
             description="Cycles samples per texel for Bake lighting")
         for c in _classes:
             bpy.utils.register_class(c)

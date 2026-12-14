@@ -39,8 +39,9 @@ match (placements of bake.json -> nodes of the Unreal glTF export of the level i
   glass and emission-only objects (window glass, lamp shades) lose their lightmap (fallback "none": Cycles bakes no
   light on them, their own glass / emissive material and the viewer's fill draw them; a Lightmass map baked under
   other lights would be wrong there), camera-invisible helpers (a light portal) are not drawn (fallback "hidden").
-  Writes {gain, matched: [{node, name, key, atlas, scale_bias, texCoord}], unmatched_nodes, unused_placements,
-  counts}.  gain = intake blender_lights.per_watt: Cycles bakes Blender's units, the rest of the export (Lightmass
+  Writes {gain, matched: [{node, name, key, atlas, scale_bias, texCoord, [uv_repack]}], unmatched_nodes,
+  unused_placements, counts}.  L3: a placement baked with its charts scaled apart (bake.json uv_repack) is matched on
+  its ORIGINAL layout (uv_sig) and passes the per-chart map on (cycles_lightmaps.mjs / lightmap_repack.mjs).  gain = intake blender_lights.per_watt: Cycles bakes Blender's units, the rest of the export (Lightmass
   fallbacks, probes, sky) is in Unreal's, which the intake converted with per_watt (the six-way comparison's unit
   rule, PLAN_BLENDER_BAKE 6c): the encode multiplies by it so one exposure fits the whole scene.
 """
@@ -66,7 +67,7 @@ LIN_TOL = 1e-3
 BBOX_TOL = 2e-3          # metres, plus BBOX_REL of the box's largest side: the box only tells apart the parts of one
 BBOX_REL = 0.1           # instance at one matrix; it differs by millimetres when the bake's and the USD's evaluation do
 JOB_IGNORE = ("uv_cache", "out_dir", "oidn_dir")   # job keys that do not change the bake's result
-BAKE_REV = "C4-veg"      # the bake code's revision for the job (light_bake.py DEFAULT_JOB rev): a new one re-bakes
+BAKE_REV = "L3"          # the bake code's revision for the job (light_bake.py DEFAULT_JOB rev): a new one re-bakes
 
 
 # =============================================================================================== intake / plan
@@ -483,6 +484,8 @@ def match(js, bin_, bake: dict, unit=1.0) -> dict:
             row["new_entry"] = True
         if p.get("tiny"):                         # off the atlas: cycles_lightmaps.mjs gives it a constant tile
             row.update(tiny={"rgb": p["tiny"]["rgb"], "dir": p["tiny"]["dir"]}, by=row["by"] + "+tiny")
+        if p.get("uv_repack"):                    # L3: its charts were baked scaled apart; lightmap_repack.mjs maps
+            row["uv_repack"] = p["uv_repack"]     # the node's lightmap UVs the same way (matched on the original)
         matched.append(row)
     unmatched = []
     refused = {i: k for i, k in refused.items() if i not in used_n}

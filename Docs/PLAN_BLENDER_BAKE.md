@@ -470,7 +470,7 @@ nearly the same as the Cycles camera render; artefacts on the little meshes and 
 | --- | --- | --- |
 | L1 | **Camera look.** The add-on writes a `look` row in the sidecar: view transform, look, exposure, gamma, display device, curve mapping, white balance (5.x), and the compositor's glare/bloom if any. It also bakes a **3D LUT** of Blender's OCIO display chain (a 33³ cube through a log2 shaper over the scene-linear range, rendered by Blender itself, so any transform: Standard, Filmic, AgX + looks + curves is exact). The viewer applies exposure + the LUT as its tone mapping (`THREE.CustomToneMapping` on the material shaders: no extra pass, so it works in WebXR and on Quest), ACES kept for Twinmotion scenes. Desktop-only post (`post.js`): bloom/glare matching the compositor, optional. Viewer URL `?look=blender|aces`. | viewer still from renderCam *as the owner sees it* (no linear trick) vs the Cycles render: SSIM ≥ the linear shot's; median within 1/6 stop |
 | L2 | **Small meshes.** (a) A floor on texels per chart, not per tile: every UV island ≥ 4×4 texels at the placement's res, raising res (or merging tiny placements' tiles) until it holds; (b) placements under a size threshold (thumbtacks, paper balls, chair feet) baked to **vertex colours** (Cycles bakes to a colour attribute; exported as COLOR_1 and decoded like a lightmap texel) instead of a tile; (c) OIDN with **albedo + normal** auxiliary passes (edges preserved, no smear across charts), denoise per atlas with chart-aware padding; (d) no tile-mean fill inside charts. | the six-way crops of small props: SSIM per crop vs the Cycles render up; no blotch visible in a 2× crop review |
-| L3 | **Smarter texel density.** Texels go where they are seen and where the light changes: (a) *importance* = projected size from the visitor's places (the tour cameras, the play area's walk grid at eye height: solid angle per placement), (b) *light complexity* = a 16-spp pre-bake at a uniform low density measures each placement's irradiance gradient energy (sun streaks, contact shadows); (c) a greedy allocator spends the atlas budget (per profile: web / Quest) where the predicted error drops most per texel, within band floors/ceilings. Report: texels before/after per class, the 10 biggest movers and why. | same atlas budget, higher SSIM on the six-way view and on two extra tour views; no placement below its floor |
+| L3 | **Smarter texel density** (built 2026-12-14, see "L3 texel density"). Texels go where they are seen and where the light changes: (a) *importance* = projected size from the visitor's places (the tour cameras, the play area's walk grid at eye height: solid angle per placement), (b) *light complexity* = a 16-spp pre-bake at a uniform low density measures each placement's irradiance gradient energy (sun streaks, contact shadows); (c) a greedy allocator spends the atlas budget (per profile: web / Quest) where the predicted error drops most per texel, within band floors/ceilings. Report: texels before/after per class, the 10 biggest movers and why. | same atlas budget, higher SSIM on the six-way view and on two extra tour views; no placement below its floor |
 | L4 | **Contact AO / detail.** The bake already holds occlusion, so no separate AO is added on top by default (a doubled AO darkens). For texel-starved surfaces, an optional **detail-AO map per mesh** (short-range Cycles AO, 0.1–0.3 m, in the mesh's own UV, shared by its instances, high density because it is reused) multiplies only the *indirect* part in the viewer; on by profile, off on Quest by default. | contact shadows on chairs/desks visible at L2's density; no double darkening (median unchanged within 0.05 stop) |
 | L5 | **Reflections, robust (owner 2026-12-13: widened, after L2; built 2026-12-13, see L5 progress).** Correction: the viewer's probes are NOT Unreal captures; `probes.js` renders them at load from the lightmapped scene (6 views each, re-captured on a light/scenario switch), so with Cycles lightmaps they already see the Cycles-lit room. Weak points: placement is a floor grid (2-6 m cells, up to 24), probes see only lightmapped diffuse (no glossy interreflection, no lamps unless emissive), Quest has probes only (128 px), and reflections were never measured on their own. Steps: (a) **measure**: per-region score vs the Cycles render (floor, desk tops, chrome, window wall), SSR on/off, headset tier separately; (b) **Blender-authored probes**: Blender's light probe objects (sphere / cubemap) to the sidecar (position + influence box), plus an add-on auto-placer (one per room from Blender's geometry); the viewer's grid fills only rooms without one; (c) **Cycles-baked probes** at export: path-traced cubes (glossy, lamps, the real sky), HDR, compressed, pre-filtered per roughness, one set per light layer / scenario as the lightmaps; the in-viewer capture stays the fallback when a set is missing; (d) SSR (desktop) and mirrors kept, plus a check that probe and SSR agree in brightness where both are valid. Cost about 0.5-1.5 MB per probe (Quest 128 px about a quarter). | per-region SSIM on floor, desks and chrome up vs today's in-viewer probes; Quest tier scored separately; no visible probe/SSR seams |
 
@@ -1101,6 +1101,110 @@ pool): desktop 1.554 / 1.828 / 0.936 / 1.101 -> 1.541 / 1.812 / 0.934 / 1.096 ms
 -> 1.424 / 1.694 / 0.840 / 0.971 ms: no change (a turn costs nothing). Classroom (no lights.json sky; its hand-set portal
 sky keeps Rotation 0) and Serre (a Twinmotion sky with a sun pixel, not a Blender world) take no new path and no viewer
 file changed: unchanged by construction.
+
+### L3 texel density (2026-12-14): the band rule's atlases spent where they are seen and where the light changes
+
+The owner: "the texel density should be more intelligent". Until L3 a placement's tile followed its size and class only
+(`lightmap_uv.band_res`): the Pavilion's ground got 1.3 texels / m everywhere (the garden around the visitor is 1 % of its
+800 m plane, its UV chart held **1.06 %** of the square next to a horizon ring of 79 %), so plant and hedge shadows near
+the visitor were mush and the approach lawn read -0.44 stop.
+
+**Built** (`webship_export/texel_density.py`, wired in `light_bake.py` step 3; job `density` `importance` | `bands`, the
+Production and Final presets bake by importance, Preview by bands; `density_opts`, `views`; Tools/blender/README.md):
+- **Seen** = demand D, screen pixels per metre of surface: the scene's cameras (frustum weight 1, around them 0.35) and a
+  walk grid at the cameras' median height over their footprint + 4 m (0.5, every direction); D = w sqrt(cos) /
+  (distance x 0.0012 rad). No occlusion test.
+- **Light changes** = C, stops per metre: a **point pre-bake** (Cycles DIFFUSE into tiny invisible triangles, as X2's
+  volume; 1024 spp, 48 k points on the Pavilion, 94 k on the Classroom, 2-4 s) at clusters of 4 points per placement: a
+  point twice (the bake's noise) and two neighbours of the same orientation 5 cm - 1 m away. Two first versions were
+  wrong, measured: tangent-plane offsets left small / curved surfaces (26 % of the Classroom walls' offset points read 0,
+  inside geometry: 100+ stops / m on mouldings), and 1-2 cm spacings at 128-384 spp read 20-30 stops / m of pure noise on
+  plain boards. Now: neighbours from the placement's own surface samples, zero points dropped, the noise subtracted
+  (E[dl^2] = h^2 |grad|^2 / 2 + 2 sigma^2) and averaged over 3 clusters before the root.
+- **Error** of a placement at tile side r: sum over its candidate points (drawn by area x D^2 on placements over 8 m) of
+  a (C + 0.1) D g(t D), t = metres per texel there, g(x) = x^2 / (1 + x): edge pixels x blur pixels x contrast.
+- **Repack** (non-uniform UV scaling by chart; geometric splitting needs a re-export through Unreal, not done): a
+  placement that is its object's only one, at least 4 m, with 2-64 charts, scales its charts apart (density ~ (K_c /
+  A_c)^(1/3), none under 1/32 of the densest, shelf-packed, no rotation) when its predicted error drops by a quarter.
+  bake.json `uv_repack` (per chart: its ORIGINAL box, uv' = s uv + o, glTF convention); `cyclesmaps.py match` still pairs
+  on the original layout and passes it on; `Tools/three/lightmap_repack.mjs` (called by `cycles_lightmaps.mjs`) finds the
+  glTF's charts by equal UV corners across primitives, pairs them by box, rewrites the node's lightmap UVs into a new
+  accessor (a mesh shared with another node is copied); a node it cannot pair gets no Cycles lightmap and is listed. The
+  viewer, compress.mjs and lightmap*.js are untouched (the UVs arrive rewritten).
+- **Allocation**: per placement between its floor (its layout's `res_min`, where C1 planned the 2-texel margins; at most
+  2 halvings under the band rule) and its ceiling (8 x the band rule, the atlas side); the budget is the band rule's
+  ATLASES (same count and size; their free corner is spent too); greedy (best error drop per texel) and Lagrangian
+  (error + lam r^2, lam bisected), each packed into the band rule's atlases, the lowest predicted error wins with the
+  band rule as a candidate (never predicted worse). bake.json `density`: budget, method, texels per class, the 10 biggest
+  movers with D and C, repacks, pre-bake points, timings; per placement `density`. `BAKE_REV` "L3" (cyclesmaps.py): every
+  Cycles project bakes again at its next export.
+- Debug key `pack_shuffle` (the same allocation packed in another order): the control below.
+
+**Pavilion** (`<data_root>\exports\PavilionL3\`: a copy of PavilionSky's WebShip folder, re-encoded, `veg_vertex.mjs` again,
+compressed; shots on 8967; the source .blend and Unreal project untouched). Atlases **2048^2 + 2048 x 1024 before and
+after** (6.29 M texels); allocated 5.38 -> 6.29 M (the second atlas' free half used); 12 placements repacked: the
+ground (garden chart x 7.27 UV scale = 6.9 x its linear density, ~8 texels / m; the horizon ring x 0.31), the pavilion's
+walls and plinth (Cube.0xx: their seen faces up to 4-9 x); `Plane` (the pool basin) 512 -> 1024, the terrace walls 128 ->
+256; predicted error -33 %. Bake 362.7 s (band rule, same session) -> 372.8 s (analysis 5.0 s, the rest noise); download
+142.37 -> 143.45 MB (lightmaps UASTC 8.6 MB, more covered texels). Stops / SSIM, before (PavilionSky's export as shot
+by this viewer, = X3's numbers) -> L3:
+
+| camera | tier | whole | sunlit ground | shaded ground | paving | grass | hedges | shrubs | marble |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| approach | desktop | -0.03 / 0.762 -> +0.01 / **0.774** | +0.18 / 0.533 -> +0.19 / 0.544 | -0.37 / 0.611 -> **-0.09 / 0.818** | | **-0.44 / 0.454 -> +0.00 / 0.510** | -0.31 / 0.829 -> -0.07 / 0.871 | +0.12 / 0.549 -> +0.02 / 0.578 | -0.23 / 0.812 -> -0.21 / 0.811 |
+| approach | quest | -0.03 / 0.762 -> +0.01 / 0.775 | +0.18 / 0.533 -> +0.19 / 0.545 | -0.37 / 0.612 -> -0.09 / 0.818 | | -0.45 / 0.455 -> +0.00 / 0.510 | -0.31 / 0.829 -> -0.07 / 0.871 | +0.11 / 0.549 -> +0.01 / 0.578 | -0.23 / 0.813 -> -0.21 / 0.811 |
+| garden | desktop | +0.01 / 0.771 -> -0.01 / **0.781** | +0.11 / 0.719 -> +0.12 / 0.720 | +0.02 / 0.625 -> +0.03 / **0.718** | | +0.12 / 0.799 -> +0.13 / 0.801 | -0.12 / 0.873 -> -0.11 / 0.871 | +0.08 / 0.558 -> -0.05 / 0.590 | -0.14 / 0.797 -> -0.16 / 0.820 |
+| garden | quest | +0.01 / 0.771 -> -0.01 / 0.781 | +0.11 / 0.718 -> +0.12 / 0.720 | +0.02 / 0.625 -> +0.03 / 0.718 | | +0.12 / 0.798 -> +0.13 / 0.801 | -0.12 / 0.873 -> -0.11 / 0.871 | +0.07 / 0.558 -> -0.05 / 0.589 | -0.14 / 0.797 -> -0.16 / 0.820 |
+| terrace | desktop | -0.01 / 0.842 -> +0.00 / **0.865** | +0.07 / 0.673 -> +0.08 / 0.681 | -0.23 / 0.676 -> -0.29 / 0.727 | -0.10 / 0.710 -> **-0.01 / 0.740** | +0.07 / 0.666 -> +0.08 / 0.685 | +0.18 / 0.855 -> +0.09 / 0.897 | +0.01 / 0.693 -> -0.03 / 0.713 | |
+| terrace | quest | -0.01 / 0.842 -> +0.01 / 0.865 | +0.07 / 0.673 -> +0.08 / 0.681 | -0.23 / 0.676 -> -0.29 / 0.727 | -0.10 / 0.709 -> -0.01 / 0.740 | +0.07 / 0.666 -> +0.08 / 0.685 | +0.17 / 0.855 -> +0.09 / 0.897 | +0.00 / 0.692 -> -0.03 / 0.713 | |
+| pool | desktop | +0.34 / 0.700 -> +0.34 / 0.702 | | | | -0.05 / 0.840 -> -0.05 / 0.839 | | | +0.39 / 0.620 -> +0.42 / 0.637 |
+| pool | quest | +0.35 / 0.701 -> +0.35 / 0.703 | | | | -0.05 / 0.840 -> -0.05 / 0.839 | | | +0.38 / 0.619 -> +0.42 / 0.636 |
+
+Unlisted regions move <= 0.03 stop (glass -4.37 -> -4.39, travertine floor +0.59 -> +0.61, soffit +0.03 -> +0.04).
+**Gate, read honestly.** Met: the approach lawn strip **-0.44 -> +0.00 stop** (within +-0.25); ground / lawn / paving SSIM
+up on every camera and tier but the pool view's grass (0.840 -> 0.839, its lawn is the far ring seen at 30 m and more);
+the whole frame up everywhere (+0.002 to +0.023); same atlases. Not met: **terrace shaded ground -0.23 -> -0.29 stop**
+(0.06 over the 0.05 limit; SSIM 0.676 -> 0.727): the island tree's canopy shadow, which Cycles renders DAPPLED (light
+through the leaf gaps) and the bake at ~8 texels / m now resolves as a shape but not as dapples, so the box's median goes
+darker while its structure gets closer (crop row 6). Leaf-scale shadow is X1's (a sun shadowmask at 2-4 x density, or the
+near-field shadow map). **Near sun-shadow edges** (`<data_root>\exports\PavilionL3\sheets\shadow_edges_2x.png`: reference |
+before | L3, rows approach x3, garden x2, terrace x3, pool x2): the shrubs' and hedges' shadows on the lawn get a shape
+where the base had a broad smear or nothing (the base's 2 m-wide dark strip along the approach hedge is now a narrow
+contact shadow); the leaf dapples of the reference are still averaged; the pool rows are water (item W), unchanged.
+
+**Classroom** (`<data_root>\exports\ClassroomL3\`: a copy of ClassroomFidelity's WebShip folder; the .blend from the C4
+job, `sources\blender\classroom\src\classroom\classroom.blend`, with C3b's UV cache; every row through the same encode,
+default compress and viewer). One 2048^2 atlas before and after; allocated 3.65 -> 4.19 M texels (the atlas' free 13 %
+spent; structure 0.89 -> 1.30 M, props 2.75 -> 2.89 M); 1 repack (wall.012); the biggest movers: three walls 32 -> 128
+(D 157-240 px / m, C 15-30 stops / m: the window sun on them), wall.007 128 -> 512, two chair seats 32 -> 128; predicted
+error -48 %. Bake 91.8 s (band rule, same session; C4 83.9 s) -> 92.6-101 s (analysis 5-6 s). Download 23.17 -> 23.73 MB.
+renderCam, stops / SSIM:
+
+| desktop | whole | floor | desk tops | chrome legs | chrome frames | window wall | under desks | front wall | left wall | ceiling | crops mean |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| band rule (= C4 / Fidelity) | -0.097 / 0.7811 | -0.089 / 0.6812 | -0.128 / 0.8060 | +0.308 / 0.5338 | -0.042 / 0.6830 | -0.042 / 0.7476 | +0.122 / 0.5952 | -0.188 / 0.8744 | -0.058 / 0.8634 | +0.044 / 0.9131 | 0.7426 |
+| control: band rule packed otherwise (`pack_shuffle` 1 / 2) | -0.102 / 0.7785, -0.100 / 0.7803 | -0.106, -0.087 | -0.119, -0.139 | +0.274, +0.289 | -0.050, -0.047 | -0.053, -0.051 | +0.084, +0.100 | -0.181, -0.188 | -0.053, -0.066 | +0.043, +0.050 | 0.7411, 0.7415 |
+| first try: floors one halving under res_min | -0.049 / 0.7999 | -0.153 / 0.6774 | -0.130 / 0.8207 | +0.141 / 0.5426 | -0.084 / 0.6941 | +0.058 / 0.7972 | +0.015 / 0.5995 | -0.076 / 0.8847 | -0.003 / 0.8727 | +0.075 / 0.9270 | 0.7566 |
+| v3: floors at res_min, 2-50 cm spacing, 384 spp | -0.078 / 0.7925 | -0.110 / 0.6846 | -0.139 / 0.8136 | +0.240 / 0.5432 | -0.077 / 0.6917 | -0.033 / 0.8000 | +0.059 / 0.5936 | -0.170 / 0.8766 | -0.037 / 0.8665 | +0.038 / 0.9225 | 0.7510 |
+| **L3 (defaults)** | -0.078 / **0.7895** | -0.129 / 0.6808 | -0.136 / 0.8156 | +0.279 / 0.5328 | -0.045 / 0.6894 | -0.030 / 0.7950 | +0.089 / 0.5872 | -0.178 / 0.8732 | -0.088 / 0.8616 | +0.051 / 0.9225 | 0.7479 |
+| `?tier=quest`: band rule -> L3 | -0.096 / 0.7808 -> -0.077 / 0.7891 | -0.093 -> -0.137 | -0.116 -> -0.122 | +0.314 -> +0.285 | -0.042 -> -0.042 | -0.042 -> -0.031 | +0.125 -> +0.093 | -0.189 -> -0.178 | -0.059 -> -0.089 | +0.044 -> +0.051 | 0.7421 -> 0.7473 |
+
+**The control decides how to read this**: the SAME allocation packed in another order (Cycles' bake noise follows the
+texel's position, so every tile's denoised blotches change) moves the whole frame's SSIM by -0.001 to -0.003 and region
+medians by up to 0.04 stop (chrome legs +0.308 -> +0.274, under desks +0.122 -> +0.084). **Gate**: whole SSIM up
+(+0.0084 desktop, +0.0083 Quest: 3-4 x the control's spread; crops mean +0.005); no region worse by more than 0.03 stop
+but the **floor, -0.089 -> -0.129 (0.040)**, and the left wall at the limit (0.030): both within the reach of the bake's own
+noise (the control's floor -0.106) plus resolution: the floor box sits at a desk's foot, where higher-resolution chairs and
+desk shadows (the reference's shadows, softened by its depth of field) darken the median. The first try was better on the
+frame (0.7999) and worse on the chrome frames (-0.084): the chairs' thin chrome tubes (res_min 128, many charts) went to
+64, and their 1-texel margins bled, which the area-based model does not see: hence floors at res_min (`margin_drop` 0).
+
+Open: occlusion is not in D (a cupboard's inside counts as seen through its door: a multi-room interior would spend on
+rooms the visitor is not in; a BVH ray per cluster and view is ~3 M rays on the Classroom); no geometric chart
+splitting (a big single chart cannot get non-uniform density without a re-export through Unreal; a per-chart smooth
+warp of the UVs is possible in the same map format); the region medians' noise floor (+-0.04 stop at 512 spp) is the
+size of the Classroom gate itself; X1 builds on this allocation (its shadowmask atlas can take the same importance with
+the sun-only part of C).
 
 ## 7. Risks
 

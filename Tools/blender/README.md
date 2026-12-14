@@ -80,7 +80,7 @@ intake.json `lighting.baker` is `"cycles"`, bakes through this runner and encode
 format (`Tools/three/cycles_lightmaps.mjs`, matching in `Tools/three/cyclesmaps.py`; `Docs/THREE_VIEWER.md`).
 
 - Panel: **Bake** (Preview 64 / Production 512 / Final 2048 samples; Production and Final also bake the direction,
-  C4) and **Bake lighting (Cycles)**: saves a copy of
+  C4, and size the tiles by importance, L3 below) and **Bake lighting (Cycles)**: saves a copy of
   the file to a temp folder and runs the bake on it in a background Blender (`-b -Y --factory-startup`), progress in
   the status bar; output in `<folder>/cycles`.
 - Headless:
@@ -101,6 +101,9 @@ with an OpenImageDenoise that has the RTLightmap weights; else `WEBSHIP_OIDN_DIR
 object or its instancer, else a collection name, leave the atlas the same way, fitted to a 16-texel scratch tile; `atlas`: a
 tile each, as before; the Pavilion garden's 9.6 k plants took 95 % of the tile texels and quartered every other tile; the
 viewer lights plants with the vegetation volume below when the export has one, the constants stay its fallback),
+`density` (L3: `importance` | `bands`; null = the preset's: production and final `importance`, preview `bands`),
+`density_opts` (`texel_density.DEFAULTS` overrides), `views` (extra viewpoints `[{"pos": [x, y, z], "weight": w}]`,
+Blender world, besides the scene's cameras and their walk grid),
 `directional` (C4, MonoSH: three more bakes against normals tilted `dir_tilt` degrees, default 45, and
 `lightmaps/WSLM_<n>_dir.exr` = per texel the light's tangential gradient d, Blender world frame, and k = 1; null = the
 preset's: production and final), `rev`
@@ -110,7 +113,9 @@ layouts are put back on meshes of the same geometry instead of being made again;
 153 of 244 meshes cached, the rest changed by the export's material bake), `denoise`, `stitch`, `buried`, `normal_maps` (false: the
 irradiance ignores normal maps and bump), `previews`, and two debug keys: `keep_raw` (the atlas before denoising, and its
 scores; with `directional`, also `WSLM_<n>_nrm.exr`, the normals the solve used, and `WSLM_<n>_tilts.exr`, the four
-denoised luminances) and `lit_view` (the baked lighting rendered from the scene camera). Progress lines
+denoised luminances), `lit_view` (the baked lighting rendered from the scene camera) and `pack_shuffle` (a seed: tiles of
+equal size packed in another order, the same allocation elsewhere in the atlas; Cycles' bake noise follows the texel's
+position, so this measures how much a score moves from the bake's noise alone: L3's control). Progress lines
 `WEBSHIP_BLENDER_PROGRESS i/N phase`; the last line is `WEBSHIP_BLENDER_LIGHTBAKE PASS|FAIL`, PASS only once `bake.json`
 was written, read back and validated.
 
@@ -126,6 +131,29 @@ an Unreal Engine's in a child process), fill again, seam stitch, scores, EXR. Pl
 written), a NORMAL bake gives their texels' world normals, and `fit_tiny` keeps E(n) = rgb (1 + d . n) in bake.json
 (`tiny`: rgb, dir in Blender's world frame). Receivers: meshes with a diffuse material that the camera sees; metals bake as white diffuse; glass,
 emission-only and camera-invisible objects are not lightmapped but still light the scene.
+
+**Texel density (L3, `webship_export/texel_density.py`, `Docs/PLAN_BLENDER_BAKE.md` "L3 texel density").** With
+`density` `importance` the band rule's tiles are the BUDGET, not the answer: the same atlases (count and size; their free
+corner is spent too) are shared out where the visitor sees and where the light changes.
+- *Seen*: the scene's cameras (frustum weight 1, around them 0.35: a visitor turns) and a walk grid at the cameras'
+  median height over their footprint + 4 m (weight 0.5, every direction); demand D = screen pixels per metre of surface
+  = w sqrt(cos) / (distance x 0.0012 rad).  No occlusion test (a cupboard's inside counts as seen through its door).
+- *Light changes*: a point pre-bake (1024 samples, Cycles DIFFUSE into tiny invisible triangles) at clusters of 4 points
+  on each placement's surface (a point twice: the noise; two neighbours of the same orientation 5 cm - 1 m away);
+  C = |grad log2 L| in stops per metre, noise taken out, points inside geometry dropped.
+- *Error* of a placement at tile side r: sum over its candidate points (area-weighted, drawn by area x D^2 on big
+  surfaces) of a (C + 0.1) D g(t D), t = metres per texel there, g(x) = x^2 / (1 + x): the screen pixels an edge is
+  blurred over, x its contrast.
+- *Repack*: a placement that is its object's only one, at least 4 m across, with 2-64 UV charts, may scale its charts
+  apart (density per chart ~ (sum a (C + c0) D^2 / area)^(1/3), none under 1/32 of the densest, shelf-packed, no
+  rotation) when that cuts its predicted error by a quarter; bake.json `uv_repack` gives per chart its original box and
+  uv' = s uv + o (glTF convention), and the web export applies the same map to the node's lightmap UVs
+  (`Tools/three/lightmap_repack.mjs`; a node whose charts cannot all be paired gets no Cycles lightmap and is listed).
+- *Allocation*: per placement between its floor (its layout's `res_min`, never more than 2 halvings under the band rule)
+  and its ceiling (8 x the band rule, the atlas side); greedy and Lagrangian, each packed into the band rule's atlases,
+  the lowest predicted error wins with the band rule itself as a candidate.  bake.json `density`: budget, method, the
+  texels per class before / after, the 10 biggest movers with their D and C, the repacked placements, the pre-bake's
+  points and timings; per placement `density` (band_res, D, C, candidates, clusters).
 
 Out: `lightmaps/WSLM_<n>.exr` (linear half RGB, Blender's irradiance units), `WSLM_<n>_mask.png`,
 `WSLM_<n>_preview.png`, `bake.json`: per placement `key`, `object`, `instancer`, `persistent_id`, `prim` /
@@ -244,6 +272,8 @@ scenario) + `probes_blender/`. Last line `WEBSHIP_BLENDER_PROBES PASS|FAIL`. The
 python Tools/blender/tests/test_sidecar.py                                              # no Blender needed
 python Tools/blender/tests/test_lightmap_uv.py                                          # no Blender needed
 python Tools/blender/tests/test_light_bake.py                                           # no Blender needed
+python Tools/blender/tests/test_texel_density.py                                        # L3 allocation, packer, repack, no Blender
+blender -b -Y --factory-startup --python Tools/blender/tests/test_texel_density_blender.py --python-exit-code 1   # L3 end to end
 python Tools/blender/tests/test_look.py                                                 # look shaper, strip, PNG, no Blender
 python Tools/three/tests/test_cyclesmaps.py                                             # C3 matching + plan, no Blender
 blender -b -Y --factory-startup --python Tools/blender/tests/test_export.py             # builds a scene in code

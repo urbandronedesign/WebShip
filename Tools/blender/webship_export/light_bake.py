@@ -46,6 +46,7 @@ import sys
 import time
 
 from . import lightmap_uv as lmu
+from . import texel_density as td
 
 SCHEMA = 1
 KIND = "webship_cycles_lightmaps"
@@ -61,10 +62,13 @@ PASS_TAG = "WEBSHIP_BLENDER_LIGHTBAKE"
 PROGRESS_TAG = "WEBSHIP_BLENDER_PROGRESS"
 
 # BC5.  "directional" = C4's MonoSH term (three tilted bakes more: L0 colour + an L1 luminance direction per texel)
+# "density" = L3: "importance" spends the band rule's texels where the cameras / walk grid see them and the light
+# changes (texel_density.py: a point pre-bake, a greedy allocation, charts of a big surface scaled apart); "bands" = the
+# band rule alone (C1-C4), the Preview's: no pre-bake
 PRESETS = {
-    "preview": {"samples": 64, "directional": False, "label": "Preview"},
-    "production": {"samples": 512, "directional": True, "label": "Production"},
-    "final": {"samples": 2048, "directional": True, "label": "Final"},
+    "preview": {"samples": 64, "directional": False, "density": "bands", "label": "Preview"},
+    "production": {"samples": 512, "directional": True, "density": "importance", "label": "Production"},
+    "final": {"samples": 2048, "directional": True, "density": "importance", "label": "Final"},
 }
 GPU_ORDER = ("OPTIX", "CUDA", "HIP", "ONEAPI", "METAL")
 DENOISERS = ("RT", "RTLightmap")
@@ -134,6 +138,13 @@ DEFAULT_JOB = {
                                   # changes the job, so the step bakes again after the bake code changed)
     "uv_cache": None,             # the export's wsLightmap_cache.json (or its folder): its layouts are put back on the
                                   # same geometry instead of being made again (C3: ~108 s on the Classroom)
+    "density": None,              # L3: "importance" | "bands" (None: the preset's; texel_density.py)
+    "density_opts": None,         # L3: texel_density.DEFAULTS overrides
+    "views": None,                # L3: extra viewpoints [{"pos": [x, y, z] Blender world, "weight": w}] besides the
+                                  # scene's cameras and their walk grid
+    "pack_shuffle": 0,            # debug (L3's control): > 0 packs tiles of equal size in an order seeded by it, so
+                                  # the same allocation lands elsewhere in the atlas: Cycles' bake noise follows the
+                                  # texel's position, this measures how much a region moves from that alone
 }
 
 
@@ -214,6 +225,18 @@ def job_from(data):
         probs.append("dir_tilt must be a number")
     if job["lightmap_mode"] not in ("auto", "refresh"):
         probs.append("lightmap_mode %r: auto or refresh" % job["lightmap_mode"])
+    if job["density"] is not None and job["density"] not in td.MODES:
+        probs.append("density %r: one of %s (or null: the preset's)" % (job["density"], ", ".join(td.MODES)))
+    probs.extend(td.opts_from(job["density_opts"])[1])
+    try:
+        job["pack_shuffle"] = int(job["pack_shuffle"] or 0)
+    except (TypeError, ValueError):
+        probs.append("pack_shuffle must be an integer")
+    if job["views"] is not None:
+        if not isinstance(job["views"], list) or not all(
+                isinstance(v, dict) and isinstance(v.get("pos"), list) and len(v["pos"]) == 3 and all(map(_num, v["pos"]))
+                for v in job["views"]):
+            probs.append("views: a list of {\"pos\": [x, y, z], \"weight\": w}")
     try:
         lmu.settings_from(job["lightmaps"])
     except (ValueError, AttributeError, TypeError) as e:
@@ -223,6 +246,11 @@ def job_from(data):
 
 def samples_of(job):
     return int(job["samples"]) if job.get("samples") else PRESETS[job["preset"]]["samples"]
+
+
+def density_of(job):
+    """L3: this job's texel density mode: the job's own, else the preset's."""
+    return job["density"] if job.get("density") else PRESETS[job["preset"]].get("density", "bands")
 
 
 def directional_of(job):
@@ -450,6 +478,22 @@ def validate_bake(d, out_dir=None):
                 p.append("%s: scale_bias (%s) %s, expected %s" % (tag, name, got, want[name]))
         alloc += w * h
         rects.setdefault(a, []).append((x, y, w, h, j))
+        rp = r.get("uv_repack")
+        if rp is not None:                            # L3: the charts' map must keep every chart inside the square
+            ch = rp.get("charts") if isinstance(rp, dict) else None
+            if not isinstance(ch, list) or len(ch) < 2 or not all(
+                    isinstance(c, dict) and isinstance(c.get("box"), list) and len(c["box"]) == 4 and all(map(_num, c["box"]))
+                    and _num(c.get("s")) and c["s"] > 0 and isinstance(c.get("o"), list) and len(c["o"]) == 2
+                    and all(map(_num, c["o"])) for c in ch) or not _num(rp.get("tol")):
+                p.append("%s: uv_repack needs tol and 2+ charts {box, s, o}" % tag)
+            else:
+                for c in ch:
+                    b, s_, o = c["box"], c["s"], c["o"]
+                    lo = (s_ * b[0] + o[0], s_ * b[1] + o[1])
+                    hi = (s_ * b[2] + o[0], s_ * b[3] + o[1])
+                    if min(lo) < -1e-4 or max(hi) > 1.0 + 1e-4:
+                        p.append("%s: uv_repack moves chart %s outside the UV square" % (tag, b))
+                        break
     for a, rs in rects.items():                       # no two tiles overlap (sweep on x)
         rs.sort()
         active = []
@@ -1650,6 +1694,92 @@ def _predicted_prims(o_src, inst):
     return None, sc.prim_path(ex.ROOT_PRIM, ex._chain(o_src))
 
 
+def _importance(scene, vl, job, pls, main, band, rows, templates, unit, report, log):
+    """L3 (texel_density.py) over the main placements: views, candidates, the point pre-bake, the error model, chart
+    repacks of single placements, the greedy allocation within the band rule's atlases.  Sets p["repack"] on the
+    placements whose charts move; returns (res list, the bake.json `density` block)."""
+    import time
+    np = _np()
+    opts, _ = td.opts_from(job.get("density_opts"))
+    t0 = time.time()
+    views, vinfo = td.scene_views(scene, opts, job.get("views"))
+    if not views:
+        report["warnings"].append("texel density (L3): no camera and no job view, the band rule kept")
+        return band, {"mode": "bands", "why": "no camera and no job view"}
+    count = {}
+    for p in pls:
+        count[p["src"]] = count.get(p["src"], 0) + 1
+    tris = {}
+    items = []
+    for p in main:
+        if p["src"] not in tris:
+            tris[p["src"]] = td.mesh_tris(templates[p["src"]][0], lmu.LM_UV)
+        items.append({"key": p["key"], "src": p["src"], "tris": tris[p["src"]], "matrix": p["matrix"],
+                      "size_m": p["size_m"], "single": count[p["src"]] == 1})
+    ready = []
+
+    def device_ready():
+        if not ready:
+            scene.render.engine = "CYCLES"
+            setup_device(scene, job["device"], {"warnings": []})
+            ready.append(True)
+    rows_d, t = td.analyse(scene, vl, items, views, opts, unit, log=log, device_ready=device_ready)
+    res_min = [int(rows[p["mesh"]]["res_min"]) for p in main]
+
+    def pack(rs):
+        return pack_tiles(rs, job["atlas_max"])
+    _, base_shapes = pack(band)
+    res, repacks, info = td.plan(rows_d, band, res_min, job["atlas_max"], opts, pack, base_shapes, lmu.MARGIN_TEXELS)
+    n_rep = 0
+    for p, it, rp, row, rm in zip(main, items, repacks, rows_d, res_min):
+        if rp is None:
+            continue
+        lab = row["charts"][0]
+        _, _, loops = it["tris"]
+        lab_loops = np.full(len(templates[p["src"]][0].loops), -1, np.int64)
+        lab_loops[loops.ravel()] = np.repeat(lab, 3)
+        # the web export finds each chart of the glTF's lightmap UVs by its box: a quarter texel at the layout's res_min
+        # (the charts are MARGIN_TEXELS apart there)
+        p["repack"] = {"xf": rp["xf"], "loops": lab_loops, "k": rp["k"], "boxes": rp["boxes"],
+                       "tol": round(0.25 / max(rm - 2 * PAD, 1), 6),
+                       "err_band": rp["err_band"], "err_repack": rp["err_repack"], "charts": rp["charts"]}
+        n_rep += 1
+    # per class (lightmap_uv.class_of: structure / prop by the placed size) the texels before / after
+    by_class = {}
+    for p, b, r in zip(main, band, res):
+        c = by_class.setdefault(lmu.class_of(p["size_m"], lmu.settings_from(job["lightmaps"])),
+                                {"placements": 0, "texels_band": 0, "texels": 0})
+        c["placements"] += 1
+        c["texels_band"] += int(b) ** 2
+        c["texels"] += int(r) ** 2
+    for p, row, b, r in zip(main, rows_d, band, res):
+        p["density"] = {"band_res": int(b), "D_px_per_m": round(row["D_mean"], 2),
+                        "C_stops_per_m": round(row["C_mean"], 4), "candidates": row["n_cand"],
+                        "clusters": row["n_clusters"]}
+    keys = [p["key"] for p in main]
+    block = {"mode": "importance", "opts": {k: v for k, v in opts.items()},
+             "views": {"cameras": vinfo["cameras"], "walk_points": vinfo["walk"], "extra": vinfo["extra"]},
+             "budget": info["budget"], "budget_used": info["budget_used"], "tries": info["tries"],
+             "method": info["method"],
+             "texels_band": info["texels_band"], "texels": info["texels"],
+             "atlases_band": info["base_shapes"], "atlases": info["shapes"],
+             "error_band": round(info["error_band"], 4), "error": round(info["error"], 4),
+             "repacked": [{"key": p["key"], "charts": p["repack"]["charts"],
+                           "scales": [round(x[0], 5) for x in p["repack"]["xf"]],
+                           "err_band": round(p["repack"]["err_band"], 4), "err_repack": round(p["repack"]["err_repack"], 4)}
+                          for p in main if p.get("repack")],
+             "by_class": by_class, "movers": td.movers(keys, band, res, rows_d),
+             "pre_bake": {"points": t["points"], "samples": opts["samples"], "luminance_floor": round(t["floor"], 6)},
+             "times": {"sample": t["sample"], "prebake": t["prebake"], "model": t["model"],
+                       "total": round(time.time() - t0, 2)}}
+    log("texel density (L3): %d views (%d cameras, %d walk), %d pre-bake points, %d placements, %d repacked; texels "
+        "%d -> %d (budget %d), predicted error %.4g -> %.4g, atlases %s -> %s, %.1f s" % (
+            len(views), len(vinfo["cameras"]), vinfo["walk"], t["points"], len(main), n_rep, info["texels_band"],
+            info["texels"], info["budget"], info["error_band"], info["error"], info["base_shapes"], info["shapes"],
+            time.time() - t0))
+    return res, block
+
+
 def bake(job, log=print, allow_interactive=False):
     """Run a light bake job (job_from's dict) on the current file.  Writes <out_dir>/bake.json and the atlases;
     returns (bake dict, problems).  The scene is changed and never restored: run it headless (bake_blend.py) or in
@@ -1814,6 +1944,27 @@ def bake(job, log=print, allow_interactive=False):
     if scale < job["resolution_scale"]:
         report["warnings"].append("texel budget %d exceeded: every tile scaled by %g (margins may fall under %d "
                                   "texels)" % (job["texel_budget"], scale, lmu.MARGIN_TEXELS))
+    density = density_of(job)
+    dens = None
+    if density == "importance":
+        # L3: the band rule's allocation is the budget; the analysis moves its texels (texel_density.py)
+        progress(4, NPH, "texel density")
+        try:
+            res_list, dens = _importance(scene, vl, job, pls, main, res_list, rows, templates, unit, report, log)
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            report["warnings"].append("texel density (L3) failed, the band rule kept: %s: %s" % (type(e).__name__, e))
+            for p in main:
+                p.pop("repack", None)
+            dens = {"mode": "bands", "failed": "%s: %s" % (type(e).__name__, e)}
+        phase("density")
+    if job.get("pack_shuffle"):
+        import random
+        order = list(range(len(main)))
+        random.Random(int(job["pack_shuffle"])).shuffle(order)
+        main = [main[i] for i in order]
+        res_list = [res_list[i] for i in order]
     places, shapes = pack_tiles(res_list, job["atlas_max"])
     n_real = len(shapes)
     tiny_res = [min(scaled_res(p["res_band"], scale, job["atlas_max"]), VEG_SCRATCH_RES) if p["veg"] else
@@ -1876,8 +2027,6 @@ def bake(job, log=print, allow_interactive=False):
                                # channel and the box Unreal exported: the USD holds the evaluated mesh)
     for p in pls:
         tm, o, base = templates[p["src"]]
-        if p["src"] not in seams:
-            seams[p["src"]] = _seams(tm)
         if base.name not in hashes:
             hashes[base.name] = _uv_hash(base)
             sigs[base.name] = lmu.signature_of(base)
@@ -1887,6 +2036,13 @@ def bake(job, log=print, allow_interactive=False):
             tm.vertices.foreach_get("co", co)
             co = co.reshape(-1, 3)
             tbbs[p["src"]] = [[round(float(v), 5) for v in co.min(axis=0)], [round(float(v), 5) for v in co.max(axis=0)]]
+            if p.get("repack"):
+                # L3: the only placement of its object, its charts scaled apart: the template's wsLightmap (a bake-only
+                # copy) takes the new layout AFTER the signature above (the web export matches the layout Unreal
+                # exported, then applies the same per-chart map to it: cycles_lightmaps.mjs) and BEFORE the seams
+                td.apply_repack(tm, lmu.LM_UV, p["repack"]["loops"], p["repack"]["xf"])
+        if p["src"] not in seams:
+            seams[p["src"]] = _seams(tm)
         p["uv_sig"], p["bbox"] = tsigs[p["src"]], tbbs[p["src"]]
         me = tm.copy()
         me.materials.clear()
@@ -2213,7 +2369,10 @@ def bake(job, log=print, allow_interactive=False):
             "covered": fr.get("covered", 0), "black_share": _r(fr.get("black_share")), "noise": _r(fr.get("noise")),
             "lum_p50": _r(fr.get("p50")), "lum_p95": _r(fr.get("p95")),
             "hq_black_share": _r(hr.get("black_share")), "hq_noise": _r(hr.get("noise")),
-            "uv_sig": p.get("uv_sig"), "bbox": p.get("bbox")})
+            "uv_sig": p.get("uv_sig"), "bbox": p.get("bbox"),
+            "density": p.get("density"),
+            "uv_repack": ({"charts": td.repack_gltf(p["repack"]["boxes"], p["repack"]["xf"]), "tol": p["repack"]["tol"],
+                           "k": round(p["repack"]["k"], 6)} if p.get("repack") and not tiny_row else None)})
     meshes = {}
     for p in pls:
         row = rows[p["mesh"]]
@@ -2252,7 +2411,12 @@ def bake(job, log=print, allow_interactive=False):
                         "degrees, the same denoise)",
             "tiny": "a placement under settings.tiny_m: no tile (atlas / tile / scale_bias null, res 0); its irradiance "
                     "E(n) = rgb x (1 + dir . n), rgb in the atlases' units, dir in Blender's world frame (n = the "
-                    "world normal), fitted to a scratch bake of scratch_res texels (light_bake.fit_tiny)"},
+                    "world normal), fitted to a scratch bake of scratch_res texels (light_bake.fit_tiny)",
+            "uv_repack": "L3, per placement or null: its lightmap UV charts scaled apart (texel_density.py); per chart "
+                         "box = the chart's box in the ORIGINAL layout (glTF convention, v down) and uv' = s uv + o; "
+                         "the tile (scale_bias) holds uv'.  The web export finds each glTF chart by its box (within "
+                         "tol) and rewrites the node's lightmap UVs (cycles_lightmaps.mjs); uv_sig stays the original "
+                         "layout's"},
         "settings": {"atlas_max": job["atlas_max"], "texel_budget": job["texel_budget"],
                      "resolution_scale": job["resolution_scale"], "applied_scale": scale, "padding_texels": PAD,
                      "dilate_steps": DILATE_STEPS, "stitch": bool(job["stitch"]),
@@ -2264,6 +2428,7 @@ def bake(job, log=print, allow_interactive=False):
                      "denoise_guard": DENOISE_GUARD, "tiny_m": job["tiny_m"], "tiny_tile": TINY_TILE,
                      "vegetation": job["vegetation"],
                      "dir_tilt": job["dir_tilt"] if tilts is not None else None,
+                     "density": (dens or {}).get("mode", density),
                      "lightmaps": cfg, "lightmap_mode": job["lightmap_mode"],
                      "cycles": {"max_bounces": cy.max_bounces, "diffuse_bounces": cy.diffuse_bounces,
                                 "glossy_bounces": cy.glossy_bounces,
@@ -2290,6 +2455,7 @@ def bake(job, log=print, allow_interactive=False):
                     "how": "lightmap_audit.mjs's black share and noise per placement on the texels a triangle covers "
                            "(medians over placements); float = the EXR as written, hq = after C3's HQ encode as the "
                            "audit decodes it (simulated, spike encode_hq.py)"},
+        "density": dens,
         "times": T, "warnings": report["warnings"],
     }
     problems = validate_bake(d, out_dir)

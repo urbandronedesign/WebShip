@@ -976,6 +976,90 @@ ground +0.07 to +0.18, paving -0.12.
 baseline ran them through a worktree wrapper. Until the engine's copy is synced, export-all and tm-step reproduce the
 black sky and the 17.6 M-triangle collision.
 
+### X2 vegetation (2026-12-14): irradiance volume, vertex sky occlusion, MB-foliage, MB-procedural
+
+Gaps 3 and 5 of the exterior baseline, on a copy of the Pavilion garden (`<data_root>\exports\PavilionVeg\`: the whole chain
+again, Blender export -> Unreal -> export-all + the new step; shots, sheets and logs there).
+
+**Built.**
+- **X2, the volume** (`webship_export/veg_volume.py` + `veg_place.py`, runner `Tools/blender/vegvolume_blend.py`, export-all
+  step `vegvolume` = `Tools/three/veg_volume.py` plan / stamp + `veg_vertex.mjs`; viewer `vegetation.js`): a grid of
+  irradiance probes over every plant, two cascades (0.5 m over the play zone's near box up to 6 m, 1 m over the site's
+  plants), baked by Cycles in one DIFFUSE bake of a mesh of invisible 4 mm triangles (14 directions a probe, colour
+  attribute per corner: the scene's lights, world and 4 diffuse bounces, the plants included) + a small sun-only bake for
+  the sun's visibility V. The fit keeps the ambient as a colour and a luminance L1 direction after taking the sun's direct
+  share out; the viewer adds the sun back analytically (`E = rgb (1 + d . n) + sun V max(0, n . s)`), lights the back of a
+  leaf with the same at -n times the material's translucency (read off the Blender tree: Poly Haven's Translucent weight,
+  0.3-1 on leaves, 0 on bark) and skips three's directional lights, the plant's lightmap constant, the fill and the SH.
+  One RGBA8 3D texture (sqrt colour + V, direction), two trilinear fetches a pixel, no pass: WebXR / Quest alike. Plants
+  are found by material stem (`MI_<blender material>[_v<n>]...`), so the 9 trees without a lightmap layout take the same path.
+  Probes inside solid geometry (a ray up meets a face facing up: under the ground, inside the podium or a hedge) are
+  filled from their valid neighbours (78.9 k of 254 k on the Pavilion).
+- **Per-vertex sky occlusion**: each plant mesh of the export's scene.glb rebuilt in Blender (one per distinct geometry: the
+  jacaranda's 4 material variants share one), its cut-outs as transparency, white world, DIFFUSE direct per vertex on each
+  face side, smoothed (two 1-ring passes) and kept at 16 levels -> `_WS_VEGAO` (VEC2 u8, stride 4) in scene.glb, carried by
+  compress (dedup keeps one accessor per geometry). The viewer applies it x 0.8 (`?vegao=`): at 1 the crowns read 0.46-0.52
+  stop under Cycles (the probes inside a crown already hold part of what the vertex sees), at 0 0.29-0.92 over.
+- **MB-foliage / MB-procedural, one cause**: an atlas ("mesh" mode) evaluated the material through the ATLAS being baked
+  into (it is the render-active UV map while it bakes): the jacaranda's leaf texture came out spread over its atlas (random
+  alpha per leaf: glass in Unreal), the hedges' metre-scale UV noise as four blobs per hedge. `material_bake.py`: (a)
+  `pin_uv`: implicit UV references read the mesh's own map; (b) mixed meshes: only the mesh-mode slots go into the atlas, the
+  others keep their material and their own UVs in the atlas map (the jacaranda's trunk atlas next to its UV-mode leaves);
+  (c) an atlas whose smart project covers < 35 % of the square is laid out again by Lightmap Pack (hedges: 8-18 % -> 80-90 %);
+  (d) view-dependent coordinates (the leaves' Camera-space colour noise) are frozen to their mean instead of forcing an
+  atlas; (e) an Attribute node reading a UV map by name (the pine) is a UV coordinate; (f) a UV-mode cut-out keeps its
+  source image's size (1024: the density rule gave 256). BAKE_VERSION 8. The jacaranda, island tree and pine leaves are
+  now 1024 px UV-mode cut-outs (opacity mean 0.23-0.25, binary): **M_WS_Masked**, alpha-to-coverage with MSAA; the hedges'
+  2048 atlases hold the noise at ~50 texels / m.
+
+**Measured** (the four reference cameras, 1280 x 720, `score_regions.mjs`, stops of the median / SSIM; baseline = the
+exterior baseline's final shots; after = the X2 export, default viewer). Desktop:
+
+| camera | whole | tree canopy | shrubs | hedges | grass |
+| --- | --- | --- | --- | --- | --- |
+| approach | -0.01 / 0.676 -> -0.06 / 0.762 | +1.06 / 0.493 -> **-0.11 / 0.698** | -1.03 / 0.343 -> **+0.12 / 0.549** | -0.23 / 0.638 -> **-0.31 / 0.829** | -0.44 / 0.357 -> -0.44 / 0.454 |
+| garden | +0.19 / 0.665 -> +0.16 / 0.765 | +1.07 / 0.511 -> **+0.10 / 0.737** | -0.17 / 0.374 -> **+0.08 / 0.558** | -0.61 / 0.460 -> **-0.12 / 0.873** | +0.12 / 0.747 -> **+0.12 / 0.799** |
+| terrace | +0.44 / 0.703 -> +0.39 / 0.802 | +1.24 / 0.553 -> +0.90 / **0.751** | -0.23 / 0.532 -> **+0.01 / 0.693** | -0.32 / 0.743 -> **+0.18 / 0.855** | +0.08 / 0.600 -> **+0.07 / 0.666** |
+| pool (Camera) | +0.89 / 0.674 -> +0.90 / 0.693 | +0.45 / 0.646 -> +0.46 / 0.609 | | | +0.24 / 0.386 -> **-0.05 / 0.825** |
+
+The `?tier=quest` rows equal these within 0.01 stop / 0.006 SSIM (shrubs 0.549 / 0.558 / 0.692; the glass of the pool view
+-1.62 against -1.91, SSR off as before). Plant pixels alone (the canopy boxes without the pixels that are sky in the
+reference or the shot): approach +1.52 -> **-0.14**, garden +1.58 -> **-0.22**, terrace +1.78 -> **-0.31**, pool +0.39 ->
+**+0.37** (both tiers). The four regions' SSIM rise on every camera (+0.05 to +0.44) but the pool view's canopy (-0.037).
+
+**Gate, read honestly.** Met: shrubs, hedges on every camera (|stops| <= 0.31, SSIM +0.11 to +0.41); grass on three
+cameras; canopy on approach and garden; Quest moves the same way. Not met: (1) **terrace canopy +0.90**: the box is half
+sky and the viewer's sky is +1.24 stop over the render's (gap 4, X3); its plant pixels are -0.31. (2) **pool-view canopy
++0.46 / SSIM 0.609** (baseline +0.45 / 0.646): far jacarandas, plant pixels +0.37; the SSIM loss is the masked leaflets'
+sub-pixel speckle against the render's smooth crown (the baseline's glass leaves were smooth and wrong: translucent, the
+sky through them). (3) **approach grass -0.44** (baseline -0.44): the box is lawn, a lightmapped surface, darker in a strip
+along the hedge (the 1.3 texel / m ground lightmap: X1), the clumps in it do not move the median. Other regions worse by
+more than 0.05 stop: **terrace shaded ground** +0.17 -> -0.23 (the island tree's trunk base, over-bright under the unlit
+fill before, now under the tree's own shade) and **pool-view glass** -1.80 -> -1.91 desktop / -1.53 -> -1.62 Quest (the
+garden seen through and reflected in the glass, now darker; the glass itself is item G). Everything else within 0.02 or
+closer to the render (approach shaded ground -0.52 -> -0.37, hills +0.11 -> -0.05).
+
+**Cost.** GPU per frame (timer query, 300 frames, two runs, RTX 5090, 1280 x 720; approach / garden / terrace / pool):
+desktop 1.90 / 2.20 / 1.10 / 1.31 (baseline) -> 1.55 / 1.82 / 0.93 / 1.10 ms; Quest tier 1.78 / 2.05 / 1.02 / 1.17 ->
+1.43 / 1.69 / 0.85 / 0.98 ms (the same export with `?veg=0`: 1.98 / 2.26 / 1.23 / 1.39 and 1.85 / 2.10 / 1.14 / 1.28: the
+masked leaves cost 0.1 ms over the glass ones, the volume path saves 0.3-0.45 ms: no bicubic lightmap decode, shadow-map
+lookup or SH on plants). Download 176.33 -> 176.43 MB desktop, 153.80 -> 153.89 MB Quest tier: the volume +2.17 MB, the
+occlusion attribute +2.69 MB (2.88 M distinct vertices, 0.9 byte each), the material bake's fix -4.8 MB (the jacaranda's
+four 2048 atlases gone; its leaves 1024 UV-mode maps). Load 7.6 -> 4.6 s desktop, 5.6 -> 3.9 s Quest tier (no live probe
+SH for the 9 trees). Bake: the step `vegvolume` 70 s (Blender 65: validity 10, volume 14, sun 2, vertex occlusion 38);
+the Blender export 506 s (material bake 226 s, uncached; baseline 280).
+
+**Classroom / Serre.** Their exports have no `vegetation.json`: the viewer's path is unchanged. Classroom renderCam
+(ClassroomFidelity working copy) pixel-identical to the HEAD viewer on both tiers: -0.096 / 0.7811 desktop, -0.096 /
+0.7807 Quest. Serre_GRP01 start view pixel-identical on both tiers. The material bake's fix applies at the next Blender
+export: the Classroom has 23 mesh-mode materials (vertex colour `Col` + images: desks, floor planks, door, windows) whose
+atlases will then sample their textures at the mesh's own UVs (today: the image spread over the atlas) and keep their
+Principled / UV-mode slots out of the atlas: a correction, not measured on the Classroom here.
+
+Open: the sky (X3) decides the canopy boxes' medians; leaf speckle at distance (a prefiltered impostor or a coverage
+bias for the far mips); the lawn's shade strip (X1); the vertex occlusion's 2.7 MB could drop to a per-plant local grid;
+WebGPU (`?post=`) keeps the constants.
+
 ## 7. Risks
 
 - **Bake time.** Per-object Cycles bakes with high samples on hundreds of placements: mitigated by density bands,

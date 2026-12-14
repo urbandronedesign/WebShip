@@ -48,6 +48,7 @@ import { loadLook, installLook, lookMode } from './look.js';
 import { SSR_OPTS, ssrOptions, ssrRoughParam, createSSR } from './ssr.js';
 import { GLASS_OPTS, transparentSortFor } from './transparency.js';
 import { decodePose } from './pose.js';
+import { VEG, vegOptions, loadVegetation, prepareVegetation } from './vegetation.js';
 import { NATIVE_PATHS, PAGE_FEATURES, XR_OPTIONAL_FEATURES, nativeUa, nativeControllerProfiles } from './native.js';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 
@@ -814,6 +815,19 @@ async function main() {
     Object.assign(LEAF_VAR_OPTS, leafVarOptions(params.get('leafvar')));   // ?leafvar=0 off, ?leafvar=<k> scales the amplitudes
     // ?canopy=0: the leaf cards' own normals (no canopy normal); ?canopy=<k> every class's weight, ?canopy=<leaf>,<grass>
     Object.assign(CANOPY_OPTS, canopyOptions(WGPU ? '0' : params.get('canopy')));
+    // a Blender scene's plants lit by the Cycles-baked irradiance volume (vegetation.js, Docs/PLAN_BLENDER_BAKE.md X2):
+    // vegetation.json + vegetation/volume.bin beside the scene; ?veg=0 off, ?vegao=<k>[,n] the vertex occlusion's strength (,n: over its material's mean),
+    // ?vegtrans=<k> x the leaves' translucency. WebGL only (the WebGPU path keeps the bake's per-plant constants)
+    const vo = vegOptions(WGPU ? '0' : params.get('veg'), params.get('vegao'), params.get('vegtrans'));
+    VEG.aoK = vo.aoK; VEG.aoNorm = vo.aoNorm; VEG.transK = vo.transK;
+    if (vo.on) {
+      try {
+        if (await loadVegetation('scene/')) {
+          const pv = prepareVegetation(sg.scene);
+          console.log(`[webship] vegetation: ${pv.meshes} plant meshes, ${pv.withAo} with vertex occlusion`);
+        }
+      } catch (err) { console.warn('[webship] vegetation volume not loaded', err); }
+    }
     const r = await applyEpicLightmaps(sg, makeMat);
     vegSide = sideUrl; vegKtx2 = ktx2; vegParser = sg.parser;
     litEntries = r.entries;

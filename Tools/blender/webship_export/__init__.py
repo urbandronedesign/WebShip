@@ -5,9 +5,9 @@ The work lives in `exporter.py`, `material_bake.py`, `lightmap_uv.py`, `light_ba
 Tools/blender/bake_blend.py (the light bake; the button runs the same code in a background Blender).
 """
 bl_info = {
-    "name": "WebShip Export",
+    "name": "WebShip for Blender",
     "author": "WebShip",
-    "version": (0, 2, 0),
+    "version": (0, 3, 0),
     "blender": (4, 2, 0),
     "location": "3D View > Sidebar > WebShip",
     "description": "Export the scene to USD plus a sidecar for WebShip",

@@ -1,9 +1,9 @@
 schema_version = "1.0.0"
 
 id = "webship_export"
-version = "0.2.0"
-name = "WebShip Export"
-tagline = "Export the scene to USD plus a sidecar for WebShip"
+version = "0.3.0"
+name = "WebShip for Blender"
+tagline = "Export, material bake and Cycles lightmaps for WebShip"
 maintainer = "WebShip <noreply@example.com>"
 type = "add-on"
 

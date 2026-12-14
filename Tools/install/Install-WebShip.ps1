@@ -12,7 +12,7 @@
                    the line says what to install (Epic gives no silent install: this script never installs them)
     2  winget      Git.Git, OpenJS.NodeJS.LTS, 7zip.7zip, Google.Chrome, Google.PlatformTools, Gyan.FFmpeg,
                    BlenderFoundation.Blender (--exact ids; Chrome, platform-tools, FFmpeg and Blender are optional), then the
-                   WebShip Export add-on into every Blender 4.2+ found (blender --command extension install-file)
+                   WebShip for Blender add-on into every Blender 4.2+ found (blender --command extension install-file)
     3  toolkit     already in place (this script runs from it): Tools\webship.ps1 verified
     4  engine plugin + template   <toolkit>\Plugins\WebShip -> <EngineDir>\Plugins\Marketplace\WebShip, only from a
                    release toolkit (compiled DLL present); .webship-version records the version for -Update
@@ -325,21 +325,21 @@ foreach ($p in $packages) {
     }
 }
 
-# The WebShip Export add-on goes into every Blender 4.2+ found, as an extension of the user repository
+# The WebShip for Blender add-on goes into every Blender 4.2+ found, as an extension of the user repository
 # (blender --command extension install-file -r user_default -e <zip>); the zip is built from Tools\blender\webship_export
 # with Blender's own "extension build". -CheckOnly only reports. Skipped when no Blender is there.
 $blenders = @(Get-BlenderInstalls)
 $addonSrc = Join-Path $Toolkit "Tools\blender\webship_export"
 $addonVer = Get-ManifestVersion (Join-Path $addonSrc "blender_manifest.toml")
-if ($blenders.Count -eq 0) { Say WARN "WebShip Export add-on" "no Blender 4.2+ found: only a .blend scene needs it (see Blender above)" }
-elseif (-not $addonVer) { Say WARN "WebShip Export add-on" "$addonSrc has no blender_manifest.toml in this toolkit" }
+if ($blenders.Count -eq 0) { Say WARN "WebShip for Blender add-on" "no Blender 4.2+ found: only a .blend scene needs it (see Blender above)" }
+elseif (-not $addonVer) { Say WARN "WebShip for Blender add-on" "$addonSrc has no blender_manifest.toml in this toolkit" }
 else {
     $zip = $null
     foreach ($b in $blenders) {
         $mm = "{0}.{1}" -f $b.Version.Major, $b.Version.Minor
         $dest = Join-Path $env:APPDATA "Blender Foundation\Blender\$mm\extensions\user_default\webship_export"
         $have = Get-ManifestVersion (Join-Path $dest "blender_manifest.toml")
-        $label = "WebShip Export add-on (Blender $mm)"
+        $label = "WebShip for Blender add-on (Blender $mm)"
         if ($have -eq $addonVer) { Say OK $label "version $have in $dest"; continue }
         $why = if ($have) { "version $have installed, the toolkit has $addonVer" } else { "not installed" }
         if ($CheckOnly) { Say WARN $label "$why (a real run installs it: blender --command extension install-file -r user_default)"; continue }

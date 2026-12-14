@@ -1,4 +1,4 @@
-# WebShip Export for Blender
+# WebShip for Blender
 
 Turns the open Blender scene into a USD file plus a sidecar (`webship_blender.json`) that WebShip's
 Unreal intake reads. Plan and contract: `Docs/PLAN_BLENDER.md`. Blender 4.2 and newer (tested on 4.2 LTS, 5.1, 5.2, 5.3; on 4.2 the USD

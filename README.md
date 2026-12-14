@@ -13,9 +13,9 @@ project, then ships it as a **web build** (Wasm/WebGPU or a three.js/WebXR viewe
 | `Tests/` | Plain-Python tests for the parts that run without the editor. |
 | `WebShipHost.uproject`, `Source/`, `Config/` | A minimal host project the plugins compile in. |
 
-**Blender scenes work too**: the WebShip Export add-on writes a USD that the same pipeline takes through to the web page and the Quest app (manual: [Preparing a Blender scene](Plugins/WebShip/Content/Docs/manual_en.md#4b-preparing-a-blender-scene)).
+**Blender scenes work too**: the WebShip for Blender add-on writes a USD that the same pipeline takes through to the web page and the Quest app (manual: [Preparing a Blender scene](Plugins/WebShip/Content/Docs/manual_en.md#4b-preparing-a-blender-scene)).
 
-Status: experimental, version 0.4.0, Windows only, Unreal Engine 5.9.
+Status: experimental, version 0.5.0, Windows only, Unreal Engine 5.9.
 
 ## Twinmotion → baked Unreal project
 

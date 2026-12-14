@@ -43,7 +43,7 @@ are not compiled, so Visual Studio is required.
 | Visual Studio 2022 with **Game development with C++** | Building WebShip's fixed GPU Lightmass on the first GPU bake (about 2 minutes, once per engine install; not on the 5.9 hotfix of 2026-12-14 and later), rebuilding the plugins for another engine build, and the native Quest app |
 | Google Chrome | Automatic screenshots of the web export, and plant stand-in cards for distant vegetation |
 | Twinmotion 2026.2 (2025.2 also works) | Starting from a Twinmotion scene (USER_GUIDE chapter 6) |
-| Blender 4.2 LTS or newer | Starting from a `.blend` scene (manual chapter 4b). The installer adds it with winget and installs the WebShip Export add-on |
+| Blender 4.2 LTS or newer | Starting from a `.blend` scene (manual chapter 4b). The installer adds it with winget and installs the WebShip for Blender add-on |
 | Android SDK, NDK and JDK 21, and the engine's Android support | The native Quest app only: [ANDROID_QUEST_SETUP.md](ANDROID_QUEST_SETUP.md). The three.js page needs none of this: the Quest Browser opens it |
 
 ## 3. Install on a machine (once per PC)
@@ -75,7 +75,7 @@ One line per check: `[ OK ]`, `[WARN]` (optional, missing), `[FAIL]` (required, 
 | --- | --- |
 | 0 | Checks Windows 11, the NVIDIA card (RTX, 8 GB or more) and driver, and 100 GB of free disk |
 | 1 | Looks for **Unreal Engine 5.9** and **Twinmotion** (the Epic launcher's list and the standard folders). It never installs them: when missing, it says what to install |
-| 2 | Installs with winget what is missing: Git, Node.js LTS, 7-Zip, Google Chrome, Android platform-tools, FFmpeg, Blender (`BlenderFoundation.Blender`; Chrome, platform-tools, FFmpeg and Blender are optional). Then builds the **WebShip Export** add-on with Blender's own `extension build` and installs it into every Blender 4.2 or newer it finds (`blender --command extension install-file`); a version already installed is left alone. No Blender: it warns, and only `.blend` scenes need it |
+| 2 | Installs with winget what is missing: Git, Node.js LTS, 7-Zip, Google Chrome, Android platform-tools, FFmpeg, Blender (`BlenderFoundation.Blender`; Chrome, platform-tools, FFmpeg and Blender are optional). Then builds the **WebShip for Blender** add-on with Blender's own `extension build` and installs it into every Blender 4.2 or newer it finds (`blender --command extension install-file`); a version already installed is left alone. No Blender: it warns, and only `.blend` scenes need it |
 | 3 | Checks the toolkit (`Tools\webship.ps1`) |
 | 4 | Copies the plugin to `<Engine>\Plugins\Marketplace\WebShip` and writes `.webship-version` (only from a release toolkit: compiled plugin), and the WebXR project template to `<Engine>\..\Templates\TP_WebXR_BP` |
 | 5 | Runs `Tools\setup-pc.ps1` (npm packages, KTX-Software, Open Image Denoise) |
@@ -105,7 +105,7 @@ The same steps, in the same order.
    Right-click the zip ▸ **Properties** ▸ tick **Unblock** ▸ **OK**, or in PowerShell:
 
    ```powershell
-   Unblock-File "$env:USERPROFILE\Downloads\WebShip-0.4.0-UE5.9.0-Toolkit.zip"
+   Unblock-File "$env:USERPROFILE\Downloads\WebShip-0.5.0-UE5.9.0-Toolkit.zip"
    ```
 
 3. **Unzip it** to a short path that you'll keep. The zip holds one `WebShip` folder: extracted to `C:\`, it gives
@@ -126,7 +126,7 @@ The same steps, in the same order.
    winget install --id BlenderFoundation.Blender --exact
    ```
 
-   With Blender in place, install the **WebShip Export** add-on by hand: build its package with
+   With Blender in place, install the **WebShip for Blender** add-on by hand: build its package with
    `blender -b --command extension build --source-dir C:\WebShip\Tools\blender\webship_export --output-filepath webship_export.zip`,
    then in Blender **Edit ▸ Preferences ▸ Get Extensions ▸** the arrow menu at the top right **▸ Install from Disk**, and pick the zip
    (or `blender -b --command extension install-file -r user_default -e webship_export.zip`).
@@ -135,7 +135,7 @@ The same steps, in the same order.
 8. **Step 4, the engine plugin:** copy `C:\WebShip\Plugins\WebShip` to
    `C:\Program Files\Epic Games\UE_5.9\Engine\Plugins\Marketplace\WebShip` (administrator; skip it when
    `Plugins\WebShip\Binaries\Win64` is empty). Create a file `.webship-version` in the copy holding the plugin's
-   version (the `VersionName` in `WebShip.uplugin`, for example `0.4.0`).
+   version (the `VersionName` in `WebShip.uplugin`, for example `0.5.0`).
 9. **Step 5, the viewer tools:** `powershell -ExecutionPolicy Bypass -File C:\WebShip\Tools\setup-pc.ps1`. It checks
    Node.js and Chrome, and installs the three.js packages, KTX-Software 4.4.2 and Open Image Denoise 2.5.1 (SHA-256
    checked, unpacked into `%LOCALAPPDATA%\WebShip`, nothing added to the system). Each line says OK, WARN or FAIL. It ends

@@ -61,7 +61,7 @@ WebShip fonctionne sous **Windows 10 ou 11** avec **Unreal Engine 5.9**.
 | Google Chrome | facultatif | Captures d'écran de l'export et cartes d'imposteurs de la végétation |
 | [FFmpeg](https://ffmpeg.org) | facultatif | Compresse les sons Twinmotion pour le web (environ 10 fois plus petits). Sans lui, les fichiers WAV d'origine sont livrés |
 | Twinmotion 2026.2 (2025.2 fonctionne aussi) | facultatif | Partir d'une scène Twinmotion ou SketchUp |
-| Blender 4.2 LTS ou plus récent | facultatif | Partir d'une scène `.blend` (chapitre 4 bis). L'installateur l'ajoute avec le module WebShip Export |
+| Blender 4.2 LTS ou plus récent | facultatif | Partir d'une scène `.blend` (chapitre 4 bis). L'installateur l'ajoute avec le module WebShip for Blender |
 | Android SDK, NDK et JDK 21 | facultatif | Uniquement pour l'APK Quest Unreal. La page web n'en a pas besoin |
 
 ### Installer sur une machine (une fois par PC)
@@ -89,7 +89,7 @@ Ce qu'il fait, dans cet ordre :
 1. Vérifie Windows 11, la carte NVIDIA RTX (8 Go ou plus) et son pilote, et 100 Go d'espace disque libre.
 2. Cherche **Unreal Engine 5.9** et **Twinmotion**. Il ne les installe jamais : installez-les depuis l'Epic Games Launcher
    (ouvrez Twinmotion une fois et connectez-vous) ; s'ils manquent, la ligne le dit.
-3. Installe avec winget ce qui manque : Git, Node.js LTS, 7-Zip, Google Chrome, Android platform-tools, FFmpeg, Blender (facultatif), puis installe le module WebShip Export dans chaque Blender 4.2 ou plus récent trouvé.
+3. Installe avec winget ce qui manque : Git, Node.js LTS, 7-Zip, Google Chrome, Android platform-tools, FFmpeg, Blender (facultatif), puis installe le module WebShip for Blender dans chaque Blender 4.2 ou plus récent trouvé.
 4. Vérifie la boîte à outils (`Tools\webship.ps1`).
 5. Copie le plugin dans `Plugins\Marketplace\WebShip` du dossier du moteur et note sa version. Seule une boîte à outils
    de version (release) contient le plugin compilé. Elle copie aussi le modèle de projet **WebXR (WebShip)** dans
@@ -301,7 +301,7 @@ dans Blender ; le reste du manuel commence une fois la scène dans Unreal.
 
 ### Ce que WebShip prend dans Blender
 
-WebShip ne lit pas le `.blend` lui-même. Le module **WebShip Export**, qui tourne dans Blender, écrit la scène en **USD**
+WebShip ne lit pas le `.blend` lui-même. Le module **WebShip for Blender**, qui tourne dans Blender, écrit la scène en **USD**
 avec ses textures, plus un petit fichier compagnon, `webship_blender.json`, pour ce que l'USD ne transporte pas (rôles,
 valeurs des lampes, sons, matériaux cuits, tailles de lightmap). WebShip importe l'USD dans Unreal en objets statiques
 ordinaires, utilise les UV de lightmap faites par le module (voir UV de lightmap), convertit les lampes, et les étapes

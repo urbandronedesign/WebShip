@@ -3,6 +3,35 @@
 Read this first when resuming. The approved plan is in [PLAN.md](PLAN.md). Background knowledge from the earlier
 manual work is in `E:\UE5Projects\webproject\RUNBOOK.md` (§1–13) and `E:\UE5Projects\webproject\CLAUDE.md`.
 
+## Read first too: the UE 5.9 hotfix of 2026-12-14 (engine state, afternoon)
+
+The Epic launcher patched UE 5.9 from **CL 60351404 to CL 61469031** (installed 13:13). The launcher's
+`LauncherInstalled.dat` still lists the old version for it: read `Engine\Build\Build.version` instead. What it changed
+for WebShip, and where things stand (pushed: main 8e4baa7 and 20c392f):
+
+- **GPU Lightmass is fixed upstream.** The hotfix ships Epic's own fix for the VoxelizeScene crash
+  (`FReferenceViewStorage` in LightmapRenderer.cpp); apart from that the plugin only gained a licence line per file. Our
+  `gpu_bake.PATCHES` no longer apply, and the old patched copy no longer compiles against this engine.
+  `gpu_bake.upstream_fixed` detects the fix; auto, the panel, the machine report and the installer then use the engine's
+  plugin (no copy, no build, no MSVC), and `tm-step` removes a project's `Plugins\GPULightmass` junction. Older 5.9
+  installs keep the patch route. **Proven:** a GPU-only Preview bake of a copy of BlendSpike (Classroom), 11.5 s,
+  248/248 components lightmapped, verified from disk, no crash report (the copy was deleted afterwards).
+- **The `Plugins\GPULightmass` junctions are gone** from ArchvizInteriorvol3, BlendClassroom, BlendCycles, BlendSpike,
+  SerreBatch3 and Serre_GRP01 (only the links; two pointed into agent worktrees). The old patched copy is still in
+  `Intermediate\WebShipGPULightmass` (gitignored, unused on this engine).
+- **The engine Python moved from 3.11 to 3.13:** `Binaries\ThirdParty\Python3\3.13\Win64\python.exe`. The old
+  `Python3\Win64` holds only stale 3.11 `__pycache__`. Every script finds either layout: `Get-EnginePython`
+  (Tools\install\machine.ps1), `webship.machine.engine_python`, `stages.engine_python` (batch), `enginePython`
+  (Tools/three/tests/visual/shots.mjs). All 191 WebShip .py files compile under 3.13.17; the docs give the new path.
+- **C++ rebuilt for 61469031:** WebShipHost (with WebShip + WebShipXR) and ArchVizInteriorVol3. The **engine plugin**
+  (`Engine\Plugins\Marketplace\WebShip`) was 0.3.0 built for the old engine and refused to load ("module
+  'WebShipEditor' could not be found": every project that takes WebShip from the engine, e.g. the Blend* projects); the
+  owner ran `Install-WebShip.ps1 -Update` (elevated), now 0.4.0 for 61469031, identical to the toolkit.
+- **Installer fix:** step 4 used to skip a same-version engine plugin. Now a build-id or file mismatch is a WARN, and
+  `-Update` re-mirrors it. End state: `WEBSHIP_INSTALL PASS` (0 warnings), `WEBSHIP_MACHINE_REPORT PASS`.
+- **Not rebuilt:** the other UE projects with their own C++ module (Desert, RealtimeArchviz, Serre_GRP01, SUITE_1,
+  TMSpike, webproject): built for 60351404, the editor offers to rebuild them on first open.
+
 ## Read first: state at the end of 2026-12-14 (Blender scenes baked in Cycles)
 
 The Blender route is the current work. Its plan, decisions and every measured step are in

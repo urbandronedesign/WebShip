@@ -178,6 +178,25 @@ check(sc.validate_lightmaps({"uv_set": "wsLightmap", "meshes": []}), "lightmaps:
 check(sc.build_sidecar(blender="5.3", scene="S", units={}, exported_at="t", usd="S.usdc", objects={}, lights={},
                        materials={}, cameras=[], sounds=[], lightmaps=lmb)["lightmaps"] is lmb, "build_sidecar carries it")
 
+# --- render (optional): the scene's Cycles render settings, what the light bake's preset "scene" uses
+class _Cy:
+    samples, use_adaptive_sampling, adaptive_threshold, adaptive_min_samples = 1024, True, 0.01, 256
+    use_denoising, denoiser, device = True, "OPENIMAGEDENOISE", "GPU"
+    max_bounces, diffuse_bounces, glossy_bounces, transmission_bounces, volume_bounces = 16, 8, 8, 16, 0
+    transparent_max_bounces, sample_clamp_direct, sample_clamp_indirect = 32, 0.0, 10.0
+    caustics_reflective, caustics_refractive, blur_glossy = True, True, 1.0
+
+
+rr = sc.render_row(_Cy(), compute_type="optix")
+check(rr["samples"] == 1024 and rr["diffuse_bounces"] == 8 and rr["sample_clamp_indirect"] == 10.0
+      and rr["compute_type"] == "OPTIX" and "use_fast_gi" not in rr, "render_row reads what the version has: %s" % rr)
+check(sc.render_row(_Cy(), "NONE")["compute_type"] is None, "compute type NONE: none")
+check(sc.validate_sidecar(dict(good, render=rr)) == [], "a sidecar with render validates: %s"
+      % sc.validate_sidecar(dict(good, render=rr)))
+check(any("render.samples" in e for e in sc.validate_sidecar(dict(good, render=dict(rr, samples=0)))),
+      "render.samples 0 is refused")
+check(set(sc.LIGHT_PATH_KEYS) < set(sc.RENDER_KEYS), "the light paths are render keys")
+
 # --- look (optional, Docs/PLAN_BLENDER_BAKE.md L1): how Blender displays the scene + the display LUT (look.py)
 lut = {"file": "look_lut.png", "size": 65, "shaper": {"kind": "log2", "lo": -15.0, "hi": 9.0}, "encoding": "srgb8",
        "layout": "x = r + N b, y = g (top row g = 0)", "includes_exposure": False}

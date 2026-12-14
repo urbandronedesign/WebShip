@@ -46,6 +46,7 @@ import sys
 import time
 
 from . import lightmap_uv as lmu
+from . import sidecar as sc
 from . import texel_density as td
 
 SCHEMA = 1
@@ -64,8 +65,11 @@ PROGRESS_TAG = "WEBSHIP_BLENDER_PROGRESS"
 # BC5.  "directional" = C4's MonoSH term (three tilted bakes more: L0 colour + an L1 luminance direction per texel)
 # "density" = L3: "importance" spends the band rule's texels where the cameras / walk grid see them and the light
 # changes (texel_density.py: a point pre-bake, a greedy allocation, charts of a big surface scaled apart); "bands" = the
-# band rule alone (C1-C4), the Preview's: no pre-bake
+# band rule alone (C1-C4), the Preview's: no pre-bake.  "scene" (the default): the scene's own Cycles render settings
+# (Render Properties: samples, device, denoise; the light paths are applied in every preset), with Production's
+# direction and texel density; samples None = the scene's (scene_settings)
 PRESETS = {
+    "scene": {"samples": None, "directional": True, "density": "importance", "label": "Scene render"},
     "preview": {"samples": 64, "directional": False, "density": "bands", "label": "Preview"},
     "production": {"samples": 512, "directional": True, "density": "importance", "label": "Production"},
     "final": {"samples": 2048, "directional": True, "density": "importance", "label": "Final"},
@@ -102,16 +106,23 @@ DIR_UN_RANGE = (0.0, 0.0)         # cap on u_n = B_n / E(n0) (d = u / (1 - u_n),
 
 DEFAULT_JOB = {
     "scene": None,                # None: the file's current scene
-    "preset": "preview",
+    "preset": "scene",            # scene: the scene's render settings (samples, device, denoise, light paths); preview /
+                                  # production / final: the preset's samples and denoise on the scene's light paths
     "out_dir": None,              # required
     "atlas_max": 2048,            # the largest atlas side (Quest: 2k)
     "texel_budget": 32 * 1024 * 1024,   # allocated tile texels; over it every tile is halved (warned)
     "resolution_scale": 1.0,      # a power of two: 2 = four times the texels (the reference bakes' "x2")
     "lightmaps": "interior",      # lightmap_uv.settings_from: a profile name, a profile or its "bake" block
     "lightmap_mode": "auto",      # auto: keep a clean wsLightmap already in the file; refresh: make them all again
-    "device": "AUTO",             # AUTO | OPTIX | CUDA | HIP | ONEAPI | METAL | CPU
-    "samples": None,              # None: the preset's
-    "denoise": True,
+    "device": "AUTO",             # AUTO | GPU | OPTIX | CUDA | HIP | ONEAPI | METAL | CPU; AUTO in preset "scene" = the
+                                  # scene's device (GPU: compute_type, else the first of GPU_ORDER present)
+    "compute_type": None,         # the Cycles compute device type of the session that made the job (a user preference:
+                                  # the runner's --factory-startup Blender has none); None: the first of GPU_ORDER
+    "render": None,               # the scene's render settings as the export saw them (sidecar.render_row: the sidecar's
+                                  # "render"); None: read from the scene being baked. Its keys win over the scene's
+    "samples": None,              # None: the preset's (preset "scene": the scene's)
+    "denoise": None,              # None: preset "scene" = the scene's use_denoising, a preset = on. The denoiser is
+                                  # the bake's own per-chart OIDN either way (lightmaps, not the camera's denoiser)
     "denoiser": "RT",             # RT (OIDN's camera filter, HDR, colour only) or RTLightmap (its lightmap filter, from a
                                   # library that has the weights; missing everywhere = RT with a warning). L2 measured
                                   # RTLightmap on the Classroom: smoother (audit noise 0.0019 vs 0.0047) but dark / tinted
@@ -198,6 +209,16 @@ def job_from(data):
     except (TypeError, ValueError):
         probs.append("resolution_scale must be a number")
     job["device"] = str(job["device"] or "AUTO").upper()
+    if job["compute_type"] is not None:
+        job["compute_type"] = str(job["compute_type"]).upper()
+        if job["compute_type"] in ("NONE", ""):
+            job["compute_type"] = None
+        elif job["compute_type"] not in GPU_ORDER:
+            probs.append("compute_type %r: null or one of %s" % (job["compute_type"], ", ".join(GPU_ORDER)))
+    if job["render"] is not None:
+        probs.extend(sc.validate_render(job["render"]))
+    if job["denoise"] is not None and not isinstance(job["denoise"], bool):
+        probs.append("denoise must be true, false or null")
     if job["device"] not in ("AUTO", "GPU", "CPU") + GPU_ORDER:
         probs.append("device %r: AUTO, CPU or one of %s" % (job["device"], ", ".join(GPU_ORDER)))
     if job["samples"] is not None:
@@ -260,8 +281,55 @@ def job_from(data):
     return job, probs
 
 
-def samples_of(job):
-    return int(job["samples"]) if job.get("samples") else PRESETS[job["preset"]]["samples"]
+FALLBACK_SAMPLES = 512           # preset "scene" with no samples to read (Production's)
+ADAPTIVE_NOTE = ("Cycles bakes have no adaptive sampling: every texel takes the samples (the scene's maximum); the "
+                 "scene's noise threshold and minimum samples apply to its camera renders only")
+
+
+def scene_settings(scene_row, job_row=None):
+    """(render row, keys that differ): the scene's own render settings (sidecar.render_row of the .blend being baked)
+    overlaid with the job's `render` (the export's copy: it wins, the differences are reported).  Pure."""
+    row = dict(scene_row or {})
+    diffs = []
+    for k, v in (job_row or {}).items():
+        if k in row and row[k] != v and k != "compute_type":
+            diffs.append(k)
+        row[k] = v
+    return row, sorted(diffs)
+
+
+def samples_of(job, render=None):
+    """(samples, from): the job's samples, else the preset's, else (preset "scene") the scene's render samples."""
+    if job.get("samples"):
+        return int(job["samples"]), "job"
+    s = PRESETS[job["preset"]]["samples"]
+    if s:
+        return int(s), "preset"
+    if render and render.get("samples"):
+        return int(render["samples"]), "scene"
+    return FALLBACK_SAMPLES, "fallback"
+
+
+def denoise_of(job, render=None):
+    """(on, from): the job's denoise, else (preset "scene") the scene's use_denoising, else on."""
+    if job.get("denoise") is not None:
+        return bool(job["denoise"]), "job"
+    if job.get("preset") == "scene" and render and "use_denoising" in render:
+        return bool(render["use_denoising"]), "scene"
+    return True, "preset"
+
+
+def device_of(job, render=None):
+    """The device wanted (setup_device / pick_device): an explicit job device wins; preset "scene" takes the scene's
+    device (CPU, or GPU = the compute type the job carries, else the render row's, else the best GPU present); a
+    preset takes the job's compute type when it carries one, else the best GPU (AUTO).  Pure."""
+    d = (job.get("device") or "AUTO").upper()
+    if d != "AUTO":
+        return d
+    ct = job.get("compute_type") or (render or {}).get("compute_type")
+    if job.get("preset") == "scene" and (render or {}).get("device") == "CPU":
+        return "CPU"
+    return ct if ct in GPU_ORDER else "AUTO"
 
 
 def density_of(job):
@@ -1284,6 +1352,25 @@ def strip_normals(nt, seen=None):
     return cut
 
 
+def set_materials(me, mats):
+    """Replace a mesh's material list with `mats`, keeping every face's slot.  `Mesh.materials.clear()` also resets
+    every face's material_index to 0: the bake copies of a multi-material mesh then bounced light off their FIRST
+    material everywhere (Vol3's room walls: the white plaster's 0.73 on the dark wood, Diffuse Color 0.04 -> 0.70 in
+    the bake session, bounced light +1.0 to +1.8 stops; Docs/PLAN_BLENDER_BAKE.md "Vol3 through Blender")."""
+    np = _np()
+    n = len(me.polygons)
+    idx = None
+    if n:
+        idx = np.empty(n, np.int32)
+        me.polygons.foreach_get("material_index", idx)
+    me.materials.clear()
+    for m in mats:
+        me.materials.append(m)
+    if idx is not None:
+        me.polygons.foreach_set("material_index", idx)
+        me.update()
+
+
 def _ctx(scene, vl, **kw):
     return bpy.context.temp_override(scene=scene, view_layer=vl, **kw)
 
@@ -1467,6 +1554,23 @@ def _seam_texels(seams, sb_blender, W, H, res):
     ia, ib = ya * W + xa, yb * W + xb
     keep = ia != ib
     return ia[keep], ib[keep]
+
+
+def apply_render(scene, row):
+    """The light paths of a render row (sidecar.LIGHT_PATH_KEYS: bounces, clamps, caustics, filter glossy, fast GI) set
+    on the scene, explicitly; returns what is now set (read back), for bake.json."""
+    cy = scene.cycles
+    out = {}
+    for k in sc.LIGHT_PATH_KEYS:
+        if k in row and hasattr(cy, k):
+            try:
+                setattr(cy, k, row[k])
+            except (TypeError, ValueError, AttributeError):
+                pass
+        if hasattr(cy, k):
+            v = getattr(cy, k)
+            out[k] = round(v, 6) if isinstance(v, float) else v
+    return out
 
 
 def setup_device(scene, wanted, report):
@@ -1842,7 +1946,8 @@ def _sun_bake(scene, vl, joined, images, tex_nodes, copies, sun, to_sun, scale, 
 def _lit_view(scene, vl, copies, exr_paths, path, exposure=1.0, size=(1280, 720)):
     """Debug: the baked lighting seen from the scene camera.  Every bake material copy becomes emission = its atlas
     (wsAtlas UV) x exposure, so receivers show their lightmap only (white albedo); non-receivers keep their own
-    materials; lights and world are off.  Rendered with Cycles at 16 spp to `path` (PNG, the scene's view transform)."""
+    materials; lights and world are off.  Rendered with Cycles at 16 spp to `path` (PNG, the scene's view transform) and
+    next to it as linear EXR (<path>.exr: the irradiance itself, to compare with a render's Diffuse Direct + Indirect)."""
     if scene.camera is None:
         return None
     imgs = [bpy.data.images.load(p, check_existing=False) for p in exr_paths]
@@ -1876,6 +1981,15 @@ def _lit_view(scene, vl, copies, exr_paths, path, exposure=1.0, size=(1280, 720)
     scene.render.filepath = path
     with _ctx(scene, vl):
         bpy.ops.render.render(write_still=True)
+    im = scene.render.image_settings
+    try:
+        if hasattr(im, "media_type"):
+            im.media_type = "IMAGE"
+        im.file_format = "OPEN_EXR"
+        im.color_depth = "32"
+        bpy.data.images["Render Result"].save_render(os.path.splitext(path)[0] + ".exr", scene=scene)
+    except (KeyError, TypeError, RuntimeError):
+        pass
     return path
 
 
@@ -2010,7 +2124,22 @@ def bake(job, log=print, allow_interactive=False):
     lm_dir = os.path.join(out_dir, "lightmaps")
     os.makedirs(lm_dir, exist_ok=True)
     cfg = lmu.settings_from(job["lightmaps"])
-    spp = samples_of(job)
+    # the render settings: the scene's own (Render Properties), the job's `render` (the export's copy) over them; the
+    # light paths applied explicitly (a preset changes samples / denoise only), samples / denoise / device per preset
+    scene.render.engine = "CYCLES"
+    rset, rdiff = scene_settings(sc.render_row(scene.cycles, job.get("compute_type")), job.get("render"))
+    if rdiff:
+        report["warnings"].append("the job's render settings differ from the .blend's (%s): the job's are used (the "
+                                  "export's copy; export again to take the file's)" % ", ".join(rdiff))
+    applied = apply_render(scene, rset)
+    spp, spp_from = samples_of(job, rset)
+    job = dict(job)
+    job["denoise"], denoise_from = denoise_of(job, rset)
+    job["device"] = device_of(job, rset)
+    dev, dev_names = setup_device(scene, job["device"], report)
+    log("light bake settings: %s, %d spp (%s), denoise %s (%s), device %s %s, light paths %s"
+        % (job["preset"], spp, spp_from, job["denoise"], denoise_from, dev, dev_names,
+           ", ".join("%s=%s" % kv for kv in sorted(applied.items()))))
     directional = directional_of(job)
     unit = scene.unit_settings.scale_length or 1.0
 
@@ -2249,9 +2378,7 @@ def bake(job, log=print, allow_interactive=False):
             seams[p["src"]] = _seams(tm)
         p["uv_sig"], p["bbox"] = tsigs[p["src"]], tbbs[p["src"]]
         me = tm.copy()
-        me.materials.clear()
-        for m in p["mats"]:
-            me.materials.append(mat_copy(m, p["atlas"]))
+        set_materials(me, [mat_copy(m, p["atlas"]) for m in p["mats"]])
         lay = me.uv_layers.new(name=UV_ATLAS, do_init=False)
         uv = np.empty(2 * len(me.loops), np.float32)
         me.uv_layers[lmu.LM_UV].data.foreach_get("uv", uv)
@@ -2292,9 +2419,8 @@ def bake(job, log=print, allow_interactive=False):
 
     # ---- 5. bake ---------------------------------------------------------------------------------------------
     progress(6, NPH, "bake")
-    scene.render.engine = "CYCLES"
-    dev, dev_names = setup_device(scene, job["device"], report)
     cy = scene.cycles
+    apply_render(scene, rset)              # again: nothing before the bake may have changed them
     cy.samples = spp
     if hasattr(cy, "use_adaptive_sampling"):
         cy.use_adaptive_sampling = False
@@ -2713,12 +2839,17 @@ def bake(job, log=print, allow_interactive=False):
                      "dir_tilt": job["dir_tilt"] if tilts is not None else None,
                      "density": (dens or {}).get("mode", density),
                      "lightmaps": cfg, "lightmap_mode": job["lightmap_mode"],
-                     "cycles": {"max_bounces": cy.max_bounces, "diffuse_bounces": cy.diffuse_bounces,
-                                "glossy_bounces": cy.glossy_bounces,
-                                "transmission_bounces": cy.transmission_bounces,
-                                "transparent_max_bounces": cy.transparent_max_bounces,
-                                "sample_clamp_direct": cy.sample_clamp_direct,
-                                "sample_clamp_indirect": cy.sample_clamp_indirect}},
+                     "cycles": applied,
+                     "render": {"source": "scene" if job["preset"] == "scene" else "preset",
+                                "samples": spp, "samples_from": spp_from,
+                                "adaptive_sampling": {"scene": rset.get("use_adaptive_sampling"),
+                                                      "threshold": rset.get("adaptive_threshold"),
+                                                      "min_samples": rset.get("adaptive_min_samples"),
+                                                      "baked": False, "why": ADAPTIVE_NOTE},
+                                "denoise": bool(job["denoise"]), "denoise_from": denoise_from,
+                                "scene_denoiser": rset.get("denoiser"),
+                                "device": rset.get("device"), "compute_type": rset.get("compute_type"),
+                                "device_wanted": job["device"], "differs_from_blend": rdiff}},
         "atlases": atlas_rows, "placements": placements, "meshes": meshes,
         "skipped": report.get("skipped", []),
         "non_receivers": report.get("non_receivers", []),

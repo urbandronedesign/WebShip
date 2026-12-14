@@ -283,7 +283,23 @@ try:
     with open(os.path.join(p["bake_dir"], "a_dir.exr"), "w") as f:
         f.write("x")
     check(C.plan(proj)["stale"] is None, "C4: with its direction atlas: current")
-    check(C.BAKE_REV == "X1", "the bake revision moved with X1's sun mask (a bake made before re-bakes)")
+    check(C.BAKE_REV == "S1", "the bake revision moved with the scene settings + material slots (S1: re-bakes)")
+    # preset "scene" (the default for a Blender source): the sidecar's render settings go in the job
+    with open(os.path.join(usd_dir, "webship_blender.json"), "w", encoding="utf-8") as f:
+        json.dump({"render": {"samples": 1024, "diffuse_bounces": 8, "sample_clamp_indirect": 10.0,
+                              "compute_type": "OPTIX"}}, f)
+    d2 = {"profile": "interior", "source_blend": blend, "source_usd": os.path.join(usd_dir, "scene.usdc"),
+          "lighting": {"baker": "cycles"}}
+    j2 = C.job_for(d2, "out")
+    check(j2["preset"] == "scene" and j2["render"] == {"samples": 1024, "diffuse_bounces": 8, "sample_clamp_indirect": 10.0}
+          and j2["compute_type"] == "OPTIX", "no preset, a Blender source: the scene's settings from the sidecar: %s" % j2)
+    j3 = C.job_for(dict(d2, lighting={"baker": "cycles", "cycles": {"preset": "Production"}}), "out")
+    check(j3["preset"] == "production" and "render" not in j3, "an explicit preset wins: %s" % j3)
+    check(C.job_for({"lighting": {"baker": "cycles"}}, "out")["preset"] == "production", "no .blend: production")
+    check(C.job_hash(dict(j2, compute_type="CUDA")) == C.job_hash(j2), "the compute type does not change the bake")
+    check(C.job_hash(dict(j2, render=dict(j2["render"], diffuse_bounces=2))) != C.job_hash(j2),
+          "the scene's bounces do: a new job")
+    os.remove(os.path.join(usd_dir, "webship_blender.json"))
     d["lighting"]["cycles"]["blend"] = os.path.join(tmp, "missing.blend")
     with open(intake, "w", encoding="utf-8") as f:
         json.dump(d, f)

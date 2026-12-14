@@ -417,15 +417,24 @@ The add-on can bake the scene's own lighting (your lamps, sun, world and emissiv
 lightmaps that use the same wsLightmap layout, and the web export can ship them in place of Unreal's (see "Cycles
 lightmaps on the web page" below).
 
-In the **WebShip** tab, choose the **Bake** quality and press **Bake lighting (Cycles)**. The bake runs in a second
+In the **WebShip** tab, choose the **Bake** settings and press **Bake lighting (Cycles)**. The bake runs in a second
 Blender in the background, on a saved copy of the file: your scene is not changed, you can keep working, and the status
 bar shows the progress. The result goes into `<output folder>\cycles`.
 
-| Quality | Samples | For |
+| Bake | Samples | For |
 | --- | --- | --- |
+| Scene render (default) | your render's | the bake you ship, made with your own Render Properties, with the light's direction (below) |
 | Preview | 64 | a quick look, judging lightmap sizes (minutes) |
-| Production | 512 | the bake you ship, with the light's direction (below) |
-| Final | 2048 | the highest quality, with the light's direction |
+| Production | 512 | a fixed quality, with the light's direction |
+| Final | 2048 | the highest fixed quality, with the light's direction |
+
+**Scene render** bakes with what you set in **Render Properties**, the way your F12 render is made: the samples, the
+device (GPU or CPU, and the GPU type chosen in Blender's preferences), denoising on or off, the light paths (total,
+diffuse, glossy, transmission and transparent bounces), the clamps, caustics and Filter Glossy. The panel lists them
+under the choice; change them in Render Properties, not in the panel. Two differences with a render: a bake has no
+adaptive sampling, so every texel takes your maximum samples (the noise threshold and minimum samples are for camera
+renders only), and denoising is done per lightmap part by the bake itself, not by the render's denoiser. With Preview,
+Production or Final the samples and denoising come from the preset; the light paths and clamps are always your scene's.
 
 What it does: every placement of an object gets its own square in the lightmap atlas, even when twenty chairs share
 one mesh and one layout; Cycles bakes the light falling on each surface (without the surface's colour, so textures stay
@@ -457,10 +466,12 @@ Without opening Blender:
 blender -b -Y D:\Scenes\Loft.blend --python C:\WebShip\Tools\blender\bake_blend.py -- D:\Exports\Loft\bake_job.json
 ```
 
-The job file names at least the output folder: `{"out_dir": "D:\\Exports\\Loft\\cycles", "preset": "production"}`;
-other keys (`atlas_max`, the largest atlas side, 2048 by default; `texel_budget`; `lightmaps`, the density profile;
-`device`) are listed in `Tools\blender\README.md`. The last line is `WEBSHIP_BLENDER_LIGHTBAKE PASS` or `FAIL` with the
-reason. The bake uses the graphics card when there is one (OptiX, else CUDA) and says which.
+The job file names at least the output folder: `{"out_dir": "D:\\Exports\\Loft\\cycles"}` (the scene's render
+settings) or `{"out_dir": "...", "preset": "production"}`; other keys (`atlas_max`, the largest atlas side, 2048 by
+default; `texel_budget`; `lightmaps`, the density profile; `device`; `compute_type`, the GPU type: a background Blender
+does not read your preferences) are listed in `Tools\blender\README.md`. The last line is `WEBSHIP_BLENDER_LIGHTBAKE
+PASS` or `FAIL` with the reason. The bake uses the graphics card when there is one (OptiX, else CUDA) and says which;
+`bake.json` records the samples, light paths and clamps it used and where each came from.
 
 ### Cycles lightmaps on the web page
 
@@ -468,8 +479,11 @@ To ship the Cycles light instead of Unreal's, set the baker in the project's `We
 editor that saves UTF-8 without BOM):
 
 ```json
-"lighting": { "baker": "cycles", "cycles": { "preset": "production" } }
+"lighting": { "baker": "cycles", "cycles": { "preset": "scene" } }
 ```
+
+`"scene"` (also what a Blender import writes, and what an absent preset means) bakes with the render settings the
+add-on's export recorded in `webship_blender.json`; `"preview"`, `"production"` or `"final"` use that preset instead.
 
 The default stays `"lightmass"` for now. With `"cycles"`, the web export gets one more step, **cyclesmaps**, right after
 the lit scene is exported: it bakes in Blender when there is no bake yet or when the `.blend` or the `cycles` settings

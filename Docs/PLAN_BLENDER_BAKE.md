@@ -1573,6 +1573,37 @@ show it (white or untextured interiors; exteriors are direct-lit).
 8. export-all's tour shots of the original export show the "Start", CameraActor3 and CameraActor5 stops from above the
    ceiling (not investigated); the region shots set each view directly and are not affected.
 
+### Vol3 with the owner's render settings (2026-12-14, evening)
+
+The owner set the .blend's Cycles render settings (GPU, 1024 samples, adaptive min 256, OIDN, bounces 16 / 8 diffuse / 8
+glossy / 16 transmission, transparent 32, clamp indirect 10, caustics, Filter Glossy 1, ACES 1.3 +2.40) and asked that
+the bake use them, shown in the add-on, and that both routes be judged against a Cycles render made with them
+(`<data_root>\exports\Vol3Blender\reference_owner\`, 1280 x 720, the file's settings untouched).
+
+**1. The bake takes the scene's render settings** (`light_bake.py` preset `scene`, the new default for the add-on, the
+headless job and export-all for a Blender source; `Tools/blender/README.md` "Bake settings"). Samples = the scene's
+(Cycles bakes have no adaptive sampling: the maximum, recorded in bake.json `settings.render.adaptive_sampling`), device =
+the scene's with the session's GPU compute type carried in the job (`compute_type`: the runner's --factory-startup
+Blender has none), denoise = the scene's on / off (the bake's own per-chart OIDN). The light paths, clamps, caustics,
+Filter Glossy and fast GI (`sidecar.LIGHT_PATH_KEYS`) are set explicitly in every bake (bake.json `settings.cycles`, read
+back; it used to record the buried pass' max_bounces 1). The presets stay as overrides of samples and denoise. The
+exporter writes the same settings to the sidecar (`render`), cyclesmaps passes them on as the job's `render` (an
+explicit intake preset wins; `blender_intake.py` seeds `"scene"`); BAKE_REV S1 re-bakes. The add-on panel lists them
+under the Bake choice, read-only. The Unreal plugin has no Cycles preset choice: nothing to expose there.
+
+**2. The over-bright bounces were the bake copies' material slots.** `Mesh.materials.clear()` (light_bake's material
+swap on each placement's copy) also resets every face's `material_index` to 0, so every multi-material mesh bounced
+light off its FIRST material everywhere: Vol3's room-walls mesh (slot 0 the white plaster, 0.73) on the dark wood walls
+(0.04), the kitchen's, the tables'. Found by rendering the start camera's diffuse passes in the bake session itself,
+right before the bake: Diffuse Color 0.04 -> 0.70 on the dark walls, indirect +1.0 to +1.8 stops everywhere. It explains
+every finding above (grey materials agree; "textures read as Non-Color" only looked alike); the Classroom and the
+Pavilion have multi-material meshes too. Fix: `light_bake.set_materials` keeps each face's slot;
+`tests/test_light_bake_scene_blender.py` fails before it (+5.0 stops on its room) and passes after (-0.03).
+**Gate:** the test's textured room -0.03 stop against its Cycles render; Vol3 (owner's settings, 1024 spp, 198 s) from the
+start camera, `lit_view` against the render's Diffuse Direct + Indirect: median of the regions -0.02 stop (walls dark
++0.02, wood -0.02, ceiling -0.02, blinds -0.06, furniture +0.01, lamps -0.04, props +0.17, view outside -0.26), was
++0.4 to +1.1.
+
 ## 7. Risks
 
 - **Bake time.** Per-object Cycles bakes with high samples on hundreds of placements: mitigated by density bands,

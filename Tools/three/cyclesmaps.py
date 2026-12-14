@@ -66,8 +66,10 @@ POS_TOL = 1e-3           # metres
 LIN_TOL = 1e-3
 BBOX_TOL = 2e-3          # metres, plus BBOX_REL of the box's largest side: the box only tells apart the parts of one
 BBOX_REL = 0.1           # instance at one matrix; it differs by millimetres when the bake's and the USD's evaluation do
-JOB_IGNORE = ("uv_cache", "out_dir", "oidn_dir")   # job keys that do not change the bake's result
-BAKE_REV = "X1"          # the bake code's revision for the job (light_bake.py DEFAULT_JOB rev): a new one re-bakes
+JOB_IGNORE = ("uv_cache", "out_dir", "oidn_dir", "compute_type")   # job keys that do not change the bake's result
+BAKE_REV = "S1"          # the bake code's revision for the job (light_bake.py DEFAULT_JOB rev): a new one re-bakes.
+                         # S1: the scene's render settings (preset "scene") and every face's own material in the bake
+                         # copies (light_bake.set_materials; before, a multi-material mesh bounced its first material)
 
 
 # =============================================================================================== intake / plan
@@ -111,14 +113,24 @@ def uv_cache_of(intake: dict) -> str | None:
     return f if os.path.isfile(f) else None
 
 
-def job_for(intake: dict, out_dir: str) -> dict:
-    """The light bake job: lighting.cycles' keys (minus blend), the profile's density bands, the out folder."""
+def job_for(intake: dict, out_dir: str, sidecar: dict | None = None) -> dict:
+    """The light bake job: lighting.cycles' keys (minus blend), the profile's density bands, the out folder.
+    The settings: an explicit lighting.cycles.preset (preview / production / final) wins; "scene", or none for a
+    Blender source, bakes with the scene's own render settings: the export's copy of them (the sidecar's `render`:
+    samples, device, light paths, clamps, denoise) goes in the job as `render`, its compute type as `compute_type`
+    (sidecar: None = intake.json steps.import.sidecar or next to the USD)."""
     lt = (intake or {}).get("lighting") or {}
     job = {k: v for k, v in (lt.get("cycles") or {}).items() if k != "blend"}
-    job.setdefault("preset", "production")
+    b = blend_of(intake)
+    job["preset"] = str(job.get("preset") or ("scene" if b else "production")).lower()
+    if job["preset"] == "scene":
+        r = (sidecar if sidecar is not None else sidecar_of(intake)).get("render")
+        if isinstance(r, dict) and "render" not in job:
+            job["render"] = {k: v for k, v in r.items() if k != "compute_type"}
+            if r.get("compute_type") and "compute_type" not in job:
+                job["compute_type"] = r["compute_type"]
     job.setdefault("lightmaps", intake.get("profile") or "interior")
     job["out_dir"] = out_dir
-    b = blend_of(intake)
     if b:
         job["blend"] = b
     c = uv_cache_of(intake)

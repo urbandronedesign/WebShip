@@ -79,8 +79,10 @@ atlases on the wsLightmap layout. The web export ships them (C3): `Tools/three/e
 intake.json `lighting.baker` is `"cycles"`, bakes through this runner and encodes the atlases into Unreal's HQ lightmap
 format (`Tools/three/cycles_lightmaps.mjs`, matching in `Tools/three/cyclesmaps.py`; `Docs/THREE_VIEWER.md`).
 
-- Panel: **Bake** (Preview 64 / Production 512 / Final 2048 samples; Production and Final also bake the direction,
-  C4, and size the tiles by importance, L3 below) and **Bake lighting (Cycles)**: saves a copy of
+- Panel: **Bake** (**Scene render**, the default: the scene's Render Properties, i.e. its samples, device + the
+  session's GPU compute type, denoise on / off, light paths, clamps, caustics, Filter Glossy, listed read-only under the
+  choice; Preview 64 / Production 512 / Final 2048 samples as fixed overrides; Scene render, Production and Final also
+  bake the direction, C4, and size the tiles by importance, L3 below) and **Bake lighting (Cycles)**: saves a copy of
   the file to a temp folder and runs the bake on it in a background Blender (`-b -Y --factory-startup`), progress in
   the status bar; output in `<folder>/cycles`.
 - Headless:
@@ -89,7 +91,11 @@ format (`Tools/three/cycles_lightmaps.mjs`, matching in `Tools/three/cyclesmaps.
 blender -b -Y <file.blend> --python Tools/blender/bake_blend.py -- <job.json>
 ```
 
-Job keys (defaults in `light_bake.DEFAULT_JOB`): `out_dir` (required), `preset` (`preview` | `production` | `final`),
+Job keys (defaults in `light_bake.DEFAULT_JOB`): `out_dir` (required), `preset` (`scene`, the default: the scene's
+render settings, see below | `preview` | `production` | `final`), `compute_type` (the GPU type, OPTIX / CUDA / HIP /
+ONEAPI / METAL: the runner's `--factory-startup` Blender has no user preferences, so the panel passes the session's;
+null = the first one present), `render` (the export's copy of the scene's render settings, the sidecar's `render`:
+its keys win over the file's, a difference is warned),
 `scene`, `atlas_max` (largest atlas side, power of two, default 2048), `texel_budget` (tile texels, default 32 M: over it
 every tile is halved, with a warning), `resolution_scale` (power of two), `lightmaps` (density profile name or profile),
 `lightmap_mode` (`auto` keeps a clean wsLightmap already in the file), `denoiser` (`RT`, the default | `RTLightmap`: OIDN's lightmap filter,
@@ -110,7 +116,7 @@ preset's: production and final), `sun_mask` (X1, `Docs/PLAN_BLENDER_BAKE.md` "X1
 lightmap profile when the scene has a render-visible Sun lamp, off otherwise, an interior's window sun stays baked;
 true / false force it) and `sun_mask_scale` (1, 2 or 4, default 2: mask texels per lightmap texel side), `rev`
 (informational), `device` (`AUTO` = OptiX, else CUDA / HIP /
-oneAPI / Metal, else CPU), `samples` (overrides the preset), `uv_cache` (the export's `wsLightmap_cache.json`: its
+oneAPI / Metal, else CPU; preset `scene`: the scene's device), `samples` (overrides the preset), `uv_cache` (the export's `wsLightmap_cache.json`: its
 layouts are put back on meshes of the same geometry instead of being made again; Classroom: lightmap UVs 108 s -> 35 s,
 153 of 244 meshes cached, the rest changed by the export's material bake), `denoise`, `stitch`, `buried`, `normal_maps` (false: the
 irradiance ignores normal maps and bump), `previews`, and two debug keys: `keep_raw` (the atlas before denoising, and its
@@ -120,6 +126,23 @@ equal size packed in another order, the same allocation elsewhere in the atlas; 
 position, so this measures how much a score moves from the bake's noise alone: L3's control). Progress lines
 `WEBSHIP_BLENDER_PROGRESS i/N phase`; the last line is `WEBSHIP_BLENDER_LIGHTBAKE PASS|FAIL`, PASS only once `bake.json`
 was written, read back and validated.
+
+**Bake settings** (`preset`). `scene` (the default, the panel's **Scene render**, and export-all's for a Blender source):
+samples = the scene's `cycles.samples` (Cycles bakes have no adaptive sampling: every texel takes the maximum; the noise
+threshold and minimum samples are camera-render settings), device = the scene's (GPU with `compute_type`, else the first
+GPU type present), denoise = the scene's `use_denoising` (the bake's own per-chart OIDN either way: lightmaps, not the
+render's denoiser); direction and texel density as Production. In every preset the light paths are the scene's and are
+**set explicitly** in the bake session (`sidecar.LIGHT_PATH_KEYS`: total / diffuse / glossy / transmission / volume /
+transparent bounces, clamps direct and indirect, reflective and refractive caustics, Filter Glossy, fast GI): `preview`
+/ `production` / `final` change only samples and denoise. `samples`, `denoise` and `device` in the job override any of
+it. bake.json `settings.cycles` = the light paths as set (read back), `settings.render` = where samples / denoise / device
+came from (`samples_from`, `denoise_from`, `adaptive_sampling` with `baked: false`, `differs_from_blend`). The export
+writes the same settings into the sidecar (`render`), and `Tools/three/cyclesmaps.py` passes them on as the job's
+`render` (an explicit `lighting.cycles.preset` in intake.json wins).
+
+Each bake copy keeps every face's own material (`set_materials`: `Mesh.materials.clear()` also resets every face to
+slot 0, so a multi-material mesh used to bounce light off its first material; Vol3's walls baked +1 to +1.8 stops,
+`Docs/PLAN_BLENDER_BAKE.md` "Vol3 through Blender"; `tests/test_light_bake_scene_blender.py`).
 
 What it does, on the throwaway session: linked data made local, render visibility and modifier levels, the export's
 freeze rules, wsLightmap made (C1); every render-visible mesh instance is a **placement** with its own tile (BC4: the
@@ -316,6 +339,7 @@ blender -b -Y --factory-startup --python Tools/blender/tests/test_export.py     
 blender -b -Y --factory-startup --python Tools/blender/tests/test_material_bake.py      # the material bake
 blender -b -Y --factory-startup --python Tools/blender/tests/test_light_bake_blender.py # the light bake (runner)
 blender -b -Y --factory-startup --python Tools/blender/tests/test_sun_mask_blender.py --python-exit-code 1   # X1: units, mask, the sun taken out
+blender -b -Y --factory-startup --python Tools/blender/tests/test_light_bake_scene_blender.py --python-exit-code 1   # the scene's render settings; each face's own material
 blender -b -Y --factory-startup --python Tools/blender/tests/test_look_blender.py       # the look LUT (Standard, AgX, Filmic)
 python Tools/blender/tests/test_probe_place.py                                         # probe placement rules, no Blender
 python Tools/three/tests/test_blender_probes.py                                         # blenderprobes plan / stamp, no Blender

@@ -152,7 +152,10 @@ test('the impostor material: the plant\'s own lit program, the atlas colour and 
     // the quad, the atlas, the normal, the per-pixel shadow / AO
     assert.match(v, /vec3 transformed = wsImpP;/);
     assert.match(v, /vec3 objectNormal = wsImpD;/);
-    assert.match(v, /vWsPos = \( modelMatrix \* \( uWsImpGeoInv \* vec4\( transformed, 1\.0 \) \) \)\.xyz;/);
+    // the box-projected probe's world position: the card's point through its placement (model x instance), as the card
+    // is drawn (Fidelity pass: it used to leave the instance out, every card at the mesh's origin)
+    assert.match(v, /vWsPos = \( wsImpPW \* vec4\( transformed, 1\.0 \) \)\.xyz;/);
+    assert.doesNotMatch(v, /uWsImpGeoInv \* vec4\( transformed/);
     assert.doesNotMatch(v, /#include <beginnormal_vertex>|#include <begin_vertex>/);
     assert.ok(f.indexOf('vec4 a = texture2D( map, uv );') > f.indexOf('#include <map_pars_fragment>'), 'the atlas sampler declared first');
     assert.doesNotMatch(f, /#include <map_fragment>/);

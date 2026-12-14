@@ -242,7 +242,9 @@ export class LightmappedMaterial extends MeshStandardNodeMaterial {
     // (EnvironmentBRDF) turns into I x N.L x BRDF_GGX (the same light as SH_SPEC_GLSL's, approximately)
     const sh = this._shSpec;
     if (sh) {
-      const w = shsU.x.mul(smoothstep(shsU.y, shsU.z, roughness)).toVar();
+      // the authored roughness gates (SH_SPEC_GLSL: roughnessFactor), the widened one (specular AA) shapes the lobe
+      const rAuthored = this.roughnessNode ? float(this.roughnessNode) : materialRoughness;
+      const w = shsU.x.mul(smoothstep(shsU.y, shsU.z, SH_SPEC.aa ? roughness : rAuthored)).toVar();
       const lv = cameraViewMatrix.mul(vec4(sh.dir, 0)).xyz.normalize();
       const nl = saturate(dot(normalView, lv));
       const ggx = BRDF_GGX({ lightDirection: lv, f0: specularColor, f90: specularF90, roughness });

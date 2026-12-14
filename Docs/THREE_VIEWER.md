@@ -911,13 +911,29 @@ normal; `?lmdir=0` at the geometric normal (`nonPerturbedNormal`: the baked valu
 baseline); `?lmdir=nl` Geomerics / Hazel's non-linear L1, scaled to the linear value at the geometric normal (no
 negative lobe; measured equal to linear here, so not the default). **SH specular** (`SH_SPEC`, Cycles scenes only,
 `asset.extras.webship_cycles`): the L1 as one directional light, direction n0 + d, irradiance A |d|, through three's
-`BRDF_GGX`, weight smoothstep(0.4, 0.7, roughness); the probe's radiance is lowered by the same weight x |d| / (1 + |d|)
-so the two keep the energy (`?shspec=k,rough0,rough1,share`; `?shspec=0` off). Lightmass scenes compile exactly the text
+`BRDF_GGX`, weight smoothstep(0.4, 0.7, roughness) of the material's OWN roughness (factor x map, three's
+`roughnessFactor`; the lobe keeps the roughness specular AA widened); the probe's radiance is lowered by the same weight
+x |d| / (1 + |d|) so the two keep the energy (`?shspec=k,rough0,rough1,share`; `?shspec=0` off; `?shspecaa=1` gates on
+the AA-widened roughness as C4 first did). Why the authored one (Fidelity pass, PLAN_BLENDER_BAKE): the Classroom's chair
+tubes are polished chrome (authored roughness 0.13), but specular AA widens a thin curved tube to 0.5-1, so the gate took
+them for rough; the light n0 + d leans over every texel (right on a flat wall or floor, wrong around a tube), and at a
+metal's F0 it lit the whole viewer-facing side: the chair metal's median +0.44 stop over the render, +0.06 without it
+(L5: 0.00). Lightmass scenes compile exactly the text
 they had (Serre_GRP01: pixel-identical). WebGPU (`?post=`): the same modes in TSL; merged / instanced copies of a Cycles
 scene take the constant SH_DC (their exact level at n0) instead of the per-vertex coefficient 1, because those two
 attributes take a normal-mapped merged mesh past WebGPU's 8 vertex buffers. Measured on the Classroom (renderCam vs the
 Cycles render, desktop; PLAN_BLENDER_BAKE C4): whole SSIM 0.7747 (L5) -> 0.7809, median -0.149 -> -0.094 stop, front wall
 -0.262 -> -0.188, floor -0.148 -> -0.086, desk tops -0.208 -> -0.236; GPU per frame +0.01 ms; download +0.9 MB.
+
+**Instanced copies reflect from where they stand (Fidelity pass).** The lit materials' world position `vWsPos` (the
+probe's box projection and SSR's ray origin; `lightmap_decode.js` `WS_POS_VERT`, written after three's `worldpos_vertex`)
+is `modelMatrix x instanceMatrix x` the vertex on an InstancedMesh (`USE_INSTANCING`), `modelMatrix x` the vertex
+otherwise; impostor cards use their own placement (`wsImpPW`). Before, it left `instanceMatrix` out, so every copy that
+`compress.mjs` instanced (4+ copies of a mesh: the Classroom's desks and chairs, Serre's fences and posts) projected its
+reflection as if it stood at the mesh's origin, while `?raw=1` (no instancing) did it right: the Classroom's desk tops
+read 0.11 stop darker compressed than raw. Fixed: compressed desk tops -0.236 -> -0.128 stop (raw -0.109).
+Serre_GRP01's start view moves with it (2.6 % of its pixels by more than 8 levels, mean luma 145.3 -> 145.0): its
+instanced fence rails and posts, light poles and trunk sections, now reflecting from their own place.
 
 **Lightmap texels are sRGB-encoded.** UE's glTF exporter writes the lightmap atlas with its RGB (both coefficients)
 sRGB-encoded and its alpha (LogL) linear; the viewer therefore loads every lightmap and lighting-layer texture as an sRGB

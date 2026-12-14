@@ -801,6 +801,71 @@ Open: the desk tops' 0.11 stop in `compress.mjs`; the chart-crop step runs four 
 light layers / scenarios keep the constant on their layers (Blender scenes have none yet); the SH specular is a
 single-light approximation tuned on one interior (chrome legs read brighter: +0.41 stop against +0.27).
 
+### Fidelity pass (2026-12-14): the desk tops' 0.11 stop in compress, and the chrome under SH specular
+
+Two findings left open by C4, measured on the Classroom (a copy of the C4 export, renderCam vs the Cycles render,
+`score_regions.mjs` with C4's regions file; shots, sheets and side by sides in `<data_root>\exports\ClassroomFidelity\`).
+
+**1. Desk tops darker compressed than raw: not an encoding, the instancing.** Bisected with compress flags on the same
+`scene.glb` (desk tops, stops vs Cycles, the C4 viewer): raw (`?raw=1`) -0.108; `scene_c` -0.236; `--no-ktx` -0.220;
+`--no-ktx` + `--no-meshopt`, + `--merge-cell-m 0` or + `--cull-distance-m 0`: -0.220 each; `--no-ktx --instance-min 100000`
+(no instancing): **-0.108**. The desks (and chairs) are 4+ copies of a mesh, which `compress.mjs` turns into one
+InstancedMesh; the cause is in the viewer: the lit materials' world position `vWsPos` (the probe's box projection, SSR's
+ray origin) was `modelMatrix x` the vertex without `instanceMatrix`, so every copy projected its reflection as if it stood
+at the mesh's origin (`?probes=0` and `?shspec=0` kept the gap: it is the reflection's lookup, not a probe or SH choice).
+**Fix:** `lightmap_decode.js` `WS_POS_VERT` (instanceMatrix under `USE_INSTANCING`), used by `lightmap.js`; impostor cards
+take their own placement (`impostors.js`, it had the same omission). No compress change: sizes unchanged (desktop 29.13
+MB, Quest tier 25.15 MB downloaded; budget 27.6 / 250 MB). The WebGPU path (`positionWorld`) was right already.
+What compress still moves, swapping single textures between the raw and the compressed output (fixed viewer): the
+lightmap's UASTC encode, floor +0.03, chrome legs +0.03, front wall and desk tops -0.013 (the lightmaps as PNG: -0.114 /
+-0.114 / -0.175 / +0.374 against -0.084 / -0.127 / -0.188 / +0.404); not the mips (UASTC with no mips, box or lanczos
+mips: the same), not the colour maps' ETC1S level (colour UASTC: whole SSIM 0.7806 against 0.7809 with ETC1S, same viewer), normal maps nothing.
+Per texel the atlas' UASTC error is the coarse LogL byte, rms 1.45 levels = 0.15 stop (p1 / p99 +-0.2 stop), the same at
+UASTC levels 3 and 4; re-fitting the fine LogL byte against the decoded coarse one halves the chrome / front-wall part
+(level 0 only, needs its own mip chain): not built, small. Dropping d's normal part at decode (it should be 0 on Cycles
+atlases; UASTC puts a few hundredths there) was tried and rejected: whole SSIM 0.7811 -> 0.7775 (window wall 0.748 -> 0.735).
+
+**2. Chrome over-bright with SH specular: the gate read the AA-widened roughness.** The chair metal (`MI_schoolDesk_metal`,
+metallic 1) is polished: roughness map green 0..52 / 255 (mean 0.13). SH specular's weight is smoothstep(0.4, 0.7,
+roughness) and read `material.roughness`, which specular AA (Tokuyoshi-Kaplanyan, 6e item 7) widens to 0.5-1 on a thin,
+curved tube; there the light n0 + d (one light above every texel: right on a flat wall or floor, wrong around a tube) lit
+the whole viewer-facing side at a metal's F0. Measured on the metal pixels alone (a material mask rendered from the
+viewer): median +0.47 stop over the render with C4 (L5 0.00), +0.06 with SH specular off. **Fix:** the weight reads the
+material's own roughness (`roughnessFactor`: factor x map; TSL: the material's roughness node), the lobe keeps the widened
+one; `?shspecaa=1` restores C4's gate. Equal on this scene to excluding metals (tried as a knob, metal 0: identical
+numbers), so no metal rule: the cause is the gate. The chrome_legs region box is 77 % floor and desk pixels: its metal
+part is now L5's (+0.240 / L5 +0.237), its floor part keeps C4's SH-specular gain (+0.356 / L5 +0.333), hence +0.308.
+
+| desktop (stops / SSIM) | whole | floor | desk tops | front wall | window wall | chrome legs | chrome frames | crops mean |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| C4 | -0.094 / 0.7809 | -0.086 / 0.6653 | -0.236 / 0.8001 | -0.188 / 0.8744 | -0.042 / 0.7479 | +0.408 / 0.5172 | +0.058 / 0.6966 | 0.7423 |
+| 1: instanced vWsPos | -0.082 / 0.7817 | -0.084 / 0.6684 | -0.127 / 0.8033 | -0.188 / 0.8743 | -0.042 / 0.7476 | +0.404 / 0.5290 | +0.064 / 0.6972 | 0.7443 |
+| **1 + 2 (default)** | -0.096 / **0.7811** | -0.089 / 0.6812 | **-0.128** / 0.8060 | -0.188 / 0.8744 | -0.042 / 0.7476 | **+0.308** / 0.5338 | -0.042 / 0.6829 | 0.7427 |
+| 1 + 2, `?raw=1` | -0.098 / 0.7857 | -0.119 / 0.6737 | -0.109 / 0.8160 | -0.168 / 0.8708 | -0.041 / 0.7460 | +0.280 / 0.5488 | -0.045 / 0.6928 | 0.7490 |
+
+| `?tier=quest` | whole | floor | desk tops | front wall | chrome legs | chrome frames | crops mean |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| C4 | -0.094 / 0.7808 | -0.089 / 0.6648 | -0.232 / 0.8002 | -0.188 / 0.8742 | +0.413 / 0.5170 | +0.056 / 0.6966 | 0.7423 |
+| 1 | -0.081 / 0.7814 | -0.087 / 0.6677 | -0.114 / 0.8036 | -0.188 / 0.8742 | +0.410 / 0.5264 | +0.062 / 0.6974 | 0.7438 |
+| **1 + 2** | -0.096 / 0.7807 | -0.093 / 0.6805 | -0.116 / 0.8062 | -0.189 / 0.8743 | +0.314 / 0.5312 | -0.042 / 0.6832 | 0.7422 |
+
+Metal pixels only (median stops, all / in the legs box / in the frames box): L5 -0.002 / +0.237 / -0.177; C4 +0.473 /
++0.685 / +0.428; 1 + 2 +0.057 / +0.240 / -0.016 (Quest tier +0.060 / +0.237 / -0.010). Whole frame: the median goes back
+to -0.096 because C4's -0.094 held the chrome's lift; SSIM 0.7811 desktop, 0.7807 Quest tier (C4 0.7809 / 0.7808); the
+front wall and floor gains of C4 stay. In the crop sheet the chrome reads as L5's darker grey; the render's thin white
+highlight lines along the tubes are missing at any setting (specular AA's widening turns the polished tubes matte: the
+metal pixels' MEAN is 1.2 stops under the render's); `?specaa=0` gives +0.18 on the metal median and the same SSIM.
+WebGPU path (`?post=gtao`): loads without errors, `?shspecaa=1` within 0.001.
+
+**Serre_GRP01** (Lightmass, start view, a copy of its export, the C4 viewer against this one): **not** pixel-identical, by
+the instancing fix (SH specular is off on Lightmass scenes): 2.6 % of pixels move by more than 8 levels on the desktop
+(max 161), 2.8 % on the Quest tier, mean luma 145.3 -> 145.0 / 144.5 -> 144.2; all on instanced copies (the fence rails
+and posts, the light poles, the trunks' sections), whose reflections now come from where each copy stands, as an
+un-instanced copy's always did. Diff: `<data_root>\exports\ClassroomFidelity\serre_diff_after_before.png`.
+
+Open: the lightmap UASTC's LogL error (above); polished metal under specular AA; the Classroom's play zone (one camera
++-30 m, margin 30 m) shrinks to a point, so 97 of its 107 colour maps are "far" ETC1S (UASTC for all: +6 MB, SSIM no better).
+
 ### Exterior validation scene (owner, 2026-12-13)
 After the 6d workstreams the whole pipeline is redone on an exterior and everything that breaks is fixed; the goal is the
 best quality in the web viewer AND on Quest, judged against a Cycles render of the original. Scene chosen by the owner:

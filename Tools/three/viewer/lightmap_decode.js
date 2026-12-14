@@ -107,11 +107,17 @@ const DIR_GLSL = /* glsl */`
 // prefiltered cube at that roughness is a blur). Energy: the probe's radiance already holds that light, so it is
 // lowered by w x share x |d| / (1 + |d|) (the directional part's share of the brightest irradiance A (1 + |d|)): the two
 // together keep the total; share 0 adds on top. Lightmass scenes: off (coefficient 1 there is UE's; LM_OPTS.cycles).
+// The roughness that gates is the material's OWN (factor x map; Fidelity pass), not the one specular AA widened: a
+// polished chrome tube (the Classroom's chair legs, authored 0.13) reads 0.5-1 after Tokuyoshi-Kaplanyan on its thin,
+// curved, screen-filling-normal-variance geometry, and was taken for a rough surface. There the light n0 + d (a light
+// above every texel: right on a flat wall or floor, wrong across a tube) lit the whole viewer-facing side of the tube at
+// a metal's F0: the chair metal's median +0.44 stop over the render (the probe alone: +0.06). The lobe itself keeps the
+// widened roughness (that is what AA is for). ?shspecaa=1 gates on the widened one, as C4 did (A/B).
 // ?shspec=0 off; ?shspec=k[,rough0,rough1[,share]].
 // Defaults measured on the Classroom (THREE_VIEWER.md section 8, "Cycles lightmaps: MonoSH"): rough 0.4 -> 0.7, k 1, share 1.
-export const SH_SPEC = { on: true, k: 1, rough: [0.4, 0.7], share: 1 };
+export const SH_SPEC = { on: true, k: 1, rough: [0.4, 0.7], share: 1, aa: false };
 export function shSpecOptions(param) {
-  const o = { on: true, k: 1, rough: [0.4, 0.7], share: 1 };
+  const o = { on: true, k: 1, rough: [0.4, 0.7], share: 1, aa: false };
   if (param === '0' || param === 'off') return { ...o, on: false };
   const v = String(param ?? '').split(',').filter(x => x !== '').map(Number);
   if (v.length >= 1 && v[0] >= 0) o.k = v[0];
@@ -121,11 +127,23 @@ export function shSpecOptions(param) {
   return o;
 }
 export const shSpecVec = (o = SH_SPEC) => [o.k, o.rough[0], o.rough[1], o.share];
-// GLSL, before SPEC_OCC_GLSL in the lightmapped chunk (lightmap.js; WS_SH_SPEC only with WS_DIR_LM). uWsShSpec = shSpecVec
+// JS twin of the weight (tests): authored = the material's own roughness, widened = after specular AA (material.roughness)
+export function shSpecWeight(authored, widened = authored, o = SH_SPEC) {
+  const r = o.aa ? widened : authored;
+  const t = Math.min(Math.max((r - o.rough[0]) / (o.rough[1] - o.rough[0]), 0), 1);
+  return o.k * t * t * (3 - 2 * t);
+}
+// GLSL, before SPEC_OCC_GLSL in the lightmapped chunk (lightmap.js; WS_SH_SPEC only with WS_DIR_LM). uWsShSpec = shSpecVec.
+// roughnessFactor = three's roughnessmap_fragment (the material's factor x its map's green): the gate; material.roughness
+// (+ specular AA or three's geometric term) shapes BRDF_GGX's lobe. WS_SH_SPEC_AA (?shspecaa=1): the gate on the widened one.
 export const SH_SPEC_GLSL = /* glsl */`
 #ifdef WS_SH_SPEC
 	{
-		float shW = uWsShSpec.x * smoothstep( uWsShSpec.y, uWsShSpec.z, material.roughness );
+		#ifdef WS_SH_SPEC_AA
+			float shW = uWsShSpec.x * smoothstep( uWsShSpec.y, uWsShSpec.z, material.roughness );
+		#else
+			float shW = uWsShSpec.x * smoothstep( uWsShSpec.y, uWsShSpec.z, roughnessFactor );
+		#endif
 		if ( shW > 0.0 ) {
 			vec3 shI = lmL * lmUVW * PI * lightMapIntensity * lmSH.w * wsShM;
 			float shNL = saturate( dot( geometryNormal, wsShL ) );
@@ -137,9 +155,9 @@ export const SH_SPEC_GLSL = /* glsl */`
 	}
 #endif
 `;
-// JS twin of the probe's factor (tests): rough = roughness, m = |d|
-export function shSpecProbeFactor(rough, m, o = SH_SPEC) {
-  const t = Math.min(Math.max((rough - o.rough[0]) / (o.rough[1] - o.rough[0]), 0), 1), w = o.k * t * t * (3 - 2 * t);
+// JS twin of the probe's factor (tests): rough = the authored roughness (widened: after specular AA), m = |d|
+export function shSpecProbeFactor(rough, m, o = SH_SPEC, widened = rough) {
+  const w = shSpecWeight(rough, widened, o);
   return w > 0 ? Math.min(Math.max(1 - Math.min(w, 1) * o.share * m / (1 + m), 0), 1) : 1;
 }
 
@@ -375,3 +393,16 @@ export function specAAChunk(physical) {
   if (physical.split(SPEC_AA_THREE).length !== 2) throw new Error('three.js lights_physical_fragment changed: update SPEC_AA');
   return physical.replace(SPEC_AA_THREE, SPEC_AA_GLSL);
 }
+
+// The shaded point in world space (vWsPos: lightmap.js BOX_PROJECT, SSR's ray origin), written after three's
+// worldpos_vertex. An InstancedMesh's copies are placed by instanceMatrix (compress.mjs instancing: desks, chairs; grass;
+// impostor cards), which three applies between `transformed` and modelMatrix: without it every copy read its reflection
+// as if it stood at the mesh's own origin (the Classroom's instanced desk tops 0.11 stop darker than the same scene
+// served un-instanced, ?raw=1; Docs/PLAN_BLENDER_BAKE.md "Fidelity pass"). lightmap.js writes it,
+// impostors.js rewrites it.
+export const WS_POS_VERT = `
+#ifdef USE_INSTANCING
+vWsPos = ( modelMatrix * instanceMatrix * vec4( transformed, 1.0 ) ).xyz;
+#else
+vWsPos = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;
+#endif`;

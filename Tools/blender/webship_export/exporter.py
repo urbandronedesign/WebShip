@@ -26,6 +26,7 @@ import shutil
 
 import bpy
 
+from . import glass_response as gr
 from . import lightmap_uv as lmu
 from . import look as lk
 from . import material_bake as mb
@@ -200,6 +201,186 @@ def _principled_transmission(mat):
     return None
 
 
+# --------------------------------------------------------------------------- particles and material-less meshes
+# Both run BEFORE anything else looks at the scene, in the export and in the light bake (light_bake.bake), so the two
+# see the same objects under the same names (the bake's placements are matched to the USD by instancer and object).
+
+PARTICLE_INSTANCES_MAX = 5000   # an emitter whose particles place more objects than this is not exported (listed in
+                                # the report). Measured on the Pavilion's 20,000 pond pebbles (3 prototypes of 24 faces)
+                                # under the water: exported, they cost the export 429 -> 2524 s (lightmap UVs 249 ->
+                                # 2036 s), the import 490 -> 1352 s, the bake 697 -> 2312 s, +52 MB to download (lightmap
+                                # tiles) and +1.3 / +1.6 ms GPU on the pool view, and the pool read 0.17 stop FURTHER
+                                # from Cycles (the stones bake lighter than Cycles draws them): dropped, the bed's own
+                                # texture shows them
+PARTICLE_RENDER_TYPES = {"OBJECT", "COLLECTION"}
+DEFAULT_SURFACE = "ws_default_surface"
+
+
+def instancer_hidden(o):
+    """True when a mesh object's own surface is not rendered because it instances particles: Object > Instancing >
+    Show Instancer: Render off (Blender 5: on the object; 4.x: the particle settings' use_render_emitter) with a
+    particle system shown in renders. Cycles then renders the particles only. Pure (duck-typed)."""
+    systems = [m for m in getattr(o, "modifiers", ()) if m.type == "PARTICLE_SYSTEM" and m.show_render]
+    if not systems:
+        return False
+    flag = getattr(o, "show_instancer_for_render", None)
+    if flag is None:                               # before the flag moved to the object
+        flag = any(getattr(m.particle_system.settings, "use_render_emitter", True) for m in systems)
+    return not flag
+
+
+def particle_systems_placing(o):
+    """The render-visible particle-system modifiers of `o` whose particles place objects / collections."""
+    return [m for m in getattr(o, "modifiers", ()) if m.type == "PARTICLE_SYSTEM" and m.show_render
+            and m.particle_system.settings.render_type in PARTICLE_RENDER_TYPES]
+
+
+def plan_particles(count, cap=PARTICLE_INSTANCES_MAX):
+    """'convert' or 'drop' for an emitter placing `count` objects. Pure."""
+    return "convert" if 0 < count <= cap else "drop"
+
+
+def particles_to_instancers(scene, vl, undo=None, report=None, cap=PARTICLE_INSTANCES_MAX):
+    """Particle systems that place objects / collections become collection-instance empties, one per placed object
+    (a one-object collection each source object, so the instancing stays): the rest of the export (material bake,
+    lightmap UVs, roles, the sidecar) and the light bake only know collection instances. Before this the lightmap
+    freeze froze an emitter (its particle-system modifier is not 'safe'), which dropped every particle AND put the
+    emitter's own plane in the USD although Cycles does not render it: the Pavilion's lotus emitter became an opaque
+    white sheet over the whole pool, and the light bake (which froze it too) baked the pool bed under it black.
+    Then the systems are switched off for renders and an emitter whose surface Cycles does not render
+    (instancer_hidden) is hidden. Over `cap` placements the system is dropped (listed). Returns the report rows."""
+    undo = undo if undo is not None else []
+    rows = []
+    emitters = [o for o in scene.objects if o.type == "MESH" and o.name in vl.objects and not o.hide_render
+                and particle_systems_placing(o)]
+    if not emitters:
+        return rows
+
+    def setv(idb, attr, val):
+        old = getattr(idb, attr)
+        if old != val:
+            setattr(idb, attr, val)
+            undo.append(lambda idb=idb, attr=attr, old=old: setattr(idb, attr, old))
+
+    # the viewport depsgraph (the only one Python has) made to place what a render places
+    for o in emitters:
+        for m in particle_systems_placing(o):
+            st = m.particle_system.settings
+            setv(m, "show_viewport", True)
+            setv(st, "display_percentage", 100)
+            setv(st, "display_method", "RENDER")
+            if getattr(st, "child_type", "NONE") != "NONE":
+                setv(st, "child_percent", st.rendered_child_count)
+    with bpy.context.temp_override(scene=scene, view_layer=vl):
+        dg = bpy.context.evaluated_depsgraph_get()
+        dg.update()
+    want = {o.as_pointer(): o for o in emitters}
+    placed = {k: [] for k in want}
+    for inst in dg.object_instances:
+        if not inst.is_instance or inst.parent is None or inst.particle_system is None:
+            continue
+        par = inst.parent.original
+        if par.as_pointer() in placed and inst.object is not None:
+            placed[par.as_pointer()].append((tuple(inst.persistent_id), inst.object.original,
+                                             inst.matrix_world.copy()))
+    single = {}                                    # source object -> its one-object collection
+
+    def one_object_collection(x):
+        c = single.get(x.as_pointer())
+        if c is None:
+            c = bpy.data.collections.new("ws_ps_" + x.name)
+            c.objects.link(x)
+            single[x.as_pointer()] = c
+            undo.append(lambda c=c: bpy.data.collections.remove(c))
+        return c
+
+    for key, o in want.items():
+        items = sorted(placed[key], key=lambda t: t[0])
+        action = plan_particles(len(items), cap)
+        row = {"emitter": o.name, "placed": len(items), "action": action,
+               "systems": [m.particle_system.name for m in particle_systems_placing(o)],
+               "emitter_rendered": not instancer_hidden(o),
+               "objects": sorted({x.name for _, x, _ in items})}
+        if action == "convert":
+            cols = o.users_collection or [scene.collection]
+            for i, (_pid, x, M) in enumerate(items):
+                e = bpy.data.objects.new("%s_ps_%04d" % (o.name, i), None)
+                e.instance_type = "COLLECTION"
+                e.instance_collection = one_object_collection(x)
+                # inside an instance the object keeps its own world matrix behind the empty's (offset 0)
+                e.matrix_world = M @ x.matrix_world.inverted()
+                for k in ("webship_role",):
+                    if k in o:
+                        e[k] = o[k]
+                for c in cols:
+                    c.objects.link(e)
+                undo.append(lambda e=e: bpy.data.objects.remove(e, do_unlink=True))
+        hidden = instancer_hidden(o)
+        for m in particle_systems_placing(o):
+            setv(m, "show_render", False)
+            setv(m, "show_viewport", False)
+        if hidden:
+            setv(o, "hide_render", True)
+            setv(o, "hide_viewport", True)
+        rows.append(row)
+    vl.update()
+    if report is not None:
+        report.setdefault("particles", []).extend(rows)
+        for r in rows:
+            if r["action"] == "drop":
+                report.setdefault("warnings", []).append(
+                    "particles of %s: %d placements over the cap %d, not exported%s"
+                    % (r["emitter"], r["placed"], cap, "" if r["emitter_rendered"] else " (its surface is not rendered)"))
+    return rows
+
+
+def default_surface_material():
+    """Cycles' default surface (an object with no material renders as a Principled BSDF at its defaults: base 0.8;
+    measured: the same pixels as a default Principled, not a Diffuse 0.8) as a material the USD can carry. Without
+    one the USD importer gives the mesh its display colour and the viewer drew the Pavilion's material-less wall
+    (Cube.019, 5.6 m behind the glazing, white in Cycles) black."""
+    m = bpy.data.materials.get(DEFAULT_SURFACE)
+    if m is None:
+        m = bpy.data.materials.new(DEFAULT_SURFACE)
+        m.use_nodes = True
+    return m
+
+
+def needs_default_surface(o):
+    """A mesh object that renders with Cycles' default surface: no material slot holds a material. Pure."""
+    return getattr(o, "type", None) == "MESH" and not any(s.material for s in o.material_slots)
+
+
+def give_default_surface(objs, undo=None, report=None):
+    """Every material-less mesh in `objs` gets default_surface_material() on its mesh data (undone after)."""
+    undo = undo if undo is not None else []
+    done, names = set(), []
+    for o in objs:
+        if not needs_default_surface(o) or o.data is None or o.data.library is not None:
+            continue
+        me = o.data
+        if me.as_pointer() in done:
+            continue
+        done.add(me.as_pointer())
+        mat = default_surface_material()
+        if len(me.materials):
+            prev = [m for m in me.materials]
+            for i in range(len(me.materials)):
+                me.materials[i] = mat
+            undo.append(lambda me=me, prev=prev: [me.materials.__setitem__(i, m) for i, m in enumerate(prev)])
+        else:
+            me.materials.append(mat)
+            undo.append(lambda me=me: me.materials.clear())
+        names.append(o.name)
+    if undo is not None and names and DEFAULT_SURFACE in bpy.data.materials:
+        undo.append(lambda: bpy.data.materials.remove(bpy.data.materials[DEFAULT_SURFACE])
+                    if DEFAULT_SURFACE in bpy.data.materials and not bpy.data.materials[DEFAULT_SURFACE].users
+                    else None)
+    if report is not None and names:
+        report.setdefault("default_surface", []).extend(sorted(names))
+    return names
+
+
 def _eval_mesh_stats(ob, dg):
     """(has_uv, n_polygons) of the evaluated object, without keeping the temp mesh."""
     ev = ob.evaluated_get(dg)
@@ -348,8 +529,13 @@ def _export_inner(out_dir, scene, report, undo, bake_opts=None, lm_opts=None):
             dg.update()
             return dg
 
+    # particles -> collection instances, emitters Cycles does not render hidden; material-less meshes get Cycles'
+    # default surface (light_bake.bake does the same two, so both see one scene)
+    particles_to_instancers(scene, vl, undo, report)
     in_layer = set(vl.objects.keys())
     objs = [o for o in scene.objects if o.name in in_layer and not o.hide_render]
+    give_default_surface(objs + [x for c in _instanced_collections(objs) for x in c.all_objects
+                                 if x.type == "MESH" and not x.hide_render], undo, report)
 
     # lightmap UVs are made on the base mesh: a modifier that can duplicate faces (array, mirror, solidify, ...) would
     # stack copies of one island in the USD, so such an object is frozen (its render evaluation) like a rig
@@ -515,6 +701,10 @@ def _export_inner(out_dir, scene, report, undo, bake_opts=None, lm_opts=None):
         if me.name not in uv_done and _try_add_uv(scene, vl, ctx_override, me, undo, report):
             uv_done.add(me.name)
 
+    # glass as Cycles draws it (glass_response.py), read from the artist's trees before the bake swaps them out
+    glass_rows = {m.name: r for m in bpy.data.materials if m.library is None
+                  for r in [gr.glass_response(m)] if r is not None}
+
     # --- (3b) material bake: Principled duplicates swapped in, undone in `finally` ----------
     mb.bake_materials(scene, vl, out_dir, report, undo, bake_opts)
 
@@ -607,6 +797,9 @@ def _export_inner(out_dir, scene, report, undo, bake_opts=None, lm_opts=None):
             tr = _principled_transmission(bpy.data.materials[name])
             if tr is not None:          # the intake makes it glass (webship/usd_glass.py: transmission > 0.5)
                 row["transmission"] = tr
+    for name, row in sidecar_dict["materials"].items():      # the viewer's Cycles glass (Docs/PLAN_BLENDER_BAKE.md W + G)
+        if name in glass_rows and isinstance(row, dict):
+            row["glass_response"] = glass_rows[name]
     problems = sc.validate_sidecar(sidecar_dict)
     if problems:
         report["errors"].extend("sidecar: " + p for p in problems)

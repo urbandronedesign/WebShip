@@ -1102,6 +1102,124 @@ pool): desktop 1.554 / 1.828 / 0.936 / 1.101 -> 1.541 / 1.812 / 0.934 / 1.096 ms
 sky keeps Rotation 0) and Serre (a Twinmotion sky with a sun pixel, not a Blender world) take no new path and no viewer
 file changed: unchanged by construction.
 
+### W + G (2026-12-14): the pool's water and the glazing, with what lies behind them
+
+Gap items 1 (pool water +2.54 stops, SSIM 0.51) and 2 (glass -1.06 to -4.37 stops), plus the small ones of item 8 (the
+roof fascia black, a grey box above the roof). Worked on a copy of the project (`<data_root>\exports\PavilionWG\`:
+the whole chain re-run there: Blender export, Unreal import and steps headless, export-all, collision, compress; logs,
+shots, scores, crops and side by sides in that folder).
+
+**Causes, separated (each measured on the viewer or in the bake's own numbers).**
+
+| # | What was seen | Cause (evidence) |
+| --- | --- | --- |
+| W1 | the pool an opaque sheet, white with the Cycles panoramas, black with live probes; no lilies, no pebbles | not the water: a **particle emitter** drawn over it. `lotus_scattering_plane` (300 lily particles) and `pebbles_scatter` (20,000 pebbles) have Show Instancer: Render off, so Cycles renders only their particles. The export's lightmap freeze froze each emitter (a particle-system modifier is not "safe"): the frozen copy put the emitter's own plane in the USD and dropped every particle (none in the USD: `grep` on the .usdc). A ray pick at the pool view hit `lotus_scattering_plane_frozen_0` (MI_DisplayColor, opaque) 4 mm over the water |
+| W2 | the pool bed black once the sheet is hidden | the light bake froze the same emitter: an opaque plane over the bed in the bake. Pool bed `Plane.003`: black share 0.60, p50 0.0014 (bake.json) |
+| G1 | the interior behind the glazing near black with the panes hidden too (`diag\glass_diag.png`) | the light bake classed the glazing's "fake glass" (Mix(Facing, Add(Transparent, Glossy), Glossy)) as a **metal**, so each pane's bake copy became white diffuse: the panes boxed the pavilion in. Interior pieces' black shares 0.37-0.73 (Cube.042 0.73, Cube.039 0.54), the 5.6 m wall behind the glass (Cube.019) p50 0.003 |
+| G2 | that wall also drawn with the importer's display colour | `Cube.019` has **no material**: Cycles renders it with its default surface (measured: identical pixels to a default Principled, base 0.8; not a Diffuse 0.8); the USD got none |
+| G3 | the glass itself: a pane removes light and gives little back | the marker's UE model (constant opacity 0.15 + Fresnel^5, reflection at F0 0.04 weighed by alpha) is not Cycles' glass: the glazing lets 97 % through head-on and mirrors 0.8 x f(N.V) at an angle; the pool is a Glass BSDF at **IOR 1.1** (one interface; R 0.08 at the frame's foot, 0.5 near the horizon from 0.68 m above the water) |
+| G4 | (found while fixing G3) a Cycles pane drawn as a mirror read +2 stops | three tone-maps and sRGB-encodes in every material's shader, so a blended pane adds its reflection to the view behind in **display space**: a concave curve, the sum up to a stop over the linear one (checked in one session: R x mirror + T x bed predicted 0.096, the blend gave 0.205 at one row). Also the panes' baked normal maps (a 2 % noise bump in Blender, on the grazing gloss only) became sheets of glints on a mirror, and the live fill sun added a glint sheet |
+| F | the roof fascia black | `black_glossy` = Mix 0.5 of a black Diffuse and a 0.8 Glossy (40 % reflectance at every angle): the material bake's coat rule made it a black dielectric (F0 0.04) |
+| B | a grey box above the roof | the lantern box is the same fake glass (G3): grey under the UE model, near invisible under Cycles' |
+
+Not a cause (checked): the probe inside the pavilion (the panes take the podium probes `auto_room1_1/2` at 3 m under the
+roof; once the bake and the composite were right the glass regions came within the gate without a new probe).
+
+**Fixes.**
+- *Particles* (`exporter.py` `particles_to_instancers`, used by the export AND the light bake): every render-visible
+  particle system placing objects / collections becomes collection-instance empties (one per placed object, a
+  one-object collection per source object, so instancing stays), named alike in both, at a render's count (viewport
+  display percentage / method / children set as a render has them); then the systems are switched off and an emitter
+  whose surface Cycles does not render is hidden. Over `PARTICLE_INSTANCES_MAX` (5,000) a system is dropped and listed.
+  The Pavilion: 300 lilies (4 prototypes) now in the USD, no emitter plane; the 20,000 pebbles are dropped at the cap
+  (measured exported, run 3: export 429 -> 2524 s, import 490 -> 1352 s, bake 697 -> 2312 s, +52 MB, +1.3-1.6 ms on the
+  pool view, and the pool 0.17 stop further from Cycles).
+- *Default surface* (`exporter.py` `give_default_surface`): a mesh with no material gets `ws_default_surface` (a
+  default Principled), undone after (Pavilion: Cube, Cube.003, Cube.019, Cylinder.005, .006).
+- *Fake glass in the bake* (`light_bake.classify_material`): Transparent + a glossy closure, no diffuse, no image = glass
+  (a non-receiver that keeps its own material in the bake); a Transparent + Glossy cut-out driven by an image stays a
+  metal (the Classroom's `dustBin_wireframe`), a portal (Transparent + Emission) stays skipped. `cyclesmaps.BAKE_REV`
+  C4-veg -> **C4-wg** (re-bakes).
+- *Strong gloss mix* (`material_bake.strong_coat`, BAKE_VERSION 9): a Mix(diffuse, Glossy) with a constant weight w and
+  constant colours mirroring w x lum(glossy) >= 0.25 becomes base = (1 - w) diffuse + w glossy, metallic = the mirrored
+  share (black_glossy: base 0.4, metallic 1, its roughness); a real coat (the Classroom's 12 % gloss) keeps the coat rule.
+- *Cycles' glass response* (`webship_export/glass_response.py`; sidecar `glass_response`; `cyclesmaps.py glass_by_leaf`;
+  `cycles_lightmaps.mjs injectGlass` -> `extras.webship_glass.cycles`; viewer `transparency.js` `glassResponse` /
+  `GLASS_CYCLES_GLSL`, `lightmap.js`): T(N.V) and R(N.V) read from the node tree (`fresnel`: Glass / Refraction BSDF or
+  Principled transmission at its IOR; `mix`: Transparent / Glossy closures by Layer Weight Facing / Fresnel, a Fresnel
+  node or a constant). The pane is a white mirror (metalness 1: the probe's / SSR's reflection at full strength) weighed
+  by R, no live sun, no normal map, both faces (a slab is crossed twice; a sheet such as the pool once, with a polygon
+  offset so the lilies 4 mm over it win). **Desktop composites it in linear light**: three's transmission pass gives the
+  opaque scene behind, scene-linear; the pane writes R x reflection + T x behind before the tone curve (alpha 1).
+  **The Quest tier keeps the marker's UE look** (blended in display space the response read +1.2 to +1.9 stops on the
+  glass and +1.3 on the pool, worse than the UE look; the transmission pass doubles the draw calls). Refused, so the UE
+  look stays: a rough glass (roughness > 0.3) and one frosted by a bump / normal map (`scatter`: the Classroom's
+  `frostedGlass`: drawn clear it read 0.007 SSIM worse on its wall). A tint is reduced to its luminance; no refraction
+  offset. `?glasscycles=0` (the UE look), `?glasscycles=blend`, `?glasslinear=0|1`.
+- *Not built:* a planar reflection for the pool (the transmission composite plus the probe and SSR brought the
+  reflected travertine within 0.07 stop of the render; what is left is elsewhere, below); ripples (the source bump is
+  0.01 x 0.001 over a raindrop image: the material bake reads it as flat).
+
+**Measured** (the whole chain on the copy, on main with X2 + X3; `score_regions.mjs` against the Cycles references,
+stops of the median / SSIM; "before" = `<data_root>\exports\PavilionSky\scores_fix` (X3); side by sides (reference |
+before | desktop | Quest) in `<data_root>\exports\PavilionWG\scores_final\<camera>_side_by_side.png`):
+
+| camera | region | before desktop | **after desktop** | before Quest | **after Quest** |
+| --- | --- | --- | --- | --- | --- |
+| approach | glass | -4.37 / 0.374 | **+0.24 / 0.843** | -4.37 / 0.372 | **-0.12 / 0.869** |
+| approach | whole | -0.03 / 0.762 | -0.02 / 0.772 | -0.03 / 0.763 | -0.03 / 0.773 |
+| approach | pavilion marble | -0.23 / 0.812 | +0.23 / 0.891 | -0.23 / 0.813 | +0.02 / 0.941 |
+| garden | glass | -1.04 / 0.424 | **+0.14 / 0.674** | -1.04 / 0.425 | **-0.53 / 0.742** |
+| garden | whole | +0.01 / 0.771 | +0.03 / 0.774 | +0.01 / 0.771 | +0.03 / 0.774 |
+| garden | white wall | +0.12 / 0.935 | +0.01 / 0.936 | +0.12 / 0.935 | +0.01 / 0.936 |
+| terrace | whole | -0.02 / 0.842 | -0.01 / 0.841 | -0.01 / 0.842 | -0.01 / 0.841 |
+| pool (Camera) | **pool water** | +2.54 / 0.516 | **+0.58 / 0.500** | +2.54 / 0.516 | **+0.77 / 0.359** |
+| pool (Camera) | glass | -1.91 / 0.419 | **+0.36 / 0.720** | -1.62 / 0.441 | **-0.11 / 0.689** |
+| pool (Camera) | whole | +0.35 / 0.700 | +0.10 / 0.725 | +0.35 / 0.701 | +0.13 / 0.663 |
+| pool (Camera) | pavilion marble | +0.39 / 0.620 | -0.00 / 0.722 | +0.38 / 0.619 | -0.00 / 0.698 |
+| pool (Camera) | tree canopy | +0.03 / 0.664 | +0.28 / 0.666 | +0.03 / 0.665 | +0.21 / 0.664 |
+
+Every other region within 0.05 stop of before, or closer to the render (terrace hedges +0.18 -> -0.03, approach shaded
+ground -0.37 -> -0.17, pool view travertine floor +0.59 -> +0.49). The pool view's tree canopy box moved +0.25: it holds
+the roof's fascia (black before, the render's light grey now: fix F) and the lantern box (B); the tree's own pixels are
+unchanged (`diag\canopy_cmp.png`). The Quest tier with `?glasslinear=1` (an option, not the default): pool +0.70 / 0.516,
+glass +0.24 / +0.20 / +0.38, pool view whole 0.731.
+
+**Gate.** Glass within 0.75 stop on every camera and both tiers: **met**. Pool water: **not met** (+0.58 desktop, +0.77
+Quest against 0.5; SSIM 0.500 / 0.359 against 0.516). What is left, measured on the desktop shot: the water reflecting
+the travertine wall reads +0.07 stop (the Fresnel at IOR 1.1 and the linear composite are right); the water reflecting
+the sky toward the right edge +0.97, the bed near the camera +0.50 (the 20,000 pebbles of Cycles are not exported, at the
+cap; exported (run 3, `run3_pebbles\`) they read the bed +0.81 and the pool +0.75: the stones' material, a Facing mix of
+a Random-coloured Diffuse and Glossy, bakes lighter than Cycles draws it; not followed). The SSIM sits under the flat
+white sheet's because the bed's structure differs (texture vs stones). On the Quest tier the UE look keeps the pool's
+reflections dim and its SSIM low; the linear composite there costs the extra pass (below).
+
+**Cost** (RTX 5090, 1280 x 720, timer query, 300 frames; approach / garden / terrace / pool view; X3's own run: desktop
+1.541 / 1.812 / 0.934 / 1.096, Quest tier 1.424 / 1.694 / 0.840 / 0.971 ms):
+- desktop: **3.371 / 3.888 / 1.841 / 3.400 ms**, draw calls 150 / 161 / 69 / 130 -> 306 / 328 / 140 / 266 (three's
+  transmission pass re-renders the opaque scene when a pane or the pool is in view; CPU 0.6 -> 2.4-3.0 ms). Without the
+  pass (`?glasscycles=0`): 1.697 / 1.972 / 0.934 / 1.728 (the lilies, 300 instances of 4 prototypes, and the bake's new
+  receivers). Half-resolution transmission saves 0.5 ms only (the draws dominate). Glass under `GLASS_LINEAR_MIN_M2`
+  (2 m2) never takes the pass (the Classroom's wall clock tripled its frame before that rule).
+- Quest tier: 1.570 / 1.840 / 0.841 / 1.212 ms (no pass); with `?glasslinear=1` 3.197 / 3.737 / 1.744 / 2.484.
+- Size: download 176.4 -> 187.2 MB desktop, 153.9 -> 164.7 MB Quest tier (+10.8 MB: the lily leaves' 12 per-object colour
+  variants, each its own base colour map; the lightmap atlases unchanged in count). Bake 365 -> 532 s, export 511 -> 305 s
+  (material bake cached), import 490 s, the whole chain about 50 min.
+
+**Classroom** (BlendC1's C4 bake on a copy, the cyclesmaps step re-run with the glass responses in its sidecar):
+renderCam desktop -0.096 / 0.7811, Quest -0.096 / 0.7807, pixel-identical to before on both tiers (its clear glasses are
+the wall clock, under 2 m2, and `frostedGlass`, refused as frosted); GPU 0.948 -> 0.922 ms. Its bake is unchanged by the
+fake-glass rule (no Transparent + Glossy material without an image) and it has no particle emitter; its 20 material-less
+meshes would take the default surface on a re-export (base 0.8 where the display colour draws 1.0): not re-imported.
+**Serre_GRP01**: start view pixel-identical on both tiers (no Cycles response; the Quest tier's two alternating states
+between runs are the same with the old viewer).
+
+**Open.** The pool's remaining +0.58 (the reflected sky at the right edge, the bed without its stones); the export's
+lightmap-UV step scales with the object count (249 -> 2036 s with 20,000 more instancer empties: a depsgraph update per
+layout, not profiled); a cheaper linear composite for the Quest tier (one blit of the opaque pass instead of a second
+render); the lily variants as a tint instead of 12 maps; three's transmission on DoubleSide panes switches their side
+twice a frame (CPU).
+
 ## 7. Risks
 
 - **Bake time.** Per-object Cycles bakes with high samples on hundreds of placements: mitigated by density bands,

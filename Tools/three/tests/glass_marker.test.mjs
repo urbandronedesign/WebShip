@@ -35,9 +35,9 @@ test('marker: read and cleaned; absent, unversioned or not an object -> null; ba
   const m = loaded('x', null); m.userData.webship_glass = { opacity: 0.3 }; assert.equal(glassMarker(m), null, 'no version');
   m.userData.webship_glass = 'yes'; assert.equal(glassMarker(m), null);
   const k = glassMarker(loaded('plastic_serre6', FILM));
-  assert.deepEqual(k, { v: 1, ior: 1.5, tint: [1, 1, 1], doubleSided: true, opacity: 0.42, fresnel: 1, specular: 1 });
+  assert.deepEqual(k, { v: 1, ior: 1.5, tint: [1, 1, 1], doubleSided: true, opacity: 0.42, fresnel: 1, specular: 1, response: null });
   const bad = loaded('b', { v: 2, opacity: 'x', fresnel: 7, ior: 0.5, tint: [1, 2], specular: -1 }, { opacity: 0.2, side: THREE.DoubleSide });
-  assert.deepEqual(glassMarker(bad), { v: 2, ior: 1.5, tint: [1, 1, 1], doubleSided: true, opacity: 0.2, fresnel: 1, specular: 0 },
+  assert.deepEqual(glassMarker(bad), { v: 2, ior: 1.5, tint: [1, 1, 1], doubleSided: true, opacity: 0.2, fresnel: 1, specular: 0, response: null },
     'a later version is read by its v1 keys; bad ones: the material\'s own or the defaults (clamped)');
 });
 

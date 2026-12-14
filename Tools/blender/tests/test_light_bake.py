@@ -185,6 +185,25 @@ check(any("uv_cache" in p for p in B.job_from({"out_dir": "x", "uv_cache": 3})[1
 check(B.non_receiver_kind(["glass"]) == "glass" and B.non_receiver_kind(["skip", "glass"]) == "glass", "glass")
 check(B.non_receiver_kind(["skip"]) == "emission", "emission-only / transparent-only")
 check(B.classify_material(None) == "diffuse", "no material: diffuse")
+# W + G: "fake glass" (Transparent under reflections, no diffuse) is glass, not a metal baked as white diffuse (as a
+# metal, every pane's bake copy became an opaque white sheet that boxed the Pavilion's interior in)
+from types import SimpleNamespace as _NS  # noqa: E402
+
+
+def _mat(*types):
+    nodes = [_NS(type=t, name=t, inputs={}, node_tree=None) for t in types]
+    return _NS(name="m", node_tree=_NS(name="nt_" + "_".join(types), nodes=nodes))
+
+
+check(B.classify_material(_mat("BSDF_TRANSPARENT", "BSDF_GLOSSY", "ADD_SHADER", "MIX_SHADER", "LAYER_WEIGHT",
+                               "OUTPUT_MATERIAL")) == "glass", "fake glass (Transparent + Glossy) is glass")
+check(B.classify_material(_mat("BSDF_GLOSSY", "OUTPUT_MATERIAL")) == "metal", "a Glossy alone stays a metal")
+check(B.classify_material(_mat("BSDF_TRANSPARENT", "BSDF_DIFFUSE", "MIX_SHADER", "OUTPUT_MATERIAL")) == "diffuse",
+      "a cut-out (Transparent + Diffuse) stays a receiver")
+check(B.classify_material(_mat("BSDF_TRANSPARENT", "BSDF_GLOSSY", "MIX_SHADER", "TEX_IMAGE", "OUTPUT_MATERIAL")) == "metal",
+      "a metal cut-out (its mask an image: the Classroom's dustBin_wireframe) stays a metal")
+check(B.classify_material(_mat("BSDF_TRANSPARENT", "EMISSION", "MIX_SHADER", "OUTPUT_MATERIAL")) == "skip",
+      "a light portal (Transparent + Emission) stays skipped")
 
 # --- L2 (6e items 1, 3): the denoiser keys, tiny placements in bake.json, where an RTLightmap library is looked for
 job, probs = B.job_from({"out_dir": "x"})

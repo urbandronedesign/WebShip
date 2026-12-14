@@ -271,7 +271,7 @@ try:
     with open(os.path.join(p["bake_dir"], "a_dir.exr"), "w") as f:
         f.write("x")
     check(C.plan(proj)["stale"] is None, "C4: with its direction atlas: current")
-    check(C.BAKE_REV == "C4-veg", "the bake revision moved with vegetation off the atlas (a bake made before re-bakes)")
+    check(C.BAKE_REV == "C4-wg", "the bake revision moved with fake glass as glass and particles as instances (a bake made before re-bakes)")
     d["lighting"]["cycles"]["blend"] = os.path.join(tmp, "missing.blend")
     with open(intake, "w", encoding="utf-8") as f:
         json.dump(d, f)
@@ -303,6 +303,35 @@ write_glb(os.path.join(tmpd, "WebShip", "three", "scene.glb"), js_l)
 check(C.lights_step(tmpd)["changed"] == 1 and C.read_json(os.path.join(tmpd, "WebShip", "three", "lights.json"))["lights"][0]["mobility"] == "static",
       "Cycles scene: the Movable sun is marked baked")
 shutil.rmtree(tmpd, ignore_errors=True)
+
+# W + G: the glass responses by USD material prim leaf (the Unreal instances' names), from a Blender sidecar
+WATER = {"model": "fresnel", "ior": 1.1, "tint": [1, 1, 1]}
+FAKE = {"model": "mix", "factor": {"kind": "facing", "blend": 0.2}, "t": [0.97, 0], "r": [0.011, 0.8]}
+sd = {"materials": {
+    "water": {"kind": "baked", "prim": None, "atlases": ["Plane.002"], "glass_response": WATER},
+    "glass_architectural": {"kind": "baked", "prim": None, "atlases": ["Cube.024", "Cube.025"], "glass_response": FAKE},
+    "pebbles.ground": {"kind": "baked", "prim": "/root/_materials/pebbles_ground"},
+    "Clear Glass": {"kind": "principled", "glass_response": WATER}},
+    "material_atlases": [
+        {"mesh": "Plane.002", "materials": ["water"], "prims": ["/root/_materials/water__Plane_002"]},
+        {"mesh": "Cube.024", "materials": ["glass_architectural"], "prims": ["/root/_materials/glass_architectural__Cube_024"]},
+        {"mesh": "Cube.025", "materials": ["glass_architectural"], "prims": ["/root/_materials/glass_architectural__Cube_025"]},
+        {"mesh": "Cube.099", "materials": ["other"], "prims": ["/root/_materials/other__Cube_099"]}]}
+g = C.glass_by_leaf(sd)
+check(g == {"water__Plane_002": WATER, "glass_architectural__Cube_024": FAKE, "glass_architectural__Cube_025": FAKE,
+            "Clear_Glass": WATER}, "glass responses by prim leaf: %s" % sorted(g))
+check(C.glass_by_leaf({}) == {} and C.glass_by_leaf(None) == {}, "no sidecar: no glass")
+tmpg = tempfile.mkdtemp()
+try:
+    with open(os.path.join(tmpg, "webship_blender.json"), "w", encoding="utf-8") as f:
+        json.dump(sd, f)
+    usd = os.path.join(tmpg, "scene.usdc")
+    check(C.sidecar_of({"source_usd": usd}) == sd, "the sidecar next to the USD")
+    check(C.sidecar_of({"steps": {"import": {"sidecar": os.path.join(tmpg, "webship_blender.json")}}}) == sd,
+          "the import step's sidecar")
+    check(C.sidecar_of({"source_usd": os.path.join(tmpg, "nope", "x.usdc")}) == {}, "no sidecar there: {}")
+finally:
+    shutil.rmtree(tmpg, ignore_errors=True)
 
 print("test_cyclesmaps: %d failures" % len(fails) if fails else "test_cyclesmaps: all passed")
 sys.exit(1 if fails else 0)

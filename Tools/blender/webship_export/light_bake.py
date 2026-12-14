@@ -153,6 +153,8 @@ DEFAULT_JOB = {
     "uv_cache": None,             # the export's wsLightmap_cache.json (or its folder): its layouts are put back on the
                                   # same geometry instead of being made again (C3: ~108 s on the Classroom)
     "density": None,              # L3: "importance" | "bands" (None: the preset's; texel_density.py)
+    "density_goal": "band",       # goal_res: "band" (default: the floors of the automatic budget, texel_density plan_auto); "high" = the real texel density (the layout's UV use counted) at the band's
+                                  # upper end for structure, its lower end for props; "band" = the band rule as before
     "density_opts": None,         # L3: texel_density.DEFAULTS overrides
     "views": None,                # L3: extra viewpoints [{"pos": [x, y, z] Blender world, "weight": w}] besides the
                                   # scene's cameras and their walk grid
@@ -236,6 +238,8 @@ def job_from(data):
         probs.append("denoise_scope %r: chart or atlas" % job["denoise_scope"])
     if job["oidn_dir"] is not None and not isinstance(job["oidn_dir"], str):
         probs.append("oidn_dir must be a path or null")
+    if job["density_goal"] not in DENSITY_GOALS:
+        probs.append("density_goal %r: one of %s" % (job["density_goal"], ", ".join(DENSITY_GOALS)))
     if job["vegetation"] not in ("constant", "atlas"):
         probs.append("vegetation %r: constant or atlas" % job["vegetation"])
     try:
@@ -392,6 +396,30 @@ def placement_res(row, side_m, size_m, cfg):
     else:
         r = res
     return max(int(r), res_min)
+
+
+DENSITY_GOALS = ("high", "band")
+MIN_UTIL = 0.05                   # a layout's UV use is never taken under this (a broken one would ask for huge tiles)
+
+
+def goal_res(row, side_m, size_m, cfg, atlas_max, goal="high"):
+    """The tile resolution one placement gets.  "band" = placement_res (the lighting step's band rule, Lightmass'
+    numbers: it reads res / side as the density, i.e. a UV square the mesh fills entirely).  "high" (the default):
+    the density the texels really give, (res - 2) x sqrt(uv_area) / side, brought up to the band's UPPER end for
+    structure (walls, floors, ceilings: the surfaces the eye rests on; interior 40 texels/m) and its lower end for
+    props, never under the band rule, at most atlas_max.  Vol3's room walls (312 m2, 12 % UV use at 1024) came out at
+    20 texels/m under the band rule's "40 per metre", the ceiling at 14.  Pure."""
+    r0 = placement_res(row, side_m, size_m, cfg)
+    if goal != "high" or side_m <= 0:
+        return r0
+    band = (cfg.get("density_texels_per_m") or {}).get(lmu.class_of(size_m, cfg))
+    if not band:
+        return r0
+    target = float(band[1] if lmu.class_of(size_m, cfg) == "structure" else band[0])
+    u = max(float(row.get("uv_area") or 1.0), MIN_UTIL)
+    need = target * side_m / math.sqrt(u) + 2 * PAD
+    r = 2 ** int(math.ceil(math.log2(max(need, 4.0))))
+    return int(min(max(r, r0), int(atlas_max)))
 
 
 def scaled_res(res, scale, atlas_max):
@@ -2039,10 +2067,15 @@ def _importance(scene, vl, job, pls, main, band, rows, templates, unit, report, 
     rows_d, t = td.analyse(scene, vl, items, views, opts, unit, log=log, device_ready=device_ready)
     res_min = [int(rows[p["mesh"]]["res_min"]) for p in main]
 
-    def pack(rs):
-        return pack_tiles(rs, job["atlas_max"])
+    def pack(rs, side=None):
+        return pack_tiles(rs, side or job["atlas_max"])
     _, base_shapes = pack(band)
-    res, repacks, info = td.plan(rows_d, band, res_min, job["atlas_max"], opts, pack, base_shapes, lmu.MARGIN_TEXELS)
+    sunm = sun_mask_of(job, _pick_sun(scene, vl) is not None)
+    res, repacks, info = td.plan(rows_d, band, res_min, job["atlas_max"], opts, pack, base_shapes, lmu.MARGIN_TEXELS,
+                                 sun=sunm)
+    if info.get("res_quest"):
+        for p, rq in zip(main, info["res_quest"]):
+            p["res_quest"] = int(rq)
     n_rep = 0
     for p, it, rp, row, rm in zip(main, items, repacks, rows_d, res_min):
         if rp is None:
@@ -2082,14 +2115,18 @@ def _importance(scene, vl, job, pls, main, band, rows, templates, unit, report, 
                            "err_band": round(p["repack"]["err_band"], 4), "err_repack": round(p["repack"]["err_repack"], 4)}
                           for p in main if p.get("repack")],
              "by_class": by_class, "movers": td.movers(keys, band, res, rows_d),
+             "tiers": info.get("tiers"),
              "pre_bake": {"points": t["points"], "samples": opts["samples"], "luminance_floor": round(t["floor"], 6)},
              "times": {"sample": t["sample"], "prebake": t["prebake"], "model": t["model"],
                        "total": round(time.time() - t0, 2)}}
     log("texel density (L3): %d views (%d cameras, %d walk), %d pre-bake points, %d placements, %d repacked; texels "
-        "%d -> %d (budget %d), predicted error %.4g -> %.4g, atlases %s -> %s, %.1f s" % (
+        "%d -> %d (budget %s), predicted error %.4g -> %.4g, atlases %s -> %s, %.1f s" % (
             len(views), len(vinfo["cameras"]), vinfo["walk"], t["points"], len(main), n_rep, info["texels_band"],
             info["texels"], info["budget"], info["error_band"], info["error"], info["base_shapes"], info["shapes"],
             time.time() - t0))
+    for name, tr in sorted((info.get("tiers") or {}).items()):
+        log("texel density, tier %s: %s, %d texels in %s, %.1f MB resident, %.1f MB download, predicted error %.4g"
+            % (name, tr["stop"], tr["texels"], tr["atlases"], tr["resident_mb"], tr["download_mb"], tr["predicted_error"]))
     return res, block
 
 
@@ -2247,7 +2284,8 @@ def bake(job, log=print, allow_interactive=False):
         pls.append({"src": key, "object": o.name, "instancer": inst.parent.original.name if inst.is_instance and
                     inst.parent is not None else None, "persistent_id": pid, "instancer_prim": ip, "prim": prim,
                     "mesh": base.name, "matrix": M, "mats": mats, "side_m": round(side, 4), "size_m": round(size, 4),
-                    "res_band": placement_res(row, side, size, cfg), "veg": bool(veg)})
+                    "res_band": goal_res(row, side, size, cfg, job["atlas_max"], job["density_goal"]),
+                    "veg": bool(veg)})
     for name, why in sorted(skipped.items()):
         report.setdefault("skipped", []).append({"object": name, "why": why})
     if not pls:
@@ -2761,7 +2799,7 @@ def bake(job, log=print, allow_interactive=False):
             "mesh_prim": _safe(p["mesh"]),
             "matrix_world": [round(v, 6) for row in p["matrix"] for v in row],
             "side_m": p["side_m"], "size_m": p["size_m"], "res_band": p["res_band"],
-            "res": 0 if tiny_row else p["res"],
+            "res": 0 if tiny_row else p["res"], "res_quest": None if tiny_row else p.get("res_quest"),
             "atlas": None if tiny_row else p["atlas"], "tile": None if tiny_row else p["tile"],
             "scale_bias": None if tiny_row else p["scale_bias"],
             "scale_bias_blender": None if tiny_row else p["scale_bias_blender"],
@@ -2837,7 +2875,7 @@ def bake(job, log=print, allow_interactive=False):
                      "vegetation": job["vegetation"],
                      "sun_mask": sun_row is not None, "sun_mask_scale": sun_row["mask_scale"] if sun_row else None,
                      "dir_tilt": job["dir_tilt"] if tilts is not None else None,
-                     "density": (dens or {}).get("mode", density),
+                     "density": (dens or {}).get("mode", density), "density_goal": job["density_goal"],
                      "lightmaps": cfg, "lightmap_mode": job["lightmap_mode"],
                      "cycles": applied,
                      "render": {"source": "scene" if job["preset"] == "scene" else "preset",

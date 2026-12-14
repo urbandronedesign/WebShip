@@ -83,6 +83,16 @@ check(B.placement_res(row, 2.0, 1.0, cfg) == 64, "a small prop placement is lowe
                                                    "res_min 64: %s" % B.placement_res(row, 2.0, 1.0, cfg))
 check(B.placement_res({"res": 32, "res_min": 32}, 0.0, 0.0, cfg) == 32, "no surface: res")
 check(B.placement_res({"res": 64, "res_min": 128}, 1.0, 1.0, cfg) == 128, "a raised mesh keeps its floor")
+# the density goal: the texels a layout really gives ((res - 2) sqrt(uv_area) / side), structure at the band's upper end
+walls = {"res": 1024, "res_min": 64, "uv_area": 0.12}
+check(B.goal_res(walls, 17.66, 12.0, cfg, 2048, "band") == B.placement_res(walls, 17.66, 12.0, cfg), "band: as before")
+r = B.goal_res(walls, 17.66, 12.0, cfg, 4096)
+check(r == 2048 and (r - 2) * 0.12 ** 0.5 / 17.66 >= 40, "Vol3's walls at 12 %% UV use: 40 texels/m needs 2048: %s" % r)
+check(B.goal_res(walls, 17.66, 12.0, cfg, 1024) == 1024, "capped at the atlas")
+check(B.goal_res(dict(walls, uv_area=0.6), 17.66, 12.0, cfg, 2048) == 1024, "at 60 %% UV use 1024 is enough")
+check(B.goal_res({"res": 64, "res_min": 32, "uv_area": 0.5}, 1.0, 1.0, cfg, 2048) == 32,
+      "a prop: the band's low end (8/m: 32 is enough), never under the band rule")
+check(any("density_goal" in p for p in B.job_from({"out_dir": "x", "density_goal": "max"})[1]), "density_goal checked")
 
 # --- scale + budget
 check(B.scaled_res(64, 2, 2048) == 128 and B.scaled_res(64, 0.5, 2048) == 32 and B.scaled_res(4, 0.25, 2048) == 4

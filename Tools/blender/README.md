@@ -107,7 +107,9 @@ with an OpenImageDenoise that has the RTLightmap weights; else `WEBSHIP_OIDN_DIR
 object or its instancer, else a collection name, leave the atlas the same way, fitted to a 16-texel scratch tile; `atlas`: a
 tile each, as before; the Pavilion garden's 9.6 k plants took 95 % of the tile texels and quartered every other tile; the
 viewer lights plants with the vegetation volume below when the export has one, the constants stay its fallback),
-`density` (L3: `importance` | `bands`; null = the preset's: production and final `importance`, preview `bands`),
+`density` (L3: `importance` | `bands`; null = the preset's: scene, production and final `importance`, preview `bands`),
+`density_goal` (`band`, the default: the band rule's tiles, the floors of the automatic budget | `high`: the band read on
+the texels the layout really gives, structure at the band's upper end),
 `density_opts` (`texel_density.DEFAULTS` overrides), `views` (extra viewpoints `[{"pos": [x, y, z], "weight": w}]`,
 Blender world, besides the scene's cameras and their walk grid),
 `directional` (C4, MonoSH: three more bakes against normals tilted `dir_tilt` degrees, default 45, and
@@ -312,7 +314,14 @@ web export is turned into a .blend that Cycles renders and that this add-on can 
 blender -b -Y --factory-startup --python Tools/blender/from_webship.py -- --export <project>/WebShip/three
         --out <file.blend> [--glb <scene.glb>] [--lights <lights.json>] [--per-watt 1]
         [--viewer-exposure X | --exposure <stops>] [--view-transform "ACES 1.3"] [--samples 512]
+        [--weld 1e-4] [--lightmap-uv regen | unreal]
 ```
+
+Every mesh is **welded** first (`--weld`, metres, 0 = off): glTF splits a mesh at every UV seam and hard edge (Vol3's
+room walls: 49,784 vertices at 21,845 places, 7,770 loose pieces, so 10,104 lightmap islands); the corners keep their
+UVs and their imported normals (put back as custom normals: the hard edges stay hard). `--lightmap-uv unreal` makes the
+glTF's second UV channel (TEXCOORD_1 = Unreal's own lightmap UVs, imported as `UVMap.001`) the mesh's `wsLightmap`,
+which the add-on keeps when it is clean (lightmap_uv mode auto); `regen` (default) lets the add-on lay them out.
 
 scene.glb through Blender's glTF importer (WebShip's baked materials); sky shells (WebShip's dome, an unlit sphere
 holding everything) and the actor empties removed; constant-alpha BLEND materials become Cycles glass (thin: Mix(Fresnel

@@ -1624,6 +1624,32 @@ within 2 cm and facing one way, >= 0.05 m2; the largest 4) and writes them as `p
 the viewer (the rebuild, step 6). Tests: test_probe_place (pure), test_probes_blender (a wall mirror found, a chrome
 ball not), test_blender_probes (staleness).
 
+**2b. The lightmaps were coarse and broken up (owner).** Three causes, measured on the export's bake (before) and the
+welded scene (after); data, UV layouts, atlas previews and shots in `<data_root>\exports\Vol3Blender\uvcheck\`.
+(a) glTF splits every mesh at its seams: `from_webship.py` now welds every mesh (custom normals kept) and can take
+Unreal's own lightmap channel (`--lightmap-uv unreal`). (b) one 2048 atlas for the whole apartment, chosen by the band
+rule as if every UV square were full (walls at 12 % UV use: 20 texels/m, ceiling 14): replaced by the **automatic
+budget** below. (c) bake.json's `settings.cycles` said max / diffuse bounces 1: a record of the buried-texel pass'
+settings, read after it; the main bake had the scene's 16 / 8 (step 1 now applies them and records them read back
+before the bake).
+
+**The automatic budget** (`texel_density.py` budget `auto`, the default of every importance bake; the owner: "the
+budget should be variable and automatically calculated according to the scene size and complexity"). Built on L3's error
+model (view demand from the cameras and the walk grid x light gradient from the point pre-bake, per placement E(res)):
+per display tier (`TIER_DEFAULTS`: desktop / Quest, overridable through `density_opts.tiers`), (1) a useful ceiling per
+placement: no texel finer than a display pixel for 90 % of its weighted demand at that tier's px/deg; (2) the error
+tables at that tier's display; (3) the allocation by error cut per BYTE (two 8 bpp coefficient halves + mips, + the
+sun mask), from the floors, stopping at the tier's price lambda_min (set by "a flat-lit wall at 2 m stops paying at
+flat_texels_per_m": 24 desktop, 16 Quest; scene-size free since each surface's curve is local) or at a cap (resident MB:
+desktop 256, Quest 64; atlas count x the tier's largest texture), whichever first: a small room stops at its knee, a
+big apartment or a site spends more up to the caps; (4) the Quest tier derived from the desktop allocation by halving
+the charts whose error rises least per byte saved, while over a cap or cheaper than Quest's price; (5) bake.json
+`density.tiers` (stop reason, texels, atlases, waste, MB resident / download, predicted error) and per placement
+`res_quest`. The bake is made at the desktop allocation in atlas_max (2048) atlases, Quest-safe as shipped today; the
+per-tier encode of the Quest allocation (cycles_lightmaps.mjs downsampling the derived charts into their own atlases)
+is the open part. Tests: tests/test_texel_density.py (a room, an apartment, a site: budgets scale, caps, the Quest
+derivation beats a uniform halving).
+
 ## 7. Risks
 
 - **Bake time.** Per-object Cycles bakes with high samples on hundreds of placements: mitigated by density bands,

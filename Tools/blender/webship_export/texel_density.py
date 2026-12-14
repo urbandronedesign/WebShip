@@ -48,6 +48,26 @@ import heapq
 import math
 
 MODES = ("bands", "importance")
+BUDGETS = ("auto", "atlas", "allocated")
+
+# ---- the automatic budget (Docs/PLAN_BLENDER_BAKE.md "Vol3 with the owner's render settings", 2b) -------------------
+# Per display tier: what a texel can show there (px_per_deg: the display's angular resolution as WebShip renders it;
+# Quest 3 ~25 px/deg per eye, rendered at a framebuffer scale + foveation: ~20), how much error is "good enough"
+# (flat_texels_per_m: the density at which a flat-lit wall seen from 2 m stops paying, which sets the price lambda_min
+# per byte: scene-size free, since every surface's curve is local), and the hard caps (resident GPU MB of the
+# lightmaps: both HQ coefficient halves at 8 bpp (UASTC / ASTC) + mips, the sun mask when there is one; the largest
+# texture; the atlas count; the download). A small room stops at its knee long before the caps; a big apartment or a
+# site spends more, up to them.
+TIER_DEFAULTS = {
+    "desktop": {"px_per_deg": 24.0, "flat_texels_per_m": 24.0, "resident_mb": 256.0, "max_tex": 4096,
+                "max_atlases": 8, "download_mb": 120.0},
+    "quest": {"px_per_deg": 20.0, "flat_texels_per_m": 16.0, "resident_mb": 64.0, "max_tex": 2048,
+              "max_atlases": 4, "download_mb": 40.0},
+}
+BYTES_RESIDENT = 2.0 * 4.0 / 3.0  # per lightmap texel: two 8 bpp halves (colour + direction coefficient) x mips
+BYTES_SUN = 4.0 * 4.0 / 3.0       # per lightmap texel with a sun mask (2 x 2 mask texels, 8 bit, mips)
+BYTES_DOWNLOAD = 1.0              # per lightmap texel in the KTX2 (UASTC + zstd, measured ~0.9-1.1 on the Classroom)
+PACK_FILL = 0.85                  # power-of-two tiles fill an atlas to about this before another one is needed
 PAD = 1                           # light_bake.PAD: the UVs 0..1 span res - 2 PAD texels
 
 DEFAULTS = {
@@ -86,9 +106,11 @@ DEFAULTS = {
                                   # horizon ring at 1/16 left the garden chart width-limited at 6.5 x; 1/32: ~8 x)
     "repack_gain": 0.25,          # a repack is kept when it cuts the predicted error by this share
     "repack_min_texels": 4.0,     # every chart's longest side keeps at least this many texels at the floor res
-    "budget": "atlas",            # atlas: the band rule's atlases' texels (the same atlases, their free corner used);
-                                  # allocated: the band rule's allocated texels
+    "budget": "auto",             # auto (plan_auto): the scene's own budget per tier, the knee of its error curve under
+                                  # the tier caps; atlas: the band rule's atlases' texels (the same atlases, their free
+                                  # corner used); allocated: the band rule's allocated texels
     "seed": 1,
+    "tiers": None,                # budget auto: TIER_DEFAULTS overrides per tier ({"quest": {"resident_mb": 48}})
 }
 
 
@@ -111,9 +133,11 @@ def opts_from(data=None):
             if k == "eye_m":
                 o[k] = None if v is None else float(v)
             elif k == "budget":
-                if v not in ("allocated", "atlas"):
-                    raise ValueError("allocated or atlas")
+                if v not in BUDGETS:
+                    raise ValueError("one of %s" % ", ".join(BUDGETS))
                 o[k] = v
+            elif k == "tiers":
+                o[k] = tiers_from(v)
             elif k == "repack":
                 o[k] = bool(v)
             elif k == "delta_m":
@@ -243,6 +267,151 @@ def fits(shapes, base_shapes):
     """The packed atlases fit the band rule's: no more atlases, no more atlas texels."""
     return len(shapes) <= len(base_shapes) and \
         sum(w * h for w, h in shapes) <= sum(w * h for w, h in base_shapes)
+
+
+def tiers_from(data=None):
+    """TIER_DEFAULTS overridden per tier by `data` ({tier: {key: value}}: the profile / intake.json's lighting.cycles
+    density_opts.tiers).  Raises ValueError on an unknown tier or key."""
+    out = {t: dict(v) for t, v in TIER_DEFAULTS.items()}
+    for t, kv in (data or {}).items():
+        if t not in out or not isinstance(kv, dict):
+            raise ValueError("tiers: %r is not one of %s" % (t, ", ".join(out)))
+        for k, v in kv.items():
+            if k not in out[t]:
+                raise ValueError("tiers.%s: unknown key %s" % (t, k))
+            out[t][k] = type(out[t][k])(v)
+            if out[t][k] <= 0:
+                raise ValueError("tiers.%s.%s must be > 0" % (t, k))
+    return out
+
+
+def theta_of(tier):
+    """Radians one display pixel spans at this tier."""
+    return math.radians(1.0 / float(tier["px_per_deg"]))
+
+
+def bytes_per_texel(sun=False):
+    return BYTES_RESIDENT + (BYTES_SUN if sun else 0.0)
+
+
+def lambda_min(tier, sun=False):
+    """The tier's price of a byte, in predicted error: a doubling whose gain per byte added is under it is not worth
+    making.  Set by the tier's "good enough" density: a flat-lit wall (C = c0 = 0.1 stop / m) seen face-on from 2 m
+    stops paying at flat_texels_per_m (the step from t to 2 t gains (E(t) - E(2t)) per m2 for 3 t^2 more texels)."""
+    D = 1.0 / (2.0 * theta_of(tier))
+    t = float(tier["flat_texels_per_m"])
+    e = lambda tt: 0.1 * D * g(D / tt)  # noqa: E731
+    return (e(t) - e(2.0 * t)) / (3.0 * t * t * bytes_per_texel(sun))
+
+
+def useful_ceiling(x1, w, cover=0.9, lo=4, hi=4096):
+    """The largest tile side worth having at a tier: the smallest power of two whose texels are at most one display
+    pixel for `cover` of the placement's weighted demand (x1 = display pixels one UV unit spans, per candidate, w its
+    weight). Past it a texel is finer than any pixel that shows it."""
+    pairs = sorted(zip(x1, w))
+    tot = sum(max(v, 0.0) for _, v in pairs)
+    if tot <= 0:
+        return lo
+    acc, need = 0.0, pairs[-1][0]
+    for x, v in pairs:
+        acc += max(v, 0.0)
+        if acc >= cover * tot:
+            need = x
+            break
+    r = lo
+    while r < hi and (r - 2 * PAD) < need:
+        r *= 2
+    return r
+
+
+def allocate_auto(tables, floors, ceils, bpt, lam, cap_bytes, cap_texels):
+    """The knee: every placement at its floor, then the doubling with the largest predicted error cut per BYTE added,
+    until the best one is worth under `lam` (the tier's lambda_min: "knee") or the next doubling would pass a cap
+    (resident bytes / texels the atlases can hold: "cap ..."), whichever first. -> (res, info)."""
+    res = [int(f) for f in floors]
+    tex = sum(r * r for r in res)
+    heap = []
+
+    def push(i):
+        r = res[i]
+        if 2 * r > ceils[i] or 2 * r not in tables[i] or r not in tables[i]:
+            return
+        gain = tables[i][r] - tables[i][2 * r]
+        if gain > 0:
+            heapq.heappush(heap, (-gain / (3.0 * r * r * bpt), i, r))
+    for i in range(len(res)):
+        push(i)
+    stop, n, last, capped = "ceilings (every placement at its useful ceiling)", 0, None, None
+    while heap:
+        neg, i, r = heapq.heappop(heap)
+        if res[i] != r:
+            continue
+        if -neg < lam:
+            stop = "knee"
+            break
+        add = 3 * r * r
+        if (tex + add) * bpt > cap_bytes:
+            capped = capped or "cap: resident MB"     # a doubling worth more than the price did not fit
+            continue
+        if tex + add > cap_texels:
+            capped = capped or "cap: atlas count x size"
+            continue
+        res[i] = 2 * r
+        tex += add
+        n += 1
+        last = -neg
+        push(i)
+    stop = capped or stop
+    return res, {"stop": stop, "doublings": n, "texels": tex, "resident_mb": round(tex * bpt / 2 ** 20, 2),
+                 "last_gain_per_byte": last, "lambda_min": lam}
+
+
+def derive_tier(tables, res_from, floors, ceils, bpt, lam, cap_bytes, cap_texels):
+    """A lower tier from a higher one's allocation (the bake is made once, at the higher): every placement clamped to
+    this tier's ceiling, then the halving that costs least predicted error per byte saved, while over a cap, and then
+    while it costs under this tier's lambda_min. Charts are lowered where it matters least, not halved everywhere.
+    -> (res, info)."""
+    res = [max(min(int(r), int(c)), int(f)) for r, c, f in zip(res_from, ceils, floors)]
+    tex = sum(r * r for r in res)
+
+    def cost(i):
+        r = res[i]
+        if r // 2 < floors[i] or r not in tables[i] or r // 2 not in tables[i]:
+            return None
+        return (tables[i][r // 2] - tables[i][r]) / (0.75 * r * r * bpt)
+    heap = [(c, i, res[i]) for i in range(len(res)) for c in [cost(i)] if c is not None]
+    heapq.heapify(heap)
+    stop, n = "nothing to lower", 0
+    while heap:
+        c, i, r = heapq.heappop(heap)
+        if res[i] != r:
+            continue
+        over = tex * bpt > cap_bytes or tex > cap_texels
+        if not over and c >= lam:
+            stop = "knee"
+            break
+        res[i] = r // 2
+        tex -= 3 * (r // 2) ** 2
+        n += 1
+        c2 = cost(i)
+        if c2 is not None:
+            heapq.heappush(heap, (c2, i, res[i]))
+    if tex * bpt > cap_bytes or tex > cap_texels:
+        stop = "floors (still over a cap)"
+    elif stop == "knee" and n == 0:
+        stop = "the higher tier's allocation already fits"
+    return res, {"stop": stop, "halvings": n, "texels": tex, "resident_mb": round(tex * bpt / 2 ** 20, 2),
+                 "lambda_min": lam}
+
+
+def tier_report(name, tier, res, shapes, bpt, info, err):
+    tex = sum(int(r) ** 2 for r in res)
+    atex = sum(w * h for w, h in shapes)
+    return {"tier": name, "stop": info["stop"], "texels": tex, "atlases": [list(x) for x in shapes],
+            "atlas_texels": atex, "waste": round(1.0 - tex / atex, 3) if atex else None,
+            "resident_mb": round(atex * bpt / 2 ** 20, 2), "download_mb": round(atex * BYTES_DOWNLOAD / 2 ** 20, 2),
+            "lambda_min": info["lambda_min"], "predicted_error": err,
+            "caps": {k: tier[k] for k in ("resident_mb", "max_tex", "max_atlases", "download_mb")}}
 
 
 # =============================================================================================== pure: the repack
@@ -820,7 +989,7 @@ def error_np(row, rs, f=None):
     return out
 
 
-def plan(rows, band, res_min, atlas_max, opts, pack, base_shapes, margin_texels):
+def plan(rows, band, res_min, atlas_max, opts, pack, base_shapes, margin_texels, sun=False):
     """Repack decisions, then the allocation.  rows: analyse()'s per main placement; band: the band rule's res (after
     the budget scale); res_min: the layouts' floors; pack(res list) -> (places, shapes); base_shapes: the band rule's
     atlases.  -> (res list, repacks [None | {"xf", "k", "scales", "err_band", "err_repack"}], info)."""
@@ -855,6 +1024,8 @@ def plan(rows, band, res_min, atlas_max, opts, pack, base_shapes, margin_texels)
                     t = error_np(row, rs, f)
         repacks.append(rp)
         tables.append(t)
+    if opts["budget"] == "auto":
+        return plan_auto(rows, tables, repacks, band, floors, atlas_max, opts, pack, base_shapes, sun)
     if opts["budget"] == "atlas":
         budget = sum(w * h for w, h in base_shapes)
     else:
@@ -886,6 +1057,64 @@ def plan(rows, band, res_min, atlas_max, opts, pack, base_shapes, margin_texels)
             "base_shapes": [list(s) for s in base_shapes], "error_band": err_band, "error": err,
             "floors": floors, "ceils": ceils}
     return res, repacks, info
+
+
+def plan_auto(rows, tables_an, repacks, band, floors, atlas_max, opts, pack, base_shapes, sun=False):
+    """budget "auto": per tier, the error tables at that tier's display (x1 scaled by the analysis' theta over the
+    tier's), the useful ceilings, the desktop allocation by allocate_auto (the knee or a cap) and the Quest tier derived
+    from it (derive_tier). The bake is made at the desktop allocation (packed at atlas_max: what ships today); the Quest
+    allocation is recorded per placement (bake.json placements' res_quest) for the per-tier encode."""
+    np = _np()
+    tiers = tiers_from(opts.get("tiers"))
+    theta_an = float(opts["theta_px"])
+    rs_all = levels(4, max(int(atlas_max), max(int(t["max_tex"]) for t in tiers.values())))
+    bpt = bytes_per_texel(sun)
+    out_res, reports, per_tier = None, {}, {}
+    err_band = sum(t[b] for t, b in zip(tables_an, band) if b in t)
+    prev = None
+    for name in ("desktop", "quest"):
+        tier = tiers[name]
+        k = theta_an / theta_of(tier)
+        side = min(int(tier["max_tex"]), int(atlas_max))
+        tables, ceils = [], []
+        for row, rp, f0 in zip(rows, repacks, floors):
+            f = [x[0] for x in rp["xf"]] if rp else None
+            sr = {"w": row["w"], "x1": np.asarray(row["x1"], np.float64) * k, "chart": row["chart"]}
+            t = error_np(sr, rs_all, f)
+            tables.append(t)
+            if len(row["w"]):
+                xx = sr["x1"] if f is None else sr["x1"] / np.asarray(f, np.float64)[row["chart"]]
+                c = useful_ceiling(xx.tolist(), np.asarray(row["w"], np.float64).tolist(), hi=side)
+            else:
+                c = int(f0)
+            ceils.append(max(min(c, side), int(f0)))
+        lam = lambda_min(tier, sun)
+        cap_b = float(tier["resident_mb"]) * 2 ** 20
+        cap_t = int(int(tier["max_atlases"]) * side * side * PACK_FILL)
+        for _ in range(40):
+            if prev is None:
+                res, info = allocate_auto(tables, floors, ceils, bpt, lam, cap_b, cap_t)
+            else:
+                res, info = derive_tier(tables, prev, floors, ceils, bpt, lam, cap_b, cap_t)
+            _, shapes = pack(res, side)
+            if len(shapes) <= int(tier["max_atlases"]) and sum(w * h for w, h in shapes) * bpt <= cap_b * 1.0001:
+                break
+            cap_t = int(cap_t * 0.95)
+            cap_b = min(cap_b, sum(w * h for w, h in shapes) * bpt * 0.95)
+            info["stop"] = "cap: packing"
+        err = sum(t[r] for t, r in zip(tables, res) if r in t)
+        reports[name] = tier_report(name, tier, res, shapes, bpt, info, err)
+        reports[name]["ceilings_texels"] = sum(int(c) ** 2 for c in ceils)
+        per_tier[name] = res
+        if prev is None:
+            out_res, out_shapes = res, shapes
+        prev = res
+    info = {"budget": "auto", "method": "knee per tier (allocate_auto; Quest derived)", "tiers": reports,
+            "texels_band": sum(int(b) ** 2 for b in band), "texels": sum(int(r) ** 2 for r in out_res),
+            "shapes": [list(x) for x in out_shapes], "base_shapes": [list(x) for x in base_shapes],
+            "error_band": err_band, "error": reports["desktop"]["predicted_error"], "floors": floors,
+            "res_quest": per_tier["quest"], "budget_used": sum(int(r) ** 2 for r in out_res), "tries": 1}
+    return out_res, repacks, info
 
 
 def movers(keys, band, res, rows, n=10):

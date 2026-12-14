@@ -13,7 +13,7 @@ import { texture, uv, uniform, vec2, vec3, vec4, exp2, max, min, dot, normalize,
   ivec2, int, varying, instanceIndex, clamp, smoothstep, mix, select, materialRoughness, sqrt, normalWorldGeometry, length,
   cameraViewMatrix, BRDF_GGX, EnvironmentBRDF, specularColor, specularF90 } from 'three/tsl';
 import { LOG_BLACK_POINT, DIRECTIONALITY_OFF, hasDirectional, coef1, LM_OPTS, SPEC_OCC, specOccUniforms, PROBE_NORM, probeNormVec,
-  SPEC_AA, lmDirMode, SH_SPEC, shSpecVec, SH_DC } from './lightmap_decode.js';
+  SPEC_AA, lmDirMode, SH_SPEC, shSpecVec, SH_DC, SUN_MASK } from './lightmap_decode.js';
 import { probeShUniform } from './probes.js';
 import { layerRoom } from './light_layers_plan.js';
 import { BICUBIC } from './lightmap_bicubic.js';
@@ -161,6 +161,9 @@ export class LightmappedMaterial extends MeshStandardNodeMaterial {
         this.lmAdd1 = attribute('wsLmAdd1', 'vec4');
       }
     }
+    // X1 (lightmap_decode.js SUN_MASK): the sun the bake took out of this atlas, back as diffuse irradiance x its mask
+    // (the WebGPU path has no live baked sun: no sun specular here, the WebGL path has it)
+    if (lmTexture && lm.wsSunMask && !lay && LM_OPTS.sun && !SUN_MASK.flat) this.sunMask = lm.wsSunMask;
     // SH specular (C4): Cycles lightmaps with a direction, no lighting layers (lightmap.js's rule)
     this.shSpecOn = !!(lmTexture && this.lmScale1 && !lay && LM_OPTS.cycles && SH_SPEC.on);
     // normalWorld in the fragment stage = the shading normal (normal map applied)
@@ -227,6 +230,10 @@ export class LightmappedMaterial extends MeshStandardNodeMaterial {
     let irr = this.decodeHQ(this.lmTexNode || this.lmTexture, this.lmScaleBias, this.lmScale, this.lmAdd, this.lmScale1, this.lmAdd1);
     // the lighting layers, each decoded on its own, times its switch (light_layers.js)
     for (const l of this.lmLayers || []) irr = irr.add(this.decodeHQ(l.tex, l.sb, l.sc, l.ad, l.s1, l.a1).mul(l.w));
+    if (this.sunMask) {
+      const s = LM_OPTS.sun, v = SUN_MASK.on ? texture(this.sunMask).sample(uv(this.lmChannel).mul(this.lmScaleBias.xy).add(this.lmScaleBias.zw)).r : float(1);
+      irr = irr.add(vec3(...s.irradiance).mul(v).mul(max(dot(normalWorld, vec3(...s.to_sun).normalize()), 0)));
+    }
     return irr;
   }
 

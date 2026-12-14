@@ -12,8 +12,8 @@ import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { GroundedSkybox } from 'three/addons/objects/GroundedSkybox.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { createWalker, teleportTarget, HEIGHT, WALK, RUN } from './physics.js';
-import { applyEpicLightmaps, makeMaterial, setUnlitSun, setUnlitFill, setSpecOcclusion, setGlassHook, LM_OPTS, FILL, setProbeNormUniforms, setSpecAAUniforms, setShSpecUniforms } from './lightmap.js';
-import { PROBE_NORM, probeNormOptions, SPEC_AA, specAAOptions, SH_SPEC, shSpecOptions, lmDirParam } from './lightmap_decode.js';
+import { applyEpicLightmaps, makeMaterial, setUnlitSun, setUnlitFill, setSpecOcclusion, setGlassHook, LM_OPTS, FILL, setProbeNormUniforms, setSpecAAUniforms, setShSpecUniforms, setSunMaskUniforms } from './lightmap.js';
+import { PROBE_NORM, probeNormOptions, SPEC_AA, specAAOptions, SH_SPEC, shSpecOptions, lmDirParam, SUN_MASK, sunMaskOptions, sunNearBox } from './lightmap_decode.js';
 import { BICUBIC } from './lightmap_bicubic.js';
 import { loadProbes, loadBlenderProbes, loadBakedProbes, captureProbes, recaptureProbes, useProbes, probePicker, autoProbes, probeSizeFor } from './reflections.js';
 import { probeSH, createIrradianceField, attachIrradiance, reevaluateIrradiance, clearIrradiance, calibrateProbeNorm, BAKED_NORM } from './probes.js';
@@ -29,7 +29,7 @@ import { shadowReserve, scenarioLights, lightsOn, exposureFactor, scenarioStart,
 import { installLod, shadowState } from './lod.js';
 import { createXR } from './xr.js';
 import { A2C, a2cWanted, guardShadowPass, LEAF_VAR_OPTS, leafVarOptions, addLeafDepth } from './foliage.js';
-import { PLANT_AMB_OPTS, plantAmbOptions, computePlantVisibility } from './plant_ambient.js';
+import { PLANT_AMB_OPTS, plantAmbOptions, computePlantVisibility, FLOOR_SUN } from './plant_ambient.js';
 import { CANOPY_OPTS, canopyOptions, addCanopyToScene } from './canopy.js';
 import { installVegetation, impostorOptions, clustersOptions } from './impostors.js';
 import { foliageTier, grassThinOptions } from './grass_thin.js';
@@ -496,6 +496,79 @@ function sceneSphere() {
   const box = new THREE.Box3(new THREE.Vector3(...b.min), new THREE.Vector3(...b.max));
   return { centre: box.getCenter(new THREE.Vector3()), radius: box.getSize(new THREE.Vector3()).length() / 2 };
 }
+// X1: the masked Cycles materials (lightmap.js WS_SUN_MASK) take the baked sun light's colour x intensity through three's
+// directional loop, times uWsSunK = the bake's own sun irradiance (cycles_lightmaps.mjs extras.webship_cycles.sun) over
+// it: the light is the intake's conversion of the same Blender sun, so k is ~1 and says so in the log. With ?sunnear the
+// light's shadow map leaves the whole scene for an ortho box around the viewer (updateSunNear) and the masked meshes
+// receive it (the near weight blends it over the mask).
+let sunNear = null;
+function setupSunMask(unlitSun) {
+  if (!LM_OPTS.sunMasks || !LM_OPTS.sun || SUN_MASK.flat) return;
+  const irr = new THREE.Color().setRGB(...LM_OPTS.sun.irradiance);
+  if (!bakedSun) {                                     // ?sunshadow=0 (or no Static sun): a light anyway, no shadow map
+    const toSun = unlitSun ? unlitSun.toSun : new THREE.Vector3(...LM_OPTS.sun.to_sun).normalize();
+    bakedSun = new THREE.DirectionalLight(0xffffff, 1);
+    bakedSun.name = 'WS_BakedSun_masked';
+    const { centre, radius } = sceneSphere();
+    bakedSun.position.copy(centre).addScaledVector(toSun, radius * 2);
+    bakedSun.target.position.copy(centre);
+    scene.add(bakedSun, bakedSun.target);
+    if (!unlitSun) FILL.uWsSunDir.value.copy(toSun);
+  }
+  const lc = bakedSun.color.clone().multiplyScalar(bakedSun.intensity);
+  const k = new THREE.Color(irr.r / Math.max(lc.r, 1e-6), irr.g / Math.max(lc.g, 1e-6), irr.b / Math.max(lc.b, 1e-6));
+  setSunMaskUniforms({ k, e: irr });
+  // the floor readings of probe normalisation's calibration count the sun as the lightmap did before X1
+  FLOOR_SUN.e = irr.clone(); FLOOR_SUN.dir = FILL.uWsSunDir.value.clone();
+  const bakeDir = new THREE.Vector3(...LM_OPTS.sun.to_sun).normalize();
+  const off = THREE.MathUtils.radToDeg(bakeDir.angleTo(FILL.uWsSunDir.value));
+  console.log(`[webship] sun mask (X1): ${LM_OPTS.sunMasks} lightmap entries, masks x${LM_OPTS.sun.mask_scale}, the sun live ` +
+    `${SUN_MASK.on ? 'x its baked visibility' : 'UNMASKED (?sunmask=0)'}; bake / light irradiance k ${[k.r, k.g, k.b].map(v => v.toFixed(3)).join(' ')}, ` +
+    `directions ${off.toFixed(2)} deg apart` + (SUN_MASK.near > 0 ? `; near shadow map ${SUN_MASK.mapSize} px over ${(2.6 * SUN_MASK.near).toFixed(0)} m, blend ${(SUN_MASK.near * (1 - SUN_MASK.fade)).toFixed(1)}-${SUN_MASK.near} m` : ''));
+  if (!(SUN_MASK.near > 0)) return;
+  // the near shadow map: the masked meshes receive it; casters as addBakedSun chose them (cut-outs by their alpha test)
+  let recv = 0;
+  visual.traverse(o => {
+    if (!o.isMesh) return;
+    if ([].concat(o.material).some(m => m && m.defines && 'WS_SUN_MASK' in m.defines)) { o.receiveShadow = true; recv++; }
+    // casters as Cycles has them: a refracting glass (Cycles' Glass BSDF: response model fresnel, uWsGlassC0.x 0, the
+    // pool's water) blocks the sun (Cycles traces no caustics: the pool bed is in its shade in the render and in the
+    // mask), a transparent-mix pane lets it through; the rest as addBakedSun chose
+    const mats = [].concat(o.material);
+    if (mats.some(m => m && m.userData.wsGlassCycles && m.userData.wsGlassCycles.c0[0] === 0)) o.castShadow = true;
+    else if (!bakedSun.castShadow) o.castShadow = !mats.some(m => m && (m.userData.wsGlass || (m.transparent && !m.alphaTest) || m.transmission > 0));
+  });
+  bakedSun.castShadow = true;
+  bakedSun.shadow.mapSize.set(SUN_MASK.mapSize, SUN_MASK.mapSize);
+  bakedSun.shadow.bias = -0.0002;
+  bakedSun.shadow.normalBias = 0.02;
+  if (bakedSun.shadow.map) { bakedSun.shadow.map.dispose(); bakedSun.shadow.map = null; }
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.shadowMap.autoUpdate = false;
+  sunNear = { centre: null, toSun: bakedSun.position.clone().sub(bakedSun.target.position).normalize(), receivers: recv, updates: 0 };
+  console.log(`[webship] sun mask near shadow map: ${recv} masked meshes receive it`);
+}
+// the near box follows the viewer (sunNearBox: re-centred after a quarter radius); the map is rendered again only then
+const sunNearPos = new THREE.Vector3();
+function updateSunNear(cam) {
+  if (!sunNear || !bakedSun) return;
+  cam.getWorldPosition(sunNearPos);
+  const { recentre, half } = sunNearBox(sunNearPos, sunNear.centre);
+  if (!recentre) return;
+  sunNear.centre = sunNearPos.clone();
+  const { radius } = sceneSphere();
+  const sc = bakedSun.shadow.camera;
+  bakedSun.target.position.copy(sunNear.centre);
+  bakedSun.position.copy(sunNear.centre).addScaledVector(sunNear.toSun, radius * 2);
+  bakedSun.target.updateMatrixWorld();
+  sc.left = -half; sc.right = half; sc.top = half; sc.bottom = -half;
+  sc.near = 0.1; sc.far = radius * 4;
+  sc.updateProjectionMatrix();
+  renderer.shadowMap.needsUpdate = true;
+  sunNear.updates++;
+}
+
 function addBakedSun(sun) {
   const { centre, radius } = sceneSphere();
   const light = new THREE.DirectionalLight(sun.color, sun.intensity);
@@ -783,6 +856,9 @@ async function main() {
     // non-linear, =1 linear at the shading normal) and SH specular (?shspec=0 off, =k[,rough0,rough1[,share]]; ?shspecaa=1
     // gates it on the specular-AA-widened roughness instead of the material's own, as C4 did)
     LM_OPTS.dirMode = lmDirParam(params.get('lmdir'));
+    // X1 (lightmap_decode.js SUN_MASK): a Cycles exterior whose sun was baked as a visibility mask gets it live;
+    // ?sunmask=0 unmasked (debug), ?sunnear=<radius m>[,<map px>[,<fade>]] the real-time shadow map near the viewer
+    Object.assign(SUN_MASK, sunMaskOptions(params.get('sunmask'), params.get('sunnear'), params.get('sunspec')));
     Object.assign(SH_SPEC, shSpecOptions(params.get('shspec')), { aa: params.get('shspecaa') === '1' });
     console.log(`[webship] probe normalisation ${PROBE_NORM.on ? `on (ratio ${PROBE_NORM.lo}-${PROBE_NORM.hi}, glossy x${PROBE_NORM.glossy})` : 'off'}; ` +
       `specular AA ${SPEC_AA.on ? `on (sigma2 ${SPEC_AA.sigma2}, kappa ${SPEC_AA.kappa})` : 'off'}`);
@@ -896,6 +972,7 @@ async function main() {
     }
     if (unlitSun && !liveSun && params.get('sunshadow') !== '0') bakedSun = addBakedSun(unlitSun);
     else if (scenarioSun && sunShadowed) bakedSun = addBakedSun({ color: new THREE.Color(1, 1, 1), intensity: 0, toSun: new THREE.Vector3(0, 1, 0) });
+    if (!WGPU) setupSunMask(unlitSun);
     loading.finish('lights');
 
     // local reflection probes from UE's reflection captures (Tools/editor/ws_probes.py) and, for a Blender scene, the
@@ -1155,6 +1232,7 @@ async function main() {
       xr.update(dt);                                    // also steps the dropped objects
       if (contact) contact.update(dt);
       if (veg) veg.update(renderer.xr.getCamera().getWorldPosition(vegEye), shadowState(renderer.shadowMap));   // the head
+      if (sunNear) updateSunNear(renderer.xr.getCamera());
       renderer.render(scene, camera);
       if (frames === 0) console.log(`[webship] XR ${fps} fps, ${renderer.info.render.calls} draws`);
       return;
@@ -1167,6 +1245,7 @@ async function main() {
       walker.eye(camera.position);
     } else orbit.update();
     if (veg) veg.update(camera.getWorldPosition(vegEye), shadowState(renderer.shadowMap));
+    if (sunNear) updateSunNear(camera);
     if (overdraw) {
       overdraw.render();
       if (DEBUG && frames === 0) { const s = overdraw.measure(); overdrawText = `overdraw (${s.mode}): foliage ${s.meanFoliageCovered} layers / covered px, p95 ${s.p95Foliage}, ${Math.round(100 * s.foliageShare)} % of fragments`; }

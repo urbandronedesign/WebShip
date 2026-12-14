@@ -4,6 +4,8 @@
 // lightmapAdd, coordinateScaleBias, lightmapScale1?, lightmapAdd1? }; node: extensions.EPIC_lightmap_textures =
 // { lightmap: i }. lightmapScale1 / lightmapAdd1 (coefficient 1, the directional SH) are WebShip's own addition
 // (webship/gltf_scene.py add_directional_lightmaps): carried through when present, never invented.
+// webshipSunMask (X1, cycles_lightmaps.mjs): { index, texCoord } of the atlas' sun visibility mask, carried as a second
+// texture edge (linear, R) so compression keeps and encodes it (texture_policy.mjs class sunmask); never invented.
 // The texture edge declares RGBA, linear (no isColor): UE's HQ lightmap keeps log-luminance in alpha, so KTX2
 // encoding must keep alpha and must not use sRGB.
 import { Extension, ExtensionProperty, PropertyType, TextureChannel, TextureInfo } from '@gltf-transform/core';
@@ -24,8 +26,12 @@ export class EpicLightmap extends ExtensionProperty {
       lightmapTextureInfo: new TextureInfo(this.graph, 'lightmapTextureInfo'),
       lightmapScale: [1, 1, 1, 1], lightmapAdd: [0, 0, 0, 0], coordinateScaleBias: [1, 1, 0, 0],
       lightmapScale1: null, lightmapAdd1: null,
+      sunMaskTexture: null, sunMaskTextureInfo: new TextureInfo(this.graph, 'sunMaskTextureInfo'),
     });
   }
+  getSunMask() { return this.getRef('sunMaskTexture'); }
+  getSunMaskInfo() { return this.getRef('sunMaskTexture') ? this.getRef('sunMaskTextureInfo') : null; }
+  setSunMask(t) { return this.setRef('sunMaskTexture', t, { channels: R }); }
   getTexture() { return this.getRef('lightmapTexture'); }
   getTextureInfo() { return this.getRef('lightmapTexture') ? this.getRef('lightmapTextureInfo') : null; }
   setTexture(t) { return this.setRef('lightmapTexture', t, { channels: R | G | B | A }); }
@@ -54,6 +60,12 @@ export class EpicLightmapTextures extends Extension {
         p.set('lightmapScale1', l.lightmapScale1);
         p.set('lightmapAdd1', l.lightmapAdd1);
       }
+      if (l.webshipSunMask && json.textures[l.webshipSunMask.index]) {
+        const md = json.textures[l.webshipSunMask.index];
+        const ms = md.extensions && md.extensions.KHR_texture_basisu ? md.extensions.KHR_texture_basisu.source : md.source;
+        p.setSunMask(context.textures[ms]);
+        context.setTextureInfo(p.getSunMaskInfo(), l.webshipSunMask);
+      }
       return p;
     });
     (json.nodes || []).forEach((nodeDef, i) => {
@@ -80,6 +92,7 @@ export class EpicLightmapTextures extends Extension {
           def.lightmapScale1 = lm.get('lightmapScale1');
           def.lightmapAdd1 = lm.get('lightmapAdd1');
         }
+        if (lm.getSunMask()) def.webshipSunMask = context.createTextureInfoDef(lm.getSunMask(), lm.getSunMaskInfo());
         if (lm.getName()) def.name = lm.getName();
         list.push(def);
       }

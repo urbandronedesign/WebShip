@@ -25,9 +25,9 @@ const ceil4 = n => Math.ceil(n / 4) * 4;
 // Does a texture come out of toktx the same under two policies? Same codec / RDO family / side after the resize.
 // Colour classes share one family (one lambda), normals another, the lightmap never resizes. cap: the tier's cap for this
 // texture's class (null = none). size: the SOURCE image's [w, h].
-const family = p => (p.cls === 'lightmap' ? 'lightmap' : /^normal/.test(p.cls) ? 'normal' : 'colour');
+const family = p => (p.cls === 'lightmap' || p.cls === 'sunmask' ? p.cls : /^normal/.test(p.cls) ? 'normal' : 'colour');
 export function encodingKey(p, size, colourCap) {
-  const cap = p.cls === 'lightmap' ? Infinity : /^normal/.test(p.cls) ? (p.cap || Infinity) : colourCap;
+  const cap = p.cls === 'lightmap' || p.cls === 'sunmask' ? Infinity : /^normal/.test(p.cls) ? (p.cap || Infinity) : colourCap;
   const [w, h] = size || [0, 0];
   const k = Math.min(1, cap / Math.max(w, h, 1));              // fitWithin: shrink, never enlarge
   return `${family(p)}|${p.mode}|${p.rdo ? 1 : 0}|${ceil4(Math.round(w * k))}x${ceil4(Math.round(h * k))}`;

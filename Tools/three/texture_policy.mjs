@@ -27,7 +27,7 @@ export const POLICY_DEFAULTS = {
 };
 // class id -> label, in the order of the report
 export const CLASSES = {
-  lightmap: 'lightmaps UASTC', normal_near: 'normals near', normal_far: 'normals far',
+  lightmap: 'lightmaps UASTC', sunmask: 'sun masks UASTC', normal_near: 'normals near', normal_far: 'normals far',
   colour_pinned: 'colour pinned UASTC', colour_near: 'colour near', colour_far: 'colour far',
 };
 const MIP_FILTERS = new Set(['box', 'tent', 'bell', 'b-spline', 'mitchell', 'lanczos3', 'lanczos4', 'lanczos6', 'lanczos12',
@@ -177,6 +177,9 @@ export function classifyTextures(doc, zonesBox, webCfg = {}, opts = {}) {
   }
   const lm = new Set(root.listNodes().map(n => n.getExtension('EPIC_lightmap_textures')).filter(Boolean)
     .map(l => l.getTexture()).filter(Boolean));
+  // X1: an atlas' sun visibility mask (epic_lightmaps.mjs webshipSunMask): linear data, full size, its own encode
+  const sunMasks = new Set(root.listNodes().map(n => n.getExtension('EPIC_lightmap_textures')).filter(Boolean)
+    .map(l => (l.getSunMask ? l.getSunMask() : null)).filter(Boolean));
   // world size per material (materialExtents): compress.mjs passes the one it measured before the merge; a material it
   // does not know (or no map at all) is as big as the largest of its objects now, else unknown = large (never shrunk)
   const sizes = opts.materialSize || materialExtents(doc);
@@ -199,6 +202,7 @@ export function classifyTextures(doc, zonesBox, webCfg = {}, opts = {}) {
   const cutout = (t, mats) => t.getMimeType() === 'image/png' && mats.some(m => m.getAlphaMode() === 'MASK' && m.getBaseColorTexture() === t);
   for (const t of root.listTextures()) {
     if (lm.has(t)) { out.set(t, { cls: 'lightmap', mode: 'uastc', cap: null, rdo: false, reason: 'lightmap' }); continue; }
+    if (sunMasks.has(t)) { out.set(t, { cls: 'sunmask', mode: 'uastc', cap: null, rdo: false, reason: 'sun mask (X1)' }); continue; }
     const mats = [...materialsOf(t)];
     const users = mats.reduce((n, m) => n + (nearMat.get(m) || 0), 0);
     const pinned = mats.some(m => pins.some(r => r.test(m.getName())));

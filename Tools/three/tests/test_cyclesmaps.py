@@ -283,7 +283,7 @@ try:
     with open(os.path.join(p["bake_dir"], "a_dir.exr"), "w") as f:
         f.write("x")
     check(C.plan(proj)["stale"] is None, "C4: with its direction atlas: current")
-    check(C.BAKE_REV == "L3-wg", "the bake revision moved with L3 texel density and W+G glass/particles (a bake made before re-bakes)")
+    check(C.BAKE_REV == "X1", "the bake revision moved with X1's sun mask (a bake made before re-bakes)")
     d["lighting"]["cycles"]["blend"] = os.path.join(tmp, "missing.blend")
     with open(intake, "w", encoding="utf-8") as f:
         json.dump(d, f)
@@ -344,6 +344,13 @@ try:
     check(C.sidecar_of({"source_usd": os.path.join(tmpg, "nope", "x.usdc")}) == {}, "no sidecar there: {}")
 finally:
     shutil.rmtree(tmpg, ignore_errors=True)
+
+# X1: the bake's sun row in the viewer's terms (glTF frame, three's units x the gain)
+sv = C.sun_for_viewer({"light": "Sun", "to_sun": [0.3, -0.4, 0.866], "bake_irradiance": [1 / math.pi, 0.5 / math.pi, 0.2 / math.pi],
+                       "mask_scale": 2, "strength": 1.0, "colour": [1, 0.5, 0.2], "angle_deg": 0.5}, 2.0)
+check(sv["to_sun"] == [0.3, 0.866, 0.4] and all(abs(a - b) < 1e-6 for a, b in zip(sv["irradiance"], (2.0, 1.0, 0.4)))
+      and sv["mask_scale"] == 2, "sun_for_viewer: (x, z, -y), strength x colour x gain: %s" % sv)
+check(C.sun_for_viewer(None, 2.0) is None, "no sun row: none")
 
 print("test_cyclesmaps: %d failures" % len(fails) if fails else "test_cyclesmaps: all passed")
 sys.exit(1 if fails else 0)

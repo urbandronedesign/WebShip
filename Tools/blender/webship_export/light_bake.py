@@ -82,6 +82,9 @@ TINY_RIDGE = 0.02                 # the L1 fit's ridge on d (x the texel count):
 TINY_DIR_MAX = 2.0                # |d| of E(n) = c (1 + d.n): 2 = a single distant light's clamped cosine
 # C4 (MonoSH): the irradiance against the surface normal n0 and three normals tilted DIR_TILT_DEG from it (azimuths
 # DIR_AZIMUTHS in the texel's tangent frame), solved per texel for E(n) = A + B . n (the L1 cosine-convolved form)
+SUN_MASK_SCALES = (1, 2, 4)
+SUN_RESIDUAL_WARN = 0.05          # X1: a texel whose sun-less light went under -this x the sun's own (clipped to 0) is a
+                                  # mismatch between the full bake and the mask (counted in bake.json sun.clipped_share)
 DIR_TILT_DEG = 45.0
 DIR_AZIMUTHS = (0.0, 120.0, 240.0)
 DIR_FRAME_Z = 0.9                 # the tangent frame: T = cross(ref, n), ref = Z when |n.z| < this, else X (the bake's
@@ -142,6 +145,11 @@ DEFAULT_JOB = {
     "density_opts": None,         # L3: texel_density.DEFAULTS overrides
     "views": None,                # L3: extra viewpoints [{"pos": [x, y, z] Blender world, "weight": w}] besides the
                                   # scene's cameras and their walk grid
+    "sun_mask": None,             # X1 (Docs/PLAN_BLENDER_BAKE.md "X1 sun"): the strongest render-visible Sun lamp's DIRECT
+                                  # light leaves the atlases and its visibility is baked as a mask (WSLM_<n>_sun.png, the
+                                  # viewer adds the sun live x the mask: lightmap_decode.js SUN_MASK). None = auto: on for an
+                                  # exterior profile (lightmaps "exterior") with a sun, off otherwise; true / false forces
+    "sun_mask_scale": 2,          # X1: mask texels per lightmap texel side (1, 2 or 4): the same UVs at that density
     "pack_shuffle": 0,            # debug (L3's control): > 0 packs tiles of equal size in an order seeded by it, so
                                   # the same allocation lands elsewhere in the atlas: Cycles' bake noise follows the
                                   # texel's position, this measures how much a region moves from that alone
@@ -223,6 +231,14 @@ def job_from(data):
             probs.append("dir_tilt %s: 10..75 degrees" % job["dir_tilt"])
     except (TypeError, ValueError):
         probs.append("dir_tilt must be a number")
+    if job["sun_mask"] is not None and not isinstance(job["sun_mask"], bool):
+        probs.append("sun_mask must be true, false or null")
+    try:
+        job["sun_mask_scale"] = int(job["sun_mask_scale"])
+        if job["sun_mask_scale"] not in SUN_MASK_SCALES:
+            probs.append("sun_mask_scale %s: one of %s" % (job["sun_mask_scale"], SUN_MASK_SCALES))
+    except (TypeError, ValueError):
+        probs.append("sun_mask_scale must be an integer")
     if job["lightmap_mode"] not in ("auto", "refresh"):
         probs.append("lightmap_mode %r: auto or refresh" % job["lightmap_mode"])
     if job["density"] is not None and job["density"] not in td.MODES:
@@ -251,6 +267,17 @@ def samples_of(job):
 def density_of(job):
     """L3: this job's texel density mode: the job's own, else the preset's."""
     return job["density"] if job.get("density") else PRESETS[job["preset"]].get("density", "bands")
+
+
+def sun_mask_of(job, has_sun):
+    """X1: whether this job bakes the sun as a mask: the job's own choice (true needs a sun), else on for an exterior
+    lightmap profile with a sun.  An interior's window sun stays in its lightmap (Classroom: untouched)."""
+    if not has_sun:
+        return False
+    if job.get("sun_mask") is not None:
+        return bool(job["sun_mask"])
+    lm = job.get("lightmaps")
+    return lm == "exterior" or (isinstance(lm, dict) and (lm.get("name") == "exterior" or lm.get("profile") == "exterior"))
 
 
 def directional_of(job):
@@ -433,6 +460,10 @@ def validate_bake(d, out_dir=None):
             p.append("atlas %d: %s not written" % (i, a["file"]))
         if a.get("dir_file") is not None and out_dir and not os.path.isfile(os.path.join(out_dir, a["dir_file"])):
             p.append("atlas %d: %s not written" % (i, a["dir_file"]))
+        if a.get("sun_file") is not None and out_dir and not os.path.isfile(os.path.join(out_dir, a["sun_file"])):
+            p.append("atlas %d: %s not written" % (i, a["sun_file"]))
+        if a.get("sun_file") is not None and not isinstance(d.get("sun"), dict):
+            p.append("atlas %d: a sun_file without the bake's sun row" % i)
         sizes.append((w or 0, h or 0))
     if not d["placements"]:
         p.append("no placement baked")
@@ -830,6 +861,69 @@ def luminance(rgb):
     return (rgb[..., 0] * LUMA[0] + rgb[..., 1] * LUMA[1] + rgb[..., 2] * LUMA[2]).astype(np.float64)
 
 
+# ---- X1: the sun as a visibility mask (pure: tested without Blender) ------------------------------------------------
+# Cycles' DIFFUSE bake (colour pass off) of a sun of strength S (W/m2) and colour c on a texel facing it, unshadowed:
+# S c / pi (tests/test_light_bake_blender.py checks it). The sun pass bakes that sun ALONE, direct light only, every BSDF's
+# normal turned toward the sun: S c / pi x V, V = the visible fraction of the sun's disc (cut-outs, penumbrae). Then
+# the sun's direct share of any bake against a normal n is S c / pi x V x max(0, n . s), taken out of the main bake and
+# of C4's three tilted ones, so the lightmap and its MonoSH direction hold everything but the sun.
+
+def sun_bake_irradiance(strength, colour):
+    """The bake's value of the sun on an unshadowed texel facing it: strength x colour / pi (Blender's units)."""
+    return [float(strength) * float(c) / math.pi for c in colour[:3]]
+
+
+def visibility_from(S_rgb, E_rgb):
+    """V (H, W) in [0, 1] from the sun pass (H, W, 3) and sun_bake_irradiance."""
+    np = _np()
+    e = max(float(luminance(np.asarray(E_rgb, np.float64)[None, None, :])[0, 0]), 1e-12)
+    return np.clip(luminance(S_rgb) / e, 0.0, 1.0).astype(np.float32)
+
+
+def downsample_mask(Vk, cov_k, k):
+    """A k x denser mask to the lightmap's density: the covered texels' mean in each k x k block (the plain mean where a
+    block has none).  Vk, cov_k (H k, W k) -> V1 (H, W) float32, cov1 bool (any covered)."""
+    np = _np()
+    if k == 1:
+        return Vk.astype(np.float32), cov_k.astype(bool)
+    H, W = Vk.shape[0] // k, Vk.shape[1] // k
+    v = Vk.reshape(H, k, W, k).astype(np.float64)
+    c = cov_k.reshape(H, k, W, k).astype(np.float64)
+    n = c.sum(axis=(1, 3))
+    s = (v * c).sum(axis=(1, 3))
+    return np.where(n > 0, s / np.maximum(n, 1), v.mean(axis=(1, 3))).astype(np.float32), n > 0
+
+
+def upsample_mask(V1, k):
+    """Nearest upsampling of a lightmap-density mask to k x (the gutters of the dense mask take it)."""
+    np = _np()
+    return V1 if k == 1 else np.repeat(np.repeat(V1, k, axis=0), k, axis=1)
+
+
+def sun_direct(E_rgb, V, N, to_sun):
+    """The sun's direct share of a bake against normals N (H, W, 3): E x V x max(0, N . s) -> (H, W, 3)."""
+    np = _np()
+    s = np.asarray(to_sun, np.float64)
+    s = s / max(np.linalg.norm(s), 1e-12)
+    cos = np.maximum(np.asarray(N, np.float64) @ s, 0.0)
+    return (np.asarray(E_rgb, np.float64)[None, None, :] * (V * cos)[..., None]).astype(np.float32)
+
+
+def remove_sun(rgb, E_rgb, V, N, to_sun, covered=None):
+    """rgb minus the sun's direct share, clipped at 0.  Returns (the sun-less rgb, the share of covered texels whose
+    residual went under -SUN_RESIDUAL_WARN x the sun's own: a mismatch the clip hid)."""
+    np = _np()
+    sd = sun_direct(E_rgb, V, N, to_sun)
+    out = rgb - sd
+    bad = luminance(out) < -SUN_RESIDUAL_WARN * np.maximum(luminance(sd), 1e-9)
+    if covered is not None:
+        bad &= covered
+        n = max(int(covered.sum()), 1)
+    else:
+        n = max(bad.size, 1)
+    return np.maximum(out, 0.0), float(bad.sum()) / n
+
+
 # C3's encoding as the SB2 spike did it (spike encode_hq.py = Tools/three/lightmap_codec.mjs encodeTexel with k = 1
 # and fixed Scale / Add), and lightmap_audit.mjs's decode: what the audit will read from the viewer's atlas.
 HQ_LOG_BLACK = 0.01858136
@@ -1077,6 +1171,24 @@ def write_atlas_files(path_exr, rgb, covered, preview_path=None, mask_path=None)
     if preview_path:
         put(preview_path, tonemap_preview(rgb, covered), 3, oiio.UINT8)
     return os.path.getsize(path_exr)
+
+
+def write_mask_png(path, V):
+    """X1: an 8-bit linear grey PNG of a visibility mask (H, W) in [0, 1], Blender's row order (flipped to file order).
+    Returns its bytes."""
+    np = _np()
+    import OpenImageIO as oiio
+    H, W = V.shape
+    spec = oiio.ImageSpec(W, H, 1, oiio.UINT8)
+    out = oiio.ImageOutput.create(path)
+    if out is None:
+        raise RuntimeError("OpenImageIO cannot write %s: %s" % (path, oiio.geterror()))
+    out.open(path, spec)
+    ok = out.write_image(np.ascontiguousarray(np.clip(np.round(V[::-1] * 255.0), 0, 255).astype(np.uint8)[..., None]))
+    out.close()
+    if not ok:
+        raise RuntimeError("OpenImageIO failed writing %s" % path)
+    return os.path.getsize(path)
 
 
 # =============================================================================================== bpy
@@ -1648,6 +1760,85 @@ def _tilt_bakes(scene, vl, joined, images, tex_nodes, copies, theta, report):
     return out
 
 
+def _pick_sun(scene, vl):
+    """X1: the strongest render-visible Sun lamp with energy (None when there is none)."""
+    best = None
+    for o in scene.objects:
+        if o.type != "LIGHT" or o.data.type != "SUN" or o.hide_render or not (o.data.energy > 0):
+            continue
+        if best is None or o.data.energy > best.data.energy:
+            best = o
+    return best
+
+
+def _sun_group(to_sun):
+    """X1: a node group whose Normal output is the constant direction toward the sun (world space)."""
+    g = bpy.data.node_groups.new("_wslb_sun", "ShaderNodeTree")
+    g.interface.new_socket(name="Normal", in_out="OUTPUT", socket_type="NodeSocketVector")
+    c = g.nodes.new("ShaderNodeCombineXYZ")
+    for i in range(3):
+        c.inputs[i].default_value = float(to_sun[i])
+    go = g.nodes.new("NodeGroupOutput")
+    g.links.new(c.outputs[0], go.inputs["Normal"])
+    return g
+
+
+def _sun_bake(scene, vl, joined, images, tex_nodes, copies, sun, to_sun, scale, n_real, report):
+    """X1: the sun alone, direct light only, every receiver's BSDF normal turned toward it (_sun_group), into images
+    `scale` x the real atlases (same UVs; the scratch atlases bake into 4 x 4 dummies).  World off, every other lamp
+    hidden, both put back after.  Returns [per real atlas: (S rgb (H k, W k, 3) float32, covered (H k, W k))] or None
+    (a warning) when the bake failed."""
+    np = _np()
+    imgs = []
+    for a, i in enumerate(images):
+        W, H = i.size
+        size = (W * scale, H * scale) if a < n_real else (4, 4)
+        imgs.append(bpy.data.images.new("WSLM_sun_%d" % a, size[0], size[1], alpha=True, float_buffer=True))
+    for (name, a), tn in tex_nodes.items():
+        tn.image = imgs[a]
+    group = _sun_group(to_sun)
+    gnodes, glinks = _inject_tilt([c.node_tree for c in copies.values()], group)
+    report["sun_inputs"] = len(glinks)
+    world = scene.world
+    hidden = [o for o in scene.objects if o.type == "LIGHT" and o != sun and not o.hide_render]
+    for o in hidden:
+        o.hide_render = True
+    scene.world = None
+    out = None
+    try:
+        with _ctx(scene, vl, active_object=joined, object=joined, selected_objects=[joined],
+                  selected_editable_objects=[joined]):
+            r = bpy.ops.object.bake(type="DIFFUSE", pass_filter={"DIRECT"}, margin=0, use_clear=True,
+                                    uv_layer=UV_ATLAS, target="IMAGE_TEXTURES")
+        if "FINISHED" not in r:
+            raise RuntimeError("the sun bake did not finish: %s" % (r,))
+        out = []
+        for a in range(n_real):
+            W, H = imgs[a].size
+            px = np.empty(W * H * 4, np.float32)
+            imgs[a].pixels.foreach_get(px)
+            px = px.reshape(H, W, 4)
+            out.append((np.maximum(np.nan_to_num(px[..., :3], nan=0.0, posinf=0.0, neginf=0.0), 0.0).copy(),
+                        px[..., 3] > 0.5))
+            del px
+    except RuntimeError as e:
+        report["warnings"].append("sun mask (X1) bake failed (%s): the sun stays in the lightmaps" % e)
+        out = None
+    finally:
+        _remove_tilt(gnodes, glinks)
+        scene.world = world
+        for o in hidden:
+            o.hide_render = False
+        for (name, a), tn in tex_nodes.items():
+            tn.image = images[a]
+        for im in imgs:
+            try:
+                bpy.data.images.remove(im)
+            except (RuntimeError, ReferenceError):
+                pass
+    return out
+
+
 def _lit_view(scene, vl, copies, exr_paths, path, exposure=1.0, size=(1280, 720)):
     """Debug: the baked lighting seen from the scene camera.  Every bake material copy becomes emission = its atlas
     (wsAtlas UV) x exposure, so receivers show their lightmap only (white albedo); non-receivers keep their own
@@ -2124,14 +2315,17 @@ def bake(job, log=print, allow_interactive=False):
         img.pixels.foreach_get(px)
         baked.append(px.reshape(H, W, 4))
     phase("bake")
+    # X1: the sun leaves the atlases when this job masks it (sun_mask_of: an exterior with a Sun lamp, by default)
+    sun = _pick_sun(scene, vl)
+    sunmask = sun_mask_of(job, sun is not None) and n_real > 0
     # C4 (MonoSH): the normals of every texel, then the three tilted bakes (before the buried pass, which changes the
     # scene's lights and world)
     normals = {}
     tilts = None
-    if directional or tiny:
+    if directional or tiny or sunmask:
         progress(6, NPH, "normals")
         normals = _normal_bake(scene, vl, joined, images, tex_nodes,
-                               range(len(images)) if directional else range(n_real, len(images)), report)
+                               range(len(images)) if directional or sunmask else range(n_real, len(images)), report)
         phase("normals")
     if directional:
         if len(normals) < len(images):
@@ -2140,6 +2334,58 @@ def bake(job, log=print, allow_interactive=False):
             progress(6, NPH, "directional bakes")
             tilts = _tilt_bakes(scene, vl, joined, images, tex_nodes, copies, job["dir_tilt"], report)
         phase("tilts")
+    # X1: the sun pass (before the buried pass, which changes the lights and world), then its direct share out of the
+    # main bake and the three tilted ones of the REAL atlases, so the colour and its MonoSH direction hold everything but
+    # the sun. The tiny props and plants (scratch atlases, a >= n_real: one constant each, no mask) keep their sun.
+    sun_row, masks = None, None
+    if sunmask and any(a not in normals for a in range(n_real)):
+        report["warnings"].append("sun mask (X1): the normal bake failed, the sun stays in the lightmaps")
+        sunmask = False
+    if sunmask:
+        progress(6, NPH, "sun mask")
+        to_sun = (sun.matrix_world.to_3x3() @ mathutils.Vector((0.0, 0.0, 1.0))).normalized()
+        to_sun = [float(v) for v in to_sun]
+        E = sun_bake_irradiance(sun.data.energy, sun.data.color)
+        ks = job["sun_mask_scale"]
+        got = _sun_bake(scene, vl, joined, images, tex_nodes, copies, sun, to_sun, ks, n_real, report)
+        phase("sun_bake")
+        if got is None:
+            sunmask = False
+        else:
+            masks, clipped, shares, vis = [], [], [], []
+            for a in range(n_real):
+                S, covk = got[a]
+                got[a] = None
+                Vk = visibility_from(S, E)
+                del S
+                V1, _ = downsample_mask(Vk, covk, ks)
+                cov1 = baked[a][..., 3] > 0.5
+                full = luminance(baked[a][..., :3])
+                baked[a][..., :3], cl = remove_sun(baked[a][..., :3], E, V1, normals[a], to_sun, cov1)
+                clipped.append((cl, int(cov1.sum())))
+                if cov1.any():
+                    left = luminance(baked[a][..., :3])[cov1]
+                    shares.append(np.clip(1.0 - left / np.maximum(full[cov1], 1e-9), 0.0, 1.0))
+                    vis.append(V1[cov1])
+                if tilts is not None:
+                    tn = tilted_normals(normals[a], job["dir_tilt"])
+                    for j, t in enumerate(tilts):
+                        t[a][..., :3], _ = remove_sun(t[a][..., :3], E, V1, tn[j + 1].astype(np.float32), to_sun)
+                    del tn
+                masks.append((Vk, covk, V1))
+            sh = np.concatenate(shares) if shares else np.zeros(0)
+            vv = np.concatenate(vis) if vis else np.zeros(0)
+            n_cov = max(sum(n for _, n in clipped), 1)
+            sun_row = {"light": sun.name, "to_sun": [round(v, 6) for v in to_sun], "strength": float(sun.data.energy),
+                       "colour": [round(float(c), 6) for c in sun.data.color],
+                       "angle_deg": round(math.degrees(float(getattr(sun.data, "angle", 0.0))), 4),
+                       "bake_irradiance": [round(v, 6) for v in E], "mask_scale": ks,
+                       "sun_share_p50": float(np.median(sh)) if len(sh) else None,
+                       "sun_share_mean": float(sh.mean()) if len(sh) else None,
+                       "visibility_mean": float(vv.mean()) if len(vv) else None,
+                       "clipped_share": float(sum(c * n for c, n in clipped) / n_cov),
+                       "normal_inputs": report.get("sun_inputs")}
+            phase("sun_split")
     back = [None] * len(images)
     if job["buried"]:
         progress(6, NPH, "buried texels")
@@ -2334,7 +2580,24 @@ def bake(job, log=print, allow_interactive=False):
         L = luminance(out)
         if dir_row is None and os.path.isfile(os.path.join(lm_dir, stem + "_dir.exr")):
             os.remove(os.path.join(lm_dir, stem + "_dir.exr"))      # an older directional bake's: not this one's
-        atlas_rows.append({**(dir_row or {}), "index": a, "file": "lightmaps/%s.exr" % stem, "mask": "lightmaps/%s_mask.png" % stem,
+        sun_file = None
+        if masks is not None:
+            # X1: the mask's gutters and the tiles' empty texels take the lightmap-density mask dilated like the
+            # colour (same tiles), the covered texels keep the dense bake; 8-bit linear V
+            t0 = time.time()
+            Vk, covk, V1 = masks[a]
+            m3, f1 = dilate(np.repeat(V1[..., None], 3, axis=-1), covered, tid)
+            V1f = fill_tiles(m3, f1, tid, len(idxs))[..., 0]
+            ks = sun_row["mask_scale"]
+            Vout = np.where(covk, Vk, upsample_mask(V1f, ks))
+            sun_file = "lightmaps/%s_sun.png" % stem
+            sun_bytes = write_mask_png(os.path.join(lm_dir, stem + "_sun.png"), Vout)
+            masks[a] = None
+            T["sun_write"] = T.get("sun_write", 0.0) + time.time() - t0
+        elif os.path.isfile(os.path.join(lm_dir, stem + "_sun.png")):
+            os.remove(os.path.join(lm_dir, stem + "_sun.png"))      # an older masked bake's
+        atlas_rows.append({**(dir_row or {}), **({"sun_file": sun_file, "sun_scale": sun_row["mask_scale"],
+                                                   "sun_bytes": int(sun_bytes)} if sun_file else {}), "index": a, "file": "lightmaps/%s.exr" % stem, "mask": "lightmaps/%s_mask.png" % stem,
                            "preview": ("lightmaps/%s_preview.png" % stem) if job["previews"] else None,
                            "width": W, "height": H, "placements": len(idxs), "bytes": int(nbytes),
                            "allocated_texels": int(sum(pls[i]["res"] ** 2 for i in idxs)),
@@ -2343,11 +2606,11 @@ def bake(job, log=print, allow_interactive=False):
                            "luminance_p50": float(np.median(L[covered])) if covered.any() else None,
                            "luminance_max": float(L[covered].max()) if covered.any() else None})
     for stale in range(n_real, 64):                # an older bake's atlases past the real ones (tiny went scratch)
-        for suf in (".exr", "_mask.png", "_preview.png", "_raw.exr", "_dir.exr"):
+        for suf in (".exr", "_mask.png", "_preview.png", "_raw.exr", "_dir.exr", "_sun.png"):
             f = os.path.join(lm_dir, "WSLM_%d%s" % (stale, suf))
             if os.path.isfile(f):
                 os.remove(f)
-    for k in ("denoise", "dilate", "stitch", "measure", "write", "charts", "directional"):
+    for k in ("denoise", "dilate", "stitch", "measure", "write", "charts", "directional", "sun_write"):
         if k in T:
             T[k] = round(T[k], 2)
     if job["lit_view"]:
@@ -2402,6 +2665,7 @@ def bake(job, log=print, allow_interactive=False):
         "schema": SCHEMA, "kind": KIND, "blender": bpy.app.version_string,
         "blend_file": os.path.basename(bpy.data.filepath) if bpy.data.filepath else None,
         "scene": scene.name, "preset": job["preset"], "samples": spp, "directional": tilts is not None,
+        "sun": sun_row,
         "device": {"type": dev, "names": dev_names},
         "denoiser": denoiser, "uv_set": lmu.LM_UV, "uv_atlas": UV_ATLAS,
         "units": "Cycles DIFFUSE direct + indirect with the colour pass off: irradiance in Blender's units (a 1 W/m2 "
@@ -2420,6 +2684,11 @@ def bake(job, log=print, allow_interactive=False):
                         "k = 1 + d . n0 (n0 = the texel's normal); the irradiance against a normal n is E(n0) (1 + d . n) "
                         "/ k, E(n0) = the colour atlas (light_bake.solve_monosh: three bakes tilted settings.dir_tilt "
                         "degrees, the same denoise)",
+            "sun": "X1, or null: the Sun lamp whose DIRECT light is NOT in the atlases (nor in their direction; the tiny props "
+                   "and plants keep it). to_sun = toward the sun, Blender world; bake_irradiance = strength x colour / pi, "
+                   "the bake's value of that sun on an unshadowed texel facing it; per atlas sun_file = its visibility V "
+                   "(8-bit linear PNG, sun_scale x the atlas' size, the same UVs: the tile's scale_bias over the whole "
+                   "mask), so the sun's direct share against a normal n is bake_irradiance x V x max(0, n . to_sun)",
             "tiny": "a placement under settings.tiny_m: no tile (atlas / tile / scale_bias null, res 0); its irradiance "
                     "E(n) = rgb x (1 + dir . n), rgb in the atlases' units, dir in Blender's world frame (n = the "
                     "world normal), fitted to a scratch bake of scratch_res texels (light_bake.fit_tiny)",
@@ -2438,6 +2707,7 @@ def bake(job, log=print, allow_interactive=False):
                      "denoise_library": (den_info["where"] if den_info else None), "input_scale": in_scale,
                      "denoise_guard": DENOISE_GUARD, "tiny_m": job["tiny_m"], "tiny_tile": TINY_TILE,
                      "vegetation": job["vegetation"],
+                     "sun_mask": sun_row is not None, "sun_mask_scale": sun_row["mask_scale"] if sun_row else None,
                      "dir_tilt": job["dir_tilt"] if tilts is not None else None,
                      "density": (dens or {}).get("mode", density),
                      "lightmaps": cfg, "lightmap_mode": job["lightmap_mode"],

@@ -1324,6 +1324,140 @@ layout, not profiled); a cheaper linear composite for the Quest tier (one blit o
 render); the lily variants as a tint instead of 12 maps; three's transmission on DoubleSide panes switches their side
 twice a frame (CPU).
 
+### Integrated run (2026-12-14): every note from C4 to W + G on one export
+
+Main at a6f9520 (C4, Fidelity pass, X2, X3, L3, W + G merged) had never produced one export with all of them. The whole
+Pavilion chain again on a fresh copy, `<data_root>\exports\PavilionAll\` (the Unreal project copied from PavilionWG's,
+its `WebShip\cycles` and `three` removed so nothing was reused): Blender export (`-b -Y`, the add-on from the worktree;
+513 s, material bake uncached), Unreal import (446 s) and steps headless (lighting through the worktree's Python),
+export-all `gltf, cyclesmaps (BAKE_REV L3-wg: bake 581 s), denoise, audit, probes, blenderprobes, vegvolume, lights, tour,
+look, audio` (913 s), collision, compress (50 s); download 186.6 MB desktop / 164.0 MB Quest tier (WG: 187.2 / 164.7). Shot by
+main's viewer (an archive of a6f9520) on 8967, `score_regions.mjs` with the baseline's regions; every region against the
+best value any earlier note reached (`scripts\best_of.py`, `integrated_vs_best.md`).
+
+| scene / camera | desktop whole (stops / SSIM) | best earlier (note) | Quest tier whole | best earlier (note) |
+| --- | --- | --- | --- | --- |
+| Pavilion approach | +0.03 / **0.784** | 0.774 (L3) | +0.02 / **0.784** | 0.775 (L3) |
+| Pavilion garden | +0.01 / **0.784** | 0.781 (L3) | +0.01 / **0.784** | 0.781 (L3) |
+| Pavilion terrace | +0.01 / **0.866** | 0.865 (L3) | +0.01 / **0.865** | 0.865 (L3) |
+| Pavilion pool (Camera) | +0.10 / **0.725** | 0.725 (WG) | +0.13 / 0.663 | 0.703 (L3) |
+| Classroom renderCam | -0.078 / **0.7895** | 0.7895 (L3) | -0.077 / **0.7891** | 0.7891 (L3) |
+
+The notes add up: every Pavilion whole frame is at or over the best single note, the Classroom (`<data_root>\exports\
+ClassroomAll\`: the WG Classroom copy, its glass-response sidecar, re-baked at L3-wg in 110 s, encoded, compressed)
+equals L3's to the fourth decimal on every region. Regions worse than their best earlier value (by > 0.05 stop or > 0.01
+SSIM), each read:
+- *Pool view, Quest tier, whole 0.663 against L3's 0.703, pool water SSIM 0.357 against 0.517*: not an interaction. The
+  0.703 / 0.517 are the export BEFORE W + G (the pool an opaque white sheet that happened to match the render's
+  structure); W + G's Quest tier keeps the UE glass look by decision, and the integrated run reproduces WG's own Quest numbers.
+- *Pool view tree canopy +0.28 (X3 +0.03)*: W + G's fascia and lantern fix (the box holds them), as WG measured.
+- *Pool view marble SSIM 0.694 (WG 0.722)*: L3's repack of the pavilion's walls against W + G's materials: the onyx wall's
+  narrow end face (a 14 px strip of the box) reads 6 levels darker than WG's and more saturated, which is closer to the
+  render's colour (ref 107 / WG 111 / integrated 104 mean luma); the lantern boxes in the box are equal (1.5 levels).
+- *Terrace hedges -0.09 (WG -0.03, L3 +0.09)*: within L3's own control spread (0.04 stop from the bake's noise alone) plus
+  W + G's lilies and particles changing the atlas; SSIM 0.899 is the best of all.
+- *Terrace shaded ground -0.29*: L3's own value (the averaged leaf dapples; X1 below).
+Glass, water and the sky are WG's and X3's values to 0.01 stop; L3's and X2's gains are all kept (approach lawn +0.02,
+shaded ground -0.00, hedges -0.06). Side by sides: `<data_root>\exports\PavilionAll\shots_all\`, scores `scores_all\`.
+
+### X1 sun (2026-12-14): the sun as a shadowmask, live in the viewer
+
+6e item 8, with the integrated export as the baseline (`<data_root>\exports\PavilionX1\`: its WebShip folder copied,
+re-baked and re-encoded there; shots, scores, side by sides and logs in that folder). The bake held the sun's direct light
+at the lightmap's density (L3: ~8 texels / m on the near ground), so plant shadows and leaf dapples were averaged.
+
+**Built.**
+- *Bake* (`light_bake.py`, job `sun_mask`: null = on for the `exterior` profile with a render-visible Sun lamp, off for an
+  interior; `sun_mask_scale` 1 / 2 / 4, default 2): after the main and C4's tilted bakes, one more DIFFUSE bake, direct
+  light only, the strongest Sun ALONE (world off, the other lamps hidden), every receiver's BSDF normal turned toward the
+  sun (a constant-vector node group in the place of C4's tilt group), into images `sun_mask_scale` x each real atlas, same
+  UVs. A facing unshadowed texel bakes strength x colour / pi (checked in a test: 2.5 W/m2 -> within 2 %), so the bake
+  divided by that is V, the visible fraction of the sun's disc: Cycles' own shadow, leaf cut-outs through their alpha and
+  the lamp's 0.53 degree penumbra included. E x V x max(0, n . s) is then subtracted from the main bake (n = the texel's
+  smooth normal) and from the three tilted ones (n = their tilted normals) before cleaning, so the colour atlas and its
+  MonoSH direction hold the sky, every bounce (the sun's too) and the other lamps; tiny props and plants keep their sun
+  (scratch atlases: one constant each). Written: `WSLM_<n>_sun.png` (8-bit linear, gutters filled as the colour), bake.json
+  `sun` (lamp, `to_sun`, `bake_irradiance`, the sun's share, `clipped_share`: texels the subtraction drove under zero, 0.1 %
+  on the Pavilion) and per atlas `sun_file`. `BAKE_REV` "X1".
+- *Export* (`cyclesmaps.py` `sun_for_viewer`, `cycles_lightmaps.mjs`): one texture per atlas `Lightmap_Cycles_<n>_sun`, named by
+  each of its lightmap entries (`webshipSunMask { index, texCoord }`: the entry's own scale-bias addresses it, so
+  instancing and merging need nothing new), `asset.extras.webship_cycles.sun` (glTF `to_sun`, irradiance = strength x colour x
+  per_watt); `--sun-scale k` resamples (the A/B below from one bake). `epic_lightmaps.mjs` carries the second texture
+  through glTF-Transform, `texture_policy.mjs` class `sunmask`, `lightmap_ktx.mjs` encodes it UASTC linear (mips filter V).
+- *Viewer* (Docs/THREE_VIEWER.md section 8, "Sun as a shadowmask"): the scene's baked-sun light, already there for the
+  unlit meshes, lights the masked materials through three's own directional loop with its shadow replaced by V (normal maps
+  and GGX see the sun); `?sunnear=` puts a real-time shadow map re-centred on the viewer over V near it.
+
+**Three findings shaped the viewer side** (each measured on the four cameras, the 2x mask):
+1. *Probe normalisation must keep counting the sun.* With the ratio on the sun-less lightmap the calibration fell and the
+   reflections in shade brightened: glass regions +0.07 to +0.20 stop, garden glass SSIM 0.674 -> 0.598 (the glass looks at
+   the pavilion's glossy interior). The ratio and the calibration's floor readings now add E V max(0, n . s): glass back
+   to the integrated values to 0.01.
+2. *The sun's diffuse needs the indirect path's energy split.* Inside the lightmap the sun went through three's indirect
+   diffuse, x (1 - the specular layer's albedo at N.V) (Cycles' Principled splits alike for any light); through
+   RE_Direct only (1 - F(V.H)) is applied, and a glossy floor seen at a grazing angle read up to 0.09 stop over
+   (pool-view travertine floor, grass, hills). The sun's diffuse now takes the same factor: those regions within 0.04-0.06.
+3. *The sun's GGX at the authored roughness*, not specular AA's widened one (as the Fidelity pass did for SH specular).
+   The sun's specular itself is right at full strength: `?sunspec=0` / 0.5 darkened the approach's shaded ground to
+   -0.22 / -0.14 and the hills to -0.19.
+
+**Alternatives measured** (whole-frame SSIM desktop approach / garden / terrace / pool view; terrace shaded ground stops /
+SSIM; the X1 gate's ground, paving and lawn regions with SSIM up, of 11; download; GPU per frame, timer query, 300 frames,
+RTX 5090, 1280 x 720, approach / garden / terrace / pool):
+
+| variant | whole SSIM (desktop) | terrace shaded | gate regions up | download desktop / Quest | GPU desktop ms | GPU Quest tier ms |
+| --- | --- | --- | --- | --- | --- | --- |
+| integrated (sun in the lightmap) | 0.7836 / 0.7835 / 0.8655 / 0.7253 | -0.289 / 0.738 | - | 186.6 / 164.0 MB | 3.341 / 3.899 / 1.795 / 3.442 | 1.565 / 1.839 / 0.825 / 1.229 |
+| mask x1 (lightmap density) | 0.7863 / 0.7890 / 0.8694 / 0.7248 | -0.269 / 0.764 | 7 | +3.5 MB | 3.361 / 3.914 / 1.805 / 3.491 | 1.593 / 1.866 / 0.838 / 1.255 |
+| **mask x2 (default)** | **0.7909 / 0.7968 / 0.8764 / 0.7255** | -0.283 / **0.791** | **9** | **+8.6 MB** | 3.373 / 3.914 / 1.821 / 3.507 | **1.594 / 1.864 / 0.838 / 1.264** |
+| mask x4 | 0.7953 / 0.8071 / 0.8801 / 0.7261 | -0.301 / 0.799 | 9 | +19.5 MB | 3.365 / 3.924 / 1.823 / 3.534 | 1.582 / 1.855 / 0.830 / 1.253 |
+| x2 + near shadow map 25 m (`?sunnear=25`) | 0.7887 / 0.7933 / 0.8692 / 0.7333 | -0.191 / 0.744 | 7 | +8.6 MB | 3.435 / 3.984 / 1.854 / 3.798 | 1.610 / 1.875 / 0.838 / 1.319 |
+
+The Quest tier moves the same way (x2: 0.7918 / 0.7968 / 0.8763 / 0.6637 against 0.7845 / 0.7835 / 0.8654 / 0.6633).
+**Chosen: the baked mask at 2x the lightmap's density, the sun live.** x4 is better on every whole frame (+0.004 to
++0.010) for 11 MB more download and 4x the mask's GPU memory (the three atlases' masks: 25 M texels at x2, 100 M at x4,
+too much for a headset); an option (`sun_mask_scale` 4) for a desktop-only site. The near shadow map (three's PCF over a
+65 m ortho box at 2048, re-rendered when the viewer moves 6 m) is worse than the mask everywhere but in the terrace box's
+median: it lightens the shade (the leaves' alpha-tested cut-outs and the map's bias let through what Cycles' own visibility
+blocks), the pool bed lit until refracting glass was made a caster (Cycles traces no caustics), whole SSIM down on three
+cameras, +0.06 / +0.29 ms (desktop pool view) and a shadow render each re-centring; kept as `?sunnear=` only.
+Cost of the default on the Quest tier: +0.029 / +0.025 / +0.013 / +0.035 ms (budget 0.5), one more sampler per masked
+material, no pass; download +8.6 MB (the masks UASTC + zstd; 172.6 MB Quest tier). Bake: the sun pass, split and write
+add SUNBAKE_COST (the same bake without X1: SUNBASE_COST).
+
+**X1 (x2) against the integrated baseline** (stops / SSIM; desktop, the Quest tier within 0.01 stop and 0.002 SSIM of it
+except where given):
+
+| camera | whole | sunlit ground | shaded ground | paving | grass | hedges | shrubs | other moves |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| approach | +0.03 / 0.784 -> +0.03 / **0.791** | +0.18 / 0.544 -> +0.16 / 0.540 | -0.00 / 0.812 -> -0.10 / **0.875** | | +0.02 / 0.514 -> +0.03 / **0.549** | -0.06 / 0.876 -> +0.00 / **0.897** | +0.04 / 0.579 -> +0.03 / **0.603** | travertine SSIM 0.766 -> 0.792 |
+| garden | +0.01 / 0.784 -> +0.01 / **0.797** | +0.12 / 0.721 -> +0.14 / **0.733** | +0.06 / 0.718 -> +0.06 / **0.752** | | +0.13 / 0.802 -> +0.15 / **0.815** | -0.11 / 0.870 -> -0.08 / 0.872 | -0.01 / 0.588 -> -0.04 / **0.619** | marble SSIM 0.828 -> 0.856, travertine 0.784 -> 0.817 |
+| terrace | +0.01 / 0.866 -> +0.02 / **0.876** | +0.08 / 0.681 -> +0.07 / 0.682 | -0.29 / 0.738 -> -0.28 / **0.791** | -0.00 / 0.740 -> +0.02 / **0.783** | +0.08 / 0.683 -> +0.07 / 0.687 | -0.09 / 0.899 -> -0.09 / **0.936** | -0.02 / 0.711 -> -0.00 / 0.721 | |
+| pool (Camera) | +0.10 / 0.725 -> +0.10 / 0.726 | | | | -0.05 / 0.836 -> +0.01 / 0.829 | | | travertine floor +0.50 / 0.643 -> +0.54 / **0.678**; marble -0.03 / 0.694 -> +0.03 / **0.731** (the lanterns lit, as rendered); glass, water within 0.01 |
+
+**Gate, read honestly.** Met: whole SSIM up on every camera and both tiers against the integrated run (+0.0002 to +0.013)
+and against the best of the notes on three cameras (the pool view's Quest tier stays under L3's pre-W + G 0.703, as the
+integrated run); ground, paving and lawn SSIM up on 9 of 11 boxes (approach sunlit ground -0.004 SSIM, pool-view grass
+-0.007, both with |stops| at most +0.02 further); Classroom and Serre unchanged (below). **Not met:** (1) *terrace shaded
+ground -0.28 stop* (gate +-0.15), though its SSIM rises most (0.738 -> 0.791) and the dapples are now Cycles' (crops:
+`terrace_shade_crops.png`): the box's median is a mix of shade and light patches, and split in two it reads +0.09 and +0.10
+stop (left, right half) with the integrated -0.34 / +0.13 / +0.00; what keeps the whole box's median down is the share of
+dark pixels, among them the island tree's root mound, drawn by the vegetation path (X2), which reads darker than Cycles'
+lit grey mound in every variant. (2) *approach shaded ground -0.00 -> -0.10 stop* (worse by 0.10; its SSIM +0.063, the
+largest rise): the integrated -0.00 was a coincidence of averaged shadows (L3 -0.09, X2 -0.37); the shadows of the shrubs
+on the lawn are now sharp, and the box's median sits in them.
+
+**Classroom** (an interior: `sun_mask` stays off; re-baked at BAKE_REV X1, `<data_root>\exports\ClassroomAll\x1proj`): bake.json
+`sun` null, scores identical to the integrated run to 4 decimals on every region and both tiers (-0.078 / 0.7895, -0.077 /
+0.7891); the shots differ by at most 6 levels from the bake's run-to-run noise (the EXRs are not bit-identical between two
+runs); the same export shot by the new and the old viewer: pixel-identical on both tiers. **Serre_GRP01** (Lightmass, start
+view): pixel-identical on both tiers, new viewer against main's.
+
+Open: the trunk-base mound (X2); a mask atlas allocated by importance (L3's D on its own, so x4 only where seen) instead of
+a uniform scale; the near shadow map's cut-outs against Cycles' (a coverage bias, or the mask as the far cascade of a real
+CSM); the WebGPU path has the masked sun as diffuse only (no sun specular) and its probe calibration does not add the sun;
+lighting layers / scenarios on a masked export keep their own suns (not exercised: the Pavilion has none).
+
 ## 7. Risks
 
 - **Bake time.** Per-object Cycles bakes with high samples on hundreds of placements: mitigated by density bands,

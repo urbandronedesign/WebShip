@@ -245,6 +245,26 @@ check(abs(math.hypot(d_[0], d_[1]) - B.DIR_UT_MAX * k_) < 1e-9 and
       abs(k_ - 1.0 / (1.0 - B.DIR_UN_RANGE[1])) < 1e-12, "the tangential and normal caps: %s %s" % (d_, k_))
 check(abs((1 + d_[2]) - k_) < 1e-12, "k = 1 + d . n0")
 
+# --- X1: the sun as a mask (job keys and the default rule; the numpy part runs in test_sun_mask_blender.py)
+job, probs = B.job_from({"out_dir": "x", "lightmaps": "exterior"})
+check(not probs and job["sun_mask"] is None and job["sun_mask_scale"] == 2 and B.sun_mask_of(job, True)
+      and not B.sun_mask_of(job, False), "an exterior with a sun masks it by default, without a sun nothing")
+job, probs = B.job_from({"out_dir": "x", "lightmaps": "interior"})
+check(not probs and not B.sun_mask_of(job, True), "an interior keeps its window sun in the lightmap")
+job, probs = B.job_from({"out_dir": "x", "lightmaps": "interior", "sun_mask": True, "sun_mask_scale": 4})
+check(not probs and B.sun_mask_of(job, True) and job["sun_mask_scale"] == 4, "the job's own choice wins")
+job, probs = B.job_from({"out_dir": "x", "lightmaps": "exterior", "sun_mask": False})
+check(not probs and not B.sun_mask_of(job, True), "sun_mask false keeps the sun baked")
+_, probs = B.job_from({"out_dir": "x", "sun_mask": "yes", "sun_mask_scale": 3})
+check(any("sun_mask must" in p for p in probs) and any("sun_mask_scale 3" in p for p in probs), "sun_mask keys checked: %s" % probs)
+E = B.sun_bake_irradiance(3.0, (1.0, 0.5, 0.25))
+check(all(abs(a - b) < 1e-12 for a, b in zip(E, (3 / math.pi, 1.5 / math.pi, 0.75 / math.pi))),
+      "the bake's sun on a facing texel: strength x colour / pi")
+d = {"schema": B.SCHEMA, "kind": B.KIND, "preset": "production", "samples": 8, "device": {"type": "CPU"},
+     "atlases": [{"index": 0, "file": "lightmaps/WSLM_0.exr", "sun_file": "lightmaps/WSLM_0_sun.png"}],
+     "placements": [], "meshes": {}, "times": {}, "texels": {}, "warnings": [], "settings": {}, "uv_set": B.lmu.LM_UV}
+check(any("sun_file without the bake's sun row" in p for p in B.validate_bake(d)), "a mask needs the sun row")
+
 pf = os.path.join(HERE, "_pf")
 os.makedirs(os.path.join(pf, "Epic Games", "UE_5.7", "Engine", "Binaries", "Win64"), exist_ok=True)
 os.makedirs(os.path.join(pf, "Epic Games", "UE_5.10", "Engine", "Binaries", "Win64"), exist_ok=True)

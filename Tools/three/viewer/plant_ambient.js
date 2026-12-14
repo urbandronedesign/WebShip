@@ -285,7 +285,9 @@ export function floorHits(origins, entries, { far = PLANT_AMB.rayFar } = {}) {
     if (n.y < 0) n.negate();                          // the face the ray came from
     const e = entryAt(t, ia);
     if (!e.sb || !e.sc || !e.ad) return null;
-    return { point: best.point, normal: n, tex: t.entry.tex, uv: [(uv.x * e.sb[0] + e.sb[2]), (uv.y * e.sb[1] + e.sb[3]) * 0.5], ...e };
+    return { point: best.point, normal: n, tex: t.entry.tex, uv: [(uv.x * e.sb[0] + e.sb[2]), (uv.y * e.sb[1] + e.sb[3]) * 0.5], ...e,
+      // X1: the atlas' sun mask (lightmap.js wsSunMask) at the same point: the whole mask, uv * sb.xy + sb.zw
+      sunMask: t.entry.lm.wsSunMask || null };
   });
   bvh.clear();
   return out;
@@ -294,6 +296,11 @@ export function floorHits(origins, entries, { far = PLANT_AMB.rayFar } = {}) {
 // GPU: the decoded irradiance (three's units, lightmap_decode.js decodeTexel) of every hit, in one Points draw per
 // lightmap texture into a float target, read back once. Returns Float32Array(n * 3), NaN for a null hit; null when the
 // renderer cannot read floats back (no EXT_color_buffer_float).
+// X1 (lightmap_decode.js SUN_MASK): a masked atlas lacks the sun, which these readings must hold as they did before X1
+// (probes.js calibrateProbeNorm divides by them, and probe normalisation's ratio on a masked material counts the sun:
+// lightmap.js). FLOOR_SUN = { e: Color (three's units), dir: Vector3 toward the sun } once main.js knows the bake's sun;
+// a hit on a masked atlas then adds e x V x max(0, n . dir).
+export const FLOOR_SUN = { e: null, dir: null };
 const READ_VS = /* glsl */`
 attribute vec2 aUv; attribute vec4 aSc; attribute vec4 aAd; attribute vec4 aSc1; attribute vec4 aAd1; attribute vec4 aN;
 out vec2 vUv; out vec4 vSc; out vec4 vAd; out vec4 vSc1; out vec4 vAd1; out vec4 vN;
@@ -301,6 +308,9 @@ void main() { vUv = aUv; vSc = aSc; vAd = aAd; vSc1 = aSc1; vAd1 = aAd1; vN = aN
 const READ_FS = /* glsl */`
 precision highp float;
 uniform sampler2D lightMap;
+#ifdef WS_SUN_MASK
+uniform sampler2D sunMask; uniform vec3 uSunE; uniform vec3 uSunDir;
+#endif
 in vec2 vUv; in vec4 vSc; in vec4 vAd; in vec4 vSc1; in vec4 vAd1; in vec4 vN;
 out vec4 wsOut;
 void main() {
@@ -311,6 +321,10 @@ void main() {
 	float L = max( exp2( logL ) - ${LOG_BLACK_POINT}, 0.0 );
 	float d = vN.w > 0.5 ? max( 0.0, dot( l1 * vSc1 + vAd1, vec4( vN.zyx, 1.0 ) ) ) : ${DIRECTIONALITY_OFF};
 	wsOut = vec4( L * d * uvw * 3.141592653589793, 1.0 );
+#ifdef WS_SUN_MASK
+	// vUv is coefficient 0's (the top half): the mask is the whole atlas
+	wsOut.rgb += uSunE * textureLod( sunMask, vec2( vUv.x, vUv.y * 2.0 ), 0.0 ).r * max( dot( vN.xyz, uSunDir ), 0.0 );
+#endif
 }`;
 export function readFloorIrradiance(renderer, hits, { width = 256 } = {}) {
   const n = hits.length, out = new Float32Array(n * 3).fill(NaN);
@@ -321,8 +335,10 @@ export function readFloorIrradiance(renderer, hits, { width = 256 } = {}) {
     minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, generateMipmaps: false });
   const scene = new THREE.Scene(), cam = new THREE.Camera(), made = [];
   const byTex = new Map();
-  hits.forEach((h, i) => { if (h) { if (!byTex.has(h.tex)) byTex.set(h.tex, []); byTex.get(h.tex).push(i); } });
-  for (const [tex, idx] of byTex) {
+  const sun = FLOOR_SUN.e && FLOOR_SUN.dir;
+  hits.forEach((h, i) => { if (h) { const k = h.tex.uuid + '/' + (sun && h.sunMask ? h.sunMask.uuid : '-'); if (!byTex.has(k)) byTex.set(k, []); byTex.get(k).push(i); } });
+  for (const [, idx] of byTex) {
+    const tex = hits[idx[0]].tex, mask = sun ? hits[idx[0]].sunMask : null;
     const k = idx.length, f = (s) => new Float32Array(k * s);
     const pos = f(3), uv = f(2), sc = f(4), ad = f(4), sc1 = f(4), ad1 = f(4), nn = f(4);
     idx.forEach((i, j) => {
@@ -337,7 +353,9 @@ export function readFloorIrradiance(renderer, hits, { width = 256 } = {}) {
     g.setAttribute('aSc', new THREE.BufferAttribute(sc, 4)); g.setAttribute('aAd', new THREE.BufferAttribute(ad, 4));
     g.setAttribute('aSc1', new THREE.BufferAttribute(sc1, 4)); g.setAttribute('aAd1', new THREE.BufferAttribute(ad1, 4));
     g.setAttribute('aN', new THREE.BufferAttribute(nn, 4));
-    const mat = new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, uniforms: { lightMap: { value: tex } }, vertexShader: READ_VS,
+    const mat = new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, uniforms: { lightMap: { value: tex },
+      ...(mask ? { sunMask: { value: mask }, uSunE: { value: FLOOR_SUN.e }, uSunDir: { value: FLOOR_SUN.dir } } : {}) },
+      defines: mask ? { WS_SUN_MASK: '' } : {}, vertexShader: READ_VS,
       fragmentShader: READ_FS, depthTest: false, depthWrite: false, toneMapped: false });
     const pts = new THREE.Points(g, mat);
     pts.frustumCulled = false;

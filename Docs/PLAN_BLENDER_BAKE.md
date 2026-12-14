@@ -1614,6 +1614,16 @@ scratch target (`material_bake._Session.scratch_material`); and the exporter rel
 leaves changed in memory, with a warning (`material_bake_touched_images` in the report), so such a bug can never again
 reach a texture file silently. Missing images were already listed (`missing_images`).
 
+**5. The mirror.** The Lightmass level has a PlanarReflection actor at the bedroom mirror (probes.json `planar`); the
+Blender route had none (-1.7 stops). The add-on's probe step now finds a Blender scene's mirrors
+(`probe_place.mirror_material` / `mirror_plane`: metallic >= 0.9, roughness <= 0.1, the slot's faces on one plane
+within 2 cm and facing one way, >= 0.05 m2; the largest 4) and writes them as `planar` entries of probes_blender.json
+(glTF frame, the same record as probes.json's); the viewer adds them to UE's (`main.js`; `mirrors.js` unchanged), and
+`blender_probes.py` re-runs a probes_blender.json made before (no `planar`). Vol3: one mirror, the bedroom's
+(M_Mirror, a slot of the room-walls mesh, 3.5 m2, normal +X, 3 cm from the Lightmass actor's plane). Not yet measured in
+the viewer (the rebuild, step 6). Tests: test_probe_place (pure), test_probes_blender (a wall mirror found, a chrome
+ball not), test_blender_probes (staleness).
+
 ## 7. Risks
 
 - **Bake time.** Per-object Cycles bakes with high samples on hundreds of placements: mitigated by density bands,

@@ -125,5 +125,19 @@ check(sc.validate_sidecar(good) == [], "a sidecar with probes validates: %s" % s
 good["probes"] = [{"source": "auto"}]
 check(any("probes" in e for e in sc.validate_sidecar(good)), "a bad probes block fails the sidecar")
 
+# --- planar mirrors: flat, smooth, metallic
+check(pp.mirror_material(1.0, 0.1) and pp.mirror_material(0.95, 0.0) and not pp.mirror_material(1.0, 0.15)
+      and not pp.mirror_material(0.5, 0.0) and not pp.mirror_material(None, 0.0), "mirror material: metallic >= 0.9, rough <= 0.1")
+quad = ([(0.0, 0.25, 0.5), (0.0, 0.75, 0.5), (0.0, 0.25, 1.5), (0.0, 0.75, 1.5)], [(1.0, 0.0, 0.0)] * 4, [0.25] * 4)
+m = pp.mirror_plane(*quad)
+check(m and abs(m["area_m2"] - 1.0) < 1e-9 and m["normal"] == [1.0, 0.0, 0.0] and abs(m["position"][1] - 0.5) < 1e-9,
+      "a 1 m2 wall mirror facing +X: %s" % m)
+check(pp.mirror_plane(quad[0], quad[1], [0.01] * 4) is None, "under 0.05 m2: not a mirror")
+check(pp.mirror_plane(quad[0][:2] + [(0.1, 0.25, 1.5), (0.1, 0.75, 1.5)], quad[1], quad[2]) is None, "not flat: not a mirror")
+check(pp.mirror_plane(quad[0], [(1, 0, 0), (1, 0, 0), (0, 1, 0), (0, 1, 0)], quad[2]) is None, "a box corner: not a mirror")
+vp = pp.to_viewer_planar([dict(m, name="Mirror", material="M")] + [dict(m, name="m%d" % i, area_m2=0.1) for i in range(5)])
+check(len(vp) == pp.MIRROR_MAX and vp[0]["name"] == "Mirror" and vp[0]["normal"] == [1.0, 0.0, -0.0]
+      and vp[0]["position"] == [0.0, 1.0, -0.5], "viewer planar rows: glTF frame, largest first, capped: %s" % vp[:1])
+
 print("test_probe_place: %s" % ("PASS" if not fails else "FAIL %d" % len(fails)))
 sys.exit(1 if fails else 0)

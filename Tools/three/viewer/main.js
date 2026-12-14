@@ -1007,7 +1007,9 @@ async function main() {
       // ?scene=<id>: the probes wait for the switch to the scenario at the end of the load (captured once, for it)
       if (probes.length && !start.deferProbes) await captureAllProbes();
       // planar mirrors at UE's PlanarReflection actors (after the probe capture: no mirror inside the cube maps)
-      if (params.get('mirrors') !== '0') mirrors = await addMirrors(scene, visual, probeData.planar, WGPU);
+      // plus a Blender scene's own mirrors (probes_blender.json "planar": flat, smooth, metallic surfaces the add-on
+      // found, Docs/PLAN_BLENDER_BAKE.md "Vol3 with the owner's render settings"); ?bprobes=0 ignores them too
+      if (params.get('mirrors') !== '0') mirrors = await addMirrors(scene, visual, [...(probeData.planar || []), ...((bp && bp.planar) || [])], WGPU);
     }
     if (unlitSun || scenarioSun) await measureFill();
     loading.finish('probes');

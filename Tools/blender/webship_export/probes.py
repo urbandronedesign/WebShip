@@ -205,6 +205,70 @@ def scene_probes(scene, opts=None, log=print):
     return rows, dict(st, placement="auto")
 
 
+def _mirror_values(m):
+    """(metallic, roughness) of a material's surface when they are constants: a Principled BSDF (its unlinked Metallic
+    and Roughness), or a Glossy / Metallic BSDF alone (metallic 1); None for anything driven by a texture or mixed."""
+    if m is None or not getattr(m, "node_tree", None):
+        return None, None
+    out = next((n for n in m.node_tree.nodes if n.type == "OUTPUT_MATERIAL" and n.is_active_output), None)
+    if out is None or not out.inputs["Surface"].is_linked:
+        return None, None
+    n = out.inputs["Surface"].links[0].from_node
+    if n.type == "BSDF_PRINCIPLED":
+        me, ro = n.inputs.get("Metallic"), n.inputs.get("Roughness")
+        if me is None or ro is None or me.is_linked or ro.is_linked:
+            return None, None
+        return float(me.default_value), float(ro.default_value)
+    if n.type in ("BSDF_GLOSSY", "BSDF_METALLIC", "BSDF_ANISOTROPIC"):
+        ro = n.inputs.get("Roughness")
+        return (1.0, float(ro.default_value)) if ro is not None and not ro.is_linked else (None, None)
+    return None, None
+
+
+def scene_mirrors(scene):
+    """The scene's planar mirrors (probe_place.mirror_plane over the faces of each render-visible mesh's mirror-like
+    slot, world space): rows {name, material, position, normal, area_m2}, Blender frame."""
+    import numpy as np
+    vl = scene.view_layers[0]
+    dg = vl.depsgraph if hasattr(vl, "depsgraph") else bpy.context.evaluated_depsgraph_get()
+    unit = scene.unit_settings.scale_length or 1.0
+    vals = {}
+    rows = []
+    for inst in dg.object_instances:
+        ob = inst.object
+        if ob is None or ob.type != "MESH" or ob.original.hide_render:
+            continue
+        slots = [s.material.original if s.material is not None else None for s in ob.material_slots]
+        want = [i for i, m in enumerate(slots) if m is not None and
+                pp.mirror_material(*vals.setdefault(m.name, _mirror_values(m)))]
+        if not want:
+            continue
+        me = ob.data
+        n = len(me.polygons)
+        if not n:
+            continue
+        mi = np.empty(n, np.int32); me.polygons.foreach_get("material_index", mi)
+        ce = np.empty(3 * n, np.float32); me.polygons.foreach_get("center", ce)
+        no = np.empty(3 * n, np.float32); me.polygons.foreach_get("normal", no)
+        ar = np.empty(n, np.float32); me.polygons.foreach_get("area", ar)
+        M = np.array(inst.matrix_world, np.float64)
+        R = M[:3, :3]
+        ce = ce.reshape(-1, 3) @ R.T + M[:3, 3]
+        no = no.reshape(-1, 3) @ np.linalg.inv(R)            # normals by the inverse transpose
+        ln = np.maximum(np.linalg.norm(no, axis=1), 1e-12)
+        no /= ln[:, None]
+        ar = ar * abs(float(np.linalg.det(R))) * ln            # a flat face's area: det(R) |R^-T n| (any scale)
+        for i in want:
+            sel = mi == i
+            if not sel.any():
+                continue
+            pl = pp.mirror_plane((ce[sel] * unit).tolist(), no[sel].tolist(), (ar[sel] * unit * unit).tolist())
+            if pl is not None:
+                name = ob.original.name if not inst.is_instance else "%s|%s" % (inst.parent.original.name, ob.original.name)
+                rows.append(dict(pl, name=name, material=slots[i].name))
+    return rows
+
+
 # ---------- (c) what they see ----------
 
 def _write_hdr(path, rgb, w, h):
@@ -330,11 +394,17 @@ def run_job(job, log=print):
         if "baked" in r:
             v["baked"] = r["baked"]
     out["probes"] = vrows
+    # planar mirrors (probe_place MIRROR_*): the viewer draws a real-time reflection there, as at a PlanarReflection
+    try:
+        out["planar"] = pp.to_viewer_planar(scene_mirrors(scene))
+    except Exception as e:  # noqa: BLE001 - the probes still go out
+        out["planar"] = []
+        out["planar_error"] = "%s: %s" % (type(e).__name__, e)
     with open(os.path.join(j["out_dir"], PROBE_JSON), "w", encoding="utf-8") as f:
         json.dump(out, f, indent=1)
     mb = sum(p["baked"]["mb"] for p in vrows if "baked" in p)
     mbq = sum(p["baked"]["mb_quest"] for p in vrows if "baked" in p)
-    return True, "%d probes (%s%s)%s" % (len(rows), info.get("placement"),
-                                         ", %d rooms" % info["rooms"] if "rooms" in info else "",
+    return True, "%d probes (%s%s), %d mirrors%s" % (len(rows), info.get("placement"),
+                                         ", %d rooms" % info["rooms"] if "rooms" in info else "", len(out["planar"]),
                                          (", baked %.1f s, %.2f MB desktop + %.2f MB Quest" % (out["bake"]["seconds"], mb, mbq))
                                          if out["bake"] else ", not baked")

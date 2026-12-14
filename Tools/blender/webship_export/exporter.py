@@ -717,7 +717,19 @@ def _export_inner(out_dir, scene, report, undo, bake_opts=None, lm_opts=None):
                   for r in [gr.glass_response(m)] if r is not None}
 
     # --- (3b) material bake: Principled duplicates swapped in, undone in `finally` ----------
+    clean = {im.name_full for im in bpy.data.images if im.source == "FILE" and not im.is_dirty}
     mb.bake_materials(scene, vl, out_dir, report, undo, bake_opts)
+    # a source texture the bake changed in memory would be written over its file by the USD export (and every other
+    # material using it would show the change): put it back from disk and say so
+    for im in bpy.data.images:
+        if im.name_full in clean and im.is_dirty:
+            try:
+                im.reload()
+            except RuntimeError:
+                pass
+            report["warnings"].append("the material bake changed the texture %s in memory: reloaded from %s (a bake "
+                                      "target must never be a source image; please report it)" % (im.name, im.filepath))
+            report.setdefault("material_bake_touched_images", []).append(im.name)
 
     # --- (3c) lightmap UVs on the meshes the USD will hold (after the bake: its atlas meshes are those) ----
     lm_res = lm_cfg = None

@@ -337,6 +337,7 @@ python Tools/blender/tests/test_look.py                                         
 python Tools/three/tests/test_cyclesmaps.py                                             # C3 matching + plan, no Blender
 blender -b -Y --factory-startup --python Tools/blender/tests/test_export.py             # builds a scene in code
 blender -b -Y --factory-startup --python Tools/blender/tests/test_material_bake.py      # the material bake
+blender -b -Y --factory-startup --python Tools/blender/tests/test_material_bake_shared_image_blender.py --python-exit-code 1   # the bake never writes into a source texture
 blender -b -Y --factory-startup --python Tools/blender/tests/test_light_bake_blender.py # the light bake (runner)
 blender -b -Y --factory-startup --python Tools/blender/tests/test_sun_mask_blender.py --python-exit-code 1   # X1: units, mask, the sun taken out
 blender -b -Y --factory-startup --python Tools/blender/tests/test_light_bake_scene_blender.py --python-exit-code 1   # the scene's render settings; each face's own material

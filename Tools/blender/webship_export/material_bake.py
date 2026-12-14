@@ -1459,6 +1459,21 @@ class _Session:
         self.temp_ids.append((coll, idb))
         return idb
 
+    def scratch_material(self):
+        """A throwaway bake target for a slot the bake must not touch: its own 4 x 4 image, active.  Cycles bakes into
+        the active image node of EVERY slot of the object and clears it first (use_clear), faces or not: a slot left
+        to its original material had its texture overwritten (Vol3: SM_Kitchen's atlas bake cleared the dark wood
+        T_Wood_5_dark_a to a flat normal, (0.5, 0.5, 1), and the USD export then wrote that over the texture file:
+        the living room's side table came out lavender)."""
+        m = self.temp(bpy.data.materials, bpy.data.materials.new("_ws_bake_scratch"))
+        m.use_nodes = True
+        img = self.temp(bpy.data.images, bpy.data.images.new("_ws_bake_scratch", 4, 4, alpha=True,
+                                                             float_buffer=True))
+        tn = m.node_tree.nodes.new("ShaderNodeTexImage")
+        tn.image = img
+        m.node_tree.nodes.active = tn
+        return m
+
     # ---- the mean of a view-dependent sub-tree (freeze_view): rebuilt on Object coordinates, baked, averaged
     def mean_of(self, nt, tc, pure, out_sock, res=64):
         mat = self.temp(bpy.data.materials, bpy.data.materials.new("_ws_mean"))
@@ -2425,8 +2440,10 @@ def _bake_all(sess, info, keyname, mat_users, atlas_meshes, result, opts, made, 
                                 rec.setdefault("notes", []).append("%s: %s" % (x.name, note))
                         bake_mats.append(bm)
                         if i < len(bob.material_slots):
+                            # a slot outside the atlas gets a scratch target, never None: an empty object slot
+                            # falls back to the mesh's own material, whose active image Cycles then clears
                             bob.material_slots[i].link = "OBJECT"
-                            bob.material_slots[i].material = bm[0] if bm else None
+                            bob.material_slots[i].material = bm[0] if bm else sess.scratch_material()
                     has_normal = any(info[x]["has_normal"] for x, f in zip(mats, in_atlas) if x is not None and f)
                     results = sess.bake_job(bob, [bm for bm in bake_mats if bm], res, UV_ATLAS, has_normal)
                     chans = sess.finish_channels(results, res, stem)

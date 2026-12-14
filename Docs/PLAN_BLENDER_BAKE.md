@@ -1604,6 +1604,16 @@ start camera, `lit_view` against the render's Diffuse Direct + Indirect: median 
 +0.02, wood -0.02, ceiling -0.02, blinds -0.06, furniture +0.01, lamps -0.04, props +0.17, view outside -0.26), was
 +0.4 to +1.1.
 
+**3. The lavender side table was the material bake writing into a shared texture.** SM_Kitchen's atlas (mesh mode,
+M_Kitchen_wood + M_Kitchen_marble) also carries M_Wall_Black, which stays out of the atlas: its slot was set to None,
+Cycles then took the mesh's own material for that slot and, with use_clear, cleared its active image node, the dark
+wood T_Wood_5_dark_a, to the normal pass' flat (0.5, 0.5, 1). The USD export wrote those pixels over
+`textures/T_Wood_5_dark_a.jpg`; Unreal imported a flat normal as the side table's (M_Coffe_Table_1) base colour, and its
+glTF export turned the uniform texture into baseColorFactor (0.21, 0.22, 1.0). Fix: a slot outside the atlas gets a
+scratch target (`material_bake._Session.scratch_material`); and the exporter reloads any source image the material bake
+leaves changed in memory, with a warning (`material_bake_touched_images` in the report), so such a bug can never again
+reach a texture file silently. Missing images were already listed (`missing_images`).
+
 ## 7. Risks
 
 - **Bake time.** Per-object Cycles bakes with high samples on hundreds of placements: mitigated by density bands,

@@ -419,13 +419,28 @@ def light_scale(units: str, rows: dict, webship_sun_lux: float | None = None) ->
 # reaches every opening of the building (not only the planes the artist placed), and its lower half lights from below
 # the horizon too (lower_hemisphere_is_black off, like the portal's below-horizon emission).
 SKY_KINDS = ("none", "color", "hdri")
+# Blender's equirect lookup and Unreal's dome start their azimuth a quarter turn apart (Docs/PLAN_BLENDER_BAKE.md, X3).
+# Cycles samples an Environment Texture at u = 0.5 - atan2(y, x) / 2pi of the direction after the Mapping node (a POINT
+# Z rotation adds to the azimuth); hdri.py's dome samples u = 0.5 + atan2(X, -Y) / 2pi of the view direction turned by
+# -Rotation, Unreal's axes being Blender's (x, -y, z). Equal for every direction when Rotation = Blender's turn + 90.
+# Passed unchanged (before 2026-12-14) the Pavilion garden's sky stood 90 deg off in Unreal's dome and the viewer
+# (measured on the four reference renders: the clouds of the viewer's sky matched the render's at a 90 deg turn).
+BLENDER_TO_DOME_DEG = 90.0
+
+
+def dome_rotation(blender_turn_deg: float) -> float:
+    """hdri.apply's Rotation (Unreal's dome, lights.json sky.rotation_deg) for a Blender world turned blender_turn_deg
+    about Z (its Mapping node's Z rotation, POINT type: sidecar.world_entry's rotation_deg). Wrapped to (-180, 180]. Pure."""
+    d = (float(blender_turn_deg) + BLENDER_TO_DOME_DEG) % 360.0
+    return round(d - 360.0 if d > 180.0 else d, 6)
 
 
 def blender_sky(lighting: dict | None, blender_lights: dict | None) -> dict | None:
     """The sky the lighting step gives a keep_blender_sun scene, or None (no world known: WebShip's sky stays, as
     before). Source: intake "lighting" "blender_sky" (by hand) over intake "blender_lights" "world" (the sidecar's, at
     import). Returns {"kind": none|color|hdri, "color", "hdri", "strength", "per_watt", "intensity" (the SkyLight's),
-    "rotation_deg", "portals" (None = the intake's "portals" key decides), "origin", "why"}. Pure."""
+    "rotation_deg" (as given), "dome_rotation_deg" (Unreal's dome Rotation: the world's turn + 90, dome_rotation; a
+    hand-set blender_sky's number unchanged), "portals" (None = the intake's "portals" key decides), "origin", "why"}. Pure."""
     lighting, blender_lights = lighting or {}, blender_lights or {}
     if not lighting.get("keep_blender_sun"):
         return None
@@ -445,7 +460,11 @@ def blender_sky(lighting: dict | None, blender_lights: dict | None) -> dict | No
         kind = "hdri" if hdri else "color"
     out = {"kind": kind, "color": color, "hdri": hdri, "strength": strength, "per_watt": per_watt,
            "intensity": round(strength * per_watt, 6) if kind != "none" else 0.0,
-           "rotation_deg": float(src.get("rotation_deg") or 0.0), "portals": src.get("portals"),
+           "rotation_deg": float(src.get("rotation_deg") or 0.0),
+           # the world's Mapping turn is in Blender's frame; a hand-set "blender_sky" (portal_sky.py's render, whose
+           # camera looks along Blender +Y = Unreal's -Y, the dome's u = 0.5) keeps its number as the dome's Rotation
+           "dome_rotation_deg": float(src.get("rotation_deg") or 0.0) if own else dome_rotation(src.get("rotation_deg") or 0.0),
+           "portals": src.get("portals"),
            "portal_boxes_m": src.get("portal_boxes_m") or [], "origin": origin}
     out["why"] = (f"{origin}: " + ("black (strength or colour 0): no sky light, as in Cycles" if kind == "none" else
                                    f"{'image ' + str(hdri) if hdri else 'colour ' + str([round(c, 4) for c in color])} x "

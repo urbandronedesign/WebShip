@@ -411,7 +411,8 @@ def _apply_blender_sky(world, cfg, sky, report, portals: bool, dome: bool = Fals
     """keep_blender_sun with a known Blender world (usd_intake.blender_sky): the sky light is Blender's, not a preset's.
     "none" (black world): no sky light lights the bake, no dome. "color" / "hdri": hdri.apply with that image (a colour is
     written as a constant .hdr in WebShip/hdri), no visible dome (the camera sees Blender's world the way Cycles does,
-    not through a WebShip dome), suns kept, the turn from the world itself; then every sky light Static at
+    not through a WebShip dome), suns kept, the turn from the world itself (Blender's Mapping turn as the dome's
+    Rotation: usd_intake.dome_rotation, a quarter turn apart); then every sky light Static at
     sky["intensity"] (strength x per_watt), lower hemisphere from the image (not black: a Blender world has one).
     portals: Lightmass portals on the openings (hdri.wall_openings). Returns nothing; lines go to report."""
     from pathlib import Path
@@ -438,7 +439,7 @@ def _apply_blender_sky(world, cfg, sky, report, portals: bool, dome: bool = Fals
         Path(hdr).write_bytes(usd_intake.constant_hdr(sky["color"]))
     boxes = usd_intake.portal_boxes_cm(sky.get("portal_boxes_m")) if portals else []
     report.extend(hdri.apply(world, hdr_path=hdr, exposure_bias=float(cfg.get("hdri_exposure", 2.0)) + cfg.get("look_ev", 0.0),
-                             portals=portals and not boxes, backdrop=None, rotation_deg=sky["rotation_deg"], keep_suns=True,
+                             portals=portals and not boxes, backdrop=None, rotation_deg=sky["dome_rotation_deg"], keep_suns=True,
                              dome=dome, dome_intensity=float(sky["intensity"])))
     # the dome (an exterior's visible sky) in Unreal's units like the sky light and the lamps: strength x per_watt. At 1
     # the viewer's sky.hdr (in Blender's units) was x 1/per_watt too bright under the look's exposure (Pavilion: +1 stop)

@@ -348,11 +348,32 @@ def test_blender_sky_same_lights():
     s = ui.blender_sky({"keep_blender_sun": True, "blender_sky": own}, black)
     assert s["kind"] == "hdri" and s["hdri"] == own["hdri"] and s["intensity"] == 3.14 and s["portals"] is True, s
     assert "blender_sky" in s["origin"], s
+    s = ui.blender_sky({"keep_blender_sun": True, "blender_sky": dict(own, rotation_deg=15)}, black)
+    assert s["dome_rotation_deg"] == 15.0, s           # hand-set (portal_sky.py's render): the dome's own number
     assert ui.blender_sky({"keep_blender_sun": True}, {"per_watt": 3.14}) is None        # world unknown (old sidecar)
     assert ui.blender_sky({"keep_blender_sun": True}, {"world": {"kind": "complex", "strength": 1.0}}) is None
     s = ui.blender_sky({"keep_blender_sun": True}, {"world": {"kind": "hdri", "hdri": "C:/a.hdr", "strength": 0.5,
                                                               "rotation_deg": 30}})
     assert s["per_watt"] == 1.0 and s["intensity"] == 0.5 and s["rotation_deg"] == 30.0, s   # no rule recorded: x1
+    assert s["dome_rotation_deg"] == 120.0, s                                # Unreal's dome: a quarter turn on
+
+
+def test_dome_rotation():
+    """Blender's world turn -> Unreal's dome Rotation (X3, Docs/PLAN_BLENDER_BAKE.md): every direction samples the same
+    texel. Blender: u = 0.5 - atan2(y, x) / 2pi after the Mapping's Z turn; the dome: u = 0.5 + atan2(X, -Y) / 2pi of the
+    direction turned by -Rotation, Unreal's axes (x, -y, z)."""
+    import math
+    assert ui.dome_rotation(0) == 90.0 and ui.dome_rotation(-256.12310791015625) == -166.123108   # the Pavilion garden
+    assert ui.dome_rotation(90) == 180.0 and ui.dome_rotation(91) == -179.0
+    for turn in (0.0, 30.0, -256.1, 170.0):
+        rot = math.radians(ui.dome_rotation(turn))
+        for az in range(0, 360, 15):
+            x, y = math.cos(math.radians(az)), math.sin(math.radians(az))
+            ub = (0.5 - (math.radians(az + turn)) / (2 * math.pi)) % 1.0             # Cycles, POINT mapping
+            X, Y = x, -y                                                            # Unreal's axes
+            Xr, Yr = X * math.cos(rot) + Y * math.sin(rot), -X * math.sin(rot) + Y * math.cos(rot)   # turned by -Rotation
+            ud = (0.5 + math.atan2(Xr, -Yr) / (2 * math.pi)) % 1.0
+            assert abs((ub - ud + 0.5) % 1.0 - 0.5) < 1e-9, (turn, az, ub, ud)
 
 
 def test_portal_boxes_cm():

@@ -1604,3 +1604,29 @@ The owner: "we should have the baking done in Blender and a plugin to help that 
 
 Animated lighting, volumetrics and caustics in lightmaps (Cycles bakes surfaces only), baking for the Unreal level
 itself, EEVEE as a baker, Blender versions before 4.2.
+
+## 10. Lightmap streaming per zone (owner, 2026-12-14): after the Vol3 fixes
+
+Decided with the owner after the Vol3 wall-density finding. Today every lightmap atlas (KTX2 UASTC, full size) loads once
+with the scene; the scene's pieces load near-first (`viewer/loading.js` `nearFirst`), the lightmaps do not stream; Quest and
+desktop already differ by tier (`scene_c` / `scene_c_hd`). Raising texel density on an apartment (Vol3: ~600 m2 of surface,
+1 cm/texel = ~6 M covered texels = one 4096 or three 2048 atlases, ~40 MB GPU on Quest with the direction texture) needs no
+streaming; large sites (Serre, the Pavilion garden, several floors) do. Two parts, in this order:
+
+1. **Atlases per zone.** The bake packs placements by spatial zone (rooms from the collision floor / intake zones, else a
+   grid cell over the play zone) into separate atlases instead of one global atlas; cyclesmaps / compress keep one KTX2 per
+   zone atlas and list them with the zone's bounds in a manifest. The viewer loads the start zone and its neighbours first,
+   the rest in near-first order, and evicts zones far from the viewer above a per-tier GPU budget (Quest stricter); a node
+   whose zone atlas is not resident draws its zone's low mip or a flat irradiance from the probes until it is.
+   Same code for web and Quest; no shader cost.
+2. **Low mips first.** KTX2 stores each mip level separately: fetch the header and the small levels by HTTP Range (a 256
+   preview first), transcode in the worker, then the full levels. three.js's KTX2Loader does not do this: our own loader
+   path. On Quest a full-size compressed upload hitches the frame (felt in VR): upload one level per frame, or during the
+   teleport fade.
+
+Not doing: virtual texturing (sparse textures are absent in WebGL2; a software page table costs an indirection fetch and
+shader work on every pixel, too much on Quest for the gain at archviz scale).
+
+Gates: the per-zone export on Serre_GRP01 and the Pavilion garden scores the same as the single-atlas export (region
+medians within 0.02 stop, SSIM within 0.005) once everything is resident; first frame and full-quality times, GPU texture
+MB and the largest frame hitch measured on desktop and on Quest 3 (`?debug` HUD) against the single-atlas export.

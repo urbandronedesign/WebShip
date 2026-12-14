@@ -34,7 +34,23 @@ duplicate (`webship_export/material_bake.py`, rules in its docstring):
 - the PNGs are written into `textures/` next to the USD, where the USD exporter looks: each baked image
   exists once (identical bakes share one file); `<stem>.json` next to them is the bake cache;
 - an atlas that comes out uniform is dropped (the mesh keeps its UVs, with a constant material), and
-  atlas meshes lose their colour attributes (baked in).
+  atlas meshes lose their colour attributes (baked in);
+- an atlas ("mesh" mode) samples the material through the mesh's OWN UV map (`pin_uv`: Texture Coordinate UV, a UV Map /
+  Normal Map / Tangent node without a name, an image texture without a vector, all pinned to it). Before
+  (`Docs/PLAN_BLENDER_BAKE.md`, X2) the atlas being baked into was the map they read: a leaf texture came out spread over
+  the atlas (random alpha per leaf: the jacaranda and pine went to Unreal as translucent glass) and a hedge's metre-scale
+  UV noise as four blobs over the whole hedge;
+- only the mesh-mode slots go into a mesh's atlas: a UV-mode or Principled slot of the same mesh (a tree's leaves next to
+  a trunk that needs the atlas) keeps its own material, and its faces their own UVs in the atlas map (`slots_in_atlas`);
+- an atlas whose smart project covers less than 35 % of its square (one long island: a 100 m hedge took 8-10 %) is laid
+  out again by Blender's Lightmap Pack, a face an island (`uv_method`, `uv_cover` in the report; meshes up to 20 k faces);
+- view-dependent coordinates (Texture Coordinate Camera / Window / Reflection: an artist's camera-space noise varying a
+  leaf's colour) are not a reason for an atlas: the part of the tree computed from them alone is baked once on Object
+  coordinates spanning camera-space points and replaced by its MEAN (a note in the report);
+- an Attribute node that reads a UV map by name (Poly Haven's pine sapling: Attribute "UVMap") is a UV coordinate, not a
+  mesh dependency, when every user's mesh has that map;
+- a cut-out (a Principled Alpha that is linked, a Transparent BSDF) in UV mode keeps its source image's size: the texel
+  density rule had given the jacaranda's 1024 leaf alpha 256 px.
 
 ## Install in Blender
 
@@ -83,7 +99,8 @@ with an OpenImageDenoise that has the RTLightmap weights; else `WEBSHIP_OIDN_DIR
 `tiny_m` (placements smaller than this leave the atlas as one colour + an L1 direction; default 0.1, 0 = off),
 `vegetation` (`constant`, the default: placements with the vegetation role, the export's rule: `webship_role` on the
 object or its instancer, else a collection name, leave the atlas the same way, fitted to a 16-texel scratch tile; `atlas`: a
-tile each, as before; the Pavilion garden's 9.6 k plants took 95 % of the tile texels and quartered every other tile),
+tile each, as before; the Pavilion garden's 9.6 k plants took 95 % of the tile texels and quartered every other tile; the
+viewer lights plants with the vegetation volume below when the export has one, the constants stay its fallback),
 `directional` (C4, MonoSH: three more bakes against normals tilted `dir_tilt` degrees, default 45, and
 `lightmaps/WSLM_<n>_dir.exr` = per texel the light's tangential gradient d, Blender world frame, and k = 1; null = the
 preset's: production and final), `rev`
@@ -119,6 +136,44 @@ viewer's coordinateScaleBias: glTF convention, v down) and `scale_bias_blender`,
 lightmap UV signature, area + area-weighted centroid, and local box: what the web export compares with the channel and
 the box Unreal exported); per mesh `uv_hash` (Blender's loop order: the cache check) and `uv_sig`; `atlases`, `times` per phase, `device`, `texels`, `quality` (medians over placements), `skipped`,
 `warnings`. `light_bake.validate_bake` checks it.
+
+## Vegetation irradiance volume (Docs/PLAN_BLENDER_BAKE.md X2)
+
+`webship_export/veg_volume.py` (bpy) + `veg_place.py` (the pure rules). Plants are lit in the viewer by a grid of irradiance
+probes Cycles bakes over the site (`Docs/THREE_VIEWER.md`, "Vegetation volume"), not by one colour per plant (the light
+bake's `vegetation` "constant") nor, for the trees no lightmap layout can hold, the viewer's unlit fill.
+
+- **Where**: every render-visible mesh with the vegetation role (the export's rule). Two cascades in the glTF frame: a fine
+  one (`fine_cell_m` 0.5) over the play zone (the job's `fine_box`: the web export passes intake `zones.play` shrunk by
+  its margin; else the scene cameras' footprint + `fine_pad_m`) up to `fine_height_m` (6) above the plants' foot, a coarse
+  one (`cell_m` 1) over every plant; both padded (`pad_m` 1, `top_pad_m` 0.5); cells x 1.25 while over `max_probes`.
+- **What a probe holds**: one mesh of tiny triangles, 14 per probe (6 axes, 8 diagonals), invisible to every ray, baked by
+  Cycles (DIFFUSE, direct + indirect, colour off: the light bake's units; the scene's own lights, world and light paths;
+  the plants included, so a probe in a crown sees the crown) into a colour attribute per face corner; a second small bake
+  (a triangle per probe facing the sun, the world black, the other lights hidden, direct only) gives the sun's visibility
+  V. The fit takes the sun's direct share out and keeps the rest as a colour and a luminance L1 direction (`fit_probe`);
+  the viewer adds the sun back exactly in direction. A probe inside solid geometry (a ray up meets a surface facing up:
+  under the ground, in a hedge or the podium; or nothing below it) is filled from its valid neighbours.
+- **Out**: `vegetation.json` (cascades, `scale`, `sun` {`to_sun`, `rgb`}, `materials` {stem: `translucency`,
+  `ao_mean`}, `vertex`, `stats`, `bake`) + `vegetation/volume.bin`: RGBA8, width = x, height = z, depth = two slabs
+  of y per cascade (slab 0 = sqrt(rgb / scale), V; slab 1 = d / 2 + 1 / 2).
+- **Translucency**: per vegetation material, the weight of its Translucent BSDF(s) under the output (Mix factors and simple
+  maths through group inputs; a texture reads as 1), x the Value of a Hue/Saturation/Value node on its colour.
+- **Per-vertex sky occlusion** (job `glb`: the web export's own scene.glb): every primitive whose material is a plant's is
+  rebuilt in a scratch scene (one mesh per distinct geometry, a material variant's copy shares it), its leaf cut-outs as
+  transparency (opaque at the bake point itself: a card's vertices sit in its cut-away corners), under a white world;
+  DIFFUSE direct per vertex on each face side, two passes of the 1-ring mean, 16 levels: `vertex_ao.bin` (front, back per
+  vertex, in the glTF's own vertex order) + `vertex_ao.json` in `work_dir`. `Tools/three/veg_vertex.mjs` writes it into
+  scene.glb as `_WS_VEGAO`.
+
+```
+blender -b -Y <file.blend> --python Tools/blender/vegvolume_blend.py -- <job.json>
+```
+
+Job keys (`veg_volume.DEFAULT_JOB`): `out_dir` (the web export folder), `scene`, `place` (`veg_place.PLACE_DEFAULTS`),
+`fine_box`, `fine_pad_m`, `samples` (128 a corner), `sun_samples` (32), `gain` (the intake's per_watt), `device`, `glb`,
+`work_dir`, `ao_samples` (64). Last line `WEBSHIP_BLENDER_VEGVOLUME PASS|FAIL`. The web export runs it as step `vegvolume`
+(Tools/three/veg_volume.py plan / stamp).
 
 ## Output folder
 
@@ -198,6 +253,10 @@ blender -b -Y --factory-startup --python Tools/blender/tests/test_look_blender.p
 python Tools/blender/tests/test_probe_place.py                                         # probe placement rules, no Blender
 python Tools/three/tests/test_blender_probes.py                                         # blenderprobes plan / stamp, no Blender
 blender -b -Y --factory-startup --python Tools/blender/tests/test_probes_blender.py     # rooms, authored probe, panorama layout
+python Tools/blender/tests/test_veg_place.py                                            # vegetation volume rules, no Blender
+python Tools/three/tests/test_veg_volume.py                                             # vegvolume plan / stamp, no Blender
+blender -b -Y --factory-startup --python Tools/blender/tests/test_veg_volume_blender.py  # the volume, sun visibility, vertex occlusion
+blender -b -Y --factory-startup --python Tools/blender/tests/test_material_bake_veg.py  # atlas UVs, ribbons, mixed slots, view / UV attributes
 ```
 
 ## Prim paths

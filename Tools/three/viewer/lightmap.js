@@ -22,6 +22,7 @@ import { BICUBIC, BICUBIC_GLSL, bicubicChunk } from './lightmap_bicubic.js';
 import { PLANT_AMB_VERT_DECL, PLANT_AMB_VERT_MAIN, PLANT_AMB_FRAG_DECL, PLANT_AMB_MIX_GLSL, leafSpecFor } from './plant_ambient.js';
 import { CANOPY, CANOPY_OPTS, canopyWeight, canopyUp, CANOPY_VERT_DECL, CANOPY_VERT_MAIN, CANOPY_FRAG_DECL, CANOPY_BEGIN_GLSL, canopyReflection } from './canopy.js';
 import { SSR_OPTS, SSR_U, ssrDefines, ssrWanted, patchSsr } from './ssr.js';
+import { VEG, isVegMaterial, vegUniforms, vegHasAttr, VEG_VERT_DECL, VEG_VERT_MAIN, VEG_FRAG_DECL, VEG_GLSL } from './vegetation.js';
 import { GLASS_OPTS, glassRule, glassMarker, markerGlass, GLASS_FRESNEL_GLSL, GLASS_MARKER_GLSL, markFlatGlass } from './transparency.js';
 export { LM_OPTS, setSpecOcclusion, WS_POS_VERT };
 
@@ -84,9 +85,11 @@ function patchedChunks() {
   if (begin.split(gLine).length !== 2) throw new Error('three.js lights_fragment_begin changed: update lightmap.js (canopy)');
   const leafCard = LEAF_GLSL.split('geometryNormal').join('wsCardN');
   const beginCanopy = (head + dirLine + tail.replace(re, re + leafCard)).replace(gLine, gLine + CANOPY_BEGIN_GLSL);
+  // a Blender scene's plants (vegetation.js, Docs/PLAN_BLENDER_BAKE.md X2): the irradiance volume is their whole diffuse light
+  const veg = noIbl + VEG_GLSL + SPEC_OCC_GLSL;
   const canopy = { fill: canopyReflection(fill, 'fill'), irr: canopyReflection(irr, 'irr'), irrPlant: canopyReflection(irrPlant, 'irrPlant'),
     begin: beginCanopy, end: canopyReflection(THREE.ShaderChunk.lights_fragment_end, 'lights_fragment_end') };
-  return { maps, mapsT, env, fill, irr, irrPlant, begin, shadowVert, canopy, physical: specAAChunk(THREE.ShaderChunk.lights_physical_fragment) };
+  return { maps, mapsT, env, fill, irr, irrPlant, veg, begin, shadowVert, canopy, physical: specAAChunk(THREE.ShaderChunk.lights_physical_fragment) };
 }
 let CHUNKS = null;
 
@@ -261,8 +264,13 @@ export function lmEntryAttributes(has) {
 
 // a lightmapped (and optionally probe-reflected) copy of a glTF material; tex/lm may be null (probe only).
 // irr (probes.js, lightmap-less only): { id, sh: Vector3[9] } = this mesh's own copy, lit by the probes' SH.
-export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null) {
-  const key = `${src.uuid}/${lmIndex}/${probe ? probe.index : -1}` + (irr ? `/${irr.id}` : '');
+export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null, mesh = null) {
+  // a plant of a Blender scene with the vegetation volume (vegetation.js): no lightmap (its vegetation constant), no
+  // probe SH, no fill; the volume and, when its geometry has it, the vertex sky occlusion (one more program)
+  const veg = isVegMaterial(src);
+  const vegAo = veg && VEG.aoK > 0 && !!mesh && vegHasAttr(mesh.geometry);
+  if (veg) { tex = null; lm = null; irr = null; }
+  const key = `${src.uuid}/${lmIndex}/${probe ? probe.index : -1}` + (irr ? `/${irr.id}` : '') + (veg ? (vegAo ? '/vegao' : '/veg') : '');
   if (materialCache.has(key)) return materialCache.get(key);
   CHUNKS = CHUNKS || patchedChunks();
   const c = src.clone();
@@ -275,7 +283,7 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null) {
   if (glassF) c.defines = Object.assign({}, c.defines, { WS_GLASS_FRESNEL: '' });
   if (glassM) { c.defines = Object.assign({}, c.defines, { WS_GLASS_MARKER: '' }); u.uWsGlassFresnel = { value: c.userData.wsGlassMarker.fresnel }; }
   // screen-space reflections (ssr.js, desktop): where the specular-occlusion chunk adds the probe, not on foliage
-  const ssr = ssrWanted({ on: SSR_OPTS.on, foliage: isFoliage(src) }) && !!(tex || FILL.on || irr);
+  const ssr = ssrWanted({ on: SSR_OPTS.on, foliage: isFoliage(src) || veg }) && !!(tex || FILL.on || irr);
   // a probe drawn from its Cycles panorama: SSR on the near-mirrors only (ssr.js SSR_ROUGH_BAKED)
   const ssrBaked = ssr && !!(probe && probe.bakedInUse);
   if (ssr) { Object.assign(u, SSR_U); c.defines = Object.assign({}, c.defines, ssrBaked ? ssrDefines(SSR_OPTS.half, SSR_OPTS.roughBaked) : ssrDefines(SSR_OPTS.half)); }
@@ -361,7 +369,7 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null) {
   const saa = SPEC_AA.on;
   if (saa) Object.assign(u, SAA_UNIFORMS);
   irr = tex ? null : irr;
-  const fill = !tex && (FILL.on || !!irr);
+  const fill = !veg && !tex && (FILL.on || !!irr);
   if (fill) {
     const { on, shadowedSun, ...uniforms } = FILL;
     Object.assign(u, uniforms);
@@ -378,7 +386,7 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null) {
     u.uWsLeafT = { value: leafTransmittance(src.name) };   // a uniform: the material classes share one program
   }
   // foliage cut-outs with MSAA: alpha-to-coverage for the colour pass, the alpha test kept for the shadow map (foliage.js)
-  const a2c = A2C.on && isFoliage(src) && c.alphaTest > 0;
+  const a2c = A2C.on && (isFoliage(src) || veg) && c.alphaTest > 0;
   if (a2c) useA2C(c);
   // foliage without a lightmap: per-plant tint + the indirect light darkened toward the plant's base (foliage.js, item 5).
   // Not a merged mesh's copy (wsWind false): many plants share its origin and bounds
@@ -402,30 +410,35 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null) {
     c.defines = Object.assign({}, c.defines, { WS_CANOPY: '', WS_CANOPY_V0: glslFloat(CANOPY.view[0]), WS_CANOPY_V1: glslFloat(CANOPY.view[1]) });
     u.uWsCanopy = { value: new THREE.Vector2(cw, canopyUp(src.name)) };
   }
-  const noDirect = !!(tex && FILL.shadowedSun);   // the live sun is for the unlit meshes; this one has it baked
+  const noDirect = !!(tex && FILL.shadowedSun) || veg;   // the live sun is for the unlit meshes; this one has it baked
   if (noDirect) c.defines = Object.assign({}, c.defines, { WS_NO_DIRECT: '' });
   // the shared lightmap-less copy: probes.js swaps it per mesh for one with irr once the probes' SH exist
-  if (!tex && !irr) c.userData.wsMake = { src, lmIndex, probe };
+  if (!tex && !irr && !veg) c.userData.wsMake = { src, lmIndex, probe };
+  if (veg) {
+    Object.assign(u, vegUniforms(src));
+    c.defines = Object.assign({}, c.defines, { WS_VEG: '' }, vegAo ? { WS_VEG_AO: '' } : {});
+    c.userData.wsVeg = true;
+  }
   c.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, u);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWsPos;' + (leaf ? '\nuniform vec3 uWsSunDir;' : '') + (inst ? LM_INST_VERT_DECL : '') + (instDir ? LM_INST_DIR_VERT_DECL : '') +
-        (layInst ? '\nvarying float vWsInst;' : '') + (leafVar ? LEAF_VAR_VERT_DECL : '') + (plantAmb ? PLANT_AMB_VERT_DECL : '') + (canopy ? CANOPY_VERT_DECL : ''))
+        (layInst ? '\nvarying float vWsInst;' : '') + (leafVar ? LEAF_VAR_VERT_DECL : '') + (plantAmb ? PLANT_AMB_VERT_DECL : '') + (canopy ? CANOPY_VERT_DECL : '') + (vegAo ? VEG_VERT_DECL : ''))
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>' + WS_POS_VERT +
         (inst ? LM_INST_VERT_MAIN : '') + (instDir ? LM_INST_DIR_VERT_MAIN : '') + (layInst ? '\nvWsInst = float( gl_InstanceID );' : '') +
-        (leafVar ? LEAF_VAR_VERT_MAIN : '') + (plantAmb ? PLANT_AMB_VERT_MAIN : '') + (canopy ? CANOPY_VERT_MAIN : ''))
+        (leafVar ? LEAF_VAR_VERT_MAIN : '') + (plantAmb ? PLANT_AMB_VERT_MAIN : '') + (canopy ? CANOPY_VERT_MAIN : '') + (vegAo ? VEG_VERT_MAIN : ''))
       .replace('#include <shadowmap_vertex>', leaf ? CHUNKS.shadowVert : '#include <shadowmap_vertex>');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWsPos;\nuniform vec3 uWsSunDir;\nuniform vec3 uWsSun;\nuniform vec3 uWsSky;\nuniform vec3 uWsGround;' + (glassM ? '\nuniform float uWsGlassFresnel;' : '') + (inst ? LM_INST_FRAG_DECL + (instDir ? LM_INST_DIR_FRAG_DECL : '') : layInst ? '' : LM_DECL) +
         (lay ? layerDeclGLSL(nLay, { inst: layInst, dir: dirLay }) : '') + '\nuniform vec3 uProbeMin;\nuniform vec3 uProbeMax;\nuniform vec3 uProbePos;\nuniform float uWsSoRef;\nuniform float uWsSoK;' + (irr ? '\nuniform vec3 wsSh[ 9 ];' : '') +
         (leafVar ? LEAF_VAR_FRAG_DECL : '') + (leaf ? '\nuniform float uWsLeafT;' : '') + (plantAmb ? PLANT_AMB_FRAG_DECL : '') + (canopy ? CANOPY_FRAG_DECL : '') +
-        (bicubic ? BICUBIC_GLSL : ''))
+        (bicubic ? BICUBIC_GLSL : '') + (veg ? VEG_FRAG_DECL : ''))
       .replace('#include <map_fragment>', '#include <map_fragment>' + (leafVar ? LEAF_VAR_FRAG_COLOR : ''))
       .replace('#include <aomap_fragment>', '#include <aomap_fragment>' + (leafVar ? LEAF_VAR_FRAG_AO : ''))
       .replace('#include <envmap_physical_pars_fragment>', CHUNKS.env)
       // without a lightmap: the fill above (the probe's diffuse is then dropped: the fill holds the ambient), or,
       // when the bake had no Static sun, the environment's diffuse part as the only ambient light
-      .replace('#include <lights_fragment_maps>', tex ? mapsLm : canopy ? CHUNKS.canopy[irr ? (plantAmb ? 'irrPlant' : 'irr') : 'fill']
+      .replace('#include <lights_fragment_maps>', veg ? CHUNKS.veg : tex ? mapsLm : canopy ? CHUNKS.canopy[irr ? (plantAmb ? 'irrPlant' : 'irr') : 'fill']
         : irr ? (plantAmb ? CHUNKS.irrPlant : CHUNKS.irr) : fill ? CHUNKS.fill : '#include <lights_fragment_maps>')
       .replace('#include <lights_fragment_begin>', canopy ? CHUNKS.canopy.begin : noDirect || leaf ? CHUNKS.begin : '#include <lights_fragment_begin>')
       .replace('#include <lights_fragment_end>', canopy ? CHUNKS.canopy.end : '#include <lights_fragment_end>')
@@ -440,7 +453,7 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null) {
   c.customProgramCacheKey = () => 'ws-lightmap' + (tex ? (inst ? '-lmi' : '-lm') : '') + (dir ? '-dir' : '') +
     (lay ? `-L${nLay}${layInst ? 'i' : ''}${dirLay ? 'd' : ''}` : '') + (probe ? '-box' : '') + (fill ? (irr ? '-irr' : '-fill') + c.defines.WS_WRAP : '') + (noDirect ? '-nd' : '') +
     (leaf ? '-leaf' : '') + (a2c ? '-a2c' : '') + (leafVar ? '-lv' : '') + (plantAmb ? (irr.ambInst ? '-pai' : '-pa') : '') + (canopy ? '-cn' : '') +
-    (glassF ? '-gf' : '') + (glassM ? '-gm' : '') + (pn ? '-pn' : '') + (saa ? '-saa' : '') + (dirMode !== 'n' ? `-d${dirMode}` : '') + (shSpec ? (shAA ? '-shsaa' : '-shs') : '') + (bicubic ? '-bc' : '') + (ssr ? (SSR_OPTS.half ? '-ssrh' : '-ssr') + (ssrBaked ? 'b' : '') : '');
+    (glassF ? '-gf' : '') + (glassM ? '-gm' : '') + (pn ? '-pn' : '') + (saa ? '-saa' : '') + (dirMode !== 'n' ? `-d${dirMode}` : '') + (shSpec ? (shAA ? '-shsaa' : '-shs') : '') + (bicubic ? '-bc' : '') + (ssr ? (SSR_OPTS.half ? '-ssrh' : '-ssr') + (ssrBaked ? 'b' : '') : '') + (veg ? (vegAo ? '-vegao' : '-veg') : '');
   applyWind(c, src);   // foliage sway (wind.js): chains the onBeforeCompile and the cache key above
   if (glassHook && (c.userData.wsGlass || c.transmission > 0)) glassHook(c);   // glass.js: the chosen tint survives a rebuild
   materialCache.set(key, c);
@@ -524,7 +537,7 @@ export async function applyEpicLightmaps(gltf, make = makeMaterial) {
 
 export function assignMaterials(entries, probeFor, make) {
   for (const e of entries) {
-    const mat = make(e.src, e.tex, e.lm, e.lmIndex, probeFor(e.mesh));
+    const mat = make(e.src, e.tex, e.lm, e.lmIndex, probeFor(e.mesh), null, e.mesh);
     if (Array.isArray(e.mesh.material)) e.mesh.material[e.slot] = mat; else e.mesh.material = mat;
   }
 }

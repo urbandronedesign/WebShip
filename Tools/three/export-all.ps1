@@ -12,7 +12,9 @@
   lightmap scorer (audit: lightmap_audit.mjs, a measurement of the lit scene: WebShip\three\lightmap_audit.json and
   reports\bake_quality.md; a FAIL there does not stop the steps after it), a Blender scene's reflection probes (blenderprobes:
   blender_probes.py + Tools\blender\probes_blend.py -> probes_blender.json + probes_blender\, Docs/PLAN_BLENDER_BAKE.md L5; SKIP
-  otherwise), the Blender look (look: look_export.py, a Blender
+  otherwise), a Blender scene's vegetation irradiance volume (vegvolume: veg_volume.py + Tools\blender\vegvolume_blend.py ->
+  vegetation.json + vegetation\volume.bin, and the plants' per-vertex sky occlusion written into scene.glb by veg_vertex.mjs,
+  Docs/PLAN_BLENDER_BAKE.md X2; SKIP otherwise), the Blender look (look: look_export.py, a Blender
   scene's display transform as look.json + look_lut.png, Docs/PLAN_BLENDER_BAKE.md L1; SKIP otherwise), then the GPU compression (compress.mjs), then
   (opt-in: -Only impostors, or intake.json "web" impostors true; needs Chrome + puppeteer-core) the foliage impostor atlases
   (impostors: impostor_bake.mjs -> scene_c\impostors\ + scene_c\impostors.json), then (optional, needs Chrome + puppeteer-core) screenshots of the export in headless
@@ -33,7 +35,7 @@
 param(
     [Parameter(Mandatory = $true)] [string] $Project,
     [string] $Map,
-    [string[]] $Only,                    # collision, gltf, cyclesmaps, denoise, audit, probes, blenderprobes, lights, tour, look, audio, compress, impostors, shots
+    [string[]] $Only,                    # collision, gltf, cyclesmaps, denoise, audit, probes, blenderprobes, vegvolume, lights, tour, look, audio, compress, impostors, shots
                                          # (default: all but impostors, which runs by default only with intake.json "web" impostors true,
                                          # and cyclesmaps, only with intake.json "lighting" baker "cycles")
     [switch] $Serve,                     # after the export: serve and open the browser
@@ -145,7 +147,7 @@ function Start-Viewer {
 if ($ServeOnly) { Start-Viewer; exit 0 }
 
 # ---------------------------------------------------------------------------------------------- export
-$AllSteps = @("collision", "gltf", "cyclesmaps", "denoise", "audit", "probes", "blenderprobes", "lights", "tour", "look", "audio", "compress", "impostors", "shots")
+$AllSteps = @("collision", "gltf", "cyclesmaps", "denoise", "audit", "probes", "blenderprobes", "vegvolume", "lights", "tour", "look", "audio", "compress", "impostors", "shots")
 # impostors (Docs/VEGETATION.md plan item 7) is opt-in until the viewer draws them: it adds ~19 MB to Serre_GRP01's scene_c
 # cyclesmaps (Docs/PLAN_BLENDER_BAKE.md C3) runs by default only when intake.json "lighting" "baker" is "cycles" (the
 # default baker stays "lightmass" until the owner flips it after C8)
@@ -301,6 +303,60 @@ foreach ($s in $steps) {
         Write-Host ("   {0} in {1} s: {2}" -f $(if ($ok) { "PASS" } else { "FAIL" }), $secs, $text)
         $report.steps["blenderprobes"] = [ordered]@{ ok = [bool]$ok; seconds = $secs; result = $text; log = $log }
         if (-not $ok) { $failed += "blenderprobes" }
+    }
+    elseif ($s -eq "vegvolume") {
+        # The plants' irradiance volume (Docs/PLAN_BLENDER_BAKE.md X2): veg_volume.py plan says whether the scene came from
+        # Blender (else SKIP) and whether Blender must bake again (no vegetation.json yet, the .blend, the job or the plant
+        # meshes of scene.glb changed) or only the per-vertex occlusion must go back into a rewritten scene.glb; then Blender
+        # (Tools\blender\vegvolume_blend.py, -b -Y) bakes the probe grid (three\vegetation.json + vegetation\volume.bin) and
+        # each plant mesh's sky occlusion (cycles\veg\vertex_ao.*), and veg_vertex.mjs writes it into scene.glb (_WS_VEGAO).
+        # After gltf / cyclesmaps (both rewrite scene.glb), before compress.
+        $log = Join-Path $LogDir ("three-vegvolume-{0:yyyyMMdd-HHmmss}.log" -f (Get-Date))
+        $t0 = Get-Date
+        $ok = $false; $text = ""
+        $planLine = & $Python (Join-Path $ThreeTools "veg_volume.py") plan "$ProjectDir" | Where-Object { "$_" -match '^VEGVOLUME_PLAN ' } | Select-Object -Last 1
+        if (-not $planLine) { $text = "veg_volume.py plan printed nothing (engine Python: $Python)" }
+        else {
+            $plan = ("$planLine" -replace '^VEGVOLUME_PLAN ', '') | ConvertFrom-Json
+            if ($plan.skip) { Write-Host "== vegvolume: $($plan.skip), skipped"; continue }
+            Write-Host ""
+            Write-Host "== vegvolume  (log: $log)"
+            Add-Content -Path $log -Value "$planLine"
+            $inject = [bool]$plan.inject
+            if ($plan.problems -and @($plan.problems).Count) { $text = (@($plan.problems) -join "; ") }
+            elseif (-not $plan.stale -and -not $inject) { $ok = $true; $text = "current (three\vegetation.json, scene.glb has the occlusion)" }
+            elseif ($plan.stale -and -not $plan.blender) { $text = "no Blender 4.2+ found (machine.json blender_exe or Program Files)" }
+            else {
+                $baked = $true
+                if ($plan.stale) {
+                    Write-Host "   vegetation: $($plan.stale) -> Blender $($plan.blender)"
+                    $blog = "$log.blender"
+                    $bp = Start-Process -FilePath $plan.blender -ArgumentList @("-b", "-Y", "`"$($plan.blend)`"", "--python",
+                        "`"$(Join-Path $WebShipDir 'Tools\blender\vegvolume_blend.py')`"", "--", "`"$($plan.job)`"") -NoNewWindow -PassThru -Wait `
+                        -RedirectStandardOutput $blog -RedirectStandardError "$blog.err"
+                    $bl = Select-String -Path $blog -Pattern "WEBSHIP_BLENDER_VEGVOLUME (PASS|FAIL)" | Select-Object -Last 1
+                    Add-Content -Path $log -Value "$($bl.Line)"
+                    $baked = [bool]($bl -and $bl.Line -match "WEBSHIP_BLENDER_VEGVOLUME PASS")
+                    $text = if ($bl) { $bl.Line -replace '^.*?WEBSHIP_BLENDER_VEGVOLUME (PASS|FAIL) ', '' } else { "no result line (exit code $($bp.ExitCode)): see $blog" }
+                } else { Write-Host "   vegetation: $($plan.inject)"; $text = "volume current" }
+                if ($baked) {
+                    Push-Location $ThreeTools
+                    $vv = cmd /c "node veg_vertex.mjs `"$($plan.three)`" `"$($plan.work)`" 2>&1"
+                    Pop-Location
+                    Add-Content -Path $log -Value $vv
+                    $vl = $vv | Where-Object { $_ -match "WEBSHIP_VEGVERTEX (PASS|FAIL)" } | Select-Object -Last 1
+                    if ($vl -and $vl -match "WEBSHIP_VEGVERTEX PASS") {
+                        & $Python (Join-Path $ThreeTools "veg_volume.py") stamp "$ProjectDir" | Add-Content -Path $log
+                        $ok = $true
+                    }
+                    $text += "; vertex occlusion: " + $(if ($vl) { $vl -replace '^.*?WEBSHIP_VEGVERTEX (PASS|FAIL) ', '' } else { "no result (see the log)" })
+                }
+            }
+        }
+        $secs = [int]((Get-Date) - $t0).TotalSeconds
+        Write-Host ("   {0} in {1} s: {2}" -f $(if ($ok) { "PASS" } else { "FAIL" }), $secs, $text)
+        $report.steps["vegvolume"] = [ordered]@{ ok = [bool]$ok; seconds = $secs; result = $text; log = $log }
+        if (-not $ok) { $failed += "vegvolume" }
     }
     elseif ($s -eq "denoise") {
         # lightmap denoising + chart dilation on scene.glb, before the audit (the score is of what ships) and compress.

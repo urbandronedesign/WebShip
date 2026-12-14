@@ -68,7 +68,7 @@ export function createVariants(ctx, data, opts = {}) {
     const probeFor = ctx.probeFor();
     for (const e of g.slots) {
       e.src = o.original ? e.orig : o.material;
-      const mat = ctx.make(e.src, e.tex, e.lm, e.lmIndex, probeFor(e.mesh));
+      const mat = ctx.make(e.src, e.tex, e.lm, e.lmIndex, probeFor(e.mesh), null, e.mesh);
       if (Array.isArray(e.mesh.material)) e.mesh.material[e.slot] = mat; else e.mesh.material = mat;
     }
     g.selected = oi;

@@ -100,7 +100,14 @@ try:
 except Exception:  # Blender always ships numpy; the guard keeps the import error readable
     np = None
 
-BAKE_VERSION = 7                        # part of every cache key: bump it when the rewrite rules change (5: Add Shader opacity, 6: Add Transparent, 7: its tint)
+BAKE_VERSION = 8                        # part of every cache key: bump it when the rewrite rules change (5: Add Shader opacity, 6: Add Transparent, 7: its tint,
+                                        # 8: atlases read the mesh's own UVs, view-dependent inputs frozen, UV attributes, mixed slots)
+# Texture Coordinate outputs that depend on the view, not the surface: no texture space can hold them (an artist's
+# camera-space noise for colour variation, Poly Haven's jacaranda / island tree leaves).  Not a reason for an atlas: the
+# part of the tree that reads only them is replaced by its mean over a span of camera-space points (_freeze_view).
+VIEW_DEP_OUTPUTS = {"Camera", "Window", "Reflection"}
+ATLAS_MIN_COVER = 0.35                  # a smart-project atlas using less of its square (a long ribbon: a hedge) is
+ATLAS_REPACK_MAX_FACES = 20000          # laid out again by Lightmap Pack (a face an island), up to this many faces
 GLASS_OPACITY = 0.2                     # glass has no preview-surface equivalent: a see-through tint
 BAKED_DIR = "textures"                  # relative to the USD (= the exporter's own textures folder)
 UV_ATLAS = "WSBake"
@@ -217,6 +224,8 @@ def _vector_chain_periodic(nt, sock, reasons):
             return s.name == "UV"
         if n.type == "UVMAP":
             return True
+        if n.type == "ATTRIBUTE" and n.attribute_type == "GEOMETRY" and s.name == "Vector":
+            return True                 # a UV map read by name (pine_sapling_small): bake_materials checks it is one
         if n.type == "MAPPING":
             if n.vector_type not in ("POINT", "TEXTURE"):
                 return False
@@ -253,7 +262,8 @@ def classify(mat):
     `vary`: the per-object inputs the material reads (random, location, color, alpha,
     attr:OBJECT:<name>, attr:INSTANCER:<name>): its uses are sampled and grouped into variants."""
     out = {"kind": "bake", "mesh_dep": [], "periodic": True, "index_variants": False, "random": False,
-           "vary": [], "uv_names": [], "reason": "", "max_image": 0, "has_normal": False, "notes": []}
+           "vary": [], "uv_names": [], "reason": "", "max_image": 0, "has_normal": False, "notes": [],
+           "geom_attrs": [], "view_dep": []}
     vary = set()
     if mat is None or not mat.use_nodes or mat.node_tree is None:
         out.update(kind="fallback", reason="no node tree")
@@ -291,6 +301,8 @@ def classify(mat):
         elif t == "ATTRIBUTE":
             if n.attribute_type == "GEOMETRY":
                 reasons.append("attribute %s" % n.attribute_name)
+                if n.attribute_name and n.attribute_name not in out["geom_attrs"]:
+                    out["geom_attrs"].append(n.attribute_name)    # a UV map by name? bake_materials decides
             elif n.attribute_type in ("OBJECT", "INSTANCER"):
                 if any(o.is_linked for o in n.outputs):
                     out["random"] = True
@@ -300,7 +312,10 @@ def classify(mat):
                                                                                  n.attribute_name))
         elif t == "TEX_COORD":
             for o in n.outputs:
-                if o.is_linked and o.name != "UV":
+                if o.is_linked and o.name in VIEW_DEP_OUTPUTS:
+                    if o.name not in out["view_dep"]:
+                        out["view_dep"].append(o.name)      # frozen to its mean on the bake copy (_freeze_view)
+                elif o.is_linked and o.name != "UV":
                     reasons.append("%s coordinates" % o.name.lower())
         elif t == "OBJECT_INFO":
             for o in n.outputs:
@@ -335,6 +350,9 @@ def classify(mat):
                 reasons.append("normal map in %s space" % n.space.lower())
             elif n.uv_map and n.uv_map not in out["uv_names"]:
                 out["uv_names"].append(n.uv_map)
+        elif t == "BSDF_TRANSPARENT" or (t == "BSDF_PRINCIPLED" and n.inputs.get("Alpha") is not None
+                                          and n.inputs["Alpha"].is_linked):
+            out["cutout"] = True                 # its opacity is a map: a leaf's silhouette (uv mode keeps the source size)
         elif t in ("BUMP", "DISPLACEMENT", "VECTOR_DISPLACEMENT"):
             out["has_normal"] = True
         elif t in ("VOLUME_ABSORPTION", "VOLUME_SCATTER", "PRINCIPLED_VOLUME", "VOLUME_COEFFICIENTS"):
@@ -1013,6 +1031,203 @@ def substitute(nt, values, made_trees):
             substitute(g2, values, made_trees)
 
 
+# =========================================================================== UVs and view-dependent inputs on a bake copy
+
+def _needs_pin(nt, seen=None):
+    """Does tree `nt` (or a group in it) read a UV map without naming it?"""
+    seen = seen if seen is not None else set()
+    if nt is None or nt.as_pointer() in seen:
+        return False
+    seen.add(nt.as_pointer())
+    for n in nt.nodes:
+        if n.type == "TEX_COORD" and n.outputs["UV"].is_linked:
+            return True
+        if n.type in ("UVMAP", "NORMAL_MAP") and not n.uv_map:
+            return True
+        if n.type == "TANGENT" and n.direction_type == "UV_MAP" and not n.uv_map:
+            return True
+        if n.type == "TEX_IMAGE" and not n.inputs["Vector"].is_linked:
+            return True
+        if n.type == "GROUP" and _needs_pin(n.node_tree, seen):
+            return True
+    return False
+
+
+def pin_uv(nt, uv_name, made_trees, depth=0):
+    """Mesh (atlas) mode: every reference to "the" UV map (Texture Coordinate UV, a UV Map / Normal Map / Tangent node
+    without a name, an image texture without a vector) reads `uv_name`, the mesh's own map.  The atlas being baked into
+    is the render-active map while it bakes, so before this an atlas sampled the leaf textures and the UV noise at the
+    ATLAS coordinates: the jacaranda's leaves came out as a picture of its leaf texture spread over the atlas (random
+    alpha per leaf: translucent glass in Unreal) and the hedges' metre-scale noise as 4 blobs over the whole hedge."""
+    for n in list(nt.nodes):
+        t = n.type
+        if t == "GROUP" and n.node_tree is not None and depth < 16:
+            if _needs_pin(n.node_tree):
+                g2 = n.node_tree.copy()
+                g2.name = n.node_tree.name + "__ws_uv"
+                made_trees.append(g2)
+                n.node_tree = g2
+                pin_uv(g2, uv_name, made_trees, depth + 1)
+        elif t == "TEX_COORD":
+            o = n.outputs["UV"]
+            if o.is_linked:
+                um = nt.nodes.new("ShaderNodeUVMap")
+                um.uv_map = uv_name
+                for l in list(o.links):
+                    nt.links.new(um.outputs[0], l.to_socket)
+        elif t in ("UVMAP", "NORMAL_MAP") and not n.uv_map:
+            n.uv_map = uv_name
+        elif t == "TANGENT" and n.direction_type == "UV_MAP" and not n.uv_map:
+            n.uv_map = uv_name
+        elif t == "TEX_IMAGE" and not n.inputs["Vector"].is_linked:
+            um = nt.nodes.new("ShaderNodeUVMap")
+            um.uv_map = uv_name
+            nt.links.new(um.outputs[0], n.inputs["Vector"])
+
+
+def _has_view(nt, seen=None):
+    seen = seen if seen is not None else set()
+    if nt is None or nt.as_pointer() in seen:
+        return False
+    seen.add(nt.as_pointer())
+    for n in nt.nodes:
+        if n.type == "TEX_COORD" and any(o.is_linked and o.name in VIEW_DEP_OUTPUTS for o in n.outputs):
+            return True
+        if n.type == "GROUP" and _has_view(n.node_tree, seen):
+            return True
+    return False
+
+
+def view_pure(nt, tc):
+    """The nodes of `nt` computed from Texture Coordinate node `tc`'s view-dependent outputs alone (every linked input,
+    through reroutes, from those outputs or from another such node): {pointer: node}."""
+    pure = {}
+    changed = True
+    while changed:
+        changed = False
+        for n in nt.nodes:
+            p = n.as_pointer()
+            if p in pure or n == tc or n.type in ("GROUP_OUTPUT", "OUTPUT_MATERIAL", "REROUTE", "GROUP_INPUT", "FRAME"):
+                continue
+            if any(o.type == "SHADER" for o in n.outputs):
+                continue                        # a closure is never a value: the part stops before it
+            linked = [i for i in n.inputs if i.enabled and i.is_linked]
+            if not linked:
+                continue
+            ok = True
+            for i in linked:
+                fs = _src(i)
+                if fs is None or not ((fs.node == tc and fs.name in VIEW_DEP_OUTPUTS) or fs.node.as_pointer() in pure):
+                    ok = False
+                    break
+            if ok:
+                pure[p] = n
+                changed = True
+    return pure
+
+
+def view_frontier(nt, tc, pure):
+    """The outputs where the view-dependent part meets the rest: [(output socket, [input sockets fed])]."""
+    out = []
+    srcs = [o for o in tc.outputs if o.name in VIEW_DEP_OUTPUTS and o.is_linked] + \
+        [o for n in pure.values() for o in n.outputs if o.is_linked]
+    for o in srcs:
+        feeds = []
+        for l in o.links:
+            to = l.to_node
+            stack = [l.to_socket]
+            while stack:                                    # through reroutes
+                s = stack.pop()
+                if s.node.type == "REROUTE":
+                    for l2 in s.node.outputs[0].links:
+                        stack.append(l2.to_socket)
+                elif s.node.as_pointer() not in pure:
+                    feeds.append(s)
+            del to
+        if feeds:
+            out.append((o, feeds))
+    return out
+
+
+_COPY_SKIP = {"name", "label", "location", "location_absolute", "width", "height", "dimensions", "parent", "select",
+              "show_options", "show_preview", "hide", "mute", "show_texture", "color", "use_custom_color",
+              "width_hidden", "bl_idname", "bl_label", "bl_description", "bl_icon", "bl_static_type",
+              "bl_width_default", "bl_width_min", "bl_width_max", "bl_height_default", "bl_height_min", "bl_height_max",
+              "type", "internal_links", "inputs", "outputs", "is_active_output", "warning_propagation"}
+
+
+def _copy_node(n, t):
+    """A copy of node `n` in tree `t`: its properties, colour ramp and input values (not its links)."""
+    nn = t.nodes.new(n.bl_idname)
+    for p in n.bl_rna.properties:
+        k = p.identifier
+        if p.is_readonly or k in _COPY_SKIP:
+            continue
+        try:
+            setattr(nn, k, getattr(n, k))
+        except Exception:
+            pass
+    if n.type == "VALTORGB":
+        a, b = n.color_ramp, nn.color_ramp
+        for k in ("color_mode", "interpolation", "hue_interpolation"):
+            try:
+                setattr(b, k, getattr(a, k))
+            except Exception:
+                pass
+        while len(b.elements) > 1:
+            b.elements.remove(b.elements[-1])
+        b.elements[0].position = a.elements[0].position
+        b.elements[0].color = a.elements[0].color
+        for e in list(a.elements)[1:]:
+            ne = b.elements.new(e.position)
+            ne.color = e.color
+    ids = [s.identifier for s in nn.inputs]
+    for s in n.inputs:
+        if hasattr(s, "default_value") and s.identifier in ids:
+            try:
+                nn.inputs[ids.index(s.identifier)].default_value = s.default_value
+            except Exception:
+                pass
+    return nn
+
+
+def _sock(node, identifier, outputs=True):
+    socks = node.outputs if outputs else node.inputs
+    for s in socks:
+        if s.identifier == identifier:
+            return s
+    return None
+
+
+VIEW_SPAN_M = 40.0                       # camera-space points the mean is taken over: x, y in +-20 m ...
+VIEW_DEPTH_M = 12.0                      # ... at this distance in front of the camera (-z): a stationary noise's mean
+
+
+def freeze_view(nt, session, made_trees, notes, depth=0):
+    """Replace, in tree `nt` (a bake copy), the part computed from view-dependent coordinates (Camera, Window,
+    Reflection) by its MEAN, a constant: such a value changes with the camera and no texture can hold it.  The mean is
+    the part rebuilt in a scratch material on Object coordinates spanning camera-space points, baked as emission on a
+    quad and averaged (session.mean_of).  A mix by it then keeps the average colour the render shows."""
+    for n in list(nt.nodes):
+        if n.type == "GROUP" and n.node_tree is not None and depth < 16 and _has_view(n.node_tree):
+            g2 = n.node_tree.copy()
+            g2.name = n.node_tree.name + "__ws_view"
+            made_trees.append(g2)
+            n.node_tree = g2
+            freeze_view(g2, session, made_trees, notes, depth + 1)
+    for tc in [n for n in nt.nodes if n.type == "TEX_COORD"]:
+        if not any(o.is_linked and o.name in VIEW_DEP_OUTPUTS for o in tc.outputs):
+            continue
+        pure = view_pure(nt, tc)
+        for o, feeds in view_frontier(nt, tc, pure):
+            v = session.mean_of(nt, tc, pure, o)
+            want = "RGBA" if o.type == "RGBA" else "VECTOR" if o.type == "VECTOR" else "FLOAT"
+            src = _const_node(nt, tuple(v[:3]) if want != "FLOAT" else float(sum(v[:3]) / 3.0), want)
+            for s in feeds:
+                nt.links.new(src, s)
+            notes.append("%s -> mean %s" % (o.node.name + "." + o.name, [round(x, 4) for x in v[:3]]))
+
+
 # =========================================================================== geometry stats
 
 def _uv_layer_render(me):
@@ -1218,6 +1433,62 @@ class _Session:
         self.temp_ids.append((coll, idb))
         return idb
 
+    # ---- the mean of a view-dependent sub-tree (freeze_view): rebuilt on Object coordinates, baked, averaged
+    def mean_of(self, nt, tc, pure, out_sock, res=64):
+        mat = self.temp(bpy.data.materials, bpy.data.materials.new("_ws_mean"))
+        mat.use_nodes = True
+        t = mat.node_tree
+        for n in list(t.nodes):
+            t.nodes.remove(n)
+        co = t.nodes.new("ShaderNodeTexCoord")
+        mp = t.nodes.new("ShaderNodeMapping")
+        mp.inputs["Location"].default_value = (-VIEW_SPAN_M / 2.0, -VIEW_SPAN_M / 2.0, -VIEW_DEPTH_M)
+        mp.inputs["Scale"].default_value = (VIEW_SPAN_M, VIEW_SPAN_M, 1.0)
+        t.links.new(co.outputs["Object"], mp.inputs["Vector"])
+        copies = {p: _copy_node(n, t) for p, n in pure.items()}
+
+        def src_of(fs):
+            return mp.outputs[0] if fs.node == tc else _sock(copies[fs.node.as_pointer()], fs.identifier)
+        for p, n in pure.items():
+            for i in n.inputs:
+                if not (i.enabled and i.is_linked):
+                    continue
+                fs = _src(i)
+                s, d = src_of(fs), _sock(copies[p], i.identifier, outputs=False)
+                if s is not None and d is not None:
+                    t.links.new(s, d)
+        em = t.nodes.new("ShaderNodeEmission")
+        em.inputs["Strength"].default_value = 1.0
+        wo = t.nodes.new("ShaderNodeOutputMaterial")
+        t.links.new(em.outputs[0], wo.inputs["Surface"])
+        s = src_of(out_sock)
+        if s is None:
+            return [0.5, 0.5, 0.5]
+        t.links.new(s, em.inputs["Color"])
+        img = self.temp(bpy.data.images, bpy.data.images.new("_ws_mean", res, res, alpha=True, float_buffer=True))
+        img.colorspace_settings.name = "Non-Color"
+        tgt = t.nodes.new("ShaderNodeTexImage")
+        tgt.image = img
+        t.nodes.active = tgt
+        ob = _unit_quad("_ws_mean_quad", 1.0, ["UVMap"], self)
+        ob.data.materials.append(mat)
+        vl = self.bs.view_layers[0]
+        for o in vl.objects:
+            o.select_set(o == ob, view_layer=vl)
+        vl.objects.active = ob
+        with bpy.context.temp_override(scene=self.bs, view_layer=vl, active_object=ob, object=ob,
+                                       selected_objects=[ob], selected_editable_objects=[ob]):
+            r = bpy.ops.object.bake(type="EMIT", margin=0, use_clear=True, target="IMAGE_TEXTURES", uv_layer="UVMap")
+        self.bakes += 1
+        try:
+            self.bs.collection.objects.unlink(ob)
+        except Exception:
+            pass
+        if "FINISHED" not in r:
+            return [0.5, 0.5, 0.5]
+        px = _read_pixels(img)
+        return [float(x) for x in px[:, :3].mean(axis=0)]
+
     # ---- one bake job: an object in the bake scene whose slots hold bake copies
     def bake_job(self, ob, bake_mats, res, uv_name, has_normal):
         """Bake every channel of `bake_mats` (list of (copy, rewrite)) on `ob`.
@@ -1348,9 +1619,11 @@ class _Session:
 
 # =========================================================================== building blocks
 
-def _make_bake_copy(mat, session, values=None):
+def _make_bake_copy(mat, session, values=None, pin=None):
     """A copy of `mat` for baking, its closures rewritten: returns (copy, channels).
     `values`: per-object inputs to freeze to constants first (a variant, see substitute()).
+    `pin`: mesh (atlas) mode, the mesh's own UV map: what the material reads as "the" UV (pin_uv).
+    View-dependent coordinates are frozen to their mean (freeze_view).
     A closure tree the rewrite cannot read gives a constant base colour (channels['_unsupported'])."""
     mc = session.temp(bpy.data.materials, mat.copy())
     mc.name = "_ws_bake_" + mat.name
@@ -1360,6 +1633,11 @@ def _make_bake_copy(mat, session, values=None):
         raise Unsupported("no node tree / material output")
     if values:
         substitute(nt, values, session.made_trees)
+    if pin:
+        pin_uv(nt, pin, session.made_trees)
+    view_notes = []
+    if _has_view(nt):
+        freeze_view(nt, session, session.made_trees, view_notes)
     rw = _Rewriter(nt, session.made_trees)
     try:
         cl = rw.closure_of_input(nt, outn.inputs["Surface"])
@@ -1376,6 +1654,8 @@ def _make_bake_copy(mat, session, values=None):
     tgt = nt.nodes.new("ShaderNodeTexImage")
     tgt.name = "ws_target"
     cl["_orig_out"] = outn
+    if view_notes:
+        cl["_view"] = view_notes
     return mc, cl
 
 
@@ -1496,32 +1776,86 @@ def _unit_quad(name, size, uv_names, session):
     return ob
 
 
-def _smart_uv(ob, me, bs, margin):
+def _uv_cover(me, layer, faces=None):
+    """The share of the UV square the faces' UVs cover (their UV areas summed)."""
+    if np is None or not len(me.polygons):
+        return 1.0
+    me.calc_loop_triangles()
+    n = len(me.loop_triangles)
+    loops = np.empty(n * 3, np.int64)
+    me.loop_triangles.foreach_get("loops", loops)
+    poly = np.empty(n, np.int64)
+    me.loop_triangles.foreach_get("polygon_index", poly)
+    uv = np.empty(len(me.loops) * 2, np.float64)
+    layer.data.foreach_get("uv", uv)
+    uv = uv.reshape(-1, 2)[loops].reshape(n, 3, 2)
+    e1, e2 = uv[:, 1] - uv[:, 0], uv[:, 2] - uv[:, 0]
+    a = 0.5 * np.abs(e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0])
+    if faces is not None:
+        a = a[np.asarray(faces, bool)[poly]]
+    a = a[np.isfinite(a)]                 # a degenerate face's UVs can come out NaN: it covers nothing
+    return float(a.sum())
+
+
+def _smart_uv(ob, me, bs, margin, faces=None, init_from=None):
     """New UV map UV_ATLAS on `me` (a local copy) by smart project, made active + render.
-    `ob` uses `me` and is linked in scene `bs`."""
+    `ob` uses `me` and is linked in scene `bs`.  `faces`: a bool per polygon, the faces the atlas covers (the slots
+    baked into it); the others keep the UVs of `init_from` (the mesh's own map, which the new map starts as a copy of:
+    a mesh mixing an atlas material with UV-mode ones, the jacaranda's trunk and leaves).  A smart project that uses
+    less than ATLAS_MIN_COVER of the square (one long island: a 100 m hedge ribbon took 10 % of its 2048 atlas) is
+    redone by Lightmap Pack, a face an island, when the mesh is small enough.  -> (layer, method, cover)."""
     vl = bs.view_layers[0]
+    if init_from and me.uv_layers.get(init_from) is not None:
+        me.uv_layers.active = me.uv_layers[init_from]      # uv_layers.new copies the active map
     layer = me.uv_layers.new(name=UV_ATLAS)
     if layer is None:
         raise Unsupported("mesh %s: cannot add a UV map (8 already?)" % me.name)
     me.uv_layers.active = layer
     layer.active_render = True
+    sel = [True] * len(me.polygons) if faces is None else [bool(x) for x in faces]
+    me.polygons.foreach_set("select", sel)
+    me.polygons.foreach_set("hide", [False] * len(me.polygons))
+    me.update()
     for o in vl.objects:
         o.select_set(o == ob, view_layer=vl)
     vl.objects.active = ob
     ctx = dict(scene=bs, view_layer=vl, active_object=ob, object=ob, selected_objects=[ob],
                selected_editable_objects=[ob])
+    method = "smart_project"
     with bpy.context.temp_override(**ctx):
         bpy.ops.object.mode_set(mode="EDIT")
     try:
         with bpy.context.temp_override(edit_object=ob, **ctx):
-            bpy.ops.mesh.reveal(select=True)
-            bpy.ops.mesh.select_all(action="SELECT")
+            if faces is None:
+                bpy.ops.mesh.select_all(action="SELECT")
             bpy.ops.uv.smart_project(angle_limit=math.radians(66.0), island_margin=margin,
                                      area_weight=0.0, correct_aspect=True, scale_to_bounds=False)
     finally:
         with bpy.context.temp_override(**ctx):
             bpy.ops.object.mode_set(mode="OBJECT")
-    return layer
+    layer = me.uv_layers[UV_ATLAS]          # by name: a mode switch leaves the held reference on another layer
+    cover = _uv_cover(me, layer, None if faces is None else sel)
+    if cover < ATLAS_MIN_COVER and sum(sel) <= ATLAS_REPACK_MAX_FACES:
+        # Blender's own Lightmap Pack, called as a function in object mode (its operator reads the edit-mode objects
+        # from a context a temp_override does not carry): the selected faces into the active map
+        from bl_operators.uvcalc_lightmap import lightmap_uvpack
+        me.polygons.foreach_set("select", sel)
+        me.uv_layers.active = layer
+        lightmap_uvpack([me], PREF_SEL_ONLY=True, PREF_NEW_UVLAYER=False, PREF_PACK_IN_ONE=True, PREF_BOX_DIV=12,
+                        PREF_MARGIN_DIV=int(max(64, min(4096, 8.0 / max(margin, 1e-4)))))   # ~4 texels between faces
+        me.update()
+        # the evaluated mesh the bake reads keeps the smart project's UVs until the data is tagged and re-evaluated (seen:
+        # the hedges baked into their old 10 % strip while the map held the packed layout)
+        me.update_tag()
+        ob.update_tag(refresh={"DATA"})
+        with bpy.context.temp_override(**ctx):
+            bpy.ops.object.mode_set(mode="EDIT")
+            bpy.ops.object.mode_set(mode="OBJECT")
+        vl.update()
+        layer = me.uv_layers[UV_ATLAS]
+        c2 = _uv_cover(me, layer, None if faces is None else sel)
+        method, cover = "lightmap_pack (smart project covered %.2f)" % cover, c2
+    return layer, method, round(cover, 3)
 
 
 # =========================================================================== users
@@ -1718,6 +2052,19 @@ def bake_materials(scene, view_layer, out_dir, report, undo, options=None):
             a3 += s[0] * _area_scale(o)
             auv += s[1]
             bbox = [min(bbox[0], s[2]), min(bbox[1], s[3]), max(bbox[2], s[4]), max(bbox[3], s[5])]
+        # an Attribute node reading a UV map by name (Poly Haven's pine sapling: Attribute "UVMap" -> Mapping -> images) is
+        # a UV coordinate, not a mesh dependency, when every user's mesh has a UV map of that name
+        if inf.get("geom_attrs"):
+            uvsets = [set(l.name for l in o.data.uv_layers) for o, i, col in mat_users[m]
+                      if o.data is not None and hasattr(o.data, "uv_layers")]
+            for an in inf["geom_attrs"]:
+                if uvsets and all(an in s for s in uvsets):
+                    inf["mesh_dep"] = [r for r in inf["mesh_dep"] if r != "attribute %s" % an]
+                    if an not in inf["uv_names"]:
+                        inf["uv_names"].append(an)
+                    inf["notes"].append("attribute %s read as the UV map of that name" % an)
+        if inf.get("view_dep"):
+            inf["notes"].append("view-dependent %s coordinates frozen to their mean" % "/".join(inf["view_dep"]).lower())
         inf["mpu"] = math.sqrt(a3 / auv) if auv > 1e-12 and a3 > 0 else 1.0
         inf["uv_bbox"] = [round(x, 4) for x in bbox]
         inf["render_uv"] = sorted(uvnames)
@@ -1877,6 +2224,10 @@ def _bake_all(sess, info, keyname, mat_users, atlas_meshes, result, opts, made, 
         res_w = inf["mpu"] * float(opts["density_uv"])
         if inf["max_image"]:
             res_w = min(res_w, max(lo, inf["max_image"]))
+            if inf.get("cutout"):
+                # a cut-out (a leaf card): its silhouette is the material, at the source image's own size. The texel
+                # density rule gave the jacaranda's 1024 leaf alpha 256 (a card's UVs cover many leaves): blobs
+                res_w = max(res_w, min(inf["max_image"], hi))
         res = _pow2(res_w, lo, hi)
         entry["resolution"] = res
         pairs = []                       # (pass index or None, vkey or None) actually used
@@ -1904,6 +2255,9 @@ def _bake_all(sess, info, keyname, mat_users, atlas_meshes, result, opts, made, 
                 sess.cache_hits += 1
             else:
                 mc, rw = _make_bake_copy(m, sess, values)
+                for note in rw.get("_view") or []:
+                    if note not in entry.setdefault("notes", []):
+                        entry["notes"].append(note)
                 if rw.get("_unsupported"):
                     entry.update(kind="fallback", reason=rw["_unsupported"],
                                  constants={"base_color": list(rw["base_color"][1])})
@@ -1969,10 +2323,23 @@ def _bake_all(sess, info, keyname, mat_users, atlas_meshes, result, opts, made, 
                 result["atlases"].append(rec)
             continue
         t0 = time.time()
+        # the slots the atlas holds: the mesh-mode materials; a UV-mode (or Principled) slot on the same mesh keeps its
+        # own material and its faces their own UVs (a tree's leaves, sampled from their 1024 px textures, next to a
+        # trunk that needs the atlas: the leaves' alpha survives)
+        in_atlas = [x is not None and info[x]["kind"] == "bake" and info[x].get("mode") == "mesh" for x in mats]
+        mixed = not all(f or x is None for f, x in zip(in_atlas, mats))
+        am["in_atlas"] = in_atlas
+        orig_uv = _uv_layer_render(me)
+        orig_uv = orig_uv.name if orig_uv is not None else None
         mcopy = me.copy()                  # the mesh the export will use: it gets the atlas UV
         made["meshes"].append(mcopy)
         uv_error = None
         ob = None
+        face_mask = None
+        if mixed:
+            mi = np.empty(len(mcopy.polygons), np.int64)
+            mcopy.polygons.foreach_get("material_index", mi)
+            face_mask = np.array([in_atlas[i] if i < len(in_atlas) else False for i in mi], bool)
         try:
             ob = sess.temp(bpy.data.objects, o0.copy())
             ob.data = mcopy
@@ -1980,9 +2347,33 @@ def _bake_all(sess, info, keyname, mat_users, atlas_meshes, result, opts, made, 
             ob.matrix_world = o0.matrix_world.copy()
             ob.animation_data_clear()
             sess.bs.collection.objects.link(ob)
-            _smart_uv(ob, mcopy, sess.bs, min(0.03, 2.0 * float(opts["margin"]) / res))
+            _, uv_method, uv_cover = _smart_uv(ob, mcopy, sess.bs, min(0.03, 2.0 * float(opts["margin"]) / res),
+                                               faces=face_mask, init_from=orig_uv)
+            for _, _, rec in recs:
+                rec["uv_method"], rec["uv_cover"] = uv_method, uv_cover
+                if mixed:
+                    rec["slots_in_atlas"] = [x.name for x, f in zip(mats, in_atlas) if x is not None and f]
         except Exception as e:
             uv_error = "%s: %s" % (type(e).__name__, e)
+        bob = ob
+        if not uv_error and mixed:
+            # the bake sees only the atlas' faces: the others' UVs (their own) would overlap its charts
+            try:
+                import bmesh
+                bme = sess.temp(bpy.data.meshes, mcopy.copy())
+                bm = bmesh.new()
+                bm.from_mesh(bme)
+                bmesh.ops.delete(bm, geom=[f for f in bm.faces if not (f.material_index < len(in_atlas)
+                                                                         and in_atlas[f.material_index])],
+                                 context="FACES")
+                bm.to_mesh(bme)
+                bm.free()
+                bob = sess.temp(bpy.data.objects, ob.copy())
+                bob.data = bme
+                sess.bs.collection.objects.link(bob)
+                sess.bs.collection.objects.unlink(ob)
+            except Exception as e:
+                uv_error = "%s: %s" % (type(e).__name__, e)
         t_uv = time.time() - t0
         for j, (vt, vals, rec) in enumerate(recs):
             t1 = time.time()
@@ -1999,16 +2390,19 @@ def _bake_all(sess, info, keyname, mat_users, atlas_meshes, result, opts, made, 
                 else:
                     bake_mats = []
                     for i, x in enumerate(mats):
-                        bm = _make_bake_copy(x, sess, vals[i]) if x is not None else None
+                        bm = _make_bake_copy(x, sess, vals[i], pin=orig_uv) if x is not None and in_atlas[i] else None
                         if bm is not None and bm[1].get("_unsupported"):
                             rec.setdefault("notes", []).append("%s: %s (constant colour)"
                                                                % (x.name, bm[1]["_unsupported"]))
+                        if bm is not None:
+                            for note in bm[1].get("_view") or []:
+                                rec.setdefault("notes", []).append("%s: %s" % (x.name, note))
                         bake_mats.append(bm)
-                        if i < len(ob.material_slots):
-                            ob.material_slots[i].link = "OBJECT"
-                            ob.material_slots[i].material = bm[0] if bm else None
-                    has_normal = any(info[x]["has_normal"] for x in mats if x is not None)
-                    results = sess.bake_job(ob, [bm for bm in bake_mats if bm], res, UV_ATLAS, has_normal)
+                        if i < len(bob.material_slots):
+                            bob.material_slots[i].link = "OBJECT"
+                            bob.material_slots[i].material = bm[0] if bm else None
+                    has_normal = any(info[x]["has_normal"] for x, f in zip(mats, in_atlas) if x is not None and f)
+                    results = sess.bake_job(bob, [bm for bm in bake_mats if bm], res, UV_ATLAS, has_normal)
                     chans = sess.finish_channels(results, res, stem)
                     chans["glass"] = any(bool(bm[1].get("glass")) for bm in bake_mats if bm)
                     _cache_put(sess, key, stem, chans)
@@ -2145,9 +2539,10 @@ def _apply_swaps(scene, vl, swaps, info, keyname, atlas_meshes, undo, out_dir, r
             mcopy.name = orig
         vsuf = "_v%d" % rec["variant"] if "variant" in rec else ""
         per_slot = []
+        ina = atlas_meshes[k].get("in_atlas") or [True] * len(atlas_meshes[k]["mats"])
         for i, x in enumerate(atlas_meshes[k]["mats"]):
-            if x is None:
-                per_slot.append(None)
+            if x is None or not ina[i]:
+                per_slot.append(None)          # not in the atlas: its own (UV-mode / Principled) material, edit_object
                 continue
             pm = new_mat("%s__%s%s" % (orig_names.get(x.as_pointer(), x.name), orig, vsuf), chans)
             per_slot.append(pm)
@@ -2214,9 +2609,16 @@ def _apply_swaps(scene, vl, swaps, info, keyname, atlas_meshes, undo, out_dir, r
                 old = o.data
                 o.data = mcopy
                 undo.append(lambda o=o, old=old: setattr(o, "data", old))
+            mats = _slot_mats(src)
             for i, pm in enumerate(per_slot):
-                if pm is not None and i < len(o.material_slots):
+                if i >= len(o.material_slots):
+                    continue
+                if pm is not None:
                     set_slot(o, i, pm)
+                elif i < len(mats) and mats[i] is not None:
+                    t = target_for(mats[i], src, g)    # a slot left out of the atlas: its UV-mode bake, if any
+                    if t is not mats[i]:
+                        set_slot(o, i, t)
             return
         mats = _slot_mats(src)
         for i, m in enumerate(mats):

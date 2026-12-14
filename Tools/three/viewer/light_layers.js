@@ -205,7 +205,7 @@ export async function loadLightLayers({ url, gltf, entries, make, ktx2, quest = 
     const pf = probeFor();
     for (const [e, l] of swap) {
       Object.assign(e, { tex: l.tex, lm: l.lm, lmIndex: `${e.lmIndex}|layers:${l.key}` });
-      const mat = make(e.src, e.tex, e.lm, e.lmIndex, pf(e.mesh));
+      const mat = make(e.src, e.tex, e.lm, e.lmIndex, pf(e.mesh), null, e.mesh);
       if (Array.isArray(e.mesh.material)) e.mesh.material[e.slot] = mat; else e.mesh.material = mat;
     }
     ready = true;

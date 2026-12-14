@@ -1060,6 +1060,48 @@ Open: the sky (X3) decides the canopy boxes' medians; leaf speckle at distance (
 bias for the far mips); the lawn's shade strip (X1); the vertex occlusion's 2.7 MB could drop to a per-plant local grid;
 WebGPU (`?post=`) keeps the constants.
 
+### X3 sky (2026-12-14): the Blender world's turn, a quarter turn off
+
+Gap 4 of the exterior baseline (sky region +1.24 stop on the terrace, +0.52 on the pool view; the terrace canopy +0.90
+because its box is half sky), on a copy of the X2 export (`<data_root>\exports\PavilionSky\`: shots, scores, logs).
+
+**Cause, measured.** Not the exposure, the look or a haze: the viewer showed **another part of the sky**. A yaw scan
+(Blender, `-b -Y --factory-startup`, a script of our own: each reference camera's sky pixels against the HDRI sampled at
+every turn 0-359 deg, mirrored or not, Pearson on log luma) puts the Cycles references at a turn of **104 deg** on all four
+cameras (r 0.87-0.999; the world's Mapping Z rotation is -256.12 = 103.88) and the viewer's shots at **14 deg** (r
+0.87-0.998): 90 deg apart. The terrace looked toward the HDRI's cloud bank instead of the clear blue the render shows.
+Blender's equirect lookup starts its azimuth at +X (u = 0.5 - atan2(y, x) / 2pi after the Mapping's turn); `hdri.py`'s
+dome at Unreal's -Y (u = 0.5 + atan2(X, -Y) / 2pi of the direction turned by -Rotation, Unreal's axes Blender's (x, -y,
+z)). `usd_intake.blender_sky` passed Blender's turn unchanged as the dome's Rotation, so Unreal's dome, its sky light and
+lights.json `sky.rotation_deg` (the viewer turns by 90 - rotation_deg) were all a quarter turn off. The other suspects,
+checked: the .blend has no world volume, no volume object and no mist pass (Cycles shows no aerial perspective: the
+horizon haze is in the HDRI itself), so **no fog was added**; intensity (strength x per_watt) and the look LUT are right
+(the sky's median lands at 0.00 / +0.01 stop once turned); the Pavilion's sky has no backdrop (plain background).
+
+**Fix.** `usd_intake.dome_rotation` (Rotation = Blender's turn + 90, wrapped), `blender_sky` returns it as
+`dome_rotation_deg` for a world read from the sidecar, `lighting._apply_blender_sky` gives it to `hdri.apply`. A
+hand-set `lighting.blender_sky` (the Classroom's portal render, `portal_sky.py`, whose camera looks along Blender +Y =
+Unreal -Y, the dome's u = 0.5) keeps its number: it was right. No viewer code changed. Verified end to end on the copy:
+Unreal's `lighting` step headless (dome Rotation -166.1 deg), export-all `lights` (lights.json `rotation_deg`
+-166.12, nothing else in the file changed). An export made before this needs its `lighting` and `lights` steps again.
+Not handled: a Mapping node of type TEXTURE (the inverse turn) is read by the add-on as a POINT one.
+
+**Measured** (`score_regions.mjs`, stops / SSIM, desktop; the `?tier=quest` rows move the same way within 0.01 / 0.001):
+
+| camera | sky | whole | tree canopy | hills | other regions |
+| --- | --- | --- | --- | --- | --- |
+| approach | -0.03 / 0.983 -> **+0.00 / 0.984** | -0.06 / 0.762 -> -0.03 / 0.762 | -0.11 / 0.698 -> -0.10 / 0.697 | | unchanged (glass SSIM +0.001) |
+| garden | +0.10 / 0.997 -> **+0.00 / 0.999** | +0.16 / 0.765 -> +0.01 / 0.771 | +0.10 / 0.737 -> -0.14 / 0.781 | | unchanged |
+| terrace | +1.24 / 0.877 -> **+0.01 / 0.960** | +0.39 / 0.802 -> -0.01 / 0.842 | +0.90 / 0.751 -> **+0.01 / 0.851** | -0.05 / 0.847 -> -0.06 / 0.877 | unchanged |
+| pool (Camera) | +0.52 / 0.980 -> **+0.00 / 0.998** | +0.90 / 0.693 -> +0.34 / 0.700 | +0.46 / 0.609 -> **+0.03 / 0.664** | | glass SSIM 0.420 -> 0.418 (the garden reflected in it); grass SSIM +0.015 |
+
+The garden canopy moves from +0.10 to -0.14 stop (0.04 further, SSIM +0.044): its box's sky pixels now match, leaving
+the plant pixels' -0.2 (X2). GPU per frame (timer query, 300 frames, RTX 5090, 1280 x 720; approach / garden / terrace /
+pool): desktop 1.554 / 1.828 / 0.936 / 1.101 -> 1.541 / 1.812 / 0.934 / 1.096 ms, Quest tier 1.431 / 1.693 / 0.839 / 0.974
+-> 1.424 / 1.694 / 0.840 / 0.971 ms: no change (a turn costs nothing). Classroom (no lights.json sky; its hand-set portal
+sky keeps Rotation 0) and Serre (a Twinmotion sky with a sun pixel, not a Blender world) take no new path and no viewer
+file changed: unchanged by construction.
+
 ## 7. Risks
 
 - **Bake time.** Per-object Cycles bakes with high samples on hundreds of placements: mitigated by density bands,

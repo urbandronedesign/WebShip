@@ -569,7 +569,12 @@ and the Lightmass bake already has the bounce and AO.
 **`credits.json`** (`webship\credits.py`, written by `tm_intake` from the `.udatasmith` into `<Project>\WebShip\`, optional; `export-all.ps1` copies it next to `tour.json`, the site step into `scene\`): `{"credits": [{"name", "author", "licence" (CC BY, CC BY-SA...; an unknown slug as is), "slug", "url"?, "count"}]}`, one entry per author + model name (case-insensitive; `count` = placed copies), every licence listed. No Sketchfab props: no file, no Credits tab (the 404 is silent).
 
 **`lights.json` `"sky"`** (`webship\lights_export.py`, the `lights` step): `{"hdri": "sky.hdr", "source": <the .hdr's
-name>, "intensity", "rotation_deg"?, "sun_uv"?: [u, v from the top], "backdrop"?}`. `"backdrop"`, present when the UE dome is
+name>, "intensity", "rotation_deg"?, "sun_uv"?: [u, v from the top], "backdrop"?}`. `"rotation_deg"` is the UE dome's
+`Rotation` (`hdri.py`; the sky moved to a larger UE yaw); the viewer turns the background by `90 - rotation_deg` degrees
+about +Y when the sky has no `sun_uv` (a sun-free Blender world: the sun is a lamp), else to the sun. A Blender world's
+Mapping Z turn reaches it as turn + 90 (`usd_intake.dome_rotation`: Blender's equirect starts its azimuth at +X, UE's at
+-Y; X3, `Docs/PLAN_BLENDER_BAKE.md`): an export made before 2026-12-14 carries the bare turn and shows a Blender sky a
+quarter turn off until its `lighting` and `lights` steps run again. `"backdrop"`, present when the UE dome is
 ground-projected (its material has `GroundZ` / `ProjectionCenter`, `webship\backdrop.py viewer_backdrop`):
 `{"projection_center": [x, y, z], "ground_y", "height", "radius", "photo_ground"}`, metres in the coordinates above (the
 same `(X, Z, Y) / 100` as every light's position): P = the projection centre (the visitors' eye height above the ground

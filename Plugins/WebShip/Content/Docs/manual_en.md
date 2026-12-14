@@ -93,7 +93,7 @@ What it does, in this order:
    next to the engine's folder (chapter 4).
 6. Runs `Tools\setup-pc.ps1`: the three.js packages, the texture compressor (KTX-Software) and the lightmap denoiser
    (Open Image Denoise).
-7. Reports the GPU Lightmass patch (built on the first GPU bake).
+7. Reports the GPU Lightmass patch (built on the first GPU bake; not needed on the 5.9 hotfix of 2026-12-14 and later).
 8. Build node only: checks Docker Desktop and prints the auto-logon account steps (it changes no logon setting).
 9. Writes `%ProgramData%\WebShip\machine.json` (the engine, projects and data folders of this PC: the scripts take their
    defaults from it), creates `C:\WebShipData` (`inbox`, `jobs`, `out`, `machines`) and the **machine report**.
@@ -556,7 +556,7 @@ Three ways, all ending in the same project; Blender 4.2 or newer must be on the 
 3. **From PowerShell**, creating the project for you (with the engine's Python, as for the Twinmotion intake):
 
    ```powershell
-   & "C:\Program Files\Epic Games\UE_5.9\Engine\Binaries\ThirdParty\Python3\Win64\python.exe" `
+   & "C:\Program Files\Epic Games\UE_5.9\Engine\Binaries\ThirdParty\Python3\3.13\Win64\python.exe" `
        C:\WebShip\Tools\blender_intake.py D:\Scenes\Loft.blend --name Loft --drop-blender-light exterior_fillLight
    ```
 
@@ -730,7 +730,8 @@ In the **Audits & Baking** tab, the **Bake lighting** card:
 3. Press **Bake lighting**. The line above the button says which baker will run, and why.
 
 How **Auto** decides: GPU Lightmass when this PC has an NVIDIA RTX card (8 GB or more), can build WebShip's fixed copy
-of GPU Lightmass (Visual Studio, about 2 minutes once), and the map fits the card's memory (a size check). Otherwise,
+of GPU Lightmass (Visual Studio, about 2 minutes once; not needed since the 5.9 hotfix of 2026-12-14, whose own GPU
+Lightmass has the fix), and the map fits the card's memory (a size check). Otherwise,
 CPU Lightmass. If a GPU bake fails (out of video memory, driver reset, crash), the same map is baked again on the CPU at
 the same quality, and the message says why. A bake never just stops.
 
@@ -1314,7 +1315,7 @@ stage runs without a window. With a `.udatasmith` in the job, nothing needs the 
 
 ### The Twinmotion driver and tm_intake.py
 
-These run with the engine's Python (`<Engine>\Binaries\ThirdParty\Python3\Win64\python.exe`).
+These run with the engine's Python (`<Engine>\Binaries\ThirdParty\Python3\3.13\Win64\python.exe`).
 
 - `driver.py export <file.tm> <out_dir>` (in `Tools\twinmotion`): the export without a click, checked against the
   `.tm`. Options: `--version 2026.2` (Twinmotion profile; `2025.2` also exists), `--assisted` (you click, it fills the

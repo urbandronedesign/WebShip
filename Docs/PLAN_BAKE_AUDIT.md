@@ -153,7 +153,11 @@ builds it with `RunUAT BuildPlugin` (1.4 min on the RTX box) into `.../GPULightm
 as `Plugins/GPULightmass`. A project plugin of the same name wins over the engine's (PluginManager: "prioritizing
 project plugin"), and its descriptor keeps it disabled except in the bake session (`-EnablePlugins=GPULightmass`).
 Epic's source is not committed; only the edits are. A future engine that fixes the bug: the edits stop matching, and
-the backend should then run on the engine's own plugin (drop the junction).
+the backend should then run on the engine's own plugin (drop the junction). **That happened on 2026-12-14:** the 5.9
+hotfix (CL 61469031) ships Epic's own fix (`FReferenceViewStorage` in LightmapRenderer.cpp keeps the family alive next
+to the view; otherwise the plugin only gained a licence line per file). `gpu_bake.upstream_fixed` detects it, and
+tm-step then removes the junction and bakes with the engine's plugin: no copy, no build, no MSVC. Older 5.9 installs
+keep the patch route.
 
 **Other traps found on the way** (each cost a session):
 - A WebShip project targets `PCD3D_SM5` only, so the editor starts at SM5: "Ray tracing is disabled. Reason: not

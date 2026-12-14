@@ -40,7 +40,7 @@ are not compiled, so Visual Studio is required.
 | What | Needed for |
 | --- | --- |
 | NVIDIA RTX graphics card, 8 GB or more | Fast light baking on the GPU (GPU Lightmass). Without one, WebShip bakes on the CPU, which is much slower on big scenes |
-| Visual Studio 2022 with **Game development with C++** | Building WebShip's fixed GPU Lightmass on the first GPU bake (about 2 minutes, once per engine install), rebuilding the plugins for another engine build, and the native Quest app |
+| Visual Studio 2022 with **Game development with C++** | Building WebShip's fixed GPU Lightmass on the first GPU bake (about 2 minutes, once per engine install; not on the 5.9 hotfix of 2026-12-14 and later), rebuilding the plugins for another engine build, and the native Quest app |
 | Google Chrome | Automatic screenshots of the web export, and plant stand-in cards for distant vegetation |
 | Twinmotion 2026.2 (2025.2 also works) | Starting from a Twinmotion scene (USER_GUIDE chapter 6) |
 | Blender 4.2 LTS or newer | Starting from a `.blend` scene (manual chapter 4b). The installer adds it with winget and installs the WebShip Export add-on |
@@ -79,7 +79,7 @@ One line per check: `[ OK ]`, `[WARN]` (optional, missing), `[FAIL]` (required, 
 | 3 | Checks the toolkit (`Tools\webship.ps1`) |
 | 4 | Copies the plugin to `<Engine>\Plugins\Marketplace\WebShip` and writes `.webship-version` (only from a release toolkit: compiled plugin), and the WebXR project template to `<Engine>\..\Templates\TP_WebXR_BP` |
 | 5 | Runs `Tools\setup-pc.ps1` (npm packages, KTX-Software, Open Image Denoise) |
-| 6 | Reports the state of the GPU Lightmass patch (it is built on the first GPU bake, never by the installer) |
+| 6 | Reports the state of the GPU Lightmass patch (it is built on the first GPU bake, never by the installer; "not needed" on the 5.9 hotfix of 2026-12-14 and later, which fixed the crash itself) |
 | 7 | Build node only: checks Docker Desktop and prints the auto-logon steps (changes no logon setting) |
 | 8 | Writes `%ProgramData%\WebShip\machine.json`, creates `<DataRoot>\inbox`, `jobs`, `out`, `machines`, and writes the **machine report** |
 
@@ -89,7 +89,7 @@ One line per check: `[ OK ]`, `[WARN]` (optional, missing), `[FAIL]` (required, 
 Unreal, Twinmotion, Node.js, GPU and driver), paths and free space, PASS or FAIL per line. `index.html` in the same
 folder is the **fleet page**: one row per machine report there, so "is every PC on the same versions?" is one look. Point
 `data_root` at a shared folder to collect the whole team's. Rewrite it any time with
-`<Engine>\Binaries\ThirdParty\Python3\Win64\python.exe C:\WebShip\Plugins\WebShip\Content\Python\webship\doctor.py --machine`.
+`<Engine>\Binaries\ThirdParty\Python3\3.13\Win64\python.exe C:\WebShip\Plugins\WebShip\Content\Python\webship\doctor.py --machine`. (5.9 installs from before the 2026-12-14 hotfix keep it in `Python3\Win64\python.exe`; the WebShip scripts find either.)
 
 **`machine.json`** holds every path that belongs to one PC (engine, Twinmotion, `blender_exe` (the newest Blender 4.2+, unless you set one), new-projects folder, data folder,
 `max_editors`, `gpus`). The scripts read their defaults from it, so `tm-intake.ps1` puts new projects in `projects_root`

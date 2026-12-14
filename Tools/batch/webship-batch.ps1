@@ -21,7 +21,8 @@ if (Test-Path -LiteralPath $machineFile) {
     $m = Get-Content -LiteralPath $machineFile -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($m.engine_dir) { $engine = $m.engine_dir }
 }
-$py = Join-Path $engine "Binaries\ThirdParty\Python3\Win64\python.exe"
+. (Join-Path (Split-Path $PSScriptRoot) "install\machine.ps1")    # Get-EnginePython
+$py = Get-EnginePython $engine
 if (-not (Test-Path -LiteralPath $py)) {
     Write-Host "WebShip batch: the engine's Python is not at $py (machine.json engine_dir: $machineFile)." -ForegroundColor Red
     exit 2

@@ -163,7 +163,7 @@ if (-not $EngineDir) {
         }
     }
 }
-$Python = Join-Path $EngineDir "Binaries\ThirdParty\Python3\Win64\python.exe"
+$Python = Get-EnginePython $EngineDir
 $MachinesDir = Join-Path $DataRoot "machines"
 
 # transcript (not in -CheckOnly unless the machines folder already exists: that mode creates nothing)
@@ -449,12 +449,20 @@ else {
 # ---------------------------------------------------------------- 6. GPU Lightmass patch (report only)
 Step "6  GPU Lightmass patch (reported, never built here)"
 $gb = Join-Path $pluginSrc "Content\Python\webship\gpu_bake.py"
+$upOut = ""
 if (-not (Test-Path -LiteralPath $Python)) { Say WARN "GPU Lightmass patch" "not checked: engine Python missing ($Python)" }
 elseif (-not (Test-Path -LiteralPath $gb)) { Say WARN "GPU Lightmass patch" "not checked: $gb not found" }
 else {
     $prev = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+    $upOut = @(& $Python -I -B $gb upstream $EngineDir 2>&1 | ForEach-Object { "$_" }) | Select-Object -Last 1
     $stampOut = @(& $Python -I -B $gb stamp $EngineDir 2>&1 | ForEach-Object { "$_" }) | Select-Object -Last 1
     $ErrorActionPreference = $prev
+}
+if ("$upOut".Trim() -eq "fixed") {
+    # the 5.9 hotfix (CL 61469031) carries Epic's own fix: the engine's plugin is used as it is (gpu_bake.upstream_fixed)
+    Say OK "GPU Lightmass patch" "not needed: this engine's GPU Lightmass has Epic's fix (5.9 CL 61469031+)"
+}
+elseif ((Test-Path -LiteralPath $Python) -and (Test-Path -LiteralPath $gb)) {
     $pkg = Join-Path $Toolkit "Intermediate\WebShipGPULightmass\GPULightmass"
     $mark = Join-Path $pkg "WEBSHIP_GPULIGHTMASS_PATCH.txt"
     $built = (Test-Path -LiteralPath (Join-Path $pkg "Binaries\Win64\UnrealEditor-GPULightmass.dll")) -and (Test-Path -LiteralPath $mark) -and ((Get-Content -LiteralPath $mark -Raw).Trim() -eq "$stampOut".Trim())

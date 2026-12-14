@@ -65,7 +65,7 @@ menu.
    ```powershell
    python Tools\three\serve.py --project <Project>
    ```
-   The `python` here is the engine one: `C:\Program Files\Epic Games\UE_5.9\Engine\Binaries\ThirdParty\Python3\Win64\python.exe`.
+   The `python` here is the engine one: `C:\Program Files\Epic Games\UE_5.9\Engine\Binaries\ThirdParty\Python3\3.13\Win64\python.exe`.
 2. Open http://127.0.0.1:8960/.
 3. Check that the HUD lists the lightmapped meshes, the grabbables and the variants.
 4. Walk, press F, press V.

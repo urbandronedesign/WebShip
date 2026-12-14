@@ -96,7 +96,7 @@ Ce qu'il fait, dans cet ordre :
    `Templates\TP_WebXR_BP`, à côté du dossier du moteur (chapitre 4).
 6. Lance `Tools\setup-pc.ps1` : les paquets three.js, le compresseur de textures (KTX-Software) et le débruiteur de
    lightmaps (Open Image Denoise).
-7. Indique l'état du correctif GPU Lightmass (construit au premier bake GPU).
+7. Indique l'état du correctif GPU Lightmass (construit au premier bake GPU ; inutile depuis le correctif 5.9 du 14/12/2026).
 8. Nœud de calcul seulement : vérifie Docker Desktop et affiche les étapes du compte à ouverture de session automatique
    (il ne change aucun réglage de connexion).
 9. Écrit `%ProgramData%\WebShip\machine.json` (les dossiers du moteur, des projets et des données de ce PC : les scripts
@@ -585,7 +585,7 @@ Trois voies, qui aboutissent au même projet ; Blender 4.2 ou plus récent doit 
 3. **Depuis PowerShell**, en créant le projet pour vous (avec le Python du moteur, comme pour l'import Twinmotion) :
 
    ```powershell
-   & "C:\Program Files\Epic Games\UE_5.9\Engine\Binaries\ThirdParty\Python3\Win64\python.exe" `
+   & "C:\Program Files\Epic Games\UE_5.9\Engine\Binaries\ThirdParty\Python3\3.13\Win64\python.exe" `
        C:\WebShip\Tools\blender_intake.py D:\Scenes\Loft.blend --name Loft --drop-blender-light exterior_fillLight
    ```
 
@@ -768,7 +768,8 @@ Dans l'onglet **Audits & Baking**, carte **Bake lighting** :
 3. Cliquez sur **Bake lighting**. La ligne au-dessus du bouton indique quel calculateur va tourner, et pourquoi.
 
 Comment décide **Auto** : GPU Lightmass quand ce PC a une carte NVIDIA RTX (8 Go ou plus), peut construire la copie
-corrigée de GPU Lightmass fournie par WebShip (Visual Studio, environ 2 minutes, une seule fois) et que la map tient dans
+corrigée de GPU Lightmass fournie par WebShip (Visual Studio, environ 2 minutes, une seule fois ; inutile depuis le
+correctif 5.9 du 14/12/2026, dont le GPU Lightmass est déjà corrigé) et que la map tient dans
 la mémoire de la carte (un contrôle de taille). Sinon, CPU Lightmass. Si un bake GPU échoue (mémoire vidéo saturée,
 réinitialisation du pilote, plantage), la même map est recalculée sur le CPU à la même qualité, et le message dit
 pourquoi. Un bake ne s'arrête jamais sans solution.
@@ -1382,7 +1383,7 @@ un `.udatasmith` dans le travail, rien n'a besoin du bureau.
 
 ### Le pilote Twinmotion et tm_intake.py
 
-Ils tournent avec le Python du moteur (`<Engine>\Binaries\ThirdParty\Python3\Win64\python.exe`).
+Ils tournent avec le Python du moteur (`<Engine>\Binaries\ThirdParty\Python3\3.13\Win64\python.exe`).
 
 - `driver.py export <fichier.tm> <dossier_sortie>` (dans `Tools\twinmotion`) : l'export sans clic, vérifié par rapport
   au `.tm`. Options : `--version 2026.2` (profil Twinmotion ; `2025.2` existe aussi), `--assisted` (vous cliquez, il

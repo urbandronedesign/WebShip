@@ -43,10 +43,23 @@ export function findChrome() {
   return c.find(p => p && fs.existsSync(p)) || null;
 }
 
+// The engine's Python: Python3/Win64 up to 5.9 CL 60351404, Python3/<version>/Win64 since the 5.9 hotfix
+// (CL 61469031, Python 3.13), as Get-EnginePython in Tools/install/machine.ps1 finds it. null when neither exists.
+export function enginePython(engineDir = 'C:/Program Files/Epic Games/UE_5.9/Engine') {
+  const base = path.join(engineDir, 'Binaries', 'ThirdParty', 'Python3');
+  const flat = path.join(base, 'Win64', 'python.exe');
+  if (fs.existsSync(flat)) return flat;
+  let dirs = [];
+  try { dirs = fs.readdirSync(base).filter(n => /^\d+(\.\d+)+$/.test(n)); } catch { return null; }
+  const num = n => n.split('.').map(Number);
+  dirs.sort((a, b) => { const x = num(a), y = num(b); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (y[i] || 0) - (x[i] || 0); if (d) return d; } return 0; });
+  for (const d of dirs) { const p = path.join(base, d, 'Win64', 'python.exe'); if (fs.existsSync(p)) return p; }
+  return null;
+}
+
 function findPython() {
   const e = process.env.WEBSHIP_PYTHON;
-  const engine = 'C:/Program Files/Epic Games/UE_5.9/Engine/Binaries/ThirdParty/Python3/Win64/python.exe';
-  return e || (fs.existsSync(engine) ? engine : process.platform === 'win32' ? 'python' : 'python3');
+  return e || enginePython() || (process.platform === 'win32' ? 'python' : 'python3');
 }
 
 // puppeteer-core from node_modules, else (CJS require honours NODE_PATH) from a shared copy

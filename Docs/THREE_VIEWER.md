@@ -254,7 +254,7 @@ Serre_GRP01 (`texture_cap` 1024, `normal_cap` 512, `collision_tolerance_cm` 5):
 ## 2. Running it locally
 
 ```powershell
-$Py = "C:\Program Files\Epic Games\UE_5.9\Engine\Binaries\ThirdParty\Python3\Win64\python.exe"
+$Py = "C:\Program Files\Epic Games\UE_5.9\Engine\Binaries\ThirdParty\Python3\3.13\Win64\python.exe"
 & $Py E:\UE5Projects\WebShip\Tools\three\serve.py --project E:\UE5Projects\<Project> [--port 8960]
 ```
 

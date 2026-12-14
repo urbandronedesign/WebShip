@@ -57,7 +57,7 @@ tm-step -Step bakelayers (after the export) ──►  scene_c/layers.json + sce
 **Check it all at once** (the editor's **WebShip ▸ Check setup** shows the same "three.js: ..." rows):
 
 ```powershell
-$Py = "C:\Program Files\Epic Games\UE_5.9\Engine\Binaries\ThirdParty\Python3\Win64\python.exe"
+$Py = "C:\Program Files\Epic Games\UE_5.9\Engine\Binaries\ThirdParty\Python3\3.13\Win64\python.exe"
 & $Py E:\UE5Projects\WebShip\Plugins\WebShip\Content\Python\webship\three.py check E:\UE5Projects\<Project>
 ```
 

@@ -13,6 +13,21 @@ function Get-WebShipMachineFile {
     return (Join-Path $pd "WebShip\machine.json")
 }
 
+# The engine's own Python. Its folder moved in the 5.9 hotfix (CL 61469031, 2026-12-14): Python 3.11 lived in
+# Binaries\ThirdParty\Python3\Win64, Python 3.13 lives in Binaries\ThirdParty\Python3\3.13\Win64 (the old folder keeps
+# only stale __pycache__). Tries the old place, then the newest versioned folder. Returns the old path when neither
+# exists, so the caller's "not found" message names a real place to look.
+function Get-EnginePython([string] $EngineDir) {
+    $base = Join-Path $EngineDir "Binaries\ThirdParty\Python3"
+    $flat = Join-Path $base "Win64\python.exe"
+    if (Test-Path -LiteralPath $flat) { return $flat }
+    $found = @(Get-ChildItem -LiteralPath $base -Directory -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -match '^\d+(\.\d+)+$' -and (Test-Path -LiteralPath (Join-Path $_.FullName "Win64\python.exe")) } |
+        Sort-Object { [version]$_.Name } -Descending)
+    if ($found) { return (Join-Path $found[0].FullName "Win64\python.exe") }
+    return $flat
+}
+
 function Get-WebShipMachine {
     $m = @{
         role = "workstation"; webship_root = $null

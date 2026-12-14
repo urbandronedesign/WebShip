@@ -116,7 +116,7 @@ Close the project's editor, then `tm-step.ps1 -Step all` (USER_GUIDE 6.2). The o
   experimental.
 - **Call the engine Wasm tools; don't fork them:** `check_stage.py`, `deploy.py`, `serve.py`, `load_report.py`.
 - Syntax-check every Python file with the engine Python before handing it over:
-  `& "C:\Program Files\Epic Games\UE_5.9\Engine\Binaries\ThirdParty\Python3\Win64\python.exe" -c "import ast,sys; ast.parse(open(sys.argv[1],encoding='utf-8').read())" <file>`
+  `& "C:\Program Files\Epic Games\UE_5.9\Engine\Binaries\ThirdParty\Python3\3.13\Win64\python.exe" -c "import ast,sys; ast.parse(open(sys.argv[1],encoding='utf-8').read())" <file>`
 - The Unreal MCP (`.mcp.json`, `http://127.0.0.1:8000/mcp`) only works while an editor is open. Whichever project
   is open serves it.
 

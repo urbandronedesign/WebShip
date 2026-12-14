@@ -787,10 +787,11 @@ def _gpu_auto() -> tuple[str, str]:
     if "gpu_auto" not in _S:
         from webship import gpu_bake
         eng = unreal.Paths.convert_relative_path_to_full(unreal.Paths.engine_dir())
-        ready = gpu_bake.project_build_ready(_menu._project_dir(), eng)
+        up = gpu_bake.upstream_fixed(eng)
+        ready = up or gpu_bake.project_build_ready(_menu._project_dir(), eng)
         _S["gpu_auto"] = gpu_bake.decide_auto(gpu_bake.bake_gpu(gpu_bake.query_gpus()),
                                               gpu_bake.engine_plugin_present(eng), ready,
-                                              ready or gpu_bake.msvc_available())
+                                              ready or gpu_bake.msvc_available(), upstream=up)
     return _S["gpu_auto"]
 
 
@@ -839,8 +840,12 @@ def _gpu_fixed_loaded() -> bool:
     """True when this session's GPU Lightmass is WebShip's FIXED copy (the project's Plugins/GPULightmass junction, with
     its patch stamp), not the engine's own: a project that enables GPULightmass in its .uproject loads the engine's
     plugin, whose VoxelizeScene crashes the editor in 5.9 (EXCEPTION_ACCESS_VIOLATION in UnrealEditor_GPULightmass;
-    seen on ArchvizInteriorvol3 from this card, 2026-12-12). Read from the session log, as tm-step.ps1 checks it."""
+    seen on ArchvizInteriorvol3 from this card, 2026-12-12). Read from the session log, as tm-step.ps1 checks it.
+    On an engine with Epic's own fix (gpu_bake.upstream_fixed, 5.9 CL 61469031+) the engine's plugin IS the fixed one."""
     import re
+    from webship import gpu_bake
+    if gpu_bake.upstream_fixed(unreal.Paths.convert_relative_path_to_full(unreal.Paths.engine_dir())):
+        return True
     proj = _menu._project_dir()
     if not os.path.isfile(os.path.join(proj, "Plugins", "GPULightmass", "WEBSHIP_GPULIGHTMASS_PATCH.txt")):
         return False

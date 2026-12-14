@@ -230,6 +230,28 @@ PATCHES = [
 ]
 PATCH_MARK = "WEBSHIP_GPULIGHTMASS_PATCH.txt"     # the stamp: written next to the built plugin, read on every bake
 
+# Epic shipped the same fix in the 5.9 hotfix CL 61469031 (2026-12-14): LightmapRenderer.cpp's FReferenceViewStorage
+# holds the view family next to the view, and ReferenceView is an aliasing TSharedPtr into it, so the family lives as
+# long as any copy of the view. Apart from that the plugin only gained a licence line per file. On such an engine
+# PATCHES no longer apply (their text is gone) and nothing needs fixing: the engine's own plugin is used, no copy, no
+# build, no junction (tm-step.ps1 Install-GpuLightmass removes WebShip's junction). Older 5.9 installs keep the patch.
+UPSTREAM_FIX = ("Source/GPULightmass/Private/LightmapRenderer.cpp", "struct FReferenceViewStorage")
+
+
+def upstream_fixed_text(cpp_text: str) -> bool:
+    """LightmapRenderer.cpp's text carries Epic's own fix for the VoxelizeScene crash. Pure, for the tests."""
+    return UPSTREAM_FIX[1] in cpp_text
+
+
+def upstream_fixed(engine_dir: str) -> bool:
+    """The installed engine's GPU Lightmass already has the fix (UPSTREAM_FIX): use it as it is."""
+    try:
+        with open(os.path.join(engine_dir, "Plugins", "Experimental", "GPULightmass", *UPSTREAM_FIX[0].split("/")),
+                  encoding="utf-8-sig", errors="replace") as f:
+            return upstream_fixed_text(f.read())
+    except OSError:
+        return False
+
 
 def patch_stamp(engine_dir: str) -> str:
     """What the fixed plugin build depends on, as one line: sha256 of PATCHES + the engine plugin DLL's size and mtime.
@@ -463,8 +485,10 @@ def engine_plugin_present(engine_dir: str) -> bool:
     return os.path.isfile(os.path.join(engine_dir, "Plugins", "Experimental", "GPULightmass", "GPULightmass.uplugin"))
 
 
-def decide_auto(gpu: dict | None, engine_plugin: bool, build_ready: bool, msvc: bool) -> tuple[str, str]:
-    """("gpu" | "cpu", one-line reason). Pure: the inputs are the machine checks above."""
+def decide_auto(gpu: dict | None, engine_plugin: bool, build_ready: bool, msvc: bool,
+                upstream: bool = False) -> tuple[str, str]:
+    """("gpu" | "cpu", one-line reason). Pure: the inputs are the machine checks above. upstream: the engine's own
+    plugin has the fix (upstream_fixed), so there is nothing to build and build_ready / msvc do not matter."""
     if gpu is None:
         return "cpu", ("no NVIDIA RTX card found (nvidia-smi): GPU Lightmass needs hardware ray tracing and a known "
                        "video memory size; force \"gpu\" to try another DXR card")
@@ -472,6 +496,8 @@ def decide_auto(gpu: dict | None, engine_plugin: bool, build_ready: bool, msvc: 
         return "cpu", f"{gpu['name']} has {gpu['total_mb']} MB of video memory (< {MIN_VRAM_MB} MB for an editor and a bake)"
     if not engine_plugin:
         return "cpu", "this engine has no GPULightmass plugin (Engine/Plugins/Experimental/GPULightmass)"
+    if upstream:
+        return "gpu", f"{gpu['name']}, {gpu['total_mb'] // 1024} GB; the engine's GPU Lightmass (fixed upstream)"
     if not build_ready and not msvc:
         return "cpu", ("WebShip's fixed GPU Lightmass is not built for this engine and Visual Studio's C++ tools (MSVC) "
                        "are not installed to build it")
@@ -487,6 +513,9 @@ def auto_choice(project_dir: str, engine_dir: str, webship_root: str, run=None) 
     if requested != "auto":
         return {"requested": requested, "backend": requested, "reason": f'forced by intake.json "lighting" "backend": '
                 f'"{requested}"', "gpu": gpu}
+    if upstream_fixed(engine_dir):
+        b, why = decide_auto(gpu, engine_plugin_present(engine_dir), True, True, upstream=True)
+        return {"requested": "auto", "backend": b, "reason": why, "gpu": gpu}
     ready = fixed_build_ready(webship_root, engine_dir)
     b, why = decide_auto(gpu, engine_plugin_present(engine_dir), ready, ready or msvc_available(run))
     return {"requested": "auto", "backend": b, "reason": why, "gpu": gpu}
@@ -874,6 +903,9 @@ def _main(argv: list[str]) -> int:
         return 0
     if len(argv) >= 2 and argv[0] == "stamp":
         print(patch_stamp(os.path.abspath(argv[1])))
+        return 0
+    if len(argv) >= 2 and argv[0] == "upstream":           # "fixed": use the engine's plugin; "patch": build the copy
+        print("fixed" if upstream_fixed(os.path.abspath(argv[1])) else "patch")
         return 0
     if len(argv) >= 3 and argv[0] == "patch":
         print(patch_source(os.path.abspath(argv[1]), os.path.abspath(argv[2])))

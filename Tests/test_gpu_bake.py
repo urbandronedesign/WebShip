@@ -143,8 +143,25 @@ def test_patches_match_the_installed_engine():
     if not eng.is_dir():
         print("  (skipped: no UE 5.9 install)")
         return
+    if gpu_bake.upstream_fixed(str(eng.parents[2])):
+        # the 5.9 hotfix (CL 61469031) carries Epic's own fix: the patch text is gone and nothing is built
+        print("  (engine has the upstream fix: no patch)")
+        return
     texts = {rel: (eng / rel).read_text(encoding="utf-8-sig") for rel in {r for r, _o, _n in gpu_bake.PATCHES}}
     gpu_bake.apply_patches(texts)
+
+
+def test_upstream_fix_detected():
+    assert not gpu_bake.upstream_fixed_text(_engine_like_texts()["Source/GPULightmass/Private/LightmapRenderer.cpp"])
+    # the hotfix's text (LightmapRenderer.cpp, 5.9 CL 61469031), trimmed
+    assert gpu_bake.upstream_fixed_text("// Keeps ReferenceView->Family alive as long as any copy of ReferenceView.\r\n"
+                                        "struct FReferenceViewStorage\r\n{\r\n\tFSceneViewFamily ViewFamily{};\r\n};\r\n")
+    with tempfile.TemporaryDirectory() as d:
+        assert not gpu_bake.upstream_fixed(d)                             # no plugin: not fixed (the patch route)
+        cpp = Path(d, "Plugins", "Experimental", "GPULightmass", *gpu_bake.UPSTREAM_FIX[0].split("/"))
+        cpp.parent.mkdir(parents=True)
+        cpp.write_text("struct FReferenceViewStorage\n{\n};\n", encoding="utf-8")
+        assert gpu_bake.upstream_fixed(d)
 
 
 # ------------------------------------------------------------------------------------------------ project settings
@@ -337,6 +354,10 @@ def test_decide_auto():
                        ((rtx, True, False, False), "MSVC")):
         b, why = gpu_bake.decide_auto(*args)
         assert b == "cpu" and word in why, (args, why)
+    # the engine's own plugin is fixed: GPU with no build and no MSVC; the card checks still apply
+    b, why = gpu_bake.decide_auto(rtx, True, False, False, upstream=True)
+    assert b == "gpu" and "fixed upstream" in why, why
+    assert gpu_bake.decide_auto(None, True, False, False, upstream=True)[0] == "cpu"
 
 
 def test_auto_choice_and_build_stamp():
@@ -369,6 +390,14 @@ def test_auto_choice_and_build_stamp():
         assert (r["requested"], r["backend"]) == ("cpu", "cpu") and "forced" in r["reason"], r
         json.dump({"lighting": {"backend": "gpu"}}, open(intake, "w", encoding="utf-8"))
         assert gpu_bake.auto_choice(proj, eng, ws, lambda argv: "")["backend"] == "gpu"
+        # an engine with Epic's fix: auto picks GPU with a stale build stamp and no MSVC
+        json.dump({"lighting": {}}, open(intake, "w", encoding="utf-8"))
+        cpp = os.path.join(plug, *gpu_bake.UPSTREAM_FIX[0].split("/"))
+        os.makedirs(os.path.dirname(cpp))
+        with open(cpp, "w", encoding="utf-8") as f:
+            f.write("struct FReferenceViewStorage {};\n")
+        r = gpu_bake.auto_choice(proj, eng, ws, smi_only)
+        assert r["backend"] == "gpu" and "fixed upstream" in r["reason"], r
 
 
 # ------------------------------------------------------------------------------------------------ the size preflight

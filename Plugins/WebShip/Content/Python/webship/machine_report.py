@@ -254,7 +254,9 @@ def collect(settings: dict | None = None, engine_dir: str | None = None, run=Non
             pass
         if gb and gpus:
             try:
-                if gb.fixed_build_ready(root, str(engine)):
+                if gb.upstream_fixed(str(engine)):
+                    checks.append(_check("GPU Lightmass patch", "ok", "not needed: this engine's plugin has Epic's fix (5.9 CL 61469031+)"))
+                elif gb.fixed_build_ready(root, str(engine)):
                     checks.append(_check("GPU Lightmass patch", "ok", "fixed build ready for this engine"))
                 elif not gb.engine_plugin_present(str(engine)):
                     checks.append(_check("GPU Lightmass patch", "warn", "the engine's GPU Lightmass plugin is not installed"))

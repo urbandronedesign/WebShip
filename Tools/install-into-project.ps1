@@ -30,7 +30,7 @@ if (-not (Test-Path -LiteralPath $Project)) { throw "Project not found: $Project
 
 $PluginSource = (Resolve-Path (Join-Path $PSScriptRoot "..\Plugins\WebShip")).Path
 $ProjectPy    = Join-Path $PluginSource "Content\Python\webship\project.py"
-$Python       = Join-Path $EngineDir "Binaries\ThirdParty\Python3\Win64\python.exe"
+$Python       = Get-EnginePython $EngineDir
 
 if ($Project -like "*.uproject") { $Project = Split-Path -Parent $Project }
 $Project = (Resolve-Path $Project).Path

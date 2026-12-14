@@ -154,7 +154,7 @@ function Invoke-Scorer([string] $ExtraArgs = "", [switch] $Needed) {
 # Lightmass when this machine can: an RTX card, the engine's plugin, the fixed build or MSVC to build it), "gpu" / "cpu"
 # forced. Returns {requested, backend (cpu | gpu), reason, gpu}. A typo raises in gpu_bake.py (no JSON line): thrown here.
 function Get-BakeBackend {
-    $py = Join-Path $EngineDir "Binaries\ThirdParty\Python3\Win64\python.exe"
+    $py = Get-EnginePython $EngineDir
     $gb = Join-Path $PSScriptRoot "..\Plugins\WebShip\Content\Python\webship\gpu_bake.py"
     $prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
     # the WebShip checkout: Install-GpuLightmass builds the fixed plugin into its Intermediate folder
@@ -186,7 +186,7 @@ function Get-CpuQuality([string] $Q) { if ($Q -eq "PathTraced") { return "Produc
 # Which backend produced the lightmaps, recorded in intake.json "bake_backend" "<step>" (gpu_bake.record_backend; bakereport
 # copies the "bake" one into bake_last). k=v arguments: PS 5.1 mangles the quotes of a JSON argument to a native program.
 function Save-BakeBackend([string] $StepName, $Bk, [string] $Used, [string] $Quality, [string] $MapPath) {
-    $py = Join-Path $EngineDir "Binaries\ThirdParty\Python3\Win64\python.exe"
+    $py = Get-EnginePython $EngineDir
     $gb = Join-Path $PSScriptRoot "..\Plugins\WebShip\Content\Python\webship\gpu_bake.py"
     $kv = @("requested=$($Bk.requested)", "chosen=$($Bk.backend)", "used=$Used", "quality=$Quality", "map=$MapPath",
             "reason=$(("$($Bk.reason)") -replace '"', "'")")
@@ -229,14 +229,32 @@ function Invoke-GpuFirst([string] $MapPath, [string] $Quality, [string] $What, $
 # RunUAT BuildPlugin), rebuilt when the engine's own plugin DLL is newer (an engine update). The project gets a junction
 # Plugins\GPULightmass to it: a project plugin overrides the engine's of the same name, and it stays disabled (its
 # descriptor) outside the bake session, which enables it with -EnablePlugins. Returns nothing; throws on failure.
+# An engine with Epic's own fix (gpu_bake.upstream_fixed: the 5.9 hotfix CL 61469031) needs none of it: the junction is
+# removed so the engine's plugin loads, and $script:GpuUpstream tells the bake not to look for the project copy.
+$script:GpuUpstream = $false
 function Install-GpuLightmass {
     $root = Join-Path (Split-Path $PSScriptRoot) "Intermediate\WebShipGPULightmass"
     $src = Join-Path $root "src"
     $pkg = Join-Path $root "GPULightmass"
     $dll = Join-Path $pkg "Binaries\Win64\UnrealEditor-GPULightmass.dll"
     $stampFile = Join-Path $pkg "WEBSHIP_GPULIGHTMASS_PATCH.txt"      # gpu_bake.PATCH_MARK
-    $py = Join-Path $EngineDir "Binaries\ThirdParty\Python3\Win64\python.exe"
+    $py = Get-EnginePython $EngineDir
     $gb = Join-Path $PSScriptRoot "..\Plugins\WebShip\Content\Python\webship\gpu_bake.py"
+    $link = Join-Path (Split-Path $uproject) "Plugins\GPULightmass"
+    $prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+    $up = (@(& $py $gb upstream $EngineDir 2>&1 | ForEach-Object { "$_" }) | Select-Object -Last 1)
+    $ErrorActionPreference = $prevEap
+    if ($up -eq "fixed") {
+        $script:GpuUpstream = $true
+        $item = Get-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue
+        if ($item -and $item.LinkType -eq "Junction") {
+            cmd /c rmdir "$link" | Out-Null      # removes the link only, never the build it points to
+            Write-Host "   GPU Lightmass: the engine's plugin has Epic's fix; removed WebShip's junction $link"
+        }
+        elseif ($item) { throw "$link is a real folder: remove or rename it (it would shadow the engine's GPU Lightmass)." }
+        return
+    }
+    if ($up -ne "patch") { throw "GPU Lightmass: could not check the engine's plugin: $up" }
     # the build's stamp (gpu_bake.patch_stamp: sha256 of the patch + the engine plugin DLL's size and mtime): a changed
     # patch or an engine update rebuilds; so does a build without a stamp
     $prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
@@ -268,7 +286,6 @@ function Install-GpuLightmass {
         Remove-Item -Recurse -Force (Join-Path $pkg "HostProject"), (Join-Path $pkg "Intermediate") -ErrorAction SilentlyContinue
         Set-Content -Path $stampFile -Value $stamp -Encoding ASCII
     }
-    $link = Join-Path (Split-Path $uproject) "Plugins\GPULightmass"
     # Get-Item -Force sees a junction whose target is gone (Test-Path does not): a copy made from another WebShip
     # checkout, or a deleted worktree, leaves one; it is replaced by a link to this checkout's build
     $item = Get-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue
@@ -287,7 +304,7 @@ function Install-GpuLightmass {
 # on the map with it loaded for this session, so the panel's Bake card bakes there and the editor shows the progress.
 function Open-GpuEditor([string] $MapPath) {
     Install-GpuLightmass
-    $py = Join-Path $EngineDir "Binaries\ThirdParty\Python3\Win64\python.exe"
+    $py = Get-EnginePython $EngineDir
     $gb = Join-Path $PSScriptRoot "..\Plugins\WebShip\Content\Python\webship\gpu_bake.py"
     $prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
     $ens = @(& $py $gb ensure (Split-Path $uproject) 2>&1 | ForEach-Object { "$_" })
@@ -310,7 +327,7 @@ function Invoke-GpuBake([string] $MapPath, [string] $Quality, [string] $What = "
     $other = Get-CimInstance Win32_Process -Filter "Name='UnrealEditor.exe'" | Where-Object { $_.CommandLine -like "*tm_bake_gpu.py*" }
     if ($other) { throw "A GPU Lightmass bake is already running (UnrealEditor pid $($other.ProcessId -join ', ')): one at a time." }
     Install-GpuLightmass
-    $py = Join-Path $EngineDir "Binaries\ThirdParty\Python3\Win64\python.exe"
+    $py = Get-EnginePython $EngineDir
     $gb = Join-Path $PSScriptRoot "..\Plugins\WebShip\Content\Python\webship\gpu_bake.py"
     $proj = Split-Path $uproject
     # the project's own settings (DX12, SM6 only, ray tracing: gpu_bake.PROJECT_INI), so a normal editor open can use GPU
@@ -393,7 +410,7 @@ function Invoke-GpuBake([string] $MapPath, [string] $Quality, [string] $What = "
         return "FAIL"
     }
     # the fixed plugin, not the engine's (which crashes): the session must have loaded the project copy
-    if (-not (Select-String -Path $log -Pattern "InternalLoadLibrary: 'GPULightmass' \('.*Plugins/GPULightmass/Binaries" -Quiet)) {
+    if (-not $script:GpuUpstream -and -not (Select-String -Path $log -Pattern "InternalLoadLibrary: 'GPULightmass' \('.*Plugins/GPULightmass/Binaries" -Quiet)) {
         Write-Host "WebShip ${What}: the session did not load the fixed GPU Lightmass from the project's Plugins\GPULightmass (see $log)." -ForegroundColor Red
     }
     $lines = @(Select-String -Path $log -Pattern "WEBSHIP_GPU_BAKE (SAVED|FAIL|STATS)|LogGPULightmass: Total lighting time" | ForEach-Object { $_.Line -replace '^\[[^\]]*\]\[[^\]]*\]', '' })
@@ -473,7 +490,7 @@ if ($Step -eq "all") {
 if ($Step -eq "bakereport") {
     # No editor: bake_log.py reads Saved\Logs\<Project>*.log with the engine's own python (stdlib only, no unreal).
     # Run it right after the bake: the next editor session rotates the bake's log to a -backup- file (still found).
-    $py = Join-Path $EngineDir "Binaries\ThirdParty\Python3\Win64\python.exe"
+    $py = Get-EnginePython $EngineDir
     if (-not (Test-Path -LiteralPath $py)) { throw "Engine Python not found: $py" }
     $intakeJson = Get-Content (Join-Path (Split-Path $uproject) "WebShip\intake.json") -Raw -Encoding UTF8 | ConvertFrom-Json
     $map = if ($intakeJson.ship_map) { $intakeJson.ship_map } else { $intakeJson.map }
@@ -498,7 +515,7 @@ if ($Step -eq "bakereport") {
 }
 
 if ($Step -eq "testbake") {
-    $py = Join-Path $EngineDir "Binaries\ThirdParty\Python3\Win64\python.exe"
+    $py = Get-EnginePython $EngineDir
     if (-not (Test-Path -LiteralPath $py)) { throw "Engine Python not found: $py" }
     $tb = Join-Path $PSScriptRoot "..\Plugins\WebShip\Content\Python\webship\testbake.py"
     $proj = Split-Path $uproject
@@ -586,7 +603,7 @@ if ($Step -eq "testbake") {
 if ($Step -eq "testbake_gate") {
     # No editor: bake_gate.py reads the last test bake's scorer JSON with the engine's python (stdlib only, no unreal).
     # The step passes only when its WEBSHIP_TESTBAKE_GATE PASS line was written (same rule as every step).
-    $py = Join-Path $EngineDir "Binaries\ThirdParty\Python3\Win64\python.exe"
+    $py = Get-EnginePython $EngineDir
     if (-not (Test-Path -LiteralPath $py)) { throw "Engine Python not found: $py" }
     $bg = Join-Path $PSScriptRoot "..\Plugins\WebShip\Content\Python\webship\bake_gate.py"
     $ErrorActionPreference = "Continue"      # a native command: PS 5.1 would turn its stderr into a terminating error
@@ -706,7 +723,7 @@ if ($Step -eq "survey") {
     # project whose editor survey fails still gets it. Skipped for a project that was not imported from a Datasmith file.
     $intakeJson = Get-Content (Join-Path (Split-Path $uproject) "WebShip\intake.json") -Raw -Encoding UTF8 -ErrorAction SilentlyContinue | ConvertFrom-Json
     if ($intakeJson.source) {
-        $py = Join-Path $EngineDir "Binaries\ThirdParty\Python3\Win64\python.exe"
+        $py = Get-EnginePython $EngineDir
         if (-not (Test-Path -LiteralPath $py)) { throw "Engine Python not found: $py" }
         $ErrorActionPreference = "Continue"      # a native command: PS 5.1 would turn its stderr into a terminating error
         $out = @(& $py (Join-Path $PSScriptRoot "tm_survey.py") --project (Split-Path $uproject) --quiet 2>&1 | ForEach-Object { "$_" })

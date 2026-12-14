@@ -315,7 +315,7 @@ Without `-Map`: intake.json `ship_map`, else its `map`, else the Game Default Ma
 Checks without the editor:
 
 ```powershell
-$Py = "C:\Program Files\Epic Games\UE_5.9\Engine\Binaries\ThirdParty\Python3\Win64\python.exe"
+$Py = "C:\Program Files\Epic Games\UE_5.9\Engine\Binaries\ThirdParty\Python3\3.13\Win64\python.exe"
 & $Py "$W\Plugins\WebShip\Content\Python\webship\doctor.py" --project E:\UE5Projects\MyProject
 ```
 
@@ -382,7 +382,8 @@ Close the project's editor, then in PowerShell (`$P = "E:\UE5Projects\<Name>"`):
 CPU Lightmass (Swarm) when they cannot, so a bake never just stops. Each run prints its choice and the reason, for
 example `bake backend: GPU Lightmass (auto: NVIDIA GeForce RTX 5090, 31 GB; fixed GPU Lightmass built)`.
 - **How the choice is made** (`"lighting" "backend"` absent, or `"auto"`): GPU when the PC has an NVIDIA RTX card with
-  at least 8 GB and can build or already has WebShip's fixed GPU Lightmass (Visual Studio's C++ tools, below). Then a
+  at least 8 GB and can build or already has WebShip's fixed GPU Lightmass (Visual Studio's C++ tools, below; not needed
+  since the 5.9 hotfix of 2026-12-14, whose own GPU Lightmass has the fix: the reason then says `fixed upstream`). Then a
   **size check**: from the map's numbers (triangles, instances, the volumetric lightmap's volume) against the card's free
   memory. When the map only just fits, the bake runs with a smaller working set (same quality, slower); when it does not
   fit at all, CPU Lightmass bakes it. The first GPU bake of a map measures it inside the bake window; later runs decide

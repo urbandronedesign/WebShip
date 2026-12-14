@@ -10,6 +10,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import { enginePython } from './visual/shots.mjs';
 import * as THREE from 'three';
 import { SHAPER, lookMode, shaperEncode, shaperDecode, lutData, lookupCPU, lookDiagonal, lookInverse, lookChunk,
   makeLutTexture, installLook, LOOK_UNIFORMS } from '../viewer/look.js';
@@ -102,8 +103,8 @@ test('installLook: CustomToneMapping samples the LUT, every ShaderLib entry carr
 });
 
 test('look_export.py: look.json from the sidecar row (exposure scale = 2^exposure / per_watt)', () => {
-  const py = process.env.WEBSHIP_PYTHON || 'C:/Program Files/Epic Games/UE_5.9/Engine/Binaries/ThirdParty/Python3/Win64/python.exe';
-  if (!fs.existsSync(py)) return;
+  const py = process.env.WEBSHIP_PYTHON || enginePython();
+  if (!py || !fs.existsSync(py)) return;
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wslook-'));
   try {
     const proj = path.join(tmp, 'P'), three = path.join(proj, 'WebShip', 'three'), ex = path.join(tmp, 'export');

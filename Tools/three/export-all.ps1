@@ -67,7 +67,8 @@ $EditorDir  = Join-Path $WebShipDir "Tools\editor"
 $Out        = Join-Path $ProjectDir "WebShip\three"
 $LogDir     = Join-Path $ProjectDir "Saved\WebShip\Logs"
 $UE         = Join-Path $EngineDir "Binaries\Win64\UnrealEditor-Cmd.exe"
-$Python     = Join-Path $EngineDir "Binaries\ThirdParty\Python3\Win64\python.exe"
+. (Join-Path (Split-Path $PSScriptRoot) "install\machine.ps1")    # Get-EnginePython
+$Python     = Get-EnginePython $EngineDir
 New-Item -ItemType Directory -Force $Out, $LogDir | Out-Null
 
 function Get-MapToExport {

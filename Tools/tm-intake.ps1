@@ -35,7 +35,7 @@ if (-not $Tm) {
     if ($dlg.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) { Write-Host "Cancelled."; return }
     $Tm = $dlg.FileName
 }
-$py = Join-Path $EngineDir "Binaries\ThirdParty\Python3\Win64\python.exe"
+$py = Get-EnginePython $EngineDir
 $pyArgs = @("-I", "-B", (Join-Path $PSScriptRoot "tm_intake.py"), $Tm, "--projects", $Projects)
 if ($Name) { $pyArgs += @("--name", $Name) }
 if ($Auto) { $pyArgs += "--auto" }

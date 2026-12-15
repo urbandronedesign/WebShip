@@ -6,8 +6,10 @@ variants.json is shared by the Quest APK and the three.js viewer:
   pattern wouldn't find it in three.js.
 - groups: {name, targets: [material paths], options: [{name, material: path | null}]}.
 
-The pure functions (add_grabbable, remove_grabbable, add_variant_group) work on plain data and are tested without
-Unreal; the *_from_selection functions read the editor selection.
+The pure functions (add_grabbable, remove_grabbable, add_variant_group, merge_groups, merge_grabbable,
+library_materials) work on plain data and are tested without Unreal; the *_from_selection functions read the editor
+selection. merge_groups is how a Blender scene's Variants section reaches this file (webship/usd_intake.py
+apply_variants); library_materials is what the glTF export puts on swatches (webship/gltf_scene.py material_library).
 """
 
 from __future__ import annotations
@@ -104,6 +106,85 @@ def add_variant_group(spec: dict, target: str, options: list[str], group_name: s
         have.add(m)
         added.append(m)
     return {"group": group["name"], "created": created, "added": added}
+
+
+def merge_groups(spec: dict, groups: list[dict]) -> dict:
+    """Merge groups made elsewhere (a Blender scene's Variants section, through the USD intake) into variants.json
+    WITHOUT clobbering what is there, by add_variant_group's rules: a new group whose name (case-insensitive) or any of
+    whose targets matches an existing group EXTENDS it (missing targets and options added, an option judged by its
+    material; the existing names, order and default kept); otherwise it is appended. A group's "default" (an option
+    index, 0 = the first) is kept on a new group only when not 0. Returns {"added": [names], "extended": {name: n new
+    targets + options}}."""
+    have = spec.setdefault("groups", [])
+    added, extended = [], {}
+    for g in groups or []:
+        tg = [t for t in g.get("targets") or [] if t]
+        if not tg:
+            continue
+        name = g.get("name") or short_name(tg[0])
+        old = next((x for x in have if str(x.get("name", "")).lower() == str(name).lower()
+                    or set(x.get("targets") or []) & set(tg)), None)
+        if old is None:
+            new = {"name": name, "targets": list(tg), "options": []}
+            mats = set()
+            for o in g.get("options") or []:
+                if o.get("material") in mats:
+                    continue
+                mats.add(o.get("material"))
+                new["options"].append({"name": o.get("name") or (short_name(o["material"]) if o.get("material") else "Original"),
+                                       "material": o.get("material")})
+            if not any(o["material"] is None for o in new["options"]):
+                new["options"].insert(0, {"name": "Original", "material": None})
+            src = g.get("options") or []
+            d = g.get("default")
+            if isinstance(d, int) and not isinstance(d, bool) and 0 < d < len(src):   # by material: the list may have moved
+                k = next((i for i, o in enumerate(new["options"]) if o["material"] == src[d].get("material")), 0)
+                if k:
+                    new["default"] = k
+            have.append(new)
+            added.append(name)
+            continue
+        n = 0
+        for t in tg:
+            if t not in old.setdefault("targets", []):
+                old["targets"].append(t)
+                n += 1
+        mats = {o.get("material") for o in old.setdefault("options", [])}
+        for o in g.get("options") or []:
+            if o.get("material") in mats:
+                continue
+            old["options"].append({"name": o.get("name") or short_name(o["material"]), "material": o.get("material")})
+            mats.add(o.get("material"))
+            n += 1
+        if n:
+            extended[old.get("name")] = n
+    return {"added": added, "extended": extended}
+
+
+def merge_grabbable(spec: dict, patterns: list[str]) -> list[str]:
+    """Adds the patterns variants.json does not have yet (exact text). Returns those added."""
+    pats = spec.setdefault("grabbable", [])
+    added = []
+    for p in patterns or []:
+        p = str(p or "").strip()
+        if p and p not in pats:
+            pats.append(p)
+            added.append(p)
+    return added
+
+
+def library_materials(spec: dict, used: set[str] | None = None) -> list[str]:
+    """The option materials the scene file must carry on a swatch (the glTF export's material library: an option worn
+    by no mesh is not exported, so the viewer would show it "(n/a)"): every non-null option material of every group
+    that is not in `used` (the materials the level's meshes wear), each once, in order."""
+    used = used or set()
+    out = []
+    for g in spec.get("groups") or []:
+        for o in g.get("options") or []:
+            m = o.get("material")
+            if m and m not in used and m not in out:
+                out.append(m)
+    return out
 
 
 def load_spec(path: str, map_path: str | None) -> dict:

@@ -66,6 +66,46 @@ with tempfile.TemporaryDirectory() as d:
     check("undo restores previous", ve.undo_last(p) and ve.load_spec(p, None)["grabbable"] == ["A"])
     check("undo again = redo", ve.undo_last(p) and ve.load_spec(p, None)["grabbable"] == ["A", "B"])
 
+# --- merge_groups / merge_grabbable (a Blender scene's Variants section through the USD intake): extend, never clobber
+spec = {"grabbable": ["SM_Cup"], "groups": [
+    {"name": "Floor", "targets": ["/Game/B/MI_Floor.MI_Floor"],
+     "options": [{"name": "Oak", "material": None}, {"name": "Tiles", "material": "/Game/B/MI_Tiles.MI_Tiles"}]}]}
+r = ve.merge_groups(spec, [
+    {"name": "floor", "targets": ["/Game/B/MI_Floor.MI_Floor", "/Game/B/MI_Floor_0_TwoSided.MI_Floor_0_TwoSided"],
+     "options": [{"name": "Original", "material": None}, {"name": "Tiles again", "material": "/Game/B/MI_Tiles.MI_Tiles"},
+                 {"name": "Marble", "material": "/Game/B/MI_Marble.MI_Marble"}]},
+    {"name": "Sofa", "targets": ["/Game/B/MI_Sofa.MI_Sofa"], "default": 2,
+     "options": [{"name": "Velvet", "material": None}, {"name": "Linen", "material": "/Game/B/MI_Linen.MI_Linen"},
+                 {"name": "Leather", "material": "/Game/B/MI_Leather.MI_Leather"}]},
+    {"name": "No target", "targets": [], "options": []},
+])
+fl = spec["groups"][0]
+check("same name (any case) extends the group", r["extended"] == {"Floor": 2} and len(spec["groups"]) == 2, str(r))
+check("extended: new target added, existing names kept",
+      fl["name"] == "Floor" and fl["targets"][1].endswith("MI_Floor_0_TwoSided") and fl["options"][1]["name"] == "Tiles")
+check("extended: only the new option material added", [o["name"] for o in fl["options"]] == ["Oak", "Tiles", "Marble"])
+sofa = spec["groups"][1]
+check("a new group is appended with its options and default", r["added"] == ["Sofa"] and sofa.get("default") == 2
+      and [o["name"] for o in sofa["options"]] == ["Velvet", "Linen", "Leather"])
+check("no target: ignored", all(g["name"] != "No target" for g in spec["groups"]))
+r2 = ve.merge_groups(spec, [{"name": "Couch", "targets": ["/Game/B/MI_Sofa.MI_Sofa"],
+                             "options": [{"name": "Linen", "material": "/Game/B/MI_Linen.MI_Linen"}]}])
+check("a shared target extends the group even under another name", r2 == {"added": [], "extended": {}}
+      and len(spec["groups"]) == 2, str(r2))
+check("merge is idempotent", ve.merge_groups(spec, [{"name": "Sofa", "targets": ["/Game/B/MI_Sofa.MI_Sofa"],
+                                                    "options": sofa["options"]}]) == {"added": [], "extended": {}})
+r3 = ve.merge_groups(spec, [{"name": "Walls", "targets": ["/Game/B/MI_Wall.MI_Wall"],
+                             "options": [{"name": "Dark", "material": "/Game/B/MI_Dark.MI_Dark"}]}])
+check("a new group gets an Original first when it has none", spec["groups"][2]["options"][0] == {"name": "Original", "material": None}
+      and "default" not in spec["groups"][2], str(spec["groups"][2]))
+check("grabbable: only the new patterns", ve.merge_grabbable(spec, ["SM_Cup", "SM_Orange*", " ", "SM_Orange*"]) == ["SM_Orange*"]
+      and spec["grabbable"] == ["SM_Cup", "SM_Orange*"])
+used = {"/Game/B/MI_Floor.MI_Floor", "/Game/B/MI_Tiles.MI_Tiles", "/Game/B/MI_Linen.MI_Linen"}
+check("library: the option materials no mesh wears, once each",
+      ve.library_materials(spec, used) == ["/Game/B/MI_Marble.MI_Marble", "/Game/B/MI_Leather.MI_Leather",
+                                           "/Game/B/MI_Dark.MI_Dark"], str(ve.library_materials(spec, used)))
+check("library: none when every option is worn", ve.library_materials({"groups": [{"options": [{"material": None}]}]}) == [])
+
 # --- real file stays valid
 vol3 = r"E:\UE5Projects\ArchvizInteriorvol3\WebShip\variants.json"
 if os.path.exists(vol3):

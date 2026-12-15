@@ -523,6 +523,52 @@ def test_seed_lighting_before_the_import():
         assert got["lighting"]["cycles"]["preset"] == "final" and "keep_blender_sun" not in got["lighting"]
 
 
+def test_variants_library_actors():
+    """The add-on's swatches (sidecar variants.library) are found by prim (with the importer's counters) or by name."""
+    lib = [{"material": "Marble", "object": "WS_MatLib_0", "prim": "/root/WS_MatLib_0"},
+           {"material": "Linen.001", "object": "WS_MatLib_1", "prim": "/root/WS_MatLib_1"}]
+    assert ui.library_material_of(["Blender", "Scene", "root", "WS_MatLib_0", "WS_MatLib_0"], lib) == "Marble"
+    assert ui.library_material_of(["root", "WS_MatLib_1_0", "WS_MatLib_1"], lib) == "Linen.001"
+    assert ui.library_material_of(["WS_MatLib_1_3"], [dict(lib[1], prim=None)]) == "Linen.001"
+    assert ui.library_material_of(["root", "Sofa", "Sofa"], lib) is None
+    assert ui.library_material_of(["root", "WS_MatLib_0"], []) is None
+
+
+def test_blender_variants_resolved_to_unreal():
+    """Blender names -> Unreal paths: every MI the level wears for the target, an option from its swatch first, missing
+    options dropped and reported, a group whose target nothing wears skipped, the default followed."""
+    side = {"groups": [
+        {"name": "Floor", "target": "M_Floor", "default": 3,
+         "options": [{"name": "Oak", "material": None}, {"name": "Kitchen wood", "material": "M_Kitchen_wood"},
+                     {"name": "Gone", "material": "M_Gone"}, {"name": "Marble", "material": "M_Marble"}]},
+        {"name": "Ghost", "target": "M_Nothing", "options": [{"name": "A", "material": None}, {"name": "B", "material": "M_Marble"}]},
+        {"name": "Lonely", "target": "M_Wall", "options": [{"name": "A", "material": None}, {"name": "B", "material": "M_Gone"}]},
+    ]}
+    worn = {"M_Floor": ["/Game/V/MI_M_Floor_0_TwoSided.MI_M_Floor_0_TwoSided", "/Game/V/MI_M_Floor.MI_M_Floor"],
+            "M_Kitchen_wood": ["/Game/V/MI_M_Kitchen_wood__SM_Kitchen.MI_M_Kitchen_wood__SM_Kitchen"],
+            "M_Wall": ["/Game/V/MI_M_Wall.MI_M_Wall"]}
+    swatch = {"M_Kitchen_wood": "/Game/V/MI_M_Kitchen_wood__WS_MatLib_0.MI_M_Kitchen_wood__WS_MatLib_0",
+              "M_Marble": "/Game/V/MI_M_Marble.MI_M_Marble"}
+    groups, problems = ui.blender_variants(side, worn, swatch)
+    assert [g["name"] for g in groups] == ["Floor"]
+    f = groups[0]
+    assert f["targets"] == sorted(worn["M_Floor"])
+    assert [o["name"] for o in f["options"]] == ["Oak", "Kitchen wood", "Marble"]
+    assert f["options"][0]["material"] is None
+    assert f["options"][1]["material"].endswith("__WS_MatLib_0"), "an option is what its swatch wore (its own bake)"
+    assert f["default"] == 2, "the default follows its option past the dropped one"
+    assert any("Gone" in p for p in problems) and any("Ghost" in p for p in problems) and any("Lonely" in p for p in problems)
+    # worn without a swatch: the level's own instance
+    g2, _ = ui.blender_variants({"groups": [{"name": "W", "target": "M_Wall", "options": [
+        {"name": "A", "material": None}, {"name": "K", "material": "M_Kitchen_wood"}]}]}, worn, {})
+    assert g2[0]["options"][1]["material"] == worn["M_Kitchen_wood"][0] and "default" not in g2[0]
+    assert ui.blender_variants(None, worn, swatch) == ([], [])
+    md = ui.variants_markdown({"groups_in_sidecar": 3, "groups_added": ["Floor"], "groups_extended": {}, "grabbable_added": ["SM_Cup"],
+                               "swatches": 2, "problems": problems})
+    assert md[0].startswith("- variants: 3 groups") and len(md) == 1 + len(problems)
+    assert ui.variants_markdown(None) == []
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in list(globals().items()):

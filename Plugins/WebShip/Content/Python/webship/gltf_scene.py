@@ -13,6 +13,14 @@ export(world) writes <Project>/WebShip/three/scene.glb (+ reports/scene.md):
     entry has coefficient 1, else Directionality 0.6, what UE itself uses when the directional term is off.
 Frame: the exporter's own (metres, (X, Z, Y)_ue / 100), the same as collision.glb.
 
+The material library (material_library): UE's exporter writes only the materials meshes wear, so a variant option
+(variants.json) worn by nothing in the map would be missing from the file and the viewer would show it "(n/a)". For the
+export only, each such option material is put on a swatch: an engine plane 1 cm wide at the origin, no shadow, no
+collision, named WS_MatLib_<n>, destroyed right after the export (the map is never saved with it). The viewer takes the
+materials off the swatches and removes them before anything else sees them (viewer/material_library.js); compress.mjs
+leaves them out of the instancing, the merge and the cull, and encodes their textures as pinned (hero) materials,
+since a 1 cm swatch would otherwise rank them as a tiny prop's.
+
 Needs rendering: lightmaps are read back from the GPU (GLTFDelayedTextureTasks.cpp: DrawTexture to a render target)
 and material baking renders too. Headless: -AllowCommandletRendering, without -nullrhi.
 No lights, cameras or animations: the lighting is in the lightmaps.
@@ -229,6 +237,49 @@ def tag_glass(path: str, world) -> dict:
             "double_sided": sum(1 for m in markers.values() if m["double_sided"])}
 
 
+LIBRARY_PREFIX = "WS_MatLib_"      # viewer/material_library.js, compress.mjs, the Blender add-on's swatches: one prefix
+LIBRARY_PLANE = "/Engine/BasicShapes/Plane"
+
+
+def material_library(world) -> dict:
+    """Swatch actors for the variant options no mesh of the map wears (variants_edit.library_materials), spawned for the
+    export. Returns {"actors": [...], "materials": [paths on a swatch], "missing": [paths that did not load]}."""
+    from webship import variants_edit
+    out = {"actors": [], "materials": [], "missing": []}
+    path = os.path.join(_intake._project_dir(), "WebShip", "variants.json")
+    if not os.path.isfile(path):
+        return out
+    spec = variants_edit.load_spec(path, None)
+    used = set()
+    for a in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.Actor):
+        for c in a.get_components_by_class(unreal.StaticMeshComponent):
+            used.update(m.get_path_name() for m in c.get_materials() if m is not None)
+    want = variants_edit.library_materials(spec, used)
+    if not want:
+        return out
+    plane = unreal.load_asset(LIBRARY_PLANE)
+    eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
+    for p in want:
+        mat = unreal.load_asset(p)
+        if mat is None or not isinstance(mat, unreal.MaterialInterface):
+            out["missing"].append(p)
+            continue
+        a = eas.spawn_actor_from_class(unreal.StaticMeshActor, unreal.Vector(0, 0, 0), unreal.Rotator(0, 0, 0))
+        if a is None:
+            out["missing"].append(p)
+            continue
+        a.set_actor_label(f"{LIBRARY_PREFIX}{len(out['actors'])}")
+        a.set_actor_scale3d(unreal.Vector(0.01, 0.01, 0.01))
+        sc = a.static_mesh_component
+        sc.set_static_mesh(plane)
+        sc.set_material(0, mat)
+        sc.set_editor_property("cast_shadow", False)
+        sc.set_collision_enabled(unreal.CollisionEnabled.NO_COLLISION)
+        out["actors"].append(a)
+        out["materials"].append(p)
+    return out
+
+
 def export(world, out_dir: str | None = None, name: str = "scene") -> dict:
     t0 = time.time()
     # env WEBSHIP_THREE_OUT: another output folder (the test bake exports its copy of the map to WebShip/three/testbake,
@@ -244,6 +295,13 @@ def export(world, out_dir: str | None = None, name: str = "scene") -> dict:
         from webship import web_trim
         trimmed = web_trim.trim(world)
     lm_only = _bake.lightmaps_only_requested()
+    library = {"actors": [], "materials": [], "missing": []}
+    if not lm_only:                                   # a lightmaps-only export is never shown in the viewer
+        try:
+            library = material_library(world)
+        except Exception as e:                        # never lose the export over the variants' extras
+            library["error"] = repr(e)
+            unreal.log_warning(f"WebShip: the variant material library was skipped: {e!r}")
     opts = options(lightmaps_only=lm_only)
     bake_mode = _bake.bake_mode_name(lm_only)
     mesh_data = {"used": 0, "mesh_data": {}}
@@ -254,7 +312,12 @@ def export(world, out_dir: str | None = None, name: str = "scene") -> dict:
             mesh_data = {"used": 0, "mesh_data": {}, "error": repr(e)}
             unreal.log_warning(f"WebShip: the mesh-data material scan failed: {e!r}")
     t_exp = time.time()
-    r = unreal.GLTFExporter.export_to_gltf(world, path, opts, set())
+    try:
+        r = unreal.GLTFExporter.export_to_gltf(world, path, opts, set())
+    finally:                                          # the swatches only exist for the export
+        eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
+        for a in library.pop("actors"):
+            eas.destroy_actor(a)
     t_exp = time.time() - t_exp
     ok, messages = (r if isinstance(r, tuple) else (r, None))
     warnings = list(messages.warnings) if messages is not None else []
@@ -295,6 +358,7 @@ def export(world, out_dir: str | None = None, name: str = "scene") -> dict:
         "seconds": round(time.time() - t0, 1), "exporter_seconds": round(t_exp, 1),
         "lightmaps_only": lm_only, "bake_mode": bake_mode, "mesh_data_materials": mesh_data,
         "web_trim": trimmed, "directional_lightmaps": directional, "foliage_wind": foliage, "glass": glass_tags,
+        "material_library": library,
     }
     if lightmaps:
         info["lightmap_example"] = lightmaps[0]
@@ -313,6 +377,9 @@ def export(world, out_dir: str | None = None, name: str = "scene") -> dict:
              f"- Glass (extras.webship_glass v1): {glass_tags.get('tagged', 0)} materials tagged"
              + (f", {glass_tags.get('double_sided', 0)} of {glass_tags.get('glass_materials', 0)} instances two-sided"
                 if "error" not in glass_tags else f" ({glass_tags['error']})"),
+             f"- Variant material library: {len(library.get('materials') or [])} option materials on swatches"
+             + (f", not loaded: {', '.join(library['missing'])}" if library.get("missing") else "")
+             + (f" ({library['error']})" if library.get("error") else ""),
              f"- Exporter: {len(errors)} errors, {len(warnings)} warnings",
              f"- Material baking: {bake_mode} ({len(gltf.get('materials', []))} materials in the file)",
              f"- {info['seconds']} s ({info['exporter_seconds']} s in the exporter)"]

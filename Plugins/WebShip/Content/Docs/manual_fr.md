@@ -567,6 +567,27 @@ collection). Le rôle d'une collection instanciée couvre tout ce qu'elle apport
 | `hide` | L'objet **n'est pas importé** : échafaudage, maillage de référence, tout ce qui ne fait pas partie du spectacle |
 | `glass`, `vegetation`, `people`, `backdrop` | Seulement **étiquetés** pour l'instant (`webship-role-<rôle>` sur l'acteur), pour qu'une étape ultérieure ou vous puissiez les retrouver. WebShip reconnaît déjà le verre et les plantes à leurs matériaux, et un fond à sa taille |
 
+### Variantes : choix de matériaux et objets saisissables
+
+Le menu du viewer web (et l'application Quest) peut faire changer une surface de matériau, et les visiteurs peuvent
+prendre de petits objets en main. Pour une scène Blender, les deux se règlent dans Blender, dans l'onglet **WebShip** du
+panneau latéral, section **Variants** ; ils sont enregistrés dans le `.blend` et arrivent dans
+`<Project>\WebShip\variants.json` à l'import de la scène (le chapitre 8, « Saisie et variantes », explique le menu).
+
+| Bouton | Mode d'emploi |
+| --- | --- |
+| **Add group from selection** | Sélectionnez l'objet et, dans ses emplacements de matériau, celui à remplacer (celui du sol, le tissu du canapé). Toutes les surfaces qui portent ce matériau changent ensemble. Le groupe prend le nom du matériau ; renommez-le dans la liste. Sa première option, **Original**, est le matériau tel quel |
+| **Add** (à côté d'un sélecteur de matériau) | Ajoute le matériau choisi comme option. Il n'a pas besoin d'être sur un objet |
+| **Add from selected objects** | Ajoute comme options les matériaux des objets sélectionnés |
+| Flèches, **-**, coche | Réordonner, retirer, et **Set as default** : l'option affichée à l'ouverture de la scène |
+| **Grabbable on / off** | Rend les objets sélectionnés saisissables en VR, ou non. Un motif générique peut aussi être tapé dans la liste (`Cup*`) |
+
+L'éclairage précalculé reste quand un visiteur change de matériau : la lumière est cuite sur la surface, le matériau ne
+change que sa couleur et sa brillance. Les matériaux procéduraux sont cuits en textures comme ceux de la scène. Un
+matériau d'option posé sur aucun objet voyage quand même : l'export le porte sur un petit échantillon caché, jamais
+affiché. Une scène venue d'Unreal par `from_webship.py` garde ici les groupes et les objets saisissables du projet
+Unreal, prêts à être modifiés.
+
 ### Lumières et ciel
 
 Les valeurs des lampes Blender (watts) ne sont pas celles d'Unreal. L'import convertit chaque lampe d'une seule façon
@@ -939,10 +960,10 @@ Quest Unreal lisent le même fichier, `<Project>\WebShip\variants.json`. Réglez
 | **Undo last grab / variant change** | Rétablit le fichier tel qu'avant la dernière modification. Une seconde fois = rétablir |
 | **Edit variants.json (rename groups, options, wildcards)** (**Edit variants.json**) | Ouvre le fichier. S'il n'existe pas encore, propose un brouillon tiré de la map ouverte |
 
-Après une modification, **rechargez la prévisualisation web** : pas besoin de réexporter. Un matériau de variante qui
-n'est utilisé nulle part dans la map manque dans l'export web (son bouton affiche « n/a ») : posez-le sur n'importe quel
-objet de la map, même caché, enregistrez et réexportez. Pour l'APK Quest Unreal, lancez **Set up VR for this map**, puis
-le build.
+Après une modification, **rechargez la prévisualisation web** : pas besoin de réexporter, sauf après l'ajout d'une
+option dont le matériau n'est utilisé nulle part dans la map : l'export web porte ces matériaux sur des échantillons
+cachés, il faut donc réexporter. Pour l'APK Quest Unreal, lancez **Set up VR for this map**, puis le build. Les groupes
+d'une scène Blender se font dans Blender (chapitre 4b, « Variantes »).
 
 ### Interrupteurs et ambiances lumineuses (viewer web)
 
@@ -1453,7 +1474,7 @@ Ils tournent avec le Python du moteur (`<Engine>\Binaries\ThirdParty\Python3\3.1
 | La page s'ouvre dans le casque mais sans ENTER VR | L'adresse commence par `http://` au lieu de `https://`, ou la page d'avertissement a été fermée au lieu d'être franchie (Advanced ▸ Proceed) |
 | Chargement bloqué dans le casque | Le casque a besoin d'internet (le viewer charge three.js en ligne) |
 | « port 8960 is already in use » | Une autre prévisualisation tourne encore : fermez sa fenêtre, ou utilisez `-Port 8962` |
-| Un bouton de variante affiche « n/a » | Son matériau n'est utilisé nulle part dans la map : posez-le sur un objet, enregistrez, réexportez |
+| Un bouton de variante affiche « n/a » | Son matériau n'est pas dans le projet, ou l'option a été ajoutée après le dernier export : vérifiez le nom dans variants.json, réexportez |
 | « No Quest in adb devices » | Mode développeur désactivé, câble de charge seule, ou **Allow USB debugging** non accepté dans le casque |
 | L'application native reste noire | Lisez `adb logcat -s webxr-host` ; reconstruisez le dossier de l'application avec `build.mjs` |
 | Application native : manettes ou mains invisibles | Le premier build s'est fait hors ligne : construisez une fois avec internet |

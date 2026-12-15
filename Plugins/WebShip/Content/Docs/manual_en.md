@@ -538,6 +538,26 @@ role of an instanced collection covers everything it brings.
 | `hide` | The object is **not imported**: scaffolding, reference meshes, anything not part of the show |
 | `glass`, `vegetation`, `people`, `backdrop` | Only **tagged** for now (`webship-role-<role>` on the actor), so a later step or you can find them. WebShip already finds glass and plants from their materials, and a backdrop from its size |
 
+### Variants: material choices and grabbable objects
+
+The web viewer's menu (and the Quest app) can switch a surface between materials, and visitors can pick up small
+objects. For a Blender scene you set both up in Blender, in the sidebar's **WebShip** tab, section **Variants**; they are
+saved in the `.blend` and reach `<Project>\WebShip\variants.json` when the scene is imported (chapter 8, "Grab and
+variants", says how the menu works).
+
+| Button | How |
+| --- | --- |
+| **Add group from selection** | Select the object and, in its material slots, the material to swap (the floor's, the sofa's fabric). Every surface wearing that material changes together. The group is named after the material; rename it in the list. Its first option, **Original**, is the material as it is |
+| **Add** (beside a material picker) | Adds the picked material as an option. It does not have to be on any object |
+| **Add from selected objects** | Adds the materials of the selected objects as options |
+| Arrows, **-**, tick | Reorder, remove, and **Set as default**: the option shown when the scene opens |
+| **Grabbable on / off** | Makes the selected objects grabbable in VR, or not. You can also type a wildcard in the list (`Cup*`) |
+
+The baked lighting stays when a visitor switches: the light is baked on the surface, the material only changes its
+colour and shine. Procedural materials are baked to textures like the scene's own. An option material that is on no
+object still travels: the export carries it on a small hidden sample that never shows. A scene that came from Unreal
+through `from_webship.py` keeps the Unreal project's groups and grabbable objects here, ready to edit.
+
 ### Lights and the sky
 
 Blender's lamp numbers (watts) are not Unreal's. The import converts each lamp in one documented way, by default
@@ -887,9 +907,9 @@ the panel's **VR interaction** tab:
 | **Undo last grab / variant change** | Restores the file as it was before the last change. Again = redo |
 | **Edit variants.json (rename groups, options, wildcards)** (**Edit variants.json**) | Opens the file. With no file yet, it offers a draft from the open map |
 
-After a change, **reload the web preview**: no new export is needed. A variant material used nowhere in the map is
-missing from the web export (its button shows "n/a"): put it on any object in the map, even a hidden one, save and
-export again. For the Unreal Quest APK, run **Set up VR for this map**, then build.
+After a change, **reload the web preview**: no new export is needed, except after adding an option whose material is
+used nowhere in the map: the web export carries such materials on hidden samples, so export again. For the Unreal Quest
+APK, run **Set up VR for this map**, then build. A Blender scene's groups are made in Blender (chapter 4b, "Variants").
 
 ### Light switches and lighting scenarios (web viewer)
 
@@ -1382,7 +1402,7 @@ These run with the engine's Python (`<Engine>\Binaries\ThirdParty\Python3\3.13\W
 | Page opens in the headset but no ENTER VR | The address starts with `http://` instead of `https://`, or the warning page was closed instead of passed (Advanced ▸ Proceed) |
 | Stuck on loading in the headset | The headset needs internet (the viewer loads three.js online) |
 | "port 8960 is already in use" | Another preview is still running: close its window, or use `-Port 8962` |
-| A variant button shows "n/a" | Its material is used nowhere in the map: put it on any object, save, export again |
+| A variant button shows "n/a" | Its material is not in the project, or the option was added after the last export: check the name in variants.json, export again |
 | "No Quest in adb devices" | Developer mode off, charge-only cable, or **Allow USB debugging** not accepted in the headset |
 | Native app stays black | Read `adb logcat -s webxr-host`; rebuild the app folder with `build.mjs` |
 | Native app: controllers or hands invisible | The first build was offline: build once with internet |

@@ -1702,6 +1702,33 @@ per tier (merge_static / instancing carry per-node lightmap attributes that woul
 with both sets, the viewer choosing by tier (both downloaded unless the textures load lazily). Until then the shipped set is
 the desktop allocation: Vol3 42.7 MB resident (under 64), the Pavilion 160 MB (over).
 
+**The Quest lightmap set (owner, 2026-12-15: option b, one export with both sets).** `lightmap_quest.mjs` cuts every
+matched placement's tile out of the desktop atlases, box-resamples it to its `res_quest` (bake.json, the automatic
+budget's Quest allocation), packs the Quest tiles with light_bake.pack_tiles' rule into atlases of at most 2048 and
+`cycles_lightmaps.mjs` encodes them like the desktop ones; each lightmap entry gets `webshipQuest` (texture, scale / add,
+the Quest tile's scale-bias, its sun mask), which `epic_lightmaps.mjs` carries through compress (the Quest textures are
+lightmaps for the policy: UASTC, full size), the instancing and the merge carry as `_LMQ_*` beside `_LM_*`. The viewer
+picks the set by the device's tier (`LM_OPTS.set`, `?lmset=`) and requests only its textures: Vol3 desktop 163.3 MB, Quest
+152.2 MB (each fetched only its own lightmap files, checked from the browser's resource list: `view_shots.mjs`
+lightmapFiles); dedup keeps one file where a Quest atlas is byte-identical to a desktop one (Vol3's walls atlas: its tile
+kept its 2048). The tiny props' atlas is shared. A tier still over its cap at the floors has its floors halved for that
+tier only (texel_density.plan_auto, `floors_halved` in bake.json, a warning), the desktop allocation and the bake
+untouched; the Quest tiles may then sit closer than the layout's 2-texel margins.
+
+Measured (2026-12-15, the browser's resource list per tier; resident = both HQ halves at 8 bpp + mips + sun masks):
+
+| scene | desktop: download / lightmaps resident | Quest: download / lightmaps resident | Quest stop |
+| --- | --- | --- | --- |
+| Vol3 | 163.3 MB / 42.7 MB (4 x 2048) | 152.2 MB / 22.7 MB (2 x 2048 + 1024x512) | knee |
+| Pavilion | 204.6 MB / 160 MB (5 x 2048, sun masks) | 161.2 MB / 64.0 MB (2 x 2048, sun masks) | knee, floors halved once (was 72 MB over 64) |
+| Classroom | 32.4 MB / 16 MB | 26.4 MB / 11.3 MB | knee |
+
+Scores against the Cycles references, Quest tier with its own set vs the desktop set it loaded before: Vol3 whole start
++0.08 / 0.832 (was +0.04 / 0.835), kitchen +0.00 / 0.786 (0.788), living -0.08 / 0.833 (0.834), bedroom +0.37 / 0.775
+(0.784; the blinds' SSIM 0.44 -> 0.35 is the largest local loss); Pavilion approach 0.784 (main 0.782), garden 0.791
+(0.796), terrace 0.826 (0.828), pool 0.662 (0.663); Classroom -0.073 / 0.7988 (desktop 0.8032, the main baseline's Quest
+0.7891). Lightmass exports (one set) score as before on both tiers.
+
 ## 7. Risks
 
 - **Bake time.** Per-object Cycles bakes with high samples on hundreds of placements: mitigated by density bands,

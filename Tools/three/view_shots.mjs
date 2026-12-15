@@ -83,7 +83,7 @@ try {
     page.on('console', m => {
       const t = m.text();
       if (m.type() === 'error') errors.push(t);
-      else if (/\[webship\] (probe|probes|Blender probes|tier|screen-space|Blender look|scenario|planar)/.test(t)) logs.push(t);
+      else if (/\[webship\] (probe|probes|Blender probes|tier|screen-space|Blender look|scenario|planar|lightmap set)/.test(t)) logs.push(t);
     });
     page.on('pageerror', e => errors.push(String(e)));
     const url = `http://127.0.0.1:${opt.port}/?debug=0&wind=0&fx=0&adapt=0` + (params ? '&' + params : '');
@@ -92,6 +92,9 @@ try {
     await page.waitForFunction('window.__ready === true', { timeout: 600000 });
     const loadS = (Date.now() - t0) / 1000;
     const bytes = await page.evaluate(() => performance.getEntriesByType('resource').reduce((s, e) => s + (e.encodedBodySize || e.transferSize || 0), 0));
+    // the lightmap files the page fetched (both sets in one export: each tier must fetch only its own, lightmap_quest.mjs)
+    const lightmapFiles = await page.evaluate(() => performance.getEntriesByType('resource')
+      .filter(e => /lightmap|\.ktx2$/i.test(e.name)).map(e => ({ file: decodeURIComponent(e.name.split('/').slice(-2).join('/')), MB: +((e.encodedBodySize || e.transferSize || 0) / 1048576).toFixed(3) })));
     await sleep(Number(opt.settle));
     await page.addStyleTag({ content: 'body > button { visibility: hidden !important } #hud, .toast, #toast, #perf, #help, #cross, #qrbox { display: none !important }' });
     const probeList = await page.evaluate(() => (window.__app.probes ? window.__app.probes() : []).map(p => ({
@@ -111,7 +114,7 @@ try {
       await page.screenshot({ path: path.join(out, `${tag}__${v.name}.png`) });
       if (Number(opt.frames) > 0) gpu[v.name] = await gpuTime(page, Number(opt.frames));
     }
-    const info = { tag, params, url, loadS, downloadMB: +(bytes / 1048576).toFixed(2), gpu, logs, errors: errors.slice(0, 10), probes: probeList };
+    const info = { tag, params, url, loadS, downloadMB: +(bytes / 1048576).toFixed(2), gpu, logs, errors: errors.slice(0, 10), probes: probeList, lightmapFiles };
     fs.writeFileSync(path.join(out, `${tag}.json`), JSON.stringify(info, null, 1));
     console.log('SHOTS', tag, `load ${loadS} s, ${info.downloadMB} MB`, JSON.stringify(gpu), '| logs', logs.join(' | ').slice(0, 600), '| errors', errors.slice(0, 3).join(' | ').slice(0, 400));
     await page.close();

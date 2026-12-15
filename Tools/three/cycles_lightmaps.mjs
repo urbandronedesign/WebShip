@@ -50,6 +50,7 @@ import { encodeTexel, LUMA709, linearToSrgb } from './lightmap_codec.mjs';
 import { DIRECTIONALITY_OFF, LOG_BLACK_POINT, SH_DC } from './viewer/lightmap_decode.js';
 import { parseGlb, rebuildGlb } from './denoise_lightmaps.mjs';
 import { applyRepacks } from './lightmap_repack.mjs';
+import { buildQuestSet, setBytes } from './lightmap_quest.mjs';
 
 export const MARKER = 'webship_cycles';            // asset.extras key of a scene.glb carrying Cycles lightmaps
 export const EXT = 'EPIC_lightmap_textures';
@@ -262,7 +263,7 @@ export function encodeTiny(rows, gain = 1) {
 // A scene.glb with no lightmaps at all (an exterior lit dynamically in Unreal: no Lightmass bake) gets the extension,
 // and a matched node without an entry (cyclesmaps.py `new_entry`: its channel found by the bake's UV signature) gets one.
 // Returns { json, bin } (bin: a new Buffer) and the counts.
-export function injectCycles(json, bin, match, atlases, { name = 'Lightmap_Cycles' } = {}) {
+export function injectCycles(json, bin, match, atlases, { name = 'Lightmap_Cycles', quest = null } = {}) {
   if (!(json.extensions && json.extensions[EXT])) {
     if (!match.matched.some(m => m.new_entry)) throw new Error('scene.glb has no EPIC_lightmap_textures and no node was matched on its own UVs');
     json.extensions = Object.assign(json.extensions || {}, { [EXT]: { lightmaps: [] } });
@@ -302,7 +303,22 @@ export function injectCycles(json, bin, match, atlases, { name = 'Lightmap_Cycle
     json.textures.push({ name: nm, source: json.images.length - 1, sampler });
     maskOf[i] = json.textures.length - 1;
   });
-  let swapped = 0, added = 0;
+  // the Quest set (lightmap_quest.mjs): its atlases (and sun masks) as more textures; every matched node with a Quest
+  // tile gets webshipQuest on its entry (epic_lightmaps.mjs), the viewer's Quest tier reads that one
+  const qTex = [], qMask = [];
+  for (const a of (quest && quest.atlases) || []) {
+    for (const [bytes, nm, list] of [[a.png, a.name, qTex], [a.sunPng, `${a.name}_sun`, qMask]]) {
+      if (!bytes) { list.push(undefined); continue; }
+      const pad = (16 - (at % 16)) % 16;
+      if (pad) { parts.push(Buffer.alloc(pad)); at += pad; }
+      json.bufferViews.push({ buffer: 0, byteOffset: at, byteLength: bytes.length });
+      parts.push(Buffer.from(bytes)); at += bytes.length;
+      json.images.push({ name: nm, mimeType: 'image/png', bufferView: json.bufferViews.length - 1 });
+      json.textures.push({ name: nm, source: json.images.length - 1, sampler });
+      list.push(json.textures.length - 1);
+    }
+  }
+  let swapped = 0, added = 0, questEntries = 0;
   for (const m of match.matched) {
     const n = json.nodes[m.node];
     if (n && m.new_entry && !(n.extensions && n.extensions[EXT])) n.extensions = Object.assign(n.extensions || {}, { [EXT]: {} });
@@ -313,6 +329,15 @@ export function injectCycles(json, bin, match, atlases, { name = 'Lightmap_Cycle
       lightmapScale: a.entry.lightmapScale, lightmapAdd: a.entry.lightmapAdd, coordinateScaleBias: m.scale_bias,
       ...(a.entry.lightmapScale1 ? { lightmapScale1: a.entry.lightmapScale1, lightmapAdd1: a.entry.lightmapAdd1 } : {}),
       ...(maskOf[m.atlas] !== undefined ? { webshipSunMask: { index: maskOf[m.atlas], texCoord: m.texCoord } } : {}) });
+    const qt = quest && quest.tiles && quest.tiles[m.key];
+    if (qt) {
+      const qa = quest.atlases[qt.atlas];
+      root.lightmaps[root.lightmaps.length - 1].webshipQuest = { texture: { index: qTex[qt.atlas], texCoord: m.texCoord },
+        lightmapScale: qa.entry.lightmapScale, lightmapAdd: qa.entry.lightmapAdd, coordinateScaleBias: qt.scale_bias,
+        ...(qa.entry.lightmapScale1 ? { lightmapScale1: qa.entry.lightmapScale1, lightmapAdd1: qa.entry.lightmapAdd1 } : {}),
+        ...(qMask[qt.atlas] !== undefined ? { webshipSunMask: { index: qMask[qt.atlas], texCoord: m.texCoord } } : {}) };
+      questEntries++;
+    }
     e.lightmap = root.lightmaps.length - 1;
     swapped++;
     if (m.new_entry) added++;
@@ -334,7 +359,7 @@ export function injectCycles(json, bin, match, atlases, { name = 'Lightmap_Cycle
   root.lightmaps = keep;
   for (const n of json.nodes) if (n.extensions && n.extensions[EXT]) n.extensions[EXT].lightmap = remap.get(n.extensions[EXT].lightmap);
   json.buffers[0].byteLength = at;
-  return { json, bin: Buffer.concat(parts), swapped, added, entries: keep.length, unlit, hidden, masks: maskOf.filter(v => v !== undefined).length };
+  return { json, bin: Buffer.concat(parts), swapped, added, entries: keep.length, unlit, hidden, masks: maskOf.filter(v => v !== undefined).length, questEntries };
 }
 
 // Cycles' glass (Docs/PLAN_BLENDER_BAKE.md "W + G"): every material carrying the export's glass marker whose Unreal
@@ -403,7 +428,7 @@ export async function maskPng(file, atlasW, atlasH, bakedScale, scale) {
   const px = boxDownsample(new Uint8Array(data.buffer, data.byteOffset, data.length), info.width, info.height, bakedScale / k);
   const png = await sharp(Buffer.from(px.buffer, px.byteOffset, px.byteLength), { raw: { width: atlasW * k, height: atlasH * k, channels: 1 }, limitInputPixels: false })
     .toColourspace('b-w').png({ compressionLevel: 9 }).toBuffer();
-  return { png, width: atlasW * k, height: atlasH * k, scale: k };
+  return { png, px, width: atlasW * k, height: atlasH * k, scale: k };
 }
 
 async function pngOf(px, width, height) {
@@ -452,7 +477,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
     const match = JSON.parse(fs.readFileSync(matchFile, 'utf8'));
     if (!match.matched.length) throw new Error('no node of scene.glb matched a baked placement (another level or another bake? see cyclesmaps.json)');
     // 2. the atlases, encoded
-    const atlases = [];
+    const atlases = [], srcData = [];
     for (const a of match.atlases) {
       const { W, H, rgb } = await readExr(a.file);
       if (W !== a.width || H !== a.height) throw new Error(`${a.file}: ${W}x${H}, bake.json says ${a.width}x${a.height}`);
@@ -467,11 +492,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
       const png = await pngOf(enc.px, enc.width, enc.height);
       if (args.includes('--keep-png')) fs.writeFileSync(path.join(bakeDir, 'lightmaps', `WSLM_${a.index}_hq.png`), png);
       atlases[a.index] = { png, entry: enc.entry, clip: enc.clip, maxLuminance: enc.maxLuminance, W, H };
+      srcData[a.index] = { W, H, rgb, dir, mask: null };
       // X1: the sun's visibility (the bake's sun_file), at --sun-scale or the bake's density
       if (a.sun_file && match.sun) {
         const m = await maskPng(a.sun_file, W, H, a.sun_scale || 1, opt('sun-scale') ? Number(opt('sun-scale')) : null);
         atlases[a.index].sunPng = m.png;
         atlases[a.index].sunScale = m.scale;
+        srcData[a.index].mask = { k: m.scale, W: m.width, H: m.height, px: m.px };
         console.log(`atlas ${a.index}: sun mask ${m.width}x${m.height} (x${m.scale} of the atlas, baked x${a.sun_scale}), PNG ${(m.png.length / 1048576).toFixed(2)} MB`);
       }
       console.log(`atlas ${a.index}: ${W}x${H} -> HQ ${enc.width}x${enc.height}, PNG ${(png.length / 1048576).toFixed(1)} MB, ` +
@@ -479,6 +506,44 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
         `clipped hue ${(100 * enc.clip.uvw).toFixed(2)} %, level ${(100 * enc.clip.logL).toFixed(2)} %` +
         (dir ? `; directional (C4): SH scale ${enc.entry.lightmapScale1.slice(0, 3).map(v => +v.toFixed(3)).join('/')}, ` +
                `add ${enc.entry.lightmapAdd1.slice(0, 3).map(v => +v.toFixed(3)).join('/')}, clipped ${(100 * enc.clip.sh).toFixed(2)} %` : ', no direction (constant 0.6)'));
+    }
+    // 2a. the Quest tier's own set (lightmap_quest.mjs): every matched placement's tile at its res_quest (bake.json, the
+    // automatic budget's Quest allocation), packed into Quest atlases of at most 2048, encoded the same way; only when
+    // some tile differs (else one set serves both tiers, as before). The tiny props' atlas is shared by both sets.
+    const quest = { atlases: [], tiles: {} };
+    if (!args.includes('--no-quest')) {
+      const bake = JSON.parse(fs.readFileSync(bakeJson, 'utf8'));
+      const byKey = new Map(bake.placements.map(p => [p.key, p]));
+      const tiles = [];
+      for (const m of match.matched) {
+        const p = byKey.get(m.key);
+        if (!p || p.tiny || p.atlas === null || p.atlas === undefined || !srcData[p.atlas]) continue;
+        tiles.push({ key: m.key, atlas: p.atlas, x: p.tile[0], y: p.tile[1], res: p.res, rq: Math.min(p.res_quest || p.res, p.res) });
+      }
+      if (tiles.some(t => t.rq < t.res)) {
+        const tq = Date.now();
+        const qs = buildQuestSet(tiles, srcData, Number(opt('quest-max', 2048)));
+        for (const [i, A] of qs.atlases.entries()) {
+          const enc = A.dir ? encodeDirAtlas(A.rgb, A.dir, A.W, A.H, match.gain) : encodeAtlas(A.rgb, A.W, A.H, match.gain);
+          const png = await pngOf(enc.px, enc.width, enc.height);
+          let sunPng = null;
+          if (A.mask) {
+            const sharp = (await import('sharp')).default;
+            sunPng = await sharp(Buffer.from(A.mask.px.buffer, A.mask.px.byteOffset, A.mask.px.byteLength), { raw: { width: A.mask.W, height: A.mask.H, channels: 1 }, limitInputPixels: false })
+              .toColourspace('b-w').png({ compressionLevel: 9 }).toBuffer();
+          }
+          quest.atlases.push({ png, entry: enc.entry, sunPng, sunScale: A.mask ? A.mask.k : null, W: A.W, H: A.H, name: `Lightmap_Cycles_Quest_${i}` });
+        }
+        quest.tiles = qs.tiles;
+        const dk = atlases.filter(Boolean).map(a => [a.W, a.H]), qk = qs.atlases.map(a => [a.W, a.H]);
+        const ms = atlases.reduce((k, a) => (a && a.sunScale ? a.sunScale : k), 0);
+        const db = setBytes(dk, ms), qb = setBytes(qk, ms);
+        quest.record = { tiles: tiles.length, lowered: tiles.filter(t => t.rq < t.res).length, atlases: qk,
+          resident_mb: +qb.residentMB.toFixed(2), png_mb: +(quest.atlases.reduce((n, a) => n + a.png.length + (a.sunPng ? a.sunPng.length : 0), 0) / 1048576).toFixed(2),
+          desktop: { atlases: dk, resident_mb: +db.residentMB.toFixed(2) } };
+        console.log(`Quest set: ${tiles.length} tiles (${quest.record.lowered} lowered) -> ${qk.map(a => a.join('x')).join(', ')}, ` +
+          `${quest.record.resident_mb} MB resident (desktop ${quest.record.desktop.resident_mb} MB), PNG ${quest.record.png_mb} MB, ${((Date.now() - tq) / 1000).toFixed(1)} s`);
+      } else console.log('Quest set: none (every tile at its desktop size: one set for both tiers)');
     }
     // 2b. tiny props (L2): one constant tile each in a small directional atlas, after the real ones
     const tinyRows = match.matched.filter(m => m.tiny);
@@ -503,7 +568,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
     }
     if (rp.rewritten || rp.failed.length) console.log(`L3 repack: ${rp.rewritten} node${rp.rewritten === 1 ? '' : 's'} with lightmap UV charts scaled apart, ${rp.failed.length} failed`);
     const lmBefore = lightmapTextures(json).length;
-    const out = injectCycles(json, bin, match, atlases);
+    const out = injectCycles(json, bin, match, atlases, { quest });
     const sunScale = atlases.reduce((k, a) => (a && a.sunScale ? a.sunScale : k), null);
     const nGlass = injectGlass(out.json, match.glass);
     if (nGlass) console.log(`glass: ${nGlass} materials draw Cycles' glass response (${Object.keys(match.glass).length} in the sidecar)`);
@@ -512,6 +577,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
     out.json.asset.extras = Object.assign(out.json.asset.extras || {}, { [MARKER]: {
       time: new Date().toISOString(), source: path.basename(src), bake: path.resolve(bakeDir), gain: match.gain,
       matched: c.matched, lightmapped: c.lightmapped_nodes, fallback_lightmass: c.fallback_lightmass, atlases: atlases.length,
+      ...(quest.record ? { quest: quest.record } : {}),
       ...(out.masks && match.sun ? { sun: { ...match.sun, mask_scale: sunScale, masks: out.masks } } : {}) } });
     if (out.masks) console.log(`X1: ${out.masks} sun masks (x${sunScale}); the sun ${match.sun.light} live in the viewer, ` +
       `irradiance ${match.sun.irradiance.map(v => +v.toFixed(3)).join('/')} (three's units), toward ${match.sun.to_sun.join(', ')} (glTF)`);

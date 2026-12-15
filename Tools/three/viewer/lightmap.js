@@ -15,7 +15,7 @@ import { A2C, useA2C, A2C_ALPHATEST_GLSL, LEAF_THROUGH_GLSL, LEAF_SHADE, leafTra
   LEAF_VAR_FRAG_COLOR, LEAF_VAR_FRAG_AO } from './foliage.js';
 import { DECODE_GLSL as DECODE, LIGHTMAP_COLOR_SPACE, SPEC_OCC_GLSL, SPEC_OCC, specOccUniforms, setSpecOcclusion, hasDirectional, coef1, LM_OPTS,
   WS_LAYER_INST_GLSL, layerDeclGLSL, layerGLSL, PROBE_NORM, probeNormVec, patchProbeNorm, SPEC_AA, specAAChunk,
-  lmDirMode, SH_SPEC, SH_SPEC_GLSL, shSpecVec, WS_POS_VERT, SUN_MASK, sunMaskBegin, SO_AO_LINE, SO_AO_SUN, PN_RAW_LINE, PN_RAW_SUN } from './lightmap_decode.js';
+  lmDirMode, SH_SPEC, SH_SPEC_GLSL, shSpecVec, WS_POS_VERT, SUN_MASK, sunMaskBegin, SO_AO_LINE, SO_AO_SUN, PN_RAW_LINE, PN_RAW_SUN, entryForSet, setTextureIndices } from './lightmap_decode.js';
 import { probeShUniform } from './probes.js';
 import { layerRoom } from './light_layers_plan.js';
 import { BICUBIC, BICUBIC_GLSL, bicubicChunk } from './lightmap_bicubic.js';
@@ -297,8 +297,11 @@ const LM_INST_DIR_FRAG_DECL = '\nvarying vec4 uLmScale1;\nvarying vec4 uLmAdd1;'
 // Returns null, or { renames: [[glTF name, shader name]...], directional } (shader names wsLmSB / wsLmScale / wsLmAdd /
 // wsLmScale1 / wsLmAdd1).
 const LM_ATTRS = [['_LM_SB', 'wsLmSB'], ['_LM_SCALE', 'wsLmScale'], ['_LM_ADD', 'wsLmAdd'], ['_LM_SCALE1', 'wsLmScale1'], ['_LM_ADD1', 'wsLmAdd1']];
-export function lmEntryAttributes(has) {
-  const renames = LM_ATTRS.map(([from, to]) => [[from, from.toLowerCase(), to].find(has), to]).filter(([from]) => from);
+// the Quest set's per-instance / per-vertex entries (compress.mjs, merge_static.mjs: _LMQ_*), the same shader names
+const LMQ_ATTRS = LM_ATTRS.map(([from, to]) => [from.replace('_LM_', '_LMQ_'), to]);
+export function lmEntryAttributes(has, set = 'desktop') {
+  const list = set === 'quest' && LMQ_ATTRS.some(([from]) => has(from) || has(from.toLowerCase())) ? LMQ_ATTRS : LM_ATTRS;
+  const renames = list.map(([from, to]) => [[from, from.toLowerCase(), to].find(has), to]).filter(([from]) => from);
   const got = new Set(renames.map(([, to]) => to));
   if (!['wsLmSB', 'wsLmScale', 'wsLmAdd'].every(n => got.has(n))) return null;
   return { renames: renames.filter(([from, to]) => from !== to), directional: got.has('wsLmScale1') && got.has('wsLmAdd1') };
@@ -572,12 +575,17 @@ export async function applyEpicLightmaps(gltf, make = makeMaterial) {
   };
   const entries = [];
   const lmOfMesh = new Map();
+  const setEntries = new Map();
+  let questEntries = 0;
   for (let n = 0; n < json.nodes.length; n++) {
     const e = json.nodes[n].extensions && json.nodes[n].extensions.EPIC_lightmap_textures;
     const obj = nodeObject.get(n);
     if (!e || !obj) continue;
-    const lm = ext.lightmaps[e.lightmap];
-    if (!lm) continue;
+    if (!ext.lightmaps[e.lightmap]) continue;
+    // the set this device draws (LM_OPTS.set: the Quest tier's own atlases when the export has them); only its textures
+    // are ever requested, so the other set is never downloaded
+    if (!setEntries.has(e.lightmap)) setEntries.set(e.lightmap, entryForSet(ext.lightmaps[e.lightmap], LM_OPTS.set));
+    const lm = setEntries.get(e.lightmap);
     const tex = await getTexture(lm.texture.index, lm.texture.texCoord || 0);
     if (lm.webshipSunMask && !lm.wsSunMask && !SUN_MASK.flat) {
       lm.wsSunMask = await getMask(lm.webshipSunMask.index, lm.webshipSunMask.texCoord ?? (lm.texture.texCoord || 0));
@@ -588,15 +596,19 @@ export async function applyEpicLightmaps(gltf, make = makeMaterial) {
       const g = mesh.geometry;
       // compress.mjs: one lightmap entry per instance (InstancedMesh) or per vertex (a merged mesh); GLSL-friendly
       // names for the shader. One path for both: a vertex attribute and an instanced one are declared alike.
-      const per = lmEntryAttributes(n => !!g.getAttribute(n));
+      const per = lmEntryAttributes(n => !!g.getAttribute(n), lm.quest ? 'quest' : 'desktop');
       if (per) for (const [from, to] of per.renames) {
         g.setAttribute(to, g.getAttribute(from));
         g.deleteAttribute(from);
       }
+      // the other set's per-instance / per-vertex entries are dropped (vertex attribute slots, memory)
+      for (const name of Object.keys(g.attributes)) if (/^_lmq?_/i.test(name)) g.deleteAttribute(name);
+      const q = lm.quest ? 'q' : '';
+      if (lm.quest) questEntries++;
       if (per) {
         lmOfMesh.set(mesh, { tex, lm: { ...lm, instanced: true, attrDirectional: per.directional },
-                             lmIndex: `${e.lightmap}i${per.directional ? 'd' : ''}` });
-      } else lmOfMesh.set(mesh, { tex, lm, lmIndex: e.lightmap });
+                             lmIndex: `${e.lightmap}${q}i${per.directional ? 'd' : ''}` });
+      } else lmOfMesh.set(mesh, { tex, lm, lmIndex: q ? `${e.lightmap}q` : e.lightmap });
     }
   }
   // C4: Cycles lightmaps (WebShip's bake, cycles_lightmaps.mjs marks the scene) carry a MonoSH direction made for the
@@ -604,7 +616,10 @@ export async function applyEpicLightmaps(gltf, make = makeMaterial) {
   LM_OPTS.cycles = !!(json.asset && json.asset.extras && json.asset.extras.webship_cycles);
   // X1: the bake's sun (cycles_lightmaps.mjs): { to_sun (glTF frame), irradiance [r, g, b] three's units, mask_scale }
   LM_OPTS.sun = (LM_OPTS.cycles && json.asset.extras.webship_cycles.sun) || null;
-  LM_OPTS.sunMasks = (ext.lightmaps || []).filter(l => l.webshipSunMask).length;
+  LM_OPTS.sunMasks = (ext.lightmaps || []).filter(l => entryForSet(l, LM_OPTS.set).webshipSunMask).length;
+  const hasQuest = (ext.lightmaps || []).some(l => l.webshipQuest);
+  if (hasQuest) console.log(`[webship] lightmap set: ${LM_OPTS.set === 'quest' ? `Quest (${questEntries} meshes on its own atlases)` : 'desktop'} ` +
+    `of the export's two; textures ${[...setTextureIndices(ext.lightmaps, LM_OPTS.set)].join(', ')}`);
   const withDir = (ext.lightmaps || []).filter(hasDirectional).length;
   console.log(`[webship] directional lightmaps: ${withDir} of ${(ext.lightmaps || []).length} entries carry coefficient 1's ` +
               `scale / add` + (LM_OPTS.directional ? (withDir ? '' : ' (constant 0.6 for the rest)') : ', off (?dirlm=0)') +

@@ -35,7 +35,32 @@ export const SH_DC = 0.282095;               // LightMapAdd[1].w (the SH band-0 
 // leafLight: the baked sun through and onto both sides of foliage (lightmap.js WS_TRANSLUCENT; ?leaflight=0 off);
 // leafSpec: an override of the probe reflection's strength on foliage without a lightmap (?leafspec=<k>; null = the default,
 // plant_ambient.js leafSpecFor: 1 with the plant ambient's capture mixing, the old 0.25 stopgap under ?plantamb=0)
-export const LM_OPTS = { directional: true, leafLight: true, leafSpec: null, dirMode: null, cycles: false, sun: null, sunMasks: 0 };
+// set: which lightmap set the scene draws: 'quest' takes each entry's webshipQuest (the Quest tier's own atlases, cycles_lightmaps.mjs)
+// when the export has one, anything else the main set (main.js: the device tier, ?lmset= forces)
+export const LM_OPTS = { directional: true, leafLight: true, leafSpec: null, dirMode: null, cycles: false, sun: null, sunMasks: 0, set: 'desktop' };
+
+// the entry the scene draws for a lightmap set: the main entry, or for 'quest' its webshipQuest flattened into one (the
+// Quest atlas, its scale / add, its tile's scale-bias, its sun mask); null-safe, no three.js (node tests)
+export function entryForSet(lm, set) {
+  const q = lm && lm.webshipQuest;
+  if (set !== 'quest' || !q || !q.texture) return lm;
+  const out = { ...lm, texture: q.texture, lightmapScale: q.lightmapScale, lightmapAdd: q.lightmapAdd,
+                coordinateScaleBias: q.coordinateScaleBias, quest: true };
+  delete out.webshipQuest; delete out.lightmapScale1; delete out.lightmapAdd1; delete out.webshipSunMask;
+  if (q.lightmapScale1 && q.lightmapAdd1) Object.assign(out, { lightmapScale1: q.lightmapScale1, lightmapAdd1: q.lightmapAdd1 });
+  if (q.webshipSunMask) out.webshipSunMask = q.webshipSunMask;
+  return out;
+}
+// the glTF texture indices a set needs (main.js: anisotropy on every OTHER texture; the tests: nothing of the other set)
+export function setTextureIndices(lightmaps, set) {
+  const out = new Set();
+  for (const l of lightmaps || []) {
+    const e = entryForSet(l, set);
+    out.add(e.texture.index);
+    if (e.webshipSunMask) out.add(e.webshipSunMask.index);
+  }
+  return out;
+}
 
 // ---- the directional term's reconstruction, and SH specular (Docs/PLAN_BLENDER_BAKE.md C4, 6e item 6) ---------------
 // Coefficient 1 holds a luminance L1 over its L0 (MonoSH). The decode above is UE's: linear, at the SHADING normal

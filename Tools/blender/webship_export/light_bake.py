@@ -2125,6 +2125,10 @@ def _importance(scene, vl, job, pls, main, band, rows, templates, unit, report, 
             info["texels"], info["budget"], info["error_band"], info["error"], info["base_shapes"], info["shapes"],
             time.time() - t0))
     for name, tr in sorted((info.get("tiers") or {}).items()):
+        if tr.get("floors_halved"):
+            report["warnings"].append("texel density: the %s tier's floors were halved %d x to fit its cap (%.1f MB resident "
+                                      "for %.0f MB; this tier only, the bake keeps the desktop allocation)"
+                                      % (name, tr["floors_halved"], tr["resident_mb"], tr["caps"]["resident_mb"]))
         if tr.get("over_cap"):
             report["warnings"].append("texel density: the %s tier is over its cap (%.1f MB resident for %.0f MB, %d atlases "
                                       "for %d)" % (name, tr["resident_mb"], tr["caps"]["resident_mb"], len(tr["atlases"]),

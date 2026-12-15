@@ -201,7 +201,8 @@ Also:
   `merge_cell_m`, become one mesh in world space named `merge_<cell>_<n>`. Each source's lightmap entry goes per vertex
   (`_LM_SB`, `_LM_SCALE`, `_LM_ADD`, plus `_LM_SCALE1` / `_LM_ADD1` when the bake is directional), and `lightmap.js` /
   `lightmap_node.js` read them like the per-instance ones. Kept apart: instanced, skinned, morphed or animated nodes,
-  grabbables and variant targets (`variants.json`; unreadable = none, with a warning), BLEND materials (sorted per
+  grabbables and variant targets (`variants.json`; unreadable = none, with a warning), the material library's swatches
+  (`WS_MatLib_*`, also kept out of the instancing and the cull, their materials pinned), BLEND materials (sorted per
   object), mirror-like materials (the planar mirror looks for one flat mesh), nodes with a camera or another extension,
   nodes larger than a cell, and shared geometry over `merge_shared_max_verts`. The viewer picks one reflection probe and
   one irradiance per mesh at its bounds centre, so the cell is capped at the automatic probes' cell (`autoCell` of
@@ -511,7 +512,8 @@ and the Lightmass bake already has the bounce and AO.
 | `grab.js` | Grabbables: matching, pick, drop with a ballistic fall against "solid", reset |
 | `wind.js` | Foliage wind sway: `applyWind` chains a world-space vertex displacement onto the material `makeMaterial` made; pure `swayWeight` / `windAmplitude` / `swayAmount` (`tests\wind_contact.test.mjs`) |
 | `contact_shadow.js` | Blob shadow under a grabbed object: `createContactShadows`; pure `contactOpacity` / `contactScale` / `fadeStep` |
-| `variants.js` | Variant groups, material swaps that keep the lightmap, 3D canvas-button menu; tabs Options / Tour / Lights |
+| `variants.js` | Variant groups, material swaps that keep the lightmap, 3D canvas-button menu; tabs Options / Tour / Lights; the pure `variantModel` (`tests\variants_library.test.mjs`) |
+| `material_library.js` | The variant options' material library: `takeLibrary` takes the materials off the `WS_MatLib_` swatches and removes them at load |
 | `glass.js` | Glass tint presets: recognition, the pure `applyPreset`, the controller + the hook `lightmap.js` calls for every glass material it makes (`setGlassHook`) |
 | `photo.js` | Photo mode: offscreen render, CPU tone map, PNG, the share link + QR (`drawQr` of `loading.js`); `pose.js`: the pure `?pos= ?yaw= ?pitch=` encode / decode / `shareUrl` |
 | `lightmap_decode.js` | UE's HQ lightmap decode shared by `lightmap.js` (GLSL), `lightmap_node.js` (TSL) and the tests (a JS twin); no three.js import |
@@ -676,7 +678,7 @@ contract and the frame conventions: [VEGETATION.md](VEGETATION.md), "Plan item 7
 ```
 
 - Material paths are UE object paths; the viewer uses their base name (`M_Floor`). `"material": null` = the
-  original material.
+  original material. `"default": n` (optional, an option index) = the option shown when the scene opens.
 - **Editing from the editor selection:** `webship\variants_edit.py`, menu **WebShip ▸ Grab and variants** and the
   panel's first card. **Make grabbable** adds the static mesh name (for the APK). It also adds the sanitized actor
   label when that name wouldn't match in three.js. **Add variant group** works like this:
@@ -688,8 +690,25 @@ contract and the frame conventions: [VEGETATION.md](VEGETATION.md), "Plan item 7
 - **Grabbable patterns** are `*` / `?` wildcards matched (case-insensitive) on glTF node names. A trailing copy
   number is ignored, so `SM_Vase_4` matches `SM_Vase_4` and `SM_Vase_4_2`.
 - **Variant targets** are the materials the meshes actually use (not their parent material; see HANDOFF M3).
-- An option whose material is **not used anywhere in the map** isn't in the glTF, so it shows **"(n/a)"** in the menu.
-  Fix (not built yet): a material-library export (PLAN P1).
+- **The material library** (an option no mesh wears). UE's glTF exporter writes only the materials meshes wear. For the
+  export only, `gltf_scene.py` `material_library` puts every option material of `variants.json` that no static mesh of
+  the map wears on a **swatch**: an engine plane 1 cm wide at the origin, named `WS_MatLib_<n>`, no shadow, no collision,
+  destroyed right after the export (the map is never saved with it; `scene.json` / the report list them). The viewer's
+  `material_library.js` takes their materials and removes the swatches right after the scene file loads, before the
+  lightmaps, probes, mirrors, shadows and the LOD cull see anything; `variants.js` resolves an option among the scene's
+  materials, then the library's. `collision.glb` is exported from the map, where swatches never are. `compress.mjs`
+  keeps them out of the instancing, the merge and the cull, and encodes their textures like pinned hero materials
+  (`uastc_materials`): a 1 cm swatch would otherwise size them as a tiny prop's. An option still shows **"(n/a)"** when
+  its material does not exist in the project (the report's "not loaded"). Adding an option needs the scene exported
+  again (gltf + compress); a variants.json edit that only renames does not.
+- **From a Blender scene.** The add-on's **Variants** section (Tools/blender/README.md) is exported in the sidecar
+  (`variants`: groups by Blender material name, grabbable patterns, the option materials' swatches) and the USD intake
+  (`usd_intake.apply_variants`) writes it into `variants.json`, merged by `variants_edit.merge_groups` (an existing group
+  of the same name or target is extended, never replaced): the targets are every instance the import made for the
+  target (`MI_<name>`, `MI_<name>_<n>_TwoSided`, a per-mesh bake's atlas instances), an option is the instance its
+  swatch wore (the Blender swatch is deleted at the intake). An Unreal scene brought into Blender by
+  `Tools/blender/from_webship.py` keeps its groups and grabbables there (from its `variants.json`), so they come back
+  through the Blender route and can be edited in Blender.
 
 ## 8. How the features work
 
@@ -1324,7 +1343,7 @@ Classroom (`renderCam`, 1280x720, the C3 export, compared with the Cycles render
 | --- | --- |
 | XR on the headset | Runs on the Quest 3 (Vol3, 2026-12-07, over `serve_https.py`); controls, frame rate and quality not yet checked |
 | Vol3 exports | `scene.glb` / `lights.json` predate the full bake (sun now Static): re-export with the editor closed |
-| Variant materials unused in the map | Show "(n/a)": needs the material-library export |
+| Variant materials unused in the map | Carried by the export's material library (swatches, section 7 `variants.json`); "(n/a)" only for a material the project lacks |
 | Rect lights | Not added by `lights.js` (Vol3's are all Static, so baked) |
 | Plants | Colour and quality: measured, partly fixed, ranked plan in [VEGETATION.md](VEGETATION.md) (canopy occlusion open; impostors drawn on the WebGL path only, not on `?post=`, not looked at on a Quest) |
 | Grab physics | Ballistic fall + rays, no rotation or bounce, no object-to-object collision |

@@ -26,6 +26,21 @@ const KNOWN_EXT = new Set([LM, 'EXT_mesh_gpu_instancing']);
 const SHARED_MAX = 1000;
 export const MERGE_DEFAULTS = { cellM: 8, maxVerts: 65536, sharedMaxVerts: SHARED_MAX };
 
+// the variant options' material library (webship/gltf_scene.py material_library, the Blender add-on's swatches): nodes
+// WS_MatLib_<n> that only carry a material to the viewer (viewer/material_library.js removes them at load). Never merged,
+// instanced or culled: the viewer finds them by name, and their material must stay theirs
+export const LIBRARY_PREFIX = 'WS_MatLib_';
+export const isLibraryNode = n => String((n && n.getName && n.getName()) || '').startsWith(LIBRARY_PREFIX);
+// the library's material names (compress.mjs pins them: a 1 cm swatch must not rank its textures as a tiny prop's)
+export function libraryMaterialNames(doc) {
+  const out = new Set();
+  for (const n of doc.getRoot().listNodes()) {
+    if (!isLibraryNode(n) || !n.getMesh()) continue;
+    for (const p of n.getMesh().listPrimitives()) if (p.getMaterial() && p.getMaterial().getName()) out.add(p.getMaterial().getName());
+  }
+  return [...out];
+}
+
 // variants.json -> the names that must stay separate
 export function variantsNamesOf(json) {
   const base = p => (p ? String(p).split('/').pop().split('.').pop() : null);
@@ -84,6 +99,7 @@ export function planMerge(doc, { cellM = MERGE_DEFAULTS.cellM, variantsNames = n
   for (const node of root.listNodes()) {
     const mesh = node.getMesh();
     if (!mesh) continue;
+    if (isLibraryNode(node)) { skip('material library'); continue; }
     if (node.getSkin()) { skip('skinned'); continue; }
     if (node.getExtension('EXT_mesh_gpu_instancing')) { skip('instanced'); continue; }
     if (node.getCamera() || node.listExtensions().some(e => !KNOWN_EXT.has(e.extensionName))) { skip('other extension'); continue; }

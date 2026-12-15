@@ -4,6 +4,8 @@
 // exporter names a material instance baked for one mesh "<MI>_<Mesh>" (MI_Sofa → MI_Sofa_SM_Sofa), so a prefix
 // match is accepted. An option whose material isn't in the scene file is shown greyed out (not exported).
 // The lightmap of each slot is kept: only the surface changes (like UE swapping a material on a static mesh).
+// Option materials no mesh wears come from the material library (material_library.js: the export's WS_MatLib_ swatches,
+// removed at load), ctx.library. A group's "default" (an option index) is selected when the menu is made.
 // The panel is built in 3D (works the same on the desktop and in the headset) from canvas-texture buttons.
 // A second page, "Tour" (the stops of tour.js as buttons + Previous / Next), is added by setTour(), a third, "Lights"
 // (light_layers.js: per switch a toggle + 0 / 50 / 100 %, then All on / All off), by setLights(), a fourth, "Scenes"
@@ -45,22 +47,28 @@ function label(text, w, h, { selected = false, hover = false, disabled = false, 
   return t;
 }
 
-// ctx: { scene, entries, make, probeFor: () => (mesh => probe|null) }
+// the menu's model (pure, no DOM; tests/variants_library.test.mjs): per group its slots (the entries wearing a target),
+// its options resolved among the scene's materials then the library's, the default's index among the options kept
+export function variantModel(data, entries, library = [], opts = {}) {
+  const groups = (data && data.groups) || [];
+  for (const e of entries) if (!e.orig) e.orig = e.src;
+  const all = [...new Set([...entries.map(e => e.orig), ...(library || [])])];
+  return groups.map(g => {
+    const targets = (g.targets || []).map(baseName);
+    const slots = entries.filter(e => targets.some(t => e.orig.name === t || e.orig.name.startsWith(t + '_SM_')));
+    let options = (g.options || []).map((o, i) => ({ name: o.name, material: o.material ? findMaterial(all, baseName(o.material)) : null,
+                                                     original: !o.material, index: i }));
+    if (!opts.showUnavailable) options = options.filter(o => o.original || o.material);
+    const d = options.findIndex(o => o.index === g.default);
+    return { name: g.name, slots, options, selected: 0, initial: d > 0 && (options[d].original || options[d].material) ? d : 0 };
+  }).filter(g => opts.showUnavailable || (g.slots.length && g.options.length > 1));
+}
+
+// ctx: { scene, entries, make, probeFor: () => (mesh => probe|null), library?: [materials] (material_library.js) }
 // opts.showUnavailable: also list options whose material isn't in the export ("n/a") and groups with no mesh in the
 // scene (author / debug view). Visitors only see what works.
 export function createVariants(ctx, data, opts = {}) {
-  const groups = (data && data.groups) || [];
-  const all = [...new Set(ctx.entries.map(e => e.src))];
-  for (const e of ctx.entries) if (!e.orig) e.orig = e.src;
-
-  const model = groups.map(g => {
-    const targets = (g.targets || []).map(baseName);
-    const slots = ctx.entries.filter(e => targets.some(t => e.orig.name === t || e.orig.name.startsWith(t + '_SM_')));
-    let options = (g.options || []).map(o => ({ name: o.name, material: o.material ? findMaterial(all, baseName(o.material)) : null,
-                                                original: !o.material }));
-    if (!opts.showUnavailable) options = options.filter(o => o.original || o.material);
-    return { name: g.name, slots, options, selected: 0 };
-  }).filter(g => opts.showUnavailable || (g.slots.length && g.options.length > 1));
+  const model = variantModel(data, ctx.entries, ctx.library, opts);
 
   function select(gi, oi) {
     const g = model[gi], o = g && g.options[oi];
@@ -373,6 +381,7 @@ export function createVariants(ctx, data, opts = {}) {
 
   redraw();
   ctx.scene.add(panel);
+  model.forEach((g, gi) => { if (g.initial && g.slots.length) select(gi, g.initial); });   // variants.json "default"
 
   const q = new THREE.Quaternion(), box = new THREE.Box3();
   // in front of the viewer, a little below the eyes, facing them

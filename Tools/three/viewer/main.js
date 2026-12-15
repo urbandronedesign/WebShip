@@ -23,6 +23,7 @@ import { createGrab } from './grab.js';
 import { createContactShadows } from './contact_shadow.js';
 import { configureWind, updateWind, windOptions, windMaterialCount, isFoliage, isMergedMesh } from './wind.js';
 import { createVariants } from './variants.js';
+import { takeLibrary } from './material_library.js';
 import { loadLightLayers, initialScenario, scenarioSuns } from './light_layers.js';
 import { bakeCollider } from './collision_load.js';
 import { shadowReserve, scenarioLights, lightsOn, exposureFactor, scenarioStart, refreshProbes } from './light_layers_plan.js';
@@ -939,6 +940,8 @@ async function main() {
         }
       } catch (err) { console.warn('[webship] vegetation volume not loaded', err); }
     }
+    // the variant options' material library (material_library.js): the swatches leave the scene before anything sees them
+    const matLibrary = takeLibrary(sg.scene);
     const r = await applyEpicLightmaps(sg, makeMat);
     vegSide = sideUrl; vegKtx2 = ktx2; vegParser = sg.parser;
     litEntries = r.entries;
@@ -1051,7 +1054,7 @@ async function main() {
     // interaction, from the project's variants.json (same file as the Unreal APK): grabbable props + variant menu
     const vr = await fetch('scene/variants.json');
     const vdata = vr.ok ? await vr.json() : {};
-    const ictx = { scene, visual, collider, entries: litEntries, make: makeMat,
+    const ictx = { scene, visual, collider, entries: litEntries, make: makeMat, library: matLibrary,
                    probeFor: () => (probesOn ? pickProbe : () => null) };
     grab = createGrab(ictx, vdata.grabbable);
     if (params.get('contactshadow') !== '0') contact = createContactShadows({ scene, collider, grab });

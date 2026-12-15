@@ -30,7 +30,7 @@
 //    no 0.08 cap, no Fresnel alpha beyond the marker's own (GLASS_MARKER_GLSL: UE's lerp(opacity, 1, Fresnel x fresnel)),
 //    and a pane exported doubleSided is drawn once (forceSinglePass), never duplicated. Without it (an older export, a
 //    glTF from elsewhere) everything above applies unchanged. ?glassmarker=0 (and ?glass=old) ignore the marker.
-export const GLASS_OPTS = { old: false, marker: true, cycles: true, linear: false, blend: false };
+export const GLASS_OPTS = { old: false, marker: true, cycles: true, linear: false, blend: false, minM2: 2 };
 export const GLASS_NAME = /glass|glas\b|verre|vitre|window/i;
 
 const unit = v => (typeof v === 'number' && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : null);

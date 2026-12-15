@@ -100,6 +100,32 @@ test('wiring: a Cycles pane is a white mirror weighed by R, alpha 1 - T, both fa
   } finally { GLASS_OPTS.cycles = true; }
 });
 
+test('linear glass loaded as a MeshStandardMaterial (no KHR_materials_* extension) becomes physical: transmission works', async () => {
+  const { makeMaterial, needsPhysical } = await import('../viewer/lightmap.js');
+  // Vol3's pendant bells: a glTF material with no physical extension, so GLTFLoader makes it standard; three ignores
+  // `transmission` there and the linear composite's view behind (transmissionSamplerMap) read black
+  const std = (name, cycles, m2) => {
+    const m = new THREE.MeshStandardMaterial({ name, transparent: true, depthWrite: false, color: 0x000000, opacity: 0.043, roughness: 0.02 });
+    m.userData.webship_glass = { ...MARK, cycles }; if (m2 !== undefined) m.userData.wsGlassM2 = m2; m.userData.keep = { a: 1 };
+    return m;
+  };
+  const MIX = { model: 'mix', factor: { kind: 'ior', ior: 1.5 }, t: [0.8889, 0], r: [0, 1], tint: [0.8889, 0.8889, 0.8889] };
+  assert.equal(needsPhysical(std('MI_bell', MIX, 2.58)), false, 'Quest tier (no linear): stays standard');
+  GLASS_OPTS.linear = true;
+  try {
+    const src = std('MI_Ceilng_Lamp_Glass', MIX, 2.58);
+    assert.equal(needsPhysical(src), true);
+    assert.equal(needsPhysical(std('MI_small', MIX, 0.5)), false, 'small glass: no transmission pass');
+    assert.equal(needsPhysical(std('MI_plain', null, 3)), false, 'no Cycles response');
+    const bell = makeMaterial(src, null, null, -1, null);
+    assert.ok(bell.isMeshPhysicalMaterial, 'physical');
+    assert.ok(bell.transmission === 1 && bell.thickness === 0 && 'WS_GLASS_LINEAR' in bell.defines);
+    assert.equal(bell.name, 'MI_Ceilng_Lamp_Glass'); assert.deepEqual(bell.userData.keep, { a: 1 });
+    assert.equal(bell.roughness, 0.02, 'the standard fields carried over');
+    assert.ok(src.isMeshStandardMaterial && !src.isMeshPhysicalMaterial, 'the source left alone');
+  } finally { GLASS_OPTS.linear = false; }
+});
+
 test('injection: MI_<leaf>[_<n>_TwoSided] of a marked material takes the leaf\'s response; others untouched', () => {
   assert.equal(MI_LEAF.exec('MI_water__Plane_002_0_TwoSided')[1], 'water__Plane_002');
   assert.equal(MI_LEAF.exec('MI_black_glossy')[1], 'black_glossy');
@@ -144,4 +170,5 @@ test('surface: a world area per Cycles-glass source, summed over its meshes and 
   const n = markGlassAreas([{ mesh: a, src: pane }, { mesh: b, src: pane }, { mesh: c, src: other }]);
   assert.equal(n, 1); near(pane.userData.wsGlassM2, 4 + 16, 1e-6); assert.equal(other.userData.wsGlassM2, undefined);
   assert.ok(GLASS_LINEAR_MIN_M2 > 0.05 && GLASS_LINEAR_MIN_M2 < 4);
+  assert.equal(GLASS_OPTS.minM2, GLASS_LINEAR_MIN_M2, '?glassm2= starts from the constant');
 });

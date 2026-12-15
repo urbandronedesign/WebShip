@@ -103,6 +103,7 @@ GLASS_OPTS.marker = params.get('glassmarker') !== '0';
 // ?glasscycles=0: a Blender scene's glass by the marker's UE look instead of Cycles' response (transparency.js glassResponse)
 GLASS_OPTS.cycles = params.get('glasscycles') !== '0';
 GLASS_OPTS.blend = params.get('glasscycles') === 'blend';
+if (Number(params.get('glassm2')) >= 0 && params.get('glassm2') !== null) GLASS_OPTS.minM2 = Number(params.get('glassm2'));
 // ?glasslinearres=<0.25..1>: the transmission pass's resolution (three's transmissionResolutionScale), for its cost
 if (!WGPU && Number(params.get('glasslinearres')) > 0) renderer.transmissionResolutionScale = Math.min(1, Math.max(0.25, Number(params.get('glasslinearres'))));
 // the DEVICE's tier (a headset, phone or software renderer = quest; ?tier= forces it): SSR below, the reflection probes'
@@ -852,6 +853,7 @@ async function main() {
     const maxAniso = renderer.capabilities ? renderer.capabilities.getMaxAnisotropy() : renderer.getMaxAnisotropy ? renderer.getMaxAnisotropy() : 1;
     // the lightmap set this device draws (lightmap_decode.js LM_OPTS.set): the Quest tier's own atlases when the export
     // carries them (cycles_lightmaps.mjs webshipQuest), else the main set; ?lmset=quest|desktop forces
+    LM_OPTS.term = ['d', 's', 'e', 'r', 't'].includes(params.get('wsterm')) ? params.get('wsterm') : null;   // debug: lightmap.js termDebug
     LM_OPTS.set = ['quest', 'desktop'].includes(params.get('lmset')) ? params.get('lmset') : (DEVICE_TIER === 'quest' ? 'quest' : 'desktop');
     // the materials' own textures only: parser.getDependencies('texture') would load (download) every texture of the
     // glTF, the other tier's lightmap set included
@@ -1031,11 +1033,13 @@ async function main() {
       if (probes.length && !start.deferProbes) await captureAllProbes();
       // planar mirrors at UE's PlanarReflection actors (after the probe capture: no mirror inside the cube maps)
       // plus a Blender scene's own mirrors (probes_blender.json "planar": flat, smooth, metallic surfaces the add-on
-      // found, Docs/PLAN_BLENDER_BAKE.md "Vol3 with the owner's render settings"), only with ?bmirrors=1 for now: on
-      // Vol3's bedroom the reflector is placed on the right primitive but shows the garden instead of the room (-2.3 stop
-      // against the probe reflection's +0.3), not understood yet
-      const bPlanar = params.get('bmirrors') === '1' && bp && bp.planar ? bp.planar : [];
-      if (params.get('mirrors') !== '0') mirrors = await addMirrors(scene, visual, [...(probeData.planar || []), ...bPlanar], WGPU);
+      // found, Docs/PLAN_BLENDER_BAKE.md "Vol3 with the owner's render settings"): on the desktop tier; the Quest tier keeps
+      // the probes (one more scene render whenever the mirror is in the frustum, walls or not: Vol3 +1.1 ms GPU on the
+      // RTX at the bedroom, +1.4 ms in the living room where it is hidden). ?bmirrors=0|1 forces. Vol3's bedroom mirror:
+      // -0.03 stop against Cycles (the probe's reflection: -1.9 desktop / -2.0 Quest)
+      const bOn = params.get('bmirrors') ? params.get('bmirrors') !== '0' : DEVICE_TIER !== 'quest';
+      const bPlanar = bOn && bp && bp.planar ? bp.planar : [];
+      if (params.get('mirrors') !== '0') mirrors = await addMirrors(scene, visual, [...(probeData.planar || []), ...bPlanar], WGPU, { res: Number(params.get('mirrorres')) || null, collider });
       if (mirrors.length) console.log(`[webship] planar mirrors: ${mirrors.map(m => `${m.name} on ${m.hidden.name} (${m.material}, ${m.width} x ${m.height} m)`).join('; ')}`);
     }
     if (unlitSun || scenarioSun) await measureFill();

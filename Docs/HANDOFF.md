@@ -33,6 +33,13 @@ for WebShip, and where things stand (pushed: main 8e4baa7 and 20c392f):
   SUITE_1, TMSpike and webproject: all Succeeded for 61469031, no compiler warning. Every 5.9 project here is on the
   new build.
 
+## Read first: the Quest lightmap set (2026-12-15, branch of agent a7dea545, not merged)
+
+Owner's option (b): one Cycles export carries both lightmap sets (each entry's `webshipQuest`, lightmap_quest.mjs), the
+viewer picks by the device tier (`?lmset=`) and downloads only its own; the Quest tier is held under its 64 MB cap by
+halving its floors when needed (Pavilion: 72 -> 64 MB). Per-tier MB and scores: PLAN_BLENDER_BAKE.md "The Quest
+lightmap set". Lightmass / older exports unchanged.
+
 ## Read first: Vol3 with the owner's render settings (2026-12-15, branch of agent a7dea545, not merged)
 
 The owner: "i want my rendering prefs for the baking and they should be exposed in the plugin". Done and measured on

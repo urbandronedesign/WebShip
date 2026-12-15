@@ -537,6 +537,11 @@ def test_variants_library_actors():
     # MI_M_Kitchen_wood__WS_MatLib_1_TwoSided was a per-mesh bake of swatch 0, read back as swatch 1's)
     from webship import usd_glass
     assert usd_glass.mi_leaf("MI_M_Kitchen_wood__WS_MatLib_0_sw_1_TwoSided") == "M_Kitchen_wood__WS_MatLib_0_sw"
+    index = {"MI_Sofa": ("MI_Sofa", {}), "M_Floor": ("M_Floor", {})}
+    assert ui.material_of_instance("MI_Sofa_0_TwoSided", index)[0] == "MI_Sofa", "a prim already named MI_ is not prefixed"
+    assert ui.material_of_instance("MI_M_Floor_0_TwoSided", index)[0] == "M_Floor"
+    assert ui.material_of_instance("MI_M_Floor", index)[0] == "M_Floor"
+    assert ui.material_of_instance("MI_Other", index) is None
 
 
 def test_blender_variants_resolved_to_unreal():

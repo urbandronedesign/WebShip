@@ -76,7 +76,7 @@ survives save and reload; the export carries it in the sidecar's `variants` and 
 - **Grabbable in VR**: **Grabbable on / off** adds or removes the selected objects' names; wildcard patterns (`SM_Orange*`)
   can be typed in the list.
 
-How an option material travels when nothing wears it: the export puts it on a **swatch** (`WS_MatLib_<n>`, one quad with
+How an option material travels when nothing wears it: the export puts it on a **swatch** (`WS_MatLib_<n>_sw`: a name ending in a letter, since Unreal adds `_<n>` counters, one quad with
 UVs 0..1, as wide as the target's metres per UV unit) for the duration of the export, so the material bake turns a
 procedural one into textures like any other and the USD writes it (Blender writes only the materials meshes wear). The
 intake reads each swatch's material and deletes the actor: the level, the bake, the collision never see it. The web

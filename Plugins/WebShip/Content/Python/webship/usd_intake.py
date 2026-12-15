@@ -1132,6 +1132,17 @@ def blender_variants(side: dict | None, worn: dict, swatch: dict) -> tuple:
     return groups, problems
 
 
+def material_of_instance(mi_name: str, index: dict):
+    """The sidecar row (name, row) an importer instance comes from, via usd_glass.prim_index. The importer names an
+    instance MI_<prim>[_<n>_TwoSided], except that a prim already named MI_... is not prefixed again (Vol3's MI_Sofa
+    came in as MI_Sofa_0_TwoSided, which mi_leaf alone reads as 'Sofa'): the name without the suffix is tried first."""
+    from webship import usd_glass
+    for key in (re.sub(r"_\d+_TwoSided$", "", mi_name or ""), usd_glass.mi_leaf(mi_name)):
+        if key in index:
+            return index[key]
+    return None
+
+
 def is_swatch(parts: list) -> bool:
     """True for a flattened actor that comes from one of the add-on's swatches (a prim or ancestor named WS_MatLib_*)."""
     return any(clean_part(p).startswith(LIBRARY_PREFIX) for p in parts or [])
@@ -1159,7 +1170,7 @@ def apply_variants(placements: list, sidecar: dict | None, project_dir: str, map
         worn = [m for m in (comp.get_materials() if comp else []) if m is not None]
         # which option it carries: by its MATERIAL first (the sidecar's prim index; a swatch wears one option and
         # nothing else), by its name second (the importer's counters make names ambiguous: see variants_spec.SWATCH_SUFFIX)
-        hit = index.get(usd_glass.mi_leaf(worn[0].get_name())) if worn else None
+        hit = material_of_instance(worn[0].get_name(), index) if worn else None
         mat = hit[0] if hit is not None and hit[0] in lib_names else library_material_of(parts, lib)
         if mat is not None and worn:
             swatch.setdefault(mat, worn[0].get_path_name())
@@ -1180,7 +1191,7 @@ def apply_variants(placements: list, sidecar: dict | None, project_dir: str, map
         for m in (comp.get_materials() if comp else []):
             if m is None:
                 continue
-            hit = index.get(usd_glass.mi_leaf(m.get_name()))
+            hit = material_of_instance(m.get_name(), index)
             if hit is not None and m.get_path_name() not in worn.setdefault(hit[0], []):
                 worn[hit[0]].append(m.get_path_name())
     groups, problems = blender_variants(v, worn, swatch)

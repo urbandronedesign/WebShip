@@ -16,6 +16,8 @@
   vegetation.json + vegetation\volume.bin, and the plants' per-vertex sky occlusion written into scene.glb by veg_vertex.mjs,
   Docs/PLAN_BLENDER_BAKE.md X2; SKIP otherwise), the Blender look (look: look_export.py, a Blender
   scene's display transform as look.json + look_lut.png, Docs/PLAN_BLENDER_BAKE.md L1; SKIP otherwise), then the GPU compression (compress.mjs), then
+  the rooms (rooms: rooms_export.mjs, the rooms found in collision.glb and named after what stands in them -> rooms.json for
+  the viewer's Rooms list, <Project>\WebShip\rooms.json renames; a check picture in WebShip\reports\rooms.png), then
   (opt-in: -Only impostors, or intake.json "web" impostors true; needs Chrome + puppeteer-core) the foliage impostor atlases
   (impostors: impostor_bake.mjs -> scene_c\impostors\ + scene_c\impostors.json), then (optional, needs Chrome + puppeteer-core) screenshots of the export in headless
   Chrome (shots: tests\visual\shots.mjs -> <Project>\WebShip\three\shots\<date>\, compare two runs with compare.mjs). Files go to <Project>\WebShip\three\; a summary to export.json + ExportReport.txt
@@ -35,7 +37,7 @@
 param(
     [Parameter(Mandatory = $true)] [string] $Project,
     [string] $Map,
-    [string[]] $Only,                    # collision, gltf, cyclesmaps, denoise, audit, probes, blenderprobes, vegvolume, lights, tour, look, audio, compress, impostors, shots
+    [string[]] $Only,                    # collision, gltf, cyclesmaps, denoise, audit, probes, blenderprobes, vegvolume, lights, tour, look, audio, compress, rooms, impostors, shots
                                          # (default: all but impostors, which runs by default only with intake.json "web" impostors true,
                                          # and cyclesmaps, only with intake.json "lighting" baker "cycles")
     [switch] $Serve,                     # after the export: serve and open the browser
@@ -148,7 +150,7 @@ function Start-Viewer {
 if ($ServeOnly) { Start-Viewer; exit 0 }
 
 # ---------------------------------------------------------------------------------------------- export
-$AllSteps = @("collision", "gltf", "cyclesmaps", "denoise", "audit", "probes", "blenderprobes", "vegvolume", "lights", "tour", "look", "audio", "compress", "impostors", "shots")
+$AllSteps = @("collision", "gltf", "cyclesmaps", "denoise", "audit", "probes", "blenderprobes", "vegvolume", "lights", "tour", "look", "audio", "compress", "rooms", "impostors", "shots")
 # impostors (Docs/VEGETATION.md plan item 7) is opt-in until the viewer draws them: it adds ~19 MB to Serre_GRP01's scene_c
 # cyclesmaps (Docs/PLAN_BLENDER_BAKE.md C3) runs by default only when intake.json "lighting" "baker" is "cycles" (the
 # default baker stays "lightmass" until the owner flips it after C8)
@@ -512,6 +514,29 @@ foreach ($s in $steps) {
         $report.steps["compress"] = [ordered]@{ ok = [bool]$ok; seconds = $secs; result = $text; log = $log }
         if (-not $ok) { $failed += "compress" }
     }
+    elseif ($s -eq "rooms") {
+        # the viewer's Rooms list (rooms_export.mjs, Docs/THREE_VIEWER.md "Rooms"): the walkable floor of collision.glb split into
+        # rooms at walls and doorways, each named after what stands in it (scene.glb's node / mesh / material names), a standing
+        # point the teleport accepts and a facing; the owner's <Project>\WebShip\rooms.json renames, moves, hides or adds rooms.
+        # -> three\rooms.json (+ reports\rooms.png, a top view to check). No collision.glb: SKIP. A FAIL stops nothing else.
+        $log = Join-Path $LogDir ("three-rooms-{0:yyyyMMdd-HHmmss}.log" -f (Get-Date))
+        Write-Host ""
+        Write-Host "== rooms  (log: $log)"
+        $t0 = Get-Date
+        $png = Join-Path $ProjectDir "WebShip\reports\rooms.png"
+        Push-Location $ThreeTools
+        cmd /c "node rooms_export.mjs `"$ProjectDir`" --png `"$png`" > `"$log`" 2>&1"
+        $code = $LASTEXITCODE
+        Pop-Location
+        $secs = [int]((Get-Date) - $t0).TotalSeconds
+        $line = Select-String -Path $log -Pattern "WEBSHIP_ROOMS (PASS|SKIP|FAIL)" | Select-Object -Last 1
+        $ok = ($code -eq 0) -and $line -and ($line.Line -match "WEBSHIP_ROOMS (PASS|SKIP)")
+        $skip = $line -and ($line.Line -match "WEBSHIP_ROOMS SKIP")
+        $text = if ($line) { ($line.Line -replace "^.*?WEBSHIP_ROOMS (PASS|SKIP|FAIL) ", '') } else { "exit code ${code}: " + ((Get-Content $log -Tail 3) -join " | ") }
+        Write-Host ("   {0} in {1} s: {2}" -f $(if (-not $ok) { "FAIL" } elseif ($skip) { "SKIP" } else { "PASS" }), $secs, $text)
+        $report.steps["rooms"] = [ordered]@{ ok = [bool]$ok; seconds = $secs; result = $text; log = $log }
+        if (-not $ok) { $failed += "rooms" }
+    }
     elseif ($s -eq "impostors") {
         # foliage impostor atlases (impostor_bake.mjs, Docs/VEGETATION.md plan item 7): renders each plant species of scene_c in
         # headless Chrome into hemi-octahedral albedo + normal atlases (KTX2) and writes scene_c\impostors.json. Only adds
@@ -575,7 +600,7 @@ if ((($steps -contains "lights") -or ($steps -contains "tour")) -and (Test-Path 
 $report.finished = (Get-Date).ToString("s")
 $report.ok = ($failed.Count -eq 0) -and -not ($report.steps.Values | Where-Object { -not $_.ok })
 $report.files = [ordered]@{}
-foreach ($f in "collision.glb", "scene.glb", "scene_raw.glb", "scene_lightmass.glb", "scene_c.glb", "probes.json", "probes_blender.json", "lights.json", "effects.json", "tour.json", "look.json", "credits.json") {
+foreach ($f in "collision.glb", "scene.glb", "scene_raw.glb", "scene_lightmass.glb", "scene_c.glb", "probes.json", "probes_blender.json", "lights.json", "effects.json", "tour.json", "rooms.json", "look.json", "credits.json") {
     $p = Join-Path $Out $f
     if (Test-Path $p) { $report.files[$f] = [ordered]@{ mb = [math]::Round((Get-Item $p).Length / 1MB, 1); time = (Get-Item $p).LastWriteTime.ToString("s") } }
 }

@@ -8,7 +8,8 @@
 //                pinch on a menu button = press; right pinch elsewhere = aim teleport (shoulder-to-knuckle ray),
 //                release = teleport; left pinch elsewhere = menu on/off.
 // Teleport targets go through physics.js teleportTarget (walkable triangle + room to stand), so ceilings, lamp
-// shades and furniture tops are refused.
+// shades and furniture tops are refused. While aiming, the room the arc lands in is named over the ring (setAimLabel,
+// rooms.js).
 // The player is `rig` (local-floor reference space: rig.position = the floor under the visitor).
 import * as THREE from 'three';
 import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js';
@@ -103,6 +104,38 @@ export function createXR(ctx, opts = {}) {
   cross.visible = false;
   scene.add(arc, ring, cross);
   let aimTarget = null, aimWasOk = false;
+  // the name of the room the arc lands in (rooms.js setAimLabel: point -> text | null), a label over the ring that faces
+  // the visitor; redrawn only when the text changes. Seen over everything (depthTest off): a wall must not hide it.
+  let aimLabelFn = null, aimText = '';
+  const labelCanvas = document.createElement('canvas');
+  labelCanvas.width = 512; labelCanvas.height = 96;
+  const labelTex = new THREE.CanvasTexture(labelCanvas);
+  labelTex.colorSpace = THREE.SRGBColorSpace;
+  const aimLabel = new THREE.Sprite(new THREE.SpriteMaterial({ map: labelTex, depthTest: false, depthWrite: false, toneMapped: false, transparent: true }));
+  aimLabel.renderOrder = 1e8; aimLabel.visible = false;
+  scene.add(aimLabel);
+  function showAimLabel(point) {
+    const text = aimLabelFn && point ? aimLabelFn(point) || '' : '';
+    aimLabel.visible = !!text;
+    if (!text) return;
+    if (text !== aimText) {
+      aimText = text;
+      const g = labelCanvas.getContext('2d');
+      g.clearRect(0, 0, 512, 96);
+      g.font = '600 52px system-ui, sans-serif';
+      const w = Math.min(500, g.measureText(text).width + 40);
+      g.fillStyle = 'rgba(20,22,26,0.85)';
+      g.beginPath(); g.roundRect((512 - w) / 2, 8, w, 80, 24); g.fill();
+      g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText(text, 256, 50, 480);
+      labelTex.needsUpdate = true;
+    }
+    // a constant size in the view: about 1/14 of the distance wide (readable at 5 m), at least 0.35 m
+    const d = Math.max(1, headWorld(v3).distanceTo(point));
+    const w = Math.max(0.35, d / 14 * 5.3);
+    aimLabel.scale.set(w, w * 96 / 512, 1);
+    aimLabel.position.copy(point).y += 0.35 + w * 0.12;
+  }
 
   // smooth walking: the desktop's capsule walker (physics.js) follows the head; only its displacement moves the
   // rig, so the visitor slides along walls, climbs stairs and steps down / falls, and room-scale movement is free
@@ -184,8 +217,9 @@ export function createXR(ctx, opts = {}) {
     if (cross.visible) cross.position.copy(t.hit).y += 0.01;
     if (s && ok && !aimWasOk) pulse(s, 0.15, 15);      // a light tick when the target becomes valid
     aimWasOk = ok;
+    showAimLabel(ok ? t.point : null);
   }
-  function hideAim() { arc.visible = false; ring.visible = false; cross.visible = false; aimWasOk = false; }
+  function hideAim() { arc.visible = false; ring.visible = false; cross.visible = false; aimWasOk = false; aimLabel.visible = false; }
 
   function teleportTo(point) {
     // keep the head over the target: the head's horizontal offset in the rig moves with it
@@ -407,5 +441,6 @@ export function createXR(ctx, opts = {}) {
     return o;
   }
 
-  return { update, enterAt, teleportTo, setFade, snapTurn, turnBy, locomote, walker, vignette, slots, opts: { stickWalk, smoothTurn, snapDeg, vignetteMax } };
+  return { update, enterAt, teleportTo, setFade, snapTurn, turnBy, locomote, walker, vignette, slots,
+           setAimLabel: fn => { aimLabelFn = fn; }, opts: { stickWalk, smoothTurn, snapDeg, vignetteMax } };
 }

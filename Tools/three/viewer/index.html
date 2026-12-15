@@ -29,6 +29,16 @@
   #tourStops { margin-top: 4px; }
   #tourStops button { font: inherit; color: inherit; background: #2b2f36; border: 1px solid #444; border-radius: 4px; padding: 1px 6px; margin: 2px 2px 0 0; cursor: pointer; }
   #tourStops button.on { background: #3d8bfd; border-color: #9fc3ff; }
+  /* rooms.js: the Rooms list (R; under the VR button's place) and its copy in the help box */
+  #roomList { margin-top: 4px; }
+  #roomList button, #rooms .list button { font: inherit; color: inherit; background: #2b2f36; border: 1px solid #444; border-radius: 4px; padding: 1px 6px; margin: 2px 2px 0 0; cursor: pointer; }
+  #roomList button.on, #rooms .list button.on { background: #3d8bfd; border-color: #9fc3ff; }
+  #rooms { position: fixed; top: 76px; left: 50%; transform: translateX(-50%); z-index: 5; background: rgba(20,22,26,.92);
+           padding: 10px 12px; border-radius: 8px; max-width: min(92vw, 560px); max-height: 80vh; overflow: auto; }
+  #rooms h2 { margin: 0 0 6px; font-size: 15px; display: flex; justify-content: space-between; gap: 16px; }
+  #rooms .close { font: inherit; color: #b8b8b8; background: none; border: 0; cursor: pointer; }
+  #rooms .list { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 4px; }
+  #rooms .list button { margin: 0; padding: 6px 10px; font-size: 14px; text-align: left; }
   /* loading overlay (loading.js): black, title, thumbnail, bar; fades out over 600 ms when the scene is ready */
   #loading { position: fixed; inset: 0; z-index: 50; background: #000; display: flex; flex-direction: column; align-items: center;
              justify-content: center; gap: 12px; text-align: center; opacity: 1; }
@@ -74,11 +84,15 @@
 <div id="qrbox" hidden><b>Open on the Quest</b><canvas></canvas><span></span></div>
 <div id="cross"></div>
 <div id="toast" role="status" aria-live="polite"></div>
+<div id="rooms" hidden role="dialog" aria-label="Rooms"><h2>Rooms <button type="button" class="close" title="Close (R or Esc)">R / Esc ✕</button></h2><div class="list"></div></div>
 <details id="help" open>
   <summary>Controls (?)</summary>
   <div>
-    <kbd>click</kbd> look around &nbsp; <kbd>WASD</kbd> move &nbsp; <kbd>Shift</kbd> run &nbsp; <kbd>E</kbd> go to where you look &nbsp; <kbd>R</kbd> back to start<br>
+    <kbd>click</kbd> look around &nbsp; <kbd>WASD</kbd> move &nbsp; <kbd>Shift</kbd> run &nbsp; <kbd>E</kbd> go to where you look &nbsp; <kbd>R</kbd> rooms (or back to start)<br>
     <kbd>F</kbd> pick up / put down &nbsp; <kbd>T</kbd> put everything back &nbsp; <kbd>V</kbd> options (materials) &nbsp; <kbd>K</kbd> photo &nbsp; <kbd>X</kbd> sound on/off &nbsp; <b>ENTER VR</b>: in a headset
+  </div>
+  <div id="roomList" hidden>
+    Rooms: <kbd>R</kbd> list<br><span></span>
   </div>
   <div id="tourStops" hidden>
     Tour: <kbd>1</kbd>-<kbd>9</kbd> jump &nbsp; <kbd>N</kbd> next &nbsp; <kbd>P</kbd> previous<br><span></span>

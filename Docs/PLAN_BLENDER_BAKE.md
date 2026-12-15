@@ -1668,6 +1668,40 @@ Classroom and Pavilion: unchanged (largest region move 0.002 stop, whole frames 
 `<data_root>\exports\Vol3Blender\scripts_owner\verify\` (table4.txt, bell_kitchen_sheet.png, bell_living_sheet.png,
 mirror_sheet.png, regress\).
 
+**Glow strip and metals (2026-12-15, owner: "fix the kitchen glow strip and the metal reflections").** (1) **The
+metals: a UV bug, not the probes.** The kitchen's oven, sink and hob are slots of SM_Kitchen, whose wood and marble the
+material bake puts into a mesh atlas; the other slots keep their own (UV-mode) bakes and their faces their own UVs in
+the atlas map (`material_bake._smart_uv`, `faces` mask). The mask was set on the polygons before EDIT mode; with every
+vertex selected, the vertex select mode flushed every face back to selected, so the smart project laid out the WHOLE
+mesh and the oven read its 512 px bake at atlas coordinates: its brushed steel came out black, its glass door white,
+the displays gone (TEXCOORD_0 at three oven points against Blender's UVMap: (0.35, 0.45) vs (0.46, 0.54), ...;
+TEXCOORD_1 matched UVMap.001 exactly). Fixed: the mask set in edit mode through bmesh, face select mode (restored
+after); bake version 10; test_smart_uv_mask_blender.py. Vol3 re-exported (blend_weld_unreal\vol3.blend, the owner
+run's; export_owner4). Metals against Cycles, before -> after: kitchen +0.65 / **0.101 -> -0.72 / 0.701** desktop,
++0.12 / 0.094 -> -1.06 / 0.666 Quest; living -0.54 / **0.055 -> -1.36 / 0.690** desktop, -0.83 / 0.058 -> -1.58 /
+0.669 Quest. The content is right now (crop sheets); the level is low, mostly the coffee niche's brushed steel.
+Probes tried and NOT taken, all measured on the fixed export: the kitchen metals pick UE's sphere capture (3.5 m away,
+no parallax) because the Blender room box ends at the counter front (the walkable floor); widening the room boxes to
+the walls (rays from each side, 1 m reach) gives them the room's Cycles panorama: kitchen +1.57 / 0.49, living -0.19
+/ 0.60 (SSIM down in both: the steel frames read white); specular occlusion on: -1.05 / 0.67 and -2.71 / 0.59; probe
+normalisation off: +3.27 / 0.37. Only other regions moving by more than 0.05 stop / 0.01 SSIM: none (all four cameras,
+both tiers; whole frames within 0.01 stop, kitchen whole SSIM 0.794 -> 0.808). Pavilion's trees are mixed atlas meshes
+too (trunk in the atlas, leaves in UV mode): a re-export would lay out only the trunks now (not re-exported here);
+Classroom has no mixed atlas. (2) **The glow strip: not the export.** M_Kitchen_Glow is Principled emission 70 x
+white; the glTF carries it whole (emissiveFactor 1, KHR_materials_emissive_strength 70; no clamp, nothing lost in
+compression), and the Cycles light bake keeps it as an emitter. The region is 15 rows: 11 rows of the cabinet front
+(-0.4 stop) and 4 rows where the eye, from below, grazes the cabinet's underside, the LED's 2 mm metal profile (M_Sink,
+roughness 0.3) and the LED itself (`?wsterm`: the emissive term lights only parts of one pixel row; the lightmap on the
+downward faces is 0.00-0.03; the reflection term 0.1-0.4 where Cycles has 0.7-1.0). Cycles averages scene-linear
+radiance over each pixel and then tone-maps: a 1 px LED of strength 70 and the profile reflecting it and the lit
+backsplash saturate the rows white. three tone-maps in every material's shader, per sample, before the MSAA resolve:
+a sub-pixel emitter is averaged AFTER the tone curve, so it stays a thin grey line. Neither a probe nor the bake can
+carry that; it needs the scene drawn to a half-float target, resolved, then tone-mapped (the whole viewer's output
+path, Quest included): left as an owner decision. Unchanged: -2.45 / 0.511 desktop, -2.76 / 0.444 Quest. Every other
+emissive (lamp glows, the juice's texture) is untouched by this round. Crop sheets:
+`<data_root>\exports\Vol3Blender\scripts_owner\g3\` (metals_kitchen_sheet.png, metals_living_sheet.png,
+glow_strip_sheet.png; rows: reference, before desktop, after desktop, before Quest, after Quest).
+
 **2b. The lightmaps were coarse and broken up (owner).** Three causes, measured on the export's bake (before) and the
 welded scene (after); data, UV layouts, atlas previews and shots in `<data_root>\exports\Vol3Blender\uvcheck\`.
 (a) glTF splits every mesh at its seams: `from_webship.py` now welds every mesh (custom normals kept) and can take

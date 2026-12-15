@@ -4,7 +4,8 @@
 //            meaning, N still works), a list in the help overlay (click = go), ?tour=auto plays the stops in a loop
 //            (?dwell=<s>, default 8) until any key, click or wheel.
 //   VR:      a "Tour" page in the variant menu (variants.js setTour): the stops as buttons + Previous / Next.
-// A jump fades to black in 350 ms, places the visitor, fades back in. Placement: feet on the floor under the stop's
+// A jump fades to black in 350 ms, places the visitor, fades back in (jumperFor: one per viewer, shared with the Rooms
+// list, rooms.js, so a room and a stop never fade over each other). Placement: feet on the floor under the stop's
 // eye (physics.js teleportTarget: walkable + room to stand), else eye height - EYE; facing the stop's direction.
 // On the desktop the camera takes the whole direction (pitch too); in VR the rig only ever turns about the vertical
 // axis (xr.turnBy) so the horizon stays level, then xr.teleportTo keeps the head over the target.
@@ -126,44 +127,21 @@ export function keyAction(code, count, digits) {
 
 // ---- the viewer
 
-// ctx: { renderer, camera, rig, collider, walker: () => walker, xr: () => xr|null, menu (variants.js)|null,
-//        walk?() (leave orbit mode), flash?(text), scaleExposure?(factor) (a stop's exposure_bias), data? (tour.json parsed;
-//        else fetched) }
-export async function createTour(ctx, params = new URLSearchParams()) {
-  const mode = params.get('tour');
-  if (mode === '0' || mode === 'off') return null;
-  let json = ctx.data;
-  if (json === undefined) {
-    try { const r = await fetch('scene/tour.json'); json = r.ok ? await r.json() : null; } catch { json = null; }
-  }
-  const stops = parseStops(json);
-  if (stops.length < 2) return null;                   // one stop (the start alone) is no tour
-
+// The jump, shared by the tour and the rooms (rooms.js): one fader, one veil, one clock per renderer.
+// go(stop, by, done?): fade out, place the visitor at stop ({ position: the EYE, direction }), done(), fade in; a new go()
+// while fading only changes the target. place(stop): at once, no fade, nobody told; at(stop, by): at once, listeners told.
+// onArrive(fn(by, stop)): every arrival, whoever asked.
+// ctx: { renderer, camera, collider, walker: () => walker, xr: () => xr|null, walk?() }
+const jumpers = new WeakMap();
+export function jumperFor(ctx) {
+  if (jumpers.has(ctx.renderer)) return jumpers.get(ctx.renderer);
   const { renderer, camera } = ctx;
   const fader = createFader(FADE_MS);
-  const auto = createAutoplay({ count: stops.length, dwellMs: (Number(params.get('dwell')) || DEFAULT_DWELL_S) * 1000 });
-  const arrivals = [];
-  // the look of the stop the visitor is at: exposure in stops, applied so far; the tint overlay for the white balance
-  let appliedEv = 0;
-  const tint = document.createElement('div');
-  tint.style.cssText = 'position:fixed;inset:0;background:#fff;mix-blend-mode:multiply;opacity:0;pointer-events:none;z-index:3';
-  document.body.appendChild(tint);
-  function applyLook(stop) {
-    const ev = stop.exposure_bias || 0;
-    if (ev !== appliedEv && ctx.scaleExposure) { ctx.scaleExposure(evFactor(ev - appliedEv)); appliedEv = ev; }
-    const g = whiteBalanceGains(stop.white_temperature);
-    tint.style.opacity = g ? '1' : '0';
-    if (g) tint.style.background = `rgb(${g.map(c => Math.round(c * 255)).join(',')})`;
-  }
-  // the visitor starts on the PlayerStart: stop 0 when the export named it "Start" (tour.py START_NAME); else on no stop
-  let index = stops[0].name === 'Start' ? 0 : -1;
-
   // fade: a black div on the desktop, the camera-attached quad + comfort vignette in VR (xr.setFade)
   const veil = document.createElement('div');
   veil.style.cssText = 'position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;z-index:4';
   document.body.appendChild(veil);
   const setFade = a => { veil.style.opacity = String(a); const x = ctx.xr && ctx.xr(); if (x && x.setFade) x.setFade(a); };
-
   const rayDown = new THREE.Raycaster();
   function feetFor(stop) {
     const eye = new THREE.Vector3(...stop.position);
@@ -191,8 +169,65 @@ export async function createTour(ctx, params = new URLSearchParams()) {
       camera.lookAt(camera.position.clone().add(new THREE.Vector3(...stop.direction)));
     }
   }
+  let pending = null;
+  const listeners = [];
+  // the fader's clock: an interval, not requestAnimationFrame, which stops while a headset session runs
+  const timer = setInterval(() => {
+    const f = fader.tick(performance.now());
+    setFade(f.alpha);
+    if (f.arrive != null && pending) {
+      const p = pending;
+      pending = null;
+      place(p.stop);
+      if (p.done) p.done();
+      for (const fn of listeners) fn(p.by, p.stop);
+    }
+  }, 16);
+  const j = {
+    go(stop, by, done) { pending = { stop, by, done }; fader.start(0, performance.now()); },
+    place,
+    at(stop, by) { place(stop); for (const fn of listeners) fn(by, stop); },   // at once (a ?room= link), others told
+    busy: () => fader.busy(),
+    onArrive: fn => listeners.push(fn),
+    dispose() { clearInterval(timer); veil.remove(); jumpers.delete(renderer); },
+  };
+  jumpers.set(renderer, j);
+  return j;
+}
+
+// ctx: { renderer, camera, rig, collider, walker: () => walker, xr: () => xr|null, menu (variants.js)|null,
+//        walk?() (leave orbit mode), flash?(text), scaleExposure?(factor) (a stop's exposure_bias), data? (tour.json parsed;
+//        else fetched) }
+export async function createTour(ctx, params = new URLSearchParams()) {
+  const mode = params.get('tour');
+  if (mode === '0' || mode === 'off') return null;
+  let json = ctx.data;
+  if (json === undefined) {
+    try { const r = await fetch('scene/tour.json'); json = r.ok ? await r.json() : null; } catch { json = null; }
+  }
+  const stops = parseStops(json);
+  if (stops.length < 2) return null;                   // one stop (the start alone) is no tour
+  const { renderer } = ctx;
+  const jumper = jumperFor(ctx);
+  const auto = createAutoplay({ count: stops.length, dwellMs: (Number(params.get('dwell')) || DEFAULT_DWELL_S) * 1000 });
+  const arrivals = [];
+  // the look of the stop the visitor is at: exposure in stops, applied so far; the tint overlay for the white balance
+  let appliedEv = 0;
+  const tint = document.createElement('div');
+  tint.style.cssText = 'position:fixed;inset:0;background:#fff;mix-blend-mode:multiply;opacity:0;pointer-events:none;z-index:3';
+  document.body.appendChild(tint);
+  function applyLook(stop) {
+    const ev = stop.exposure_bias || 0;
+    if (ev !== appliedEv && ctx.scaleExposure) { ctx.scaleExposure(evFactor(ev - appliedEv)); appliedEv = ev; }
+    const g = whiteBalanceGains(stop.white_temperature);
+    tint.style.opacity = g ? '1' : '0';
+    if (g) tint.style.background = `rgb(${g.map(c => Math.round(c * 255)).join(',')})`;
+  }
+  // the visitor starts on the PlayerStart: stop 0 when the export named it "Start" (tour.py START_NAME); else on no stop
+  let index = stops[0].name === 'Start' ? 0 : -1;
+
   function arrive(i, instant) {
-    place(stops[i]);
+    if (instant) jumper.place(stops[i]);
     applyLook(stops[i]);
     index = i;
     auto.arrived(performance.now(), i);
@@ -200,25 +235,26 @@ export async function createTour(ctx, params = new URLSearchParams()) {
     mark();
     for (const f of arrivals) f(i);
   }
+  // another jump (a room, rooms.js) leaves the tour: no stop, the scene's own look, no autoplay
+  jumper.onArrive(by => {
+    if (by === 'tour') return;
+    applyLook({}); index = -1; auto.stop(); mark();
+    for (const f of arrivals) f(-1);
+  });
 
   function goTo(i) {
     if (!(i >= 0 && i < stops.length)) return false;
-    fader.start(i, performance.now());
+    jumper.go(stops[i], 'tour', () => arrive(i));
     return true;
   }
   const next = () => goTo((index + 1) % stops.length);
   const prev = () => goTo(index <= 0 ? stops.length - 1 : index - 1);
 
-  // the fader's clock: an interval, not requestAnimationFrame, which stops while a headset session runs
-  function tick() {
-    const now = performance.now();
-    const f = fader.tick(now);
-    setFade(f.alpha);
-    if (f.arrive != null) arrive(f.arrive);
-    const n = auto.tick(now, fader.busy());
+  // the autoplay's clock (the fade has its own, jumperFor)
+  const timer = setInterval(() => {
+    const n = auto.tick(performance.now(), jumper.busy());
     if (n >= 0) goTo(n);
-  }
-  const timer = setInterval(tick, 16);
+  }, 16);
 
   // ---- the help overlay's list (index.html #tourStops)
   const listEl = document.getElementById('tourStops');
@@ -262,7 +298,7 @@ export async function createTour(ctx, params = new URLSearchParams()) {
       if ('go' in a) api.goTo(a.go); else if (a.next) api.next(); else api.prev();
       return true;
     },
-    dispose() { clearInterval(timer); veil.remove(); tint.remove(); },
+    dispose() { clearInterval(timer); tint.remove(); },
   };
   if (ctx.menu && ctx.menu.setTour) ctx.menu.setTour(api);
 

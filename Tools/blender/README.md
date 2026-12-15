@@ -41,7 +41,10 @@ duplicate (`webship_export/material_bake.py`, rules in its docstring):
   the atlas (random alpha per leaf: the jacaranda and pine went to Unreal as translucent glass) and a hedge's metre-scale
   UV noise as four blobs over the whole hedge;
 - only the mesh-mode slots go into a mesh's atlas: a UV-mode or Principled slot of the same mesh (a tree's leaves next to
-  a trunk that needs the atlas) keeps its own material, and its faces their own UVs in the atlas map (`slots_in_atlas`);
+  a trunk that needs the atlas) keeps its own material, and its faces their own UVs in the atlas map (`slots_in_atlas`;
+  the smart project selects only the atlas' faces, in edit mode, in face select mode: before bake version 10 the mask
+  was lost on the way into edit mode and every face was laid out again, so Vol3's oven, sink and hob read their own
+  bakes at atlas coordinates);
 - an atlas whose smart project covers less than 35 % of its square (one long island: a 100 m hedge took 8-10 %) is laid
   out again by Blender's Lightmap Pack, a face an island (`uv_method`, `uv_cover` in the report; meshes up to 20 k faces);
 - view-dependent coordinates (Texture Coordinate Camera / Window / Reflection: an artist's camera-space noise varying a
@@ -392,6 +395,7 @@ python Tools/blender/tests/test_veg_place.py                                    
 python Tools/three/tests/test_veg_volume.py                                             # vegvolume plan / stamp, no Blender
 blender -b -Y --factory-startup --python Tools/blender/tests/test_veg_volume_blender.py  # the volume, sun visibility, vertex occlusion
 blender -b -Y --factory-startup --python Tools/blender/tests/test_material_bake_veg.py  # atlas UVs, ribbons, mixed slots, view / UV attributes
+blender -b -Y --factory-startup --python Tools/blender/tests/test_smart_uv_mask_blender.py  # a mixed mesh's other slots keep their UVs
 ```
 
 ## Prim paths

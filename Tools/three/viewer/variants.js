@@ -10,7 +10,8 @@
 // A second page, "Tour" (the stops of tour.js as buttons + Previous / Next), is added by setTour(), a third, "Lights"
 // (light_layers.js: per switch a toggle + 0 / 50 / 100 %, then All on / All off), by setLights(), a fourth, "Scenes"
 // (light_layers.js lighting scenarios: one button per scenario, the real bake first), by setScenes(); a tab row above
-// each page switches between them when there is more than one.
+// each page switches between them when there is more than one. setPage() adds the others (Glass, Photo, Sound, Credits;
+// Rooms, rooms.js, first: its tab leads and the menu opens on it).
 import * as THREE from 'three';
 
 // GAP / ROW - BTN_H >= 12 mm between buttons (Meta hands UI: minimum spacing between adjacent targets)
@@ -139,7 +140,10 @@ export function createVariants(ctx, data, opts = {}) {
   // pages added by setPage() (Glass, Photo): key -> { def, panel, buttons, H, ... }; their tabs follow the built-in ones
   const custom = new Map();
   const TAB_TEXT = { options: 'Options', tour: 'Tour', lights: 'Lights', scenes: 'Scenes' };
-  const pages = () => [model.length && 'options', tour && 'tour', lights && 'lights', scenes && 'scenes', ...custom.keys()].filter(Boolean);
+  // a page added with def.first (Rooms, rooms.js) comes before the built-in ones: where a visitor goes first
+  const firsts = () => [...custom].filter(([, c]) => c.def.first).map(([k]) => k);
+  const pages = () => [...firsts(), model.length && 'options', tour && 'tour', lights && 'lights', scenes && 'scenes',
+                       ...[...custom.keys()].filter(k => !custom.get(k).def.first)].filter(Boolean);
   const PAGE = () => ({ options: [panel, buttons, H], tour: [tourPanel, tourButtons, tourH], lights: [lightsPanel, lightButtons, lightsH],
                         scenes: [scenesPanel, sceneButtons, scenesH],
                         ...Object.fromEntries([...custom].map(([k, c]) => [k, [c.panel, c.buttons, c.H]])) });
@@ -308,8 +312,9 @@ export function createVariants(ctx, data, opts = {}) {
     return true;
   }
 
-  // ---- generic page (Glass, Photo): def = { tab, title, items: () => [{ id, label }], cols?, selected?(id), disabled?(id),
-  // press(id) -> bool, status?: () => text under the buttons, picture?: { canvas, size, has() } (a QR code), onChange(cb) }.
+  // ---- generic page (Glass, Photo, Rooms): def = { tab, title, items: () => [{ id, label }], cols?, selected?(id), disabled?(id),
+  // press(id) -> bool, status?: () => text under the buttons, picture?: { canvas, size, has() } (a QR code), onChange(cb),
+  // first?: true (its tab first, and the page the menu opens on) }.
   // The button count is fixed when the page is added (def.max); items() may return fewer. Returns { refresh }.
   function setPage(key, def) {
     if (custom.has(key) || !def) return null;
@@ -344,6 +349,7 @@ export function createVariants(ctx, data, opts = {}) {
       c.panel.add(c.picMesh);
     }
     custom.set(key, c);
+    if (def.first) page = key;
     ctx.scene.add(c.panel);
     c.refresh = () => {
       if (c.statusMesh) {
@@ -400,6 +406,8 @@ export function createVariants(ctx, data, opts = {}) {
   return {
     model, select, panel, setTour, setLights, setScenes, setPage,
     visible: () => isOpen,
+    // the visitor was moved (a room jump, rooms.js): an open panel comes along, in front of them again
+    follow() { if (isOpen && lastCamera) place(lastCamera, true); },
     toggle(camera, open = !isOpen) {
       isOpen = open; sync();
       if (!open) { hovered.clear(); redraw(); return; }

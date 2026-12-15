@@ -47,10 +47,12 @@ Vol3; everything is in PLAN_BLENDER_BAKE.md "Vol3 with the owner's render settin
 the scene's render settings (preset "scene", the default, shown in the add-on panel); the over-bright bounces were the bake
 copies losing every face's material slot; the lavender table was the material bake clearing a shared texture; glTF meshes
 are welded in from_webship.py and Unreal's lightmap channel is used; an automatic per-tier lightmap budget; specular
-occlusion off with Cycles panoramas; mirrors found (planar reflection behind ?bmirrors=1: shows the garden); a stale-bake
+occlusion off with Cycles panoramas; mirrors found (planar reflection on the desktop tier, -0.16 stop against Cycles); a stale-bake
 fix when the export's UV layouts change. Vol3 Cycles route now closer than Lightmass on all four cameras (whole -0.09 to
-+0.14 stop, SSIM 0.78-0.83). Open: the Quest lightmap set (owner decision), the pendants, the metals' reflections, the
-Blender planar mirror, the Pavilion .blend changed after X1 (hedges gone).
++0.14 stop, SSIM 0.78-0.83). Pendants (desktop kitchen +0.24, living -0.36) and the Blender
+planar mirror fixed 2026-12-15 (PLAN_BLENDER_BAKE.md "Pendants, mirror, probes: verification"). Open: the Quest tier's
+pendants (UE look, -1.0 / -1.6) and bedroom mirror (probe, -2.0; a planar costs one more scene render), owner to weigh;
+the metals' reflections; the Pavilion .blend changed after X1 (hedges gone).
 
 ## Read first: state at the end of 2026-12-14 (Blender scenes baked in Cycles)
 

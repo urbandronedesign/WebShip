@@ -153,4 +153,10 @@ test('autoProbes: a cell holding only a strip of floor along a wall gets its pro
   assert.ok(p, 'one probe');
   assert.ok(p.position.x >= 0 && p.position.x <= 1, `over the strip: x ${p.position.x}`);
   assert.ok(Math.abs(p.position.y - 1.2) < 1e-6);
+  // a cell with floor under its centre keeps the centre (the kitchen's and living room's probes: moving them to a
+  // triangle centre turned their metals' reflections 1.4 to 2.8 stops darker)
+  const full = new THREE.Mesh(new THREE.PlaneGeometry(4, 4, 1, 1).rotateX(-Math.PI / 2).translate(2, 0, 2));
+  full.updateMatrixWorld();
+  const [q] = autoProbes(full, null, { cell: 4, maxProbes: 10 });
+  assert.ok(Math.abs(q.position.x - 2) < 1e-6 && Math.abs(q.position.z - 2) < 1e-6, `at the centre: ${q.position.toArray()}`);
 });

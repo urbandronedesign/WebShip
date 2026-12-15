@@ -1633,11 +1633,40 @@ its mirror worked. Found by painting the reflector green (drawn) and filling its
 seen): the draw, not the reflection, failed; then per-mesh `gl.getError()`. The reflector now shares `LOOK_UNIFORMS`
 (as particles.js does), and a Blender mirror's overlay colour is its base colour / 2 (three's blendOverlay doubles
 below mid-grey: the UE route's 0xd8d8d8 is x 1.37, +0.46 stop; M_Mirror is white, so 1:1). Mirror region against
-Cycles: -0.03 stop on both tiers (planar +0.49 with the old tint; the probe reflection -1.86 desktop / -2.02 Quest).
-On by default (`?bmirrors=0` leaves them to the probes); the diagonal edge seen in the render target while debugging (both
-routes) lies outside the part the mirror samples;
+Cycles: -0.03 stop on both tiers (planar +0.49 with the old tint; the probe reflection -1.86 desktop / -2.02 Quest),
+SSIM 0.61: Cycles blurs M_Mirror by its roughness (0.098), the planar was sharp. The reflection's render target is now
+sized by the roughness (`mirrorRes`: 1024 x 0.025 / roughness, a power of two, 128..1024; magnified bilinearly, it is the
+cheap blur; 256 here): **-0.16 stop, SSIM 0.770** (512: -0.05 / 0.66; 128: -0.33 / 0.85). The reflection is skipped while
+no ray from the eye reaches the mirror through the collision mesh (`mirrorSeen`): in the living room, where the mirror
+is in the frustum behind two walls, it had cost one more render of the apartment, transmission pass included (desktop
+CPU 3.1 -> 9.3 ms; now 3.3). **Desktop tier: on by default; Quest tier: the probes** (`?bmirrors=0|1` forces): at the
+Quest tier on the RTX the bedroom view goes from GPU 0.32 / CPU 0.4 ms to 1.33 / 2.5 ms (mirror -0.16 / 0.773; measured
+outside VR, on a desktop GPU: the headset not measured). The diagonal edge seen in the render target while debugging (both routes) lies outside
+the part the mirror samples;
 mirrors.js also skips glass now (Cycles glass is drawn as a metal-1 white mirror), and main.js logs the planar mirrors. Tests: test_probe_place (pure), test_probes_blender (a wall mirror found, a chrome
 ball not), test_blender_probes (staleness).
+
+**Pendants, mirror, probes: verification (2026-12-15, owner: "fix the pendant glass ... repair the mirror").** (1) The
+pendant bells: the glass marker built from the sidecar (cycles_lightmaps.mjs `injectGlass`) sent them to the linear
+Cycles composite, but they load as `MeshStandardMaterial` (no KHR extension), where three ignores `transmission`: the
+view behind read black (lamps -1.5 to -1.8 stops). Now made physical first (THREE_VIEWER.md section 8). Desktop lamps
+against Cycles: kitchen -1.77 -> **+0.24**, living -1.76 -> **-0.36** (its floor lamp, not glass, -0.47; its two bell
+boxes -0.09 / -0.49). Quest tier unchanged (-0.96 / -1.61): it keeps the marker's UE look; the linear composite there
+(`?glasslinear=1`) reads +0.32 / -0.31 but doubles the draw calls (kitchen 89 -> 176) and the RTX GPU time 0.27 -> 1.38
+ms; blended in display space it reads +1.24 / +0.61; compensating the blend with the probe's view through the glass
+failed (the probe sees the glowing bells themselves). Two interfaces (the back face's reflection) brightened the kitchen
+to +0.61: not taken. (2) The automatic probe over its nearest floor point (taken for the bedroom mirror) also moved the
+kitchen's and living room's probes, whose cell centres stand over the island and the sofa: metals -0.74 / -2.96 stops
+(were +0.65 / -0.54). Now only a cell centre outdoors (no ceiling above it in the collision mesh) moves: metals back
+exactly. (3) The mirror: above. **Region table** (stops / SSIM against reference_owner; before = main fdc5729's viewer
+on today's export, after = this branch): every region of the four cameras within 0.05 stop / 0.01 SSIM of before
+except: kitchen lamps -1.77/0.480 -> +0.24/0.539, living lamps -1.76/0.355 -> -0.36/0.390 (desktop; better), bedroom
+mirror +0.27/0.726 -> -0.16/0.770 desktop (the "before" was the probe's capture of the sky, a blue-grey panel), bedroom
+mirror Quest +0.27/0.767 -> **-2.01/0.424** and its whole frame +0.37/0.775 -> -0.41/0.749 (the probe now in the room,
+no planar on that tier; with `?bmirrors=1` -0.16/0.773 and -0.10/0.788), kitchen glow strip Quest -2.71 -> -2.77.
+Classroom and Pavilion: unchanged (largest region move 0.002 stop, whole frames within 0.001). Data and crop sheets:
+`<data_root>\exports\Vol3Blender\scripts_owner\verify\` (table4.txt, bell_kitchen_sheet.png, bell_living_sheet.png,
+mirror_sheet.png, regress\).
 
 **2b. The lightmaps were coarse and broken up (owner).** Three causes, measured on the export's bake (before) and the
 welded scene (after); data, UV layouts, atlas previews and shots in `<data_root>\exports\Vol3Blender\uvcheck\`.

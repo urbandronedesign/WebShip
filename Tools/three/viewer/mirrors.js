@@ -39,7 +39,39 @@ export function mirrorTint(planar, material) {
   return new THREE.Color(0xd8d8d8);
 }
 
-export async function addMirrors(scene, visual, planars, WGPU) {
+// the reflection's resolution: a Blender mirror is as rough as its material (Cycles blurs it by its GGX lobe; Vol3's
+// M_Mirror 0.098), and a smaller render target, magnified bilinearly, is the cheap blur: 1024 x 0.025 / roughness,
+// down to a power of two, 128..1024. Vol3's bedroom mirror at 256: SSIM 0.61 -> 0.77 against Cycles (-0.16 stop; 128
+// blurs past it, -0.33). UE's planar actors keep 1024 (`res`: ?mirrorres= forces every mirror's)
+export function mirrorRes(planar, material, res = null) {
+  if (res > 0) return res;
+  if (!(planar && planar.source === 'blender' && material && material.roughness > 0.025)) return 1024;
+  const r = Math.max(128, Math.min(1024, 1024 * 0.025 / material.roughness));
+  return 2 ** Math.floor(Math.log2(r));
+}
+
+// the five points a mirror is seen by (world): its centre and its corners inset by 10 %
+export function mirrorSamples(centre, x, y, w, h) {
+  const out = [centre.clone()];
+  for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) out.push(centre.clone().addScaledVector(x, 0.4 * w * sx).addScaledVector(y, 0.4 * h * sy));
+  return out;
+}
+const seenRay = new THREE.Raycaster();
+seenRay.firstHitOnly = true;
+// does a straight line from the eye reach one of the points (nothing in the collision mesh before it, 5 cm slack: the
+// mirror's own wall is in the collision mesh)?
+export function mirrorSeen(collider, eye, pts) {
+  for (const p of pts) {
+    const d = p.clone().sub(eye), len = d.length();
+    if (len < 1e-3) return true;
+    seenRay.set(eye, d.divideScalar(len)); seenRay.far = len;
+    const hit = seenRay.intersectObject(collider, false)[0];
+    if (!hit || hit.distance >= len - 0.05) return true;
+  }
+  return false;
+}
+
+export async function addMirrors(scene, visual, planars, WGPU, { res = null, collider = null } = {}) {
   const added = [];
   for (const planar of planars || []) {
     const found = findMirror(visual, planar);
@@ -63,12 +95,24 @@ export async function addMirrors(scene, visual, planars, WGPU) {
       obj = new THREE.Mesh(geom, mat);
     } else {
       const { Reflector } = await import('three/addons/objects/Reflector.js');
-      obj = new Reflector(geom, { textureWidth: 1024, textureHeight: 1024, color: mirrorTint(planar, mesh.material), clipBias: 0.003 });
+      const n = mirrorRes(planar, mesh.material, res);
+      obj = new Reflector(geom, { textureWidth: n, textureHeight: n, color: mirrorTint(planar, mesh.material), clipBias: 0.003 });
       // the Reflector's ShaderMaterial tone-maps (<tonemapping_fragment>): under a Blender look that is CustomToneMapping,
       // whose LUT (look.js) only ShaderLib materials carry. Without it the sampler3D stayed on texture unit 0 with
       // tDiffuse, WebGL refused every draw ("two textures of different types use the same sampler location") and the
       // mirror showed what lies behind its hidden surface: Vol3's bedroom mirror was the garden (-2.3 stops)
       Object.assign(obj.material.uniforms, LOOK_UNIFORMS);
+      // the reflection is rendered whenever the mirror is in the frustum, walls or not: Vol3's bedroom mirror cost the
+      // living room (where it is behind two walls) one more render of the apartment, transmission pass included (CPU
+      // 3.1 -> 9.3 ms on the desktop). Skipped while no ray from the eye reaches the mirror (its centre and four inset
+      // corners against the collision mesh); the last reflection stays, and the first frame it is seen renders again
+      if (collider) {
+        const render = obj.onBeforeRender, pts = mirrorSamples(front, localX, localY, w, h);
+        obj.onBeforeRender = function (renderer, sc, camera, ...rest) {
+          if (!mirrorSeen(collider, camera.getWorldPosition(new THREE.Vector3()), pts)) return;
+          return render.call(this, renderer, sc, camera, ...rest);
+        };
+      }
     }
     obj.position.copy(front); obj.quaternion.copy(q);
     obj.raycast = () => {};

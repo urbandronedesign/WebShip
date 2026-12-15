@@ -1033,10 +1033,13 @@ async function main() {
       if (probes.length && !start.deferProbes) await captureAllProbes();
       // planar mirrors at UE's PlanarReflection actors (after the probe capture: no mirror inside the cube maps)
       // plus a Blender scene's own mirrors (probes_blender.json "planar": flat, smooth, metallic surfaces the add-on
-      // found, Docs/PLAN_BLENDER_BAKE.md "Vol3 with the owner's render settings"); ?bmirrors=0 leaves them to the probes.
-      // Vol3's bedroom mirror: -0.03 stop against Cycles on both tiers (the probe's reflection: -1.9 / -2.0)
-      const bPlanar = params.get('bmirrors') !== '0' && bp && bp.planar ? bp.planar : [];
-      if (params.get('mirrors') !== '0') mirrors = await addMirrors(scene, visual, [...(probeData.planar || []), ...bPlanar], WGPU);
+      // found, Docs/PLAN_BLENDER_BAKE.md "Vol3 with the owner's render settings"): on the desktop tier; the Quest tier keeps
+      // the probes (one more scene render whenever the mirror is in the frustum, walls or not: Vol3 +1.1 ms GPU on the
+      // RTX at the bedroom, +1.4 ms in the living room where it is hidden). ?bmirrors=0|1 forces. Vol3's bedroom mirror:
+      // -0.03 stop against Cycles (the probe's reflection: -1.9 desktop / -2.0 Quest)
+      const bOn = params.get('bmirrors') ? params.get('bmirrors') !== '0' : DEVICE_TIER !== 'quest';
+      const bPlanar = bOn && bp && bp.planar ? bp.planar : [];
+      if (params.get('mirrors') !== '0') mirrors = await addMirrors(scene, visual, [...(probeData.planar || []), ...bPlanar], WGPU, { res: Number(params.get('mirrorres')) || null, collider });
       if (mirrors.length) console.log(`[webship] planar mirrors: ${mirrors.map(m => `${m.name} on ${m.hidden.name} (${m.material}, ${m.width} x ${m.height} m)`).join('; ')}`);
     }
     if (unlitSun || scenarioSun) await measureFill();

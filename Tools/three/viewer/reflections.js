@@ -253,14 +253,25 @@ export function autoProbes(walkable, collider, { cell = null, maxProbes = 24, ey
   }
   const ray = new THREE.Raycaster(), up = new THREE.Vector3(0, 1, 0), down = new THREE.Vector3(0, -1, 0), out = [];
   ray.firstHitOnly = true;
-  // the centre of a cell on its own floor: the floor point nearest the centre, ITS x / z as well as its y. The cell's
-  // own centre can lie past the building's wall (a cell that holds a strip of floor along an outer wall): captured
-  // there, out in the void, the probe saw the sky backdrop, and Vol3's bedroom mirror reflected it as a blue-grey panel
+  // the centre of a cell on its own floor: at the cell centre (y: the floor point nearest it) while that centre is
+  // indoors, else at that floor point, ITS x / z as well. The cell's own centre can lie past the building's wall (a cell
+  // that holds a strip of floor along an outer wall): captured there, out in the void, the probe saw the sky backdrop,
+  // and Vol3's bedroom mirror reflected it as a blue-grey panel. Indoors = a ceiling above it (the collider), or, with
+  // no collider, floor under it. Moving EVERY probe to its nearest floor point moved the kitchen's and living room's
+  // too (their centres over the island and the sofa, not walkable floor): their metals -1.4 to -2.8 stops
+  const inRay = new THREE.Raycaster();
+  inRay.firstHitOnly = true;
+  const indoors = (x, y, z, floorY) => {
+    if (collider) { inRay.set(new THREE.Vector3(x, y, z), new THREE.Vector3(0, 1, 0)); inRay.far = maxHeight; return !!inRay.intersectObject(collider, false)[0]; }
+    inRay.set(new THREE.Vector3(x, y, z), new THREE.Vector3(0, -1, 0)); inRay.far = eye + 0.5;
+    const hit = inRay.intersectObject(walkable, false)[0];
+    return !!hit && Math.abs(hit.point.y - floorY) < 0.5;
+  };
   const centreOf = e => {
     const s = e.size, cx = (e.ix + 0.5) * s, cz = (e.iz + 0.5) * s;
     let best = e.pts[0], bd = Infinity;
     for (const p of e.pts) { const d = (p.x - cx) ** 2 + (p.z - cz) ** 2; if (d < bd) { bd = d; best = p; } }
-    return new THREE.Vector3(best.x, best.y + eye, best.z);
+    return indoors(cx, best.y + eye, cz, best.y) ? new THREE.Vector3(cx, best.y + eye, cz) : new THREE.Vector3(best.x, best.y + eye, best.z);
   };
   // cells whose probe point another probe source already covers (Blender's probes: their influence boxes) get none: the
   // grid only fills what they leave (Docs/PLAN_BLENDER_BAKE.md L5(b))

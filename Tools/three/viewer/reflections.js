@@ -253,13 +253,14 @@ export function autoProbes(walkable, collider, { cell = null, maxProbes = 24, ey
   }
   const ray = new THREE.Raycaster(), up = new THREE.Vector3(0, 1, 0), down = new THREE.Vector3(0, -1, 0), out = [];
   ray.firstHitOnly = true;
-  // the centre of a cell on its own floor: the floor point nearest the centre (a cell centre over a hole would see
-  // nothing useful, and its y is the floor's there)
+  // the centre of a cell on its own floor: the floor point nearest the centre, ITS x / z as well as its y. The cell's
+  // own centre can lie past the building's wall (a cell that holds a strip of floor along an outer wall): captured
+  // there, out in the void, the probe saw the sky backdrop, and Vol3's bedroom mirror reflected it as a blue-grey panel
   const centreOf = e => {
     const s = e.size, cx = (e.ix + 0.5) * s, cz = (e.iz + 0.5) * s;
     let best = e.pts[0], bd = Infinity;
     for (const p of e.pts) { const d = (p.x - cx) ** 2 + (p.z - cz) ** 2; if (d < bd) { bd = d; best = p; } }
-    return new THREE.Vector3(cx, best.y + eye, cz);
+    return new THREE.Vector3(best.x, best.y + eye, best.z);
   };
   // cells whose probe point another probe source already covers (Blender's probes: their influence boxes) get none: the
   // grid only fills what they leave (Docs/PLAN_BLENDER_BAKE.md L5(b))

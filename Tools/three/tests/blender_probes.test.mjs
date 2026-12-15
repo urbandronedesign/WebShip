@@ -142,3 +142,15 @@ test('score_regions: identical = SSIM 1 / 0 stops; half the light = -1 stop; reg
   assert.equal(median([3, 1, 2]), 2);
   assert.equal(rectIndices([[0, 0, 2, 2]], 4, 4).length, 4);
 });
+
+test('autoProbes: a cell holding only a strip of floor along a wall gets its probe over that floor, not at the cell centre', () => {
+  // a 1 m strip of floor at x 0..1 in a 4 m cell: the centre (x 2) is past the wall, out of the building (Vol3's bedroom
+  // mirror reflected such a probe's capture of the sky backdrop: a blue-grey panel)
+  const g = new THREE.PlaneGeometry(1, 4, 2, 8).rotateX(-Math.PI / 2).translate(0.5, 0, 2);
+  const walkable = new THREE.Mesh(g);
+  walkable.updateMatrixWorld();
+  const [p] = autoProbes(walkable, null, { cell: 4, maxProbes: 10 });
+  assert.ok(p, 'one probe');
+  assert.ok(p.position.x >= 0 && p.position.x <= 1, `over the strip: x ${p.position.x}`);
+  assert.ok(Math.abs(p.position.y - 1.2) < 1e-6);
+});

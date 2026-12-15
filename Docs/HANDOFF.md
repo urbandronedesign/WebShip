@@ -33,6 +33,18 @@ for WebShip, and where things stand (pushed: main 8e4baa7 and 20c392f):
   SUITE_1, TMSpike and webproject: all Succeeded for 61469031, no compiler warning. Every 5.9 project here is on the
   new build.
 
+## Read first: Vol3 with the owner's render settings (2026-12-15, branch of agent a7dea545, not merged)
+
+The owner: "i want my rendering prefs for the baking and they should be exposed in the plugin". Done and measured on
+Vol3; everything is in PLAN_BLENDER_BAKE.md "Vol3 with the owner's render settings" (steps 1-6). In short: the bake uses
+the scene's render settings (preset "scene", the default, shown in the add-on panel); the over-bright bounces were the bake
+copies losing every face's material slot; the lavender table was the material bake clearing a shared texture; glTF meshes
+are welded in from_webship.py and Unreal's lightmap channel is used; an automatic per-tier lightmap budget; specular
+occlusion off with Cycles panoramas; mirrors found (planar reflection behind ?bmirrors=1: shows the garden); a stale-bake
+fix when the export's UV layouts change. Vol3 Cycles route now closer than Lightmass on all four cameras (whole -0.09 to
++0.14 stop, SSIM 0.78-0.83). Open: the Quest lightmap set (owner decision), the pendants, the metals' reflections, the
+Blender planar mirror, the Pavilion .blend changed after X1 (hedges gone).
+
 ## Read first: state at the end of 2026-12-14 (Blender scenes baked in Cycles)
 
 The Blender route is the current work. Its plan, decisions and every measured step are in

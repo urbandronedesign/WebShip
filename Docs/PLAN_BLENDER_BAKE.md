@@ -1672,6 +1672,36 @@ not ok), so another method lays it out (smart project: 44 islands, none collapse
 bake-vs-passes comparison, where the window region is glass (a non-receiver, drawn with its own material in lit_view):
 in the viewer the same regions read -0.23 / -0.19 / +0.16 (start, kitchen, bedroom), the blinds 0.00 / -0.16 / +0.32.
 
+**6. Rebuilt and compared (2026-12-15).** The whole Cycles route on the welded scene (`blend_weld_unreal`, owner's render
+settings, Unreal's lightmap channel, preset scene, budget auto), scored against `reference_owner` (median stops / SSIM,
+desktop; Quest within 0.02 stop except where noted; tables per region in `<data_root>\exports\Vol3Blender\compare_owner\`):
+
+| camera | Lightmass route | Cycles before | Cycles after |
+| --- | --- | --- | --- |
+| start | +0.75 / 0.793 | +1.24 / 0.738 | +0.04 / 0.833 |
+| kitchen (CameraActor2) | +0.45 / 0.767 | +1.09 / 0.693 | +0.02 / 0.786 |
+| living (CameraActor4) | +0.41 / 0.784 | +0.74 / 0.703 | -0.09 / 0.834 |
+| bedroom (CameraActor8) | +0.44 / 0.775 | -0.60 / 0.737 | +0.14 / 0.780 (Quest +0.35 / 0.784) |
+
+The Cycles route is now the closer one on every camera. Left: the kitchen pendants (+1.3), the metals' SSIM (0.05-0.10:
+level right, the reflection's content not), the living room's wardrobe (-0.9), the glow strip (-2.4, an emissive the
+viewer under-draws), small props at start (-0.6). Download 153.4 -> 157.4 MB (the lightmaps 4 x 2048 + tiny); bake 177 s
+-> 324 s (1024 spp, the owner's samples). Regressions: Classroom -0.078 / 0.7895 -> -0.073 / 0.8032 (bake 91 -> 125 s, 1
+-> 2 atlases). Pavilion against the X1 numbers is confounded: the .blend was saved again after X1 (2026-12-14 12:03, 351
+MB against 384) and its 9 hedges are gone from it, so their nodes stay on the unlit fill (terrace hedges +1.98, SSIM 0.876
+-> 0.83). On today's file, main's code against this branch: approach 0.781 -> 0.788, garden 0.796 -> 0.808, terrace
+0.828 -> 0.831, pool view 0.725 -> 0.721 (Quest 0.663 -> 0.664); bake 641 -> 1266 s (3 -> 6 atlases: the automatic budget,
+19 M texels, 160 MB resident with the sun mask on the desktop tier; the derived Quest tier is over its 64 MB cap at the
+floors, 72 MB, now said in bake.json and as a warning).
+
+**Owner decision needed: the Quest lightmap set.** The bake records the Quest allocation (res_quest, density.tiers) but one
+lightmap set ships to both tiers today (scene_c/; the HD tier is opt-in, and lightmaps "never resize" between tiers).
+Shipping a separate Quest set means either (a) turning the web tiers on for Blender scenes (a second scene folder for the
+desktop, more disk / upload) with cycles_lightmaps.mjs writing the derived Quest atlases and compress.mjs swapping them
+per tier (merge_static / instancing carry per-node lightmap attributes that would need the same swap), or (b) one export
+with both sets, the viewer choosing by tier (both downloaded unless the textures load lazily). Until then the shipped set is
+the desktop allocation: Vol3 42.7 MB resident (under 64), the Pavilion 160 MB (over).
+
 ## 7. Risks
 
 - **Bake time.** Per-object Cycles bakes with high samples on hundreds of placements: mitigated by density bands,

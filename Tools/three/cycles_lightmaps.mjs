@@ -370,9 +370,22 @@ export const MI_LEAF = /^MI_(.+?)(_\d+_TwoSided)?$/;
 export function injectGlass(json, glassByLeaf) {
   let n = 0;
   for (const m of json.materials || []) {
-    const k = m.extras && m.extras.webship_glass;
-    const leaf = (MI_LEAF.exec(m.name || '') || [])[1];
-    if (!k || typeof k !== 'object' || !leaf || !glassByLeaf || !glassByLeaf[leaf]) continue;
+    let k = m.extras && m.extras.webship_glass;
+    // the USD prim's leaf: Unreal names the instance MI_<leaf>, or keeps a leaf already named MI_... (Vol3)
+    const bare = String(m.name || '').replace(/_\d+_TwoSided$/, '');
+    const leaf = [(MI_LEAF.exec(m.name || '') || [])[1], bare].find(l => l && glassByLeaf && glassByLeaf[l]);
+    if (!leaf) continue;
+    if (!k || typeof k !== 'object') {
+      // a Blender glass the Unreal intake did not make a WebShip glass (usd_glass.py takes Principled transmission; a
+      // thin Mix(Fresnel, Transparent, Glossy) stays a translucent instance): its marker made here, so the viewer
+      // draws it as glass (Vol3's pendant bells: the heuristic clear look reflected the kitchen probe unscaled)
+      if (m.alphaMode !== 'BLEND') continue;
+      const r = glassByLeaf[leaf];
+      const bc = (m.pbrMetallicRoughness && m.pbrMetallicRoughness.baseColorFactor) || [1, 1, 1, 1];
+      k = { v: 1, ior: r.factor && r.factor.ior ? r.factor.ior : (r.ior || 1.5), tint: r.tint || bc.slice(0, 3),
+            double_sided: !!m.doubleSided, opacity: bc[3] ?? 0.05, fresnel: 1, specular: 0.5, from: 'cycles_lightmaps' };
+      m.extras = Object.assign(m.extras || {}, { webship_glass: k });
+    }
     k.cycles = glassByLeaf[leaf];
     n++;
   }

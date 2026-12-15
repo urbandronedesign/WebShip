@@ -103,6 +103,7 @@ GLASS_OPTS.marker = params.get('glassmarker') !== '0';
 // ?glasscycles=0: a Blender scene's glass by the marker's UE look instead of Cycles' response (transparency.js glassResponse)
 GLASS_OPTS.cycles = params.get('glasscycles') !== '0';
 GLASS_OPTS.blend = params.get('glasscycles') === 'blend';
+if (Number(params.get('glassm2')) >= 0 && params.get('glassm2') !== null) GLASS_OPTS.minM2 = Number(params.get('glassm2'));
 // ?glasslinearres=<0.25..1>: the transmission pass's resolution (three's transmissionResolutionScale), for its cost
 if (!WGPU && Number(params.get('glasslinearres')) > 0) renderer.transmissionResolutionScale = Math.min(1, Math.max(0.25, Number(params.get('glasslinearres'))));
 // the DEVICE's tier (a headset, phone or software renderer = quest; ?tier= forces it): SSR below, the reflection probes'

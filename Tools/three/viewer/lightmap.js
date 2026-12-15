@@ -23,7 +23,7 @@ import { PLANT_AMB_VERT_DECL, PLANT_AMB_VERT_MAIN, PLANT_AMB_FRAG_DECL, PLANT_AM
 import { CANOPY, CANOPY_OPTS, canopyWeight, canopyUp, CANOPY_VERT_DECL, CANOPY_VERT_MAIN, CANOPY_FRAG_DECL, CANOPY_BEGIN_GLSL, canopyReflection } from './canopy.js';
 import { SSR_OPTS, SSR_U, ssrDefines, ssrWanted, patchSsr } from './ssr.js';
 import { VEG, isVegMaterial, vegUniforms, vegHasAttr, VEG_VERT_DECL, VEG_VERT_MAIN, VEG_FRAG_DECL, VEG_GLSL } from './vegetation.js';
-import { GLASS_OPTS, glassRule, glassMarker, markerGlass, GLASS_FRESNEL_GLSL, GLASS_MARKER_GLSL, markFlatGlass, responseUniforms, GLASS_CYCLES_DECL, GLASS_CYCLES_GLSL, GLASS_LINEAR_MIN_M2, markGlassAreas } from './transparency.js';
+import { GLASS_OPTS, glassRule, glassMarker, markerGlass, GLASS_FRESNEL_GLSL, GLASS_MARKER_GLSL, markFlatGlass, responseUniforms, GLASS_CYCLES_DECL, GLASS_CYCLES_GLSL, markGlassAreas } from './transparency.js';
 export { LM_OPTS, setSpecOcclusion, WS_POS_VERT, SUN_MASK };
 
 // box projection: intersect the reflection ray from the shaded point with the probe box, look up the direction
@@ -220,6 +220,20 @@ const LEAF_SHADOW_GLSL = /* glsl */`
 // roughnessFactor as loaded. Its tint is not drawn: UE's
 // realtime glass is black (GlassDiffuse 0) and the tint only reaches the bake; it is kept for the Glass tab (glass.js).
 const GLASS_ALPHA = 0.08;
+// would makeClearGlass give this material three's transmission (the Cycles glass' linear composite)? Pure on the marker
+export function needsPhysical(src) {
+  if (!src || src.isMeshPhysicalMaterial || !glassRule(src)) return false;
+  const k = glassRule(src) === 'marker' ? glassMarker(src) : null;
+  const big = !((src.userData && src.userData.wsGlassM2) < GLASS_OPTS.minM2);
+  return !!(k && k.response && GLASS_OPTS.cycles && GLASS_OPTS.linear && big);
+}
+function toPhysical(src) {
+  const p = new THREE.MeshPhysicalMaterial();
+  THREE.MeshStandardMaterial.prototype.copy.call(p, src);    // the standard fields; the physical ones at their defaults
+  p.userData = JSON.parse(JSON.stringify(src.userData || {}));
+  return p;
+}
+
 function makeClearGlass(c, src) {
   const k = glassRule(src) === 'marker' ? glassMarker(src) : null;
   c.color.setRGB(0, 0, 0);
@@ -239,7 +253,7 @@ function makeClearGlass(c, src) {
     // only composited in linear light (desktop): blended in display space (the Quest tier) the response read +1.2 to +1.9
     // stops on the Pavilion's glass and +1.3 on its pool, worse than the UE look, which that tier keeps (?glasslinear=1
     // takes the transmission pass there too; ?glasscycles=blend forces the blend, for measuring)
-    const big = !((src.userData && src.userData.wsGlassM2) < GLASS_LINEAR_MIN_M2);   // unknown surface: big
+    const big = !((src.userData && src.userData.wsGlassM2) < GLASS_OPTS.minM2);   // unknown surface: big
     if (k.response && GLASS_OPTS.cycles && ((GLASS_OPTS.linear && big) || GLASS_OPTS.blend)) {
       c.color.setRGB(1, 1, 1);
       c.metalness = 1;
@@ -318,7 +332,10 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null, mesh = nu
   const key = `${src.uuid}/${lmIndex}/${probe ? probe.index : -1}` + (irr ? `/${irr.id}` : '') + (veg ? (vegAo ? '/vegao' : '/veg') : '');
   if (materialCache.has(key)) return materialCache.get(key);
   CHUNKS = CHUNKS || patchedChunks();
-  const c = src.clone();
+  // a Cycles glass composited in linear light needs three's transmission (MeshPhysicalMaterial): a glTF material with no
+  // KHR_materials_* extension loads as MeshStandardMaterial, where `transmission` does nothing and the shader's view
+  // behind (transmissionSamplerMap) read black (Vol3's pendant bells: their whole silhouette black on the desktop)
+  const c = needsPhysical(src) ? toPhysical(src) : src.clone();
   const u = { ...SO_UNIFORMS };
   if (glassRule(src)) makeClearGlass(c, src);
   // the pane's Fresnel dims what is behind it (transparency.js): every clear-look glass, not with real transmission;

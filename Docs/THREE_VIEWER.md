@@ -426,6 +426,7 @@ Combine with `&`, e.g. `?xrscale=0.8&mirrors=0`.
 | `glassmarker=0` | on | Ignore the export's glass marker (`extras.webship_glass`, section 8 "Transparency") and draw that glass by the heuristics, as the viewer did before the marker: a before / after on one export |
 | `glasscycles=0` | on | A Blender scene's glass by the marker's UE look instead of Cycles' response (`extras.webship_glass.cycles`, section 8 "Transparency", *Cycles glass*): a before / after on one export |
 | `glasslinear=0\|1` | desktop 1, Quest 0 | Cycles glass composited in linear light through three's transmission pass (desktop) or not (the tier then keeps the UE look); section 8 "Transparency", *Cycles glass* |
+| `glassm2=<m2>` | 2 | The surface (m2, summed over the material's meshes) under which a Cycles glass skips the transmission pass (`GLASS_LINEAR_MIN_M2`), for measuring |
 | `glasslinearres=<0.25..1>` | 1 | The transmission pass's resolution (three's `transmissionResolutionScale`) for the linear composite of Cycles glass |
 | `glass=real\|clear` | `clear` in a headset, `real` on the desktop | Materials with `KHR_materials_transmission`: `real` keeps three's transmission pass, `clear` replaces it by the clear-glass look (opacity + Fresnel, no full-screen pass) |
 | `glass=<preset>` | none (the material's own look) | A glass tint preset from `Templates\Glass\presets.json`: `clear`, `light_grey`, `bronze`, `blue_green`, `dark` (or the label, `Blue-green`). Any value other than `real` / `clear` is read as a preset id; an unknown one is ignored. Chosen later in the menu's Glass tab; the choice survives a variant or lighting scenario switch (section 8) |
@@ -862,8 +863,12 @@ on Serre_GRP01 (143 glass meshes: the greenhouse film `plastic_serre6`, bottles,
     too bright on the Pavilion's pool). The material takes three's transmission (`transmission` 1, `thickness` 0: the
     transmission pass renders the opaque scene once more into a linear target: on the Pavilion's pool view 1.7 -> 3.4 ms
     on the RTX at 1280 x 720 and 130 -> 266 draw calls; `?glasslinearres=0.5` halves its resolution, about 0.5 ms; glass
-    whose meshes hold under `GLASS_LINEAR_MIN_M2`, 2 m2, never takes it) and writes R x reflection + T x the scene behind before
-    the tone curve, alpha 1; three's own transmission term is removed. **Quest tier: the marker's UE look** (below) is
+    whose meshes hold under `GLASS_LINEAR_MIN_M2`, 2 m2, never takes it; `?glassm2=<m2>` moves that floor, for measuring)
+    and writes R x reflection + T x the scene behind before
+    the tone curve, alpha 1; three's own transmission term is removed. A glass loaded as a `MeshStandardMaterial` (no
+    `KHR_materials_*` extension: Vol3's pendant bells) is made a `MeshPhysicalMaterial` first (`lightmap.js needsPhysical`):
+    on a standard material `transmission` does nothing, the view behind read black and the bells were dark smoked glass
+    (kitchen lamps -1.5 stops; now +0.24). **Quest tier: the marker's UE look** (below) is
     kept: blended, the response measured worse than it (`?glasscycles=blend` draws it, for measuring). UE's model (the bullets above) dimmed what is behind by the opacity and gave back an F0
     0.04 reflection weighed by that alpha: a pane removed light. Not drawn this way: a rough glass (`roughness` over
     0.3) or one frosted by a bump / normal map (`scatter`: the Classroom's `frostedGlass`), since a blend cannot blur

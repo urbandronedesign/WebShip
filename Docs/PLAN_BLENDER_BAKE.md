@@ -1770,6 +1770,84 @@ Scores against the Cycles references, Quest tier with its own set vs the desktop
 (0.796), terrace 0.826 (0.828), pool 0.662 (0.663); Classroom -0.073 / 0.7988 (desktop 0.8032, the main baseline's Quest
 0.7891). Lightmass exports (one set) score as before on both tiers.
 
+### Variants through the Blender route (owner, 2026-12-15)
+
+The owner: "I need my materials variant interface, actually I don't have variants" (BlendVol3's export had no
+variants.json, so the viewer's menu had no Floor / Walls / Sofa and nothing was grabbable). Asked where to author them
+for a Blender scene: **both**, in the add-on, and carried through from Unreal when the scene came from there.
+
+**Authoring (the add-on, `webship_export/variants.py`).** Sidebar > WebShip > **Variants**: a group = a target material
+(the active object's active slot) + options (materials; the first, Original, is the target as it is), renamed, reordered,
+a default; grabbable patterns (a toggle for the selected objects, wildcards typed in the list). Stored in the .blend
+(`Scene.webship_variants`; an option is a material pointer, so a material nothing wears survives save / reload) and
+exported in the sidecar's `variants` (`variants_spec.py`: groups by Blender material name, grabbable patterns, the swatches).
+
+**Why option materials travel on swatches, and where the "material library" lives.** A material nothing wears is lost
+at three places: Blender's USD writer (it writes the materials meshes wear), hence Unreal's import, and UE's glTF
+exporter (the same rule: Vol3's Linen was "(n/a)" on the Lightmass route for that reason, PLAN P1). Options considered:
+(a) a hidden material-library mesh kept in the level through the bake and the export (the brief's proposal): it would
+need excluding from the lightmap UVs, both bakes, collision, probes, shadows, merge and cull at every stage, for the life
+of the project; (b) materials written without geometry (USD allows unbound Material prims, glTF unreferenced materials):
+neither Blender's USD writer nor UE's glTF exporter writes them; (c, built) **swatches that live only for the length of
+one export, at the two points where a writer drops unworn materials**:
+- the Blender export adds a swatch per option material (`WS_MatLib_<n>_sw`: ending in a letter, Unreal's importer adds `_<n>` counters to names; one quad with UVs 0..1, as wide as the
+  target's metres per UV unit so a UV-space bake gets the target's resolution) before the material bake, so a procedural
+  option is baked to textures like any scene material and the USD carries it; the swatches leave the scene after the USD
+  (probes' room finder, look) and the export's undo removes them. The intake reads the material off each swatch actor
+  (an option = the instance its swatch wore: for a per-mesh bake, its bake on the swatch, not another mesh's atlas) and
+  **deletes the actor before anything else runs**: the level, Lightmass / Cycles, the collision never see it;
+- the glTF export (`gltf_scene.material_library`, both routes) puts every option material of variants.json that no mesh
+  of the map wears on a 1 cm engine plane `WS_MatLib_<n>` (no shadow, no collision) for the export only, then destroys
+  it (the map is never saved with it). compress.mjs keeps the swatches out of the instancing, merge and cull and pins
+  their textures (a 1 cm swatch would size them as a tiny prop's); the viewer's `material_library.js` takes their
+  materials and removes them right after the load, before the lightmaps, probes, mirrors, shadows and cull see the scene.
+So nothing in the level, the bakes or the collision ever holds a swatch, and the viewer's swap code is unchanged: an
+option resolves among the scene's materials, then the library's.
+
+**The baked lighting on a swap.** The lightmap is irradiance on the mesh; the material only changes what the surface does
+with it. variants.js already remakes the slot's material with the slot's own lightmap entry (`ctx.make(e.src, e.tex,
+e.lm, e.lmIndex, probe)`): the Cycles route's entries (desktop or Quest set, per-vertex `_LM*` / `_LMQ*` for merged
+meshes) are the slot's, whatever the material. What can break it is the draw-call merge folding a target's mesh into a
+merged mesh of another material: compress.mjs reads `<Project>\WebShip\variants.json` and keeps every node whose
+material is a target apart (merge_static.mjs / cull_small.mjs, as on the Unreal route). BlendVol3's export had no
+variants.json at its compress: its floor, walls and sofa stayed apart only by luck (larger than its 2 m cell, or not in a
+merge group); the intake now writes variants.json before the web export, so the rule applies.
+
+**Intake (`usd_intake.apply_variants`).** Targets = every instance the import made for the target's Blender material
+(`MI_<prim>`, `MI_<prim>_<n>_TwoSided`, a per-mesh bake's atlas instances: `usd_glass.prim_index` + `mi_leaf`), merged
+into variants.json by `variants_edit.merge_groups` (a group of the same name or target is extended, never replaced; the
+Unreal panel's rules), grabbable patterns by `merge_grabbable`; the import report lists what was added, extended,
+dropped (an option with no Unreal material, a target nothing wears).
+
+**From Unreal (`from_webship.py --variants`).** The source project's variants.json (or the export's copy) is matched to
+the glTF's materials by name (exact, else `<name>_SM_<mesh>`, else `<name>_<suffix>`) and written into the scene's
+Variants section with the grabbable patterns; an option the glTF lacks is reported, never invented.
+
+**Vol3 (2026-12-15).** Everything on copies: `from_webship.py --variants` on the Vol3 web export with the sample
+project's variants.json (read only) into a new .blend (`<data_root>\exports\Vol3Blender\variants\`, the owner's
+render settings applied as for `blend_weld_unreal`), one option authored in Blender on top (a procedural voronoi
+"Terrazzo" for the floor, worn by nothing), then the whole Cycles route headless into a project of ours, `BlendVol3Var`
+(not BlendVol3, which another session was exporting), with this branch's plugin Python. Logs, shots, report: same folder.
+- **from_webship**: Floor (target M_Floor: Oak, Kitchen wood, Marble), Walls (M_Wall_White: White, Marble, Wood, Dark),
+  Sofa (MI_Sofa: Original, Bed fabric, Ottoman), 18 grabbable patterns. **Linen (M_Fabric) is reported missing**: no mesh
+  wore it in Unreal, so the source glTF never had it (it was "(n/a)" there too); not invented.
+- **Export / intake**: 8 swatches (Kitchen wood and Marble baked per mesh: warned), 8 read and deleted at the intake;
+  variants.json: Floor -> MI_M_Floor_0_TwoSided (4 options, Terrazzo = MI_WS_Terrazzo_0_TwoSided), Walls ->
+  MI_M_Wall_White + its _0_TwoSided (4 options), Sofa -> MI_Sofa_0_TwoSided (3 options), 18 grabbable patterns.
+  Two intake bugs found on the way and fixed with tests: swatch names ending in a number were confused with the
+  importer's counters (now `WS_MatLib_<n>_sw`, recognised by material first), and an instance of a prim already
+  named `MI_...` did not map back (MI_Sofa).
+- **glTF**: 4 option materials on the export's library (Kitchen wood and Marble's swatch bakes, Terrazzo, Wall Wood's
+  two-sided instance); compress pinned them and kept the 4 swatches out of merge and cull; 5 variant targets kept from
+  the cull. Lighting unchanged: 113 of 121 mesh nodes on Cycles lightmaps.
+- **Viewer** (shots `variants\shots_blend\`, desktop and Quest tier, the four judge cameras + the menu): 0 swatches in
+  the scene, 33 grabbable objects, Floor 4/4, Walls 4/4 (walls, ceiling, a door: the slots wearing M_Wall_White), Sofa
+  3/3; every option selects; after the swaps every slot keeps its lightmap entry (desktop `25`, Quest `25q`): lit and
+  shadowed, no unlit or black swap. Terrazzo's spots are large: the procedural's scale on the floor's UVs, an authoring
+  matter.
+- **The Unreal route too** (`variants\ue_route\`: the sample copy's map exported again by this branch's gltf step,
+  compressed): M_Fabric rides the library, so the Sofa's Linen is no longer "(n/a)": Sofa 4/4.
+
 ## 7. Risks
 
 - **Bake time.** Per-object Cycles bakes with high samples on hundreds of placements: mitigated by density bands,

@@ -112,9 +112,11 @@ const DEVICE_TIER = foliageTier({ ua: UA, gpu: GPU, query: params.get('tier'), n
   coarse: typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches });
 if (!WGPU) {
   const tier0 = DEVICE_TIER;
-  // Cycles glass composited in scene-linear light on the desktop tier (transparency.js GLASS_CYCLES_GLSL, WS_GLASS_LINEAR:
-  // three's transmission pass, one more opaque render), blended on the Quest tier; ?glasslinear=0|1 forces it
-  GLASS_OPTS.linear = params.get('glasslinear') ? params.get('glasslinear') !== '0' : tier0 !== 'quest';
+  // Cycles glass composited in scene-linear light (transparency.js GLASS_CYCLES_GLSL, WS_GLASS_LINEAR:
+  // three's transmission pass, one more opaque render) on both tiers: the owner kept it on Quest (2026-12-15) for Vol3's
+  // pendants (-1.0 / -1.6 stops blended, +0.3 / -0.3 linear) at its cost (draw calls x2, Pavilion Quest tier 1.6 -> 3.2 ms
+  // on the RTX); ?glasslinear=0 gives the blended UE look back, ?glasslinearres=0.5 halves the pass
+  GLASS_OPTS.linear = params.get('glasslinear') ? params.get('glasslinear') !== '0' : true;
   const o = ssrOptions(params.get('ssr'), params.get('ssrq'), { tier: tier0 });
   Object.assign(SSR_OPTS, { on: o.on, half: o.half, roughBaked: ssrRoughParam(params.get('ssrbaked')) });
   console.log(`[webship] screen-space reflections ${o.on ? `on (${o.half ? 'half' : 'full'})` : 'off'}: ${o.why}`);
@@ -1033,11 +1035,11 @@ async function main() {
       if (probes.length && !start.deferProbes) await captureAllProbes();
       // planar mirrors at UE's PlanarReflection actors (after the probe capture: no mirror inside the cube maps)
       // plus a Blender scene's own mirrors (probes_blender.json "planar": flat, smooth, metallic surfaces the add-on
-      // found, Docs/PLAN_BLENDER_BAKE.md "Vol3 with the owner's render settings"): on the desktop tier; the Quest tier keeps
-      // the probes (one more scene render whenever the mirror is in the frustum, walls or not: Vol3 +1.1 ms GPU on the
-      // RTX at the bedroom, +1.4 ms in the living room where it is hidden). ?bmirrors=0|1 forces. Vol3's bedroom mirror:
-      // -0.03 stop against Cycles (the probe's reflection: -1.9 desktop / -2.0 Quest)
-      const bOn = params.get('bmirrors') ? params.get('bmirrors') !== '0' : DEVICE_TIER !== 'quest';
+      // found, Docs/PLAN_BLENDER_BAKE.md "Vol3 with the owner's render settings"): on both tiers, the owner's choice for Quest
+      // (2026-12-15): one more scene render only while the mirror is seen (mirrorSeen; Vol3's bedroom at the Quest tier on
+      // the RTX: GPU 0.32 -> 1.33 ms, CPU 0.4 -> 2.5 ms). ?bmirrors=0 leaves them to the probes. Vol3's bedroom mirror:
+      // -0.16 stop against Cycles (the probe's reflection: -1.9 desktop / -2.0 Quest)
+      const bOn = params.get('bmirrors') ? params.get('bmirrors') !== '0' : true;
       const bPlanar = bOn && bp && bp.planar ? bp.planar : [];
       if (params.get('mirrors') !== '0') mirrors = await addMirrors(scene, visual, [...(probeData.planar || []), ...bPlanar], WGPU, { res: Number(params.get('mirrorres')) || null, collider });
       if (mirrors.length) console.log(`[webship] planar mirrors: ${mirrors.map(m => `${m.name} on ${m.hidden.name} (${m.material}, ${m.width} x ${m.height} m)`).join('; ')}`);

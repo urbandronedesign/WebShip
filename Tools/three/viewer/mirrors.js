@@ -3,6 +3,7 @@
 // near the actor) and replaced by a real-time planar reflection (WebGL: Reflector addon; WebGPU: reflector() node).
 // The original primitive is hidden. Costs one extra scene render per mirror per frame (per eye in VR).
 import * as THREE from 'three';
+import { LOOK_UNIFORMS } from './look.js';
 
 const Z = new THREE.Vector3(0, 0, 1);
 
@@ -29,6 +30,15 @@ function findMirror(visual, planar) {
   return best;
 }
 
+// the Reflector's colour: an OVERLAY on the reflection (three's blendOverlay: base x 2 x colour below mid-grey, where a
+// scene-linear reflection always is), so colour 0.5 leaves it as rendered. A Blender mirror (probes_blender.json "planar",
+// source "blender": a metal, Cycles reflects its base colour, F0) takes F0 / 2: Vol3's M_Mirror (white) reflects 1:1,
+// where the UE route's fixed 0xd8d8d8 (linear 0.69: x 1.37, +0.46 stop) read +0.49 against Cycles
+export function mirrorTint(planar, material) {
+  if (planar && planar.source === 'blender' && material && material.color) return material.color.clone().multiplyScalar(0.5);
+  return new THREE.Color(0xd8d8d8);
+}
+
 export async function addMirrors(scene, visual, planars, WGPU) {
   const added = [];
   for (const planar of planars || []) {
@@ -53,7 +63,12 @@ export async function addMirrors(scene, visual, planars, WGPU) {
       obj = new THREE.Mesh(geom, mat);
     } else {
       const { Reflector } = await import('three/addons/objects/Reflector.js');
-      obj = new Reflector(geom, { textureWidth: 1024, textureHeight: 1024, color: 0xd8d8d8, clipBias: 0.003 });
+      obj = new Reflector(geom, { textureWidth: 1024, textureHeight: 1024, color: mirrorTint(planar, mesh.material), clipBias: 0.003 });
+      // the Reflector's ShaderMaterial tone-maps (<tonemapping_fragment>): under a Blender look that is CustomToneMapping,
+      // whose LUT (look.js) only ShaderLib materials carry. Without it the sampler3D stayed on texture unit 0 with
+      // tDiffuse, WebGL refused every draw ("two textures of different types use the same sampler location") and the
+      // mirror showed what lies behind its hidden surface: Vol3's bedroom mirror was the garden (-2.3 stops)
+      Object.assign(obj.material.uniforms, LOOK_UNIFORMS);
     }
     obj.position.copy(front); obj.quaternion.copy(q);
     obj.raycast = () => {};

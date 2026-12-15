@@ -419,6 +419,7 @@ Combine with `&`, e.g. `?xrscale=0.8&mirrors=0`.
 | `vegtrans=<k>` | 1 | x every plant material's translucency (the light through the back of a leaf; 0 = none) |
 | `specaa=0\|<sigma2>[,<kappa>]` | on (0.5, 0.3) | Geometric specular anti-aliasing (section 8): the roughness widened by the screen-space variance of the shading normal (Tokuyoshi-Kaplanyan, Filament's `specularAntiAliasing`), in place of three's own geometric term. `0` = three's term (the text as before) |
 | `mirrors=0` | on | No planar mirrors (saves one scene render per frame, per eye in VR) |
+| `bmirrors=0` | on | A Blender scene's own mirrors (probes_blender.json `planar`) left to the reflection probes; UE's planar actors stay |
 | `lights=0` | on | No unbaked lights |
 | `ssr=0\|1` | on for the desktop tier, off for the Quest tier | Screen-space reflections (WebGL path; section 8 "Screen-space reflections"): on smooth surfaces (roughness below 0.6, not foliage) the probe reflection is replaced by what the screen shows where a ray finds it, the probe kept where it doesn't. The tier is the DEVICE's (a headset, phone or software renderer = Quest; `?tier=quest\|hd` forces it). `1` forces it on (also on the Quest tier), `0` off. Never in a WebXR session (the march is skipped), never with `?post=` (its own SSR) |
 | `ssrq=half\|full` | `full` | SSR quality: `half` marches against a half-resolution history with at most 32 steps instead of 64 (see the cost table in section 8) |
@@ -498,7 +499,7 @@ and the Lightmass bake already has the bounce and AO.
 | `material_features.js` | After load: clearcoat roughness floor 0.15, default sheen roughness 0.5, transmission -> clear glass on a headset (`?glass=`) |
 | `lightmap_node.js` | Same decode as TSL node materials for WebGPU (`makeNodeMaterial`) |
 | `reflections.js` | Renders one HDR cube per probe from the lightmapped scene, or draws it from a Blender probe's Cycles panorama (`loadBlenderProbes`, `loadBakedProbes`, `useBaked`); box projection on the probe's parallax box; `probePicker` (smallest influence box containing a point); `autoProbes` (the floor grid, only where no Blender probe reaches) |
-| `mirrors.js` | Replaces the mirror-like surface at each planar reflection actor by a live planar reflection |
+| `mirrors.js` | Replaces the mirror-like surface at each planar reflection actor (UE's, and a Blender scene's own mirrors) by a live planar reflection: three's Reflector, given the look's LUT uniform (its shader tone-maps) and, for a Blender mirror, its base colour as the reflectance (`mirrorTint`; `tests\mirrors.test.mjs`) |
 | `lights.js` | Adds Stationary / Movable lights from `lights.json` (sun with shadows, spots, points; rect lights not yet) |
 | `backdrop.js` | The ground-projected sky: `backdropParams` (the `sky.backdrop` contract, `?backdrop=`, the radius kept under the far plane), `makeBackdrop` (three's `GroundedSkybox` at the projection centre, drawn first without depth, like a background), `syncBackdrop` (the background's turn and intensity) |
 | `post.js` | GTAO / SSR / SSGI pipelines (WebGPU only) |

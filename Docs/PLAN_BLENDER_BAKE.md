@@ -1623,7 +1623,19 @@ within 2 cm and facing one way, >= 0.05 m2; the largest 4) and writes them as `p
 (M_Mirror, a slot of the room-walls mesh, 3.5 m2, normal +X, 3 cm from the Lightmass actor's plane). Measured in the viewer
 (2026-12-15, CameraActor8): the reflector lands on the right primitive (MI_M_Mirror of SM_Room_Walls, 1.3 x 2.7 m) but
 shows the garden instead of the room (mirror region -2.33 stop; the probe reflection alone +0.30, the Lightmass route's
-planar reflection +1.0), so the Blender planars are off by default (`?bmirrors=1` turns them on) until understood;
+planar reflection +1.0), so the Blender planars were off by default until understood. **Understood and fixed
+(2026-12-15):** the Reflector's ShaderMaterial tone-maps, and under a Blender look that is three's CustomToneMapping,
+whose LUT uniform (`wsLookLut`, a sampler3D) only ShaderLib materials carry (look.js `installLook`). On the reflector it
+was never set, so it sat on texture unit 0 with `tDiffuse` (a sampler2D) and WebGL refused every draw ("two textures of
+different types use the same sampler location", 256 GL errors then silence): the mirror's own primitive hidden and the
+reflector not drawn, the wall had a hole and the garden backdrop showed through it. The Lightmass route has no look, so
+its mirror worked. Found by painting the reflector green (drawn) and filling its render target with its own uv (never
+seen): the draw, not the reflection, failed; then per-mesh `gl.getError()`. The reflector now shares `LOOK_UNIFORMS`
+(as particles.js does), and a Blender mirror's overlay colour is its base colour / 2 (three's blendOverlay doubles
+below mid-grey: the UE route's 0xd8d8d8 is x 1.37, +0.46 stop; M_Mirror is white, so 1:1). Mirror region against
+Cycles: -0.03 stop on both tiers (planar +0.49 with the old tint; the probe reflection -1.86 desktop / -2.02 Quest).
+On by default (`?bmirrors=0` leaves them to the probes); the diagonal edge seen in the render target while debugging (both
+routes) lies outside the part the mirror samples;
 mirrors.js also skips glass now (Cycles glass is drawn as a metal-1 white mirror), and main.js logs the planar mirrors. Tests: test_probe_place (pure), test_probes_blender (a wall mirror found, a chrome
 ball not), test_blender_probes (staleness).
 

@@ -151,7 +151,7 @@ E:\UE5Projects\WebShip\Tools\three\export-all.ps1 -Project E:\UE5Projects\<Proje
 ```
 
 It opens http://127.0.0.1:8960/ in the desktop browser. Walk with WASD + mouse, **F** pick up, **V** variant menu,
-**R** back to start. Fix what's wrong here before going to the headset: it's much faster to iterate on the desktop.
+**R** the Rooms list (or back to start when the export has no rooms). Fix what's wrong here before going to the headset: it's much faster to iterate on the desktop.
 
 ## 5. Quest 3 on the local network (no publishing, no cable)
 

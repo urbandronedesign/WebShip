@@ -35,6 +35,7 @@ import { installVegetation, impostorOptions, clustersOptions } from './impostors
 import { foliageTier, grassThinOptions } from './grass_thin.js';
 import { createOverdraw, overdrawMode, drawSplit } from './overdraw.js';
 import { createTour } from './tour.js';
+import { createRooms } from './rooms.js';
 import { loadCredits, creditsPage } from './credits.js';
 import { backdropParams, makeBackdrop, syncBackdrop, BACKDROP_RES } from './backdrop.js';
 import { createQuality, chooseTier } from './quality.js';
@@ -187,6 +188,7 @@ let sound = null, soundPage = null;                // audio.js: ambient sounds (
 let glass = null, photo = null;                   // glass.js tint presets, photo.js (K: a still + share link)
 let ssr = null;                                   // ssr.js: the screen-space reflections pipeline (desktop WebGL)
 let tour = null;                                  // tour.js: the camera stops of tour.json (no file = null)
+let rooms = null;                                 // rooms.js: the rooms of rooms.json (R, the menu's Rooms tab; none = null)
 let veg = null;                                   // impostors.js: foliage clusters + impostors (null: none / WebGPU)
 let vegSide = null, vegKtx2 = null, vegParser = null;   // what the install needs from the scene load
 let overdraw = null, overdrawText = '';               // overdraw.js: ?overdraw=1|all, the foliage overdraw view (desktop)
@@ -240,6 +242,7 @@ addEventListener('keydown', e => {
   if (e.key === '?') { helpEl.open = !helpEl.open; return; }
   if (e.code === 'Backquote') { DEBUG = !DEBUG; document.body.classList.toggle('debug', DEBUG); return; }
   if (tour && tour.key(e, DEBUG)) return;          // 1-9 jump, N / P next / previous (digits and P stay developer keys in ?debug=1)
+  if (rooms && rooms.key(e)) return;               // R: the Rooms list (with "Back to start"); without rooms R is back to start
   if (!walker) return;
   if (e.code === 'Tab') { e.preventDefault(); setMode(mode === 'walk' ? 'orbit' : 'walk'); }
   if (e.code === 'Space' && mode === 'walk') walker.jump();
@@ -1215,6 +1218,10 @@ async function main() {
   window.__app = { THREE, scene, rig, camera, renderer, walker, grab, variants, xr, collider, lightLayers, veg, ssr,
     probes: () => probes,                              // the reflection probes (view_shots.mjs lists them)
     foliage: { tier: fTier, thin: thinOpts, overdraw: mode => createOverdraw(renderer, scene, camera, { mode }), drawSplit: () => drawSplit(renderer, scene, camera) } };
+  rooms = await createRooms({ renderer, camera, rig, collider, menu: variants, walker: () => walker, xr: () => xr, flash,
+                              walk: () => { if (mode !== 'walk') setMode('walk'); }, home: resetToStart,
+                              unlock: () => { if (look.isLocked) look.unlock(); } }, params);   // ?rooms=0, ?room=<id|n>
+  window.__app.rooms = rooms;
   window.__ready = true;
   loading.ready();                                     // fade from black into the start view, help collapsed
 

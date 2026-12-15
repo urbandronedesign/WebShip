@@ -130,9 +130,13 @@ export function planMerge(doc, { cellM = MERGE_DEFAULTS.cellM, variantsNames = n
       if (lm && !prim.getAttribute(`TEXCOORD_${texCoord}`)) { skip('no lightmap UVs'); continue; }
       const directional = !!(lm && lm.get('lightmapScale1') && lm.get('lightmapAdd1'));
       const lmTexture = lm ? lm.getTexture() : null;
+      // the Quest set (webshipQuest): its texture is part of the group too, and its entry goes per vertex as _LMQ_*
+      const q = lm && lm.get('quest') && lm.getQuestTexture ? lm.getQuestTexture() : null;
+      const qDir = !!(q && lm.get('quest').lightmapScale1 && lm.get('quest').lightmapAdd1);
       const key = [cell.join('_'), mat ? mat.getName() + '#' + root.listMaterials().indexOf(mat) : '-',
-        lmTexture ? root.listTextures().indexOf(lmTexture) : '-', texCoord, directional, signature(prim)].join('|');
-      if (!byKey.has(key)) byKey.set(key, { cell, material: mat, lmTexture, texCoord, directional, items: [] });
+        lmTexture ? root.listTextures().indexOf(lmTexture) : '-', q ? root.listTextures().indexOf(q) : '-', qDir,
+        texCoord, directional, signature(prim)].join('|');
+      if (!byKey.has(key)) byKey.set(key, { cell, material: mat, lmTexture, questTexture: q, questDirectional: qDir, texCoord, directional, items: [] });
       byKey.get(key).items.push({ node, prim, verts: prim.getAttribute('POSITION').getCount() });
     }
   }
@@ -165,7 +169,8 @@ export function applyMerge(doc, plan) {
     const sem = g.items[0].prim.listSemantics();
     const types = Object.fromEntries(sem.map(s => [s, g.items[0].prim.getAttribute(s).getType()]));
     const out = Object.fromEntries(sem.map(s => [s, new Float32Array(total * g.items[0].prim.getAttribute(s).getElementSize())]));
-    const lmNames = g.lmTexture ? ['_LM_SB', '_LM_SCALE', '_LM_ADD', ...(g.directional ? ['_LM_SCALE1', '_LM_ADD1'] : [])] : [];
+    const lmNames = g.lmTexture ? ['_LM_SB', '_LM_SCALE', '_LM_ADD', ...(g.directional ? ['_LM_SCALE1', '_LM_ADD1'] : []),
+      ...(g.questTexture ? ['_LMQ_SB', '_LMQ_SCALE', '_LMQ_ADD', ...(g.questDirectional ? ['_LMQ_SCALE1', '_LMQ_ADD1'] : [])] : [])] : [];
     const lmOut = Object.fromEntries(lmNames.map(n => [n, new Float32Array(total * 4)]));
     const idx = [];
     let base = 0;
@@ -192,6 +197,14 @@ export function applyMerge(doc, plan) {
         if (g.directional) {
           vals._LM_SCALE1 = [...vals._LM_SCALE1.slice(0, 3), vals._LM_SCALE1.length > 3 ? vals._LM_SCALE1[3] : 0];
           vals._LM_ADD1 = [...vals._LM_ADD1.slice(0, 3), vals._LM_ADD1.length > 3 ? vals._LM_ADD1[3] : SH_DC];
+        }
+        const q = l.get('quest');
+        if (g.questTexture && q) {
+          Object.assign(vals, { _LMQ_SB: q.coordinateScaleBias, _LMQ_SCALE: q.lightmapScale, _LMQ_ADD: q.lightmapAdd });
+          if (g.questDirectional) {
+            vals._LMQ_SCALE1 = [...q.lightmapScale1.slice(0, 3), q.lightmapScale1.length > 3 ? q.lightmapScale1[3] : 0];
+            vals._LMQ_ADD1 = [...q.lightmapAdd1.slice(0, 3), q.lightmapAdd1.length > 3 ? q.lightmapAdd1[3] : SH_DC];
+          }
         }
         for (const n of lmNames) for (let i = 0; i < verts; i++) lmOut[n].set(vals[n], (base + i) * 4);
       }

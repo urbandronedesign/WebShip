@@ -1089,28 +1089,46 @@ def plan_auto(rows, tables_an, repacks, band, floors, atlas_max, opts, pack, bas
                 c = int(f0)
             ceils.append(max(min(c, side), int(f0)))
         lam = lambda_min(tier, sun)
-        cap_b = float(tier["resident_mb"]) * 2 ** 20
-        cap_t = int(int(tier["max_atlases"]) * side * side * PACK_FILL)
-        for _ in range(40):
-            if prev is None:
-                res, info = allocate_auto(tables, floors, ceils, bpt, lam, cap_b, cap_t)
-            else:
-                res, info = derive_tier(tables, prev, floors, ceils, bpt, lam, cap_b, cap_t)
-            _, shapes = pack(res, side)
-            if len(shapes) <= int(tier["max_atlases"]) and sum(w * h for w, h in shapes) * bpt <= cap_b * 1.0001:
-                break
-            cap_t = int(cap_t * 0.95)
-            cap_b = min(cap_b, sum(w * h for w, h in shapes) * bpt * 0.95)
-            info["stop"] = "cap: packing"
+
+        def fit(fl):
+            cap_b = float(tier["resident_mb"]) * 2 ** 20
+            cap_t = int(int(tier["max_atlases"]) * side * side * PACK_FILL)
+            ce = [max(c, f) for c, f in zip(ceils, fl)]
+            for _ in range(40):
+                if prev is None:
+                    res, info = allocate_auto(tables, fl, ce, bpt, lam, cap_b, cap_t)
+                else:
+                    res, info = derive_tier(tables, prev, fl, ce, bpt,
+                                            lam, cap_b, cap_t)
+                _, shapes = pack(res, side)
+                if len(shapes) <= int(tier["max_atlases"]) and sum(w * h for w, h in shapes) * bpt <= cap_b * 1.0001:
+                    break
+                cap_t = int(cap_t * 0.95)
+                # the atlases are powers of two: the allocation aims lower until the packed atlases fit
+                cap_b = min(cap_b, sum(w * h for w, h in shapes) * bpt) * 0.95
+                info["stop"] = "cap: packing"
+            over = sum(w * h for w, h in shapes) * bpt > float(tier["resident_mb"]) * 2 ** 20 * 1.0001 or \
+                len(shapes) > int(tier["max_atlases"])
+            return res, info, shapes, over
+        res, info, shapes, over = fit(floors)
+        drop = 0
+        # a LOWER tier still over its cap at the floors (each layout's res_min, the band rule's lowest: the Pavilion's
+        # Quest tier, 72 MB for 64 with 10 k placements + the sun mask): its floors are halved, for this tier only (the
+        # desktop allocation and the bake untouched), until it fits; the margins planned at res_min then shrink with them
+        while over and prev is not None and drop < 4:
+            drop += 1
+            res, info, shapes, over = fit([max(int(opts.get("min_res", 16)) // 2, 4, int(f) >> drop) for f in floors])
+        if drop:
+            info["floors_halved"] = drop
+            if not over:
+                info["stop"] = "%s, its floors halved %d x to fit" % (info["stop"], drop)
         err = sum(t[r] for t, r in zip(tables, res) if r in t)
-        over = sum(w * h for w, h in shapes) * bpt > float(tier["resident_mb"]) * 2 ** 20 * 1.0001 or \
-            len(shapes) > int(tier["max_atlases"])
         if over:
-            # the floors (each layout's res_min, the band rule's lowest) alone do not fit: said, never hidden
-            # (the Pavilion's Quest tier: 72 MB for a 64 MB cap, 10 k placements at their floors + the sun mask)
+            # still over at the lowest floors: said, never hidden
             info["stop"] = "OVER THE CAP at the floors"
         reports[name] = tier_report(name, tier, res, shapes, bpt, info, err)
         reports[name]["over_cap"] = over
+        reports[name]["floors_halved"] = info.get("floors_halved", 0)
         reports[name]["ceilings_texels"] = sum(int(c) ** 2 for c in ceils)
         per_tier[name] = res
         if prev is None:

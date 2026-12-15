@@ -96,6 +96,8 @@ const io = new NodeIO()
 
 const t0 = Date.now();
 const doc = await io.read(src);
+const texIds = new Map();
+const texKey = t => { if (!texIds.has(t)) texIds.set(t, texIds.size); return texIds.get(t); };
 // lighting layers (extract_layer.mjs, viewer/light_layers.js): every lightmapped node keeps its key in the export (name,
 // "#k" for the k-th repeat) as extras.wsKey, and an instanced node lists its copies' keys (extras.wsInstanceOf, instance
 // order), so the layers' per-node entries still find their node after dedup / instancing
@@ -109,10 +111,10 @@ let lmBefore = doc.getRoot().listNodes().filter(n => n.getExtension('EPIC_lightm
 // a lightmap texture must be used as a lightmap only (first version read the wrong textures: base colours became
 // "lightmaps" and were encoded as such)
 const lmTextures = new Set(doc.getRoot().listNodes().map(n => n.getExtension('EPIC_lightmap_textures'))
-  .filter(Boolean).map(l => l.getTexture()));
+  .filter(Boolean).flatMap(l => [l.getTexture(), l.getQuestTexture()]).filter(Boolean));
 for (const t of lmTextures) {
   const slots = listTextureSlots(t);
-  if (slots.length !== 1 || slots[0] !== 'lightmapTexture') throw new Error(`lightmap texture ${t.getName()} also used as ${slots}`);
+  if (slots.length !== 1 || !['lightmapTexture', 'questTexture'].includes(slots[0])) throw new Error(`lightmap texture ${t.getName()} also used as ${slots}`);
   if (!/lightmap/i.test(t.getName())) throw new Error(`lightmap texture is named ${t.getName()}: wrong texture?`);
 }
 console.log(`lightmap textures: ${[...lmTextures].map(t => t.getName()).join(', ')}`);
@@ -138,7 +140,8 @@ await doc.transform(dedup());
     const lm = node.getExtension('EPIC_lightmap_textures');
     if (lm && !lm.getTexture()) continue;
     const parent = node.getParentNode();
-    const lmTex = lm ? lm.getTexture() : null;
+    // the Quest set's texture too: copies drawn from one desktop atlas but two Quest atlases are two instanced meshes
+    const lmTex = lm ? (lm.getQuestTexture() ? `${texKey(lm.getTexture())}|${texKey(lm.getQuestTexture())}` : lm.getTexture()) : null;
     if (!groups.has(mesh)) groups.set(mesh, new Map());
     const byParent = groups.get(mesh);
     if (!byParent.has(parent)) byParent.set(parent, new Map());
@@ -180,6 +183,19 @@ await doc.transform(dedup());
         });
         batch.setAttribute('_LM_SCALE1', doc.createAccessor().setType('VEC4').setArray(S1).setBuffer(buf))
           .setAttribute('_LM_ADD1', doc.createAccessor().setType('VEC4').setArray(A1).setBuffer(buf));
+      }
+      // the Quest set (cycles_lightmaps.mjs webshipQuest): the same attributes with _LMQ_ (viewer/lightmap.js on the Quest tier)
+      if (nodes[0].getExtension('EPIC_lightmap_textures').get('quest')) {
+        const qs = nodes.map(nd => nd.getExtension('EPIC_lightmap_textures').get('quest'));
+        const put = (name, key, pad) => {
+          const A = new Float32Array(n * 4);
+          qs.forEach((q, i) => { const v = q[key]; A.set([...v.slice(0, 3), v.length > 3 ? v[3] : pad], i * 4); });
+          batch.setAttribute(name, doc.createAccessor().setType('VEC4').setArray(A).setBuffer(buf));
+        };
+        put('_LMQ_SB', 'coordinateScaleBias', 0); put('_LMQ_SCALE', 'lightmapScale', 0); put('_LMQ_ADD', 'lightmapAdd', 0);
+        if (qs.every(q => Array.isArray(q.lightmapScale1) && Array.isArray(q.lightmapAdd1))) {
+          put('_LMQ_SCALE1', 'lightmapScale1', 0); put('_LMQ_ADD1', 'lightmapAdd1', 0.282095);
+        }
       }
       inst.setExtension('EPIC_lightmap_textures', nodes[0].getExtension('EPIC_lightmap_textures'));
       inst.setExtras({ wsInstanceOf: nodes.map(nd => nd.getExtras().wsKey) });
@@ -513,7 +529,7 @@ if (doMeshopt) steps.push(meshopt({ encoder: MeshoptEncoder, level: 'medium', qu
 const quiet = { n: 0 };
 const docLogger = doc.getLogger();
 doc.setLogger(new (class extends Logger {
-  warn(text) { if (/Skipping _LM_\w+; out of/.test(text)) quiet.n++; else super.warn(text); }
+  warn(text) { if (/Skipping _LMQ?_\w+; out of/.test(text)) quiet.n++; else super.warn(text); }
 })(docLogger.verbosity ?? Logger.Verbosity.INFO));
 await doc.transform(...steps);
 doc.setLogger(docLogger);

@@ -176,10 +176,10 @@ export function classifyTextures(doc, zonesBox, webCfg = {}, opts = {}) {
     for (const prim of node.getMesh().listPrimitives()) if (prim.getMaterial()) nearMat.set(prim.getMaterial(), (nearMat.get(prim.getMaterial()) || 0) + weight);
   }
   const lm = new Set(root.listNodes().map(n => n.getExtension('EPIC_lightmap_textures')).filter(Boolean)
-    .map(l => l.getTexture()).filter(Boolean));
+    .flatMap(l => [l.getTexture(), l.getQuestTexture ? l.getQuestTexture() : null]).filter(Boolean));
   // X1: an atlas' sun visibility mask (epic_lightmaps.mjs webshipSunMask): linear data, full size, its own encode
   const sunMasks = new Set(root.listNodes().map(n => n.getExtension('EPIC_lightmap_textures')).filter(Boolean)
-    .map(l => (l.getSunMask ? l.getSunMask() : null)).filter(Boolean));
+    .flatMap(l => [l.getSunMask ? l.getSunMask() : null, l.getQuestSunMask ? l.getQuestSunMask() : null]).filter(Boolean));
   // world size per material (materialExtents): compress.mjs passes the one it measured before the merge; a material it
   // does not know (or no map at all) is as big as the largest of its objects now, else unknown = large (never shrunk)
   const sizes = opts.materialSize || materialExtents(doc);

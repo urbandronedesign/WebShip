@@ -1702,6 +1702,19 @@ per tier (merge_static / instancing carry per-node lightmap attributes that woul
 with both sets, the viewer choosing by tier (both downloaded unless the textures load lazily). Until then the shipped set is
 the desktop allocation: Vol3 42.7 MB resident (under 64), the Pavilion 160 MB (over).
 
+**The Quest lightmap set (owner, 2026-12-15: option b, one export with both sets).** `lightmap_quest.mjs` cuts every
+matched placement's tile out of the desktop atlases, box-resamples it to its `res_quest` (bake.json, the automatic
+budget's Quest allocation), packs the Quest tiles with light_bake.pack_tiles' rule into atlases of at most 2048 and
+`cycles_lightmaps.mjs` encodes them like the desktop ones; each lightmap entry gets `webshipQuest` (texture, scale / add,
+the Quest tile's scale-bias, its sun mask), which `epic_lightmaps.mjs` carries through compress (the Quest textures are
+lightmaps for the policy: UASTC, full size), the instancing and the merge carry as `_LMQ_*` beside `_LM_*`. The viewer
+picks the set by the device's tier (`LM_OPTS.set`, `?lmset=`) and requests only its textures: Vol3 desktop 163.3 MB, Quest
+152.2 MB (each fetched only its own lightmap files, checked from the browser's resource list: `view_shots.mjs`
+lightmapFiles); dedup keeps one file where a Quest atlas is byte-identical to a desktop one (Vol3's walls atlas: its tile
+kept its 2048). The tiny props' atlas is shared. A tier still over its cap at the floors has its floors halved for that
+tier only (texel_density.plan_auto, `floors_halved` in bake.json, a warning), the desktop allocation and the bake
+untouched; the Quest tiles may then sit closer than the layout's 2-texel margins.
+
 ## 7. Risks
 
 - **Bake time.** Per-object Cycles bakes with high samples on hundreds of placements: mitigated by density bands,

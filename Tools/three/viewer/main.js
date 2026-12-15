@@ -850,12 +850,25 @@ async function main() {
     // the KTX2 files carry their mip chain (compress.mjs), so the minification filter is the mipmapped one
     // WebGPURenderer (?post=) has no .capabilities: its own getMaxAnisotropy()
     const maxAniso = renderer.capabilities ? renderer.capabilities.getMaxAnisotropy() : renderer.getMaxAnisotropy ? renderer.getMaxAnisotropy() : 1;
-    const lmTex = new Set(((sg.parser.json.extensions || {}).EPIC_lightmap_textures || { lightmaps: [] }).lightmaps.map(l => l.texture.index));
+    // the lightmap set this device draws (lightmap_decode.js LM_OPTS.set): the Quest tier's own atlases when the export
+    // carries them (cycles_lightmaps.mjs webshipQuest), else the main set; ?lmset=quest|desktop forces
+    LM_OPTS.set = ['quest', 'desktop'].includes(params.get('lmset')) ? params.get('lmset') : (DEVICE_TIER === 'quest' ? 'quest' : 'desktop');
+    // the materials' own textures only: parser.getDependencies('texture') would load (download) every texture of the
+    // glTF, the other tier's lightmap set included
     try {
-      (await sg.parser.getDependencies('texture')).forEach((t, i) => {
-        if (lmTex.has(i) || !t || !t.isCompressedTexture) return;
-        t.anisotropy = maxAniso;
-        if (t.mipmaps && t.mipmaps.length > 1) { t.minFilter = THREE.LinearMipmapLinearFilter; t.needsUpdate = true; }
+      const seen = new Set();
+      sg.scene.traverse(o => {
+        if (!o.isMesh) return;
+        for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+          if (!m) continue;
+          for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap', 'alphaMap', 'specularIntensityMap', 'specularColorMap', 'sheenColorMap', 'clearcoatMap', 'transmissionMap']) {
+            const t = m[k];
+            if (!t || seen.has(t) || !t.isCompressedTexture) continue;
+            seen.add(t);
+            t.anisotropy = maxAniso;
+            if (t.mipmaps && t.mipmaps.length > 1) { t.minFilter = THREE.LinearMipmapLinearFilter; t.needsUpdate = true; }
+          }
+        }
       });
     } catch (err) { console.warn('texture filtering not set', err); }
     // probe normalisation by the lightmap (?probenorm=0 off, =lo,hi[,glossy]) and geometric specular AA (?specaa=0 off,

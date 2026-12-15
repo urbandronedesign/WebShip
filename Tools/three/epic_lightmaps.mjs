@@ -6,6 +6,10 @@
 // (webship/gltf_scene.py add_directional_lightmaps): carried through when present, never invented.
 // webshipSunMask (X1, cycles_lightmaps.mjs): { index, texCoord } of the atlas' sun visibility mask, carried as a second
 // texture edge (linear, R) so compression keeps and encodes it (texture_policy.mjs class sunmask); never invented.
+// webshipQuest (the Quest tier's own set, cycles_lightmaps.mjs; Docs/PLAN_BLENDER_BAKE.md "the Quest lightmap set"):
+// { texture: { index, texCoord }, lightmapScale, lightmapAdd, coordinateScaleBias, lightmapScale1?, lightmapAdd1?,
+// webshipSunMask? } = the same entry made from the derived Quest atlases; the viewer's Quest tier reads it instead (and
+// loads only its textures), the desktop ignores it. Carried as two more texture edges (questTexture, questSunMask).
 // The texture edge declares RGBA, linear (no isColor): UE's HQ lightmap keeps log-luminance in alpha, so KTX2
 // encoding must keep alpha and must not use sRGB.
 import { Extension, ExtensionProperty, PropertyType, TextureChannel, TextureInfo } from '@gltf-transform/core';
@@ -27,14 +31,32 @@ export class EpicLightmap extends ExtensionProperty {
       lightmapScale: [1, 1, 1, 1], lightmapAdd: [0, 0, 0, 0], coordinateScaleBias: [1, 1, 0, 0],
       lightmapScale1: null, lightmapAdd1: null,
       sunMaskTexture: null, sunMaskTextureInfo: new TextureInfo(this.graph, 'sunMaskTextureInfo'),
+      quest: null,                 // { lightmapScale, lightmapAdd, coordinateScaleBias, lightmapScale1?, lightmapAdd1? }
+      questTexture: null, questTextureInfo: new TextureInfo(this.graph, 'questTextureInfo'),
+      questSunMaskTexture: null, questSunMaskTextureInfo: new TextureInfo(this.graph, 'questSunMaskTextureInfo'),
     });
   }
+  getQuestTexture() { return this.getRef('questTexture'); }
+  getQuestTextureInfo() { return this.getRef('questTexture') ? this.getRef('questTextureInfo') : null; }
+  setQuestTexture(t) { return this.setRef('questTexture', t, { channels: R | G | B | A }); }
+  getQuestSunMask() { return this.getRef('questSunMaskTexture'); }
+  getQuestSunMaskInfo() { return this.getRef('questSunMaskTexture') ? this.getRef('questSunMaskTextureInfo') : null; }
+  setQuestSunMask(t) { return this.setRef('questSunMaskTexture', t, { channels: R }); }
   getSunMask() { return this.getRef('sunMaskTexture'); }
   getSunMaskInfo() { return this.getRef('sunMaskTexture') ? this.getRef('sunMaskTextureInfo') : null; }
   setSunMask(t) { return this.setRef('sunMaskTexture', t, { channels: R }); }
   getTexture() { return this.getRef('lightmapTexture'); }
   getTextureInfo() { return this.getRef('lightmapTexture') ? this.getRef('lightmapTextureInfo') : null; }
   setTexture(t) { return this.setRef('lightmapTexture', t, { channels: R | G | B | A }); }
+}
+
+// a glTF texture's image index (KHR_texture_basisu's source after compression)
+const srcOf = texDef => (texDef.extensions && texDef.extensions.KHR_texture_basisu ? texDef.extensions.KHR_texture_basisu.source : texDef.source);
+
+// the textures of an entry, both sets: (lightmaps, sun masks)
+export function lightmapTexturesOf(lm) {
+  return { lightmaps: [lm.getTexture(), lm.getQuestTexture ? lm.getQuestTexture() : null].filter(Boolean),
+           sunMasks: [lm.getSunMask ? lm.getSunMask() : null, lm.getQuestSunMask ? lm.getQuestSunMask() : null].filter(Boolean) };
 }
 
 export class EpicLightmapTextures extends Extension {
@@ -66,6 +88,18 @@ export class EpicLightmapTextures extends Extension {
         p.setSunMask(context.textures[ms]);
         context.setTextureInfo(p.getSunMaskInfo(), l.webshipSunMask);
       }
+      const q = l.webshipQuest;
+      if (q && q.texture && json.textures[q.texture.index]) {
+        p.setQuestTexture(context.textures[srcOf(json.textures[q.texture.index])]);
+        context.setTextureInfo(p.getQuestTextureInfo(), q.texture);
+        const v = { lightmapScale: q.lightmapScale, lightmapAdd: q.lightmapAdd, coordinateScaleBias: q.coordinateScaleBias };
+        if (Array.isArray(q.lightmapScale1) && Array.isArray(q.lightmapAdd1)) Object.assign(v, { lightmapScale1: q.lightmapScale1, lightmapAdd1: q.lightmapAdd1 });
+        p.set('quest', v);
+        if (q.webshipSunMask && json.textures[q.webshipSunMask.index]) {
+          p.setQuestSunMask(context.textures[srcOf(json.textures[q.webshipSunMask.index])]);
+          context.setTextureInfo(p.getQuestSunMaskInfo(), q.webshipSunMask);
+        }
+      }
       return p;
     });
     (json.nodes || []).forEach((nodeDef, i) => {
@@ -93,6 +127,10 @@ export class EpicLightmapTextures extends Extension {
           def.lightmapAdd1 = lm.get('lightmapAdd1');
         }
         if (lm.getSunMask()) def.webshipSunMask = context.createTextureInfoDef(lm.getSunMask(), lm.getSunMaskInfo());
+        if (lm.get('quest') && lm.getQuestTexture()) {
+          def.webshipQuest = { texture: context.createTextureInfoDef(lm.getQuestTexture(), lm.getQuestTextureInfo()), ...lm.get('quest') };
+          if (lm.getQuestSunMask()) def.webshipQuest.webshipSunMask = context.createTextureInfoDef(lm.getQuestSunMask(), lm.getQuestSunMaskInfo());
+        }
         if (lm.getName()) def.name = lm.getName();
         list.push(def);
       }

@@ -130,6 +130,14 @@ check(cams == {"start", "CameraActor"} and bpy.context.scene.camera.name == "sta
 vs = bpy.context.scene.view_settings
 check(vs.view_transform == "ACES 1.3" and abs(vs.exposure - math.log2(3.1643 * 0.5 / 0.6)) < 1e-4, "look: ACES 1.3 + exposure")
 check(os.path.isfile(out), "the .blend is saved")
+# the weld: glTF split the cube at every hard edge (24 vertices); welded back to 8, still flat-shaded (custom normals)
+vme = bpy.data.objects["Vase"].data
+check(len(vme.vertices) == 8 and rep["weld"]["vertices_after"] < rep["weld"]["vertices_before"],
+      "the cube is welded to 8 vertices: %d, %s" % (len(vme.vertices), rep.get("weld")))
+flat = all(abs(c.vector.dot(vme.polygons[i].normal) - 1.0) < 1e-3
+           for i, p in enumerate(vme.polygons) for c in [vme.corner_normals[j] for j in p.loop_indices])
+check(flat, "its hard edges kept: every corner normal is its face's")
+check(rep["lightmap_uv"]["source"] == "regen", "lightmap UVs: the add-on's by default")
 print("FAIL" if fails else "PASS", "test_from_webship_blender: %d failure(s)" % len(fails))
 if fails:
     raise SystemExit(1)

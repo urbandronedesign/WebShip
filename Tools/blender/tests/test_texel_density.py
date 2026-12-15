@@ -23,7 +23,7 @@ def check(cond, what):
 
 # --- options
 o, p = T.opts_from(None)
-check(not p and o["budget"] == "atlas" and o["max_drop"] == 2 and o["margin_drop"] == 0 and o["repack"], "defaults: %s" % p)
+check(not p and o["budget"] == "auto" and o["max_drop"] == 2 and o["margin_drop"] == 0 and o["repack"], "defaults: %s" % p)
 o, p = T.opts_from({"c0": 0.3, "budget": "allocated", "delta_m": [0.01, 1.0], "eye_m": 1.7})
 check(not p and o["c0"] == 0.3 and o["budget"] == "allocated" and o["delta_m"] == [0.01, 1.0] and o["eye_m"] == 1.7,
       "overrides: %s %s" % (p, o))
@@ -138,6 +138,88 @@ check(any("outside" in x for x in B.validate_bake(dict(base, placements=[dict(ro
       "a repack moving a chart out of the square is refused")
 check(any("uv_repack" in x for x in B.validate_bake(dict(base, placements=[dict(row, uv_repack={"charts": []})]))),
       "a repack needs charts")
+
+# --- the automatic budget (2b): per tier, the knee of the error curve under the caps; Quest derived from desktop
+import random
+tiers = T.tiers_from(None)
+check(T.tiers_from({"quest": {"resident_mb": 48}})["quest"]["resident_mb"] == 48.0, "tier overrides")
+for bad in ({"vr": {}}, {"quest": {"nope": 1}}, {"quest": {"max_tex": 0}}):
+    try:
+        T.tiers_from(bad)
+        check(False, "a bad tier override is refused: %s" % bad)
+    except ValueError:
+        pass
+lq, ld = T.lambda_min(tiers["quest"]), T.lambda_min(tiers["desktop"])
+check(lq > 0 and ld > 0, "prices per byte: desktop %.4g, quest %.4g" % (ld, lq))
+check(T.useful_ceiling([100.0] * 10, [1.0] * 10, hi=4096) == 128, "useful ceiling: 100 px per UV unit -> 128 texels")
+check(T.useful_ceiling([100.0] * 10, [1.0] * 10, hi=64) == 64, "useful ceiling: capped")
+
+
+def surface(rng, side_m, dist_m, contrast, theta):
+    """A synthetic placement: candidates over a square of side_m seen from dist_m (D = 1 / (dist theta)), light
+    complexity contrast stops / m; samples (w, x1, chart) as texel_density.error_at takes them."""
+    out = []
+    n = 64
+    for _ in range(n):
+        d = dist_m * (1.0 + rng.random())
+        D = 1.0 / (d * theta)
+        a = side_m * side_m / n
+        out.append((a * (contrast + 0.1) * D, side_m * D, 0))
+    return out
+
+
+def scene(n_rooms, far=0, seed=1):
+    rng = random.Random(seed)
+    th = T.DEFAULTS["theta_px"]
+    pl = []
+    for _ in range(n_rooms):          # a room: 4 walls, floor, ceiling, a lamp's falloff on one wall, a few props
+        pl += [surface(rng, 4.0, 2.5, 0.2, th) for _ in range(5)] + [surface(rng, 4.0, 2.0, 3.0, th)]
+        pl += [surface(rng, 0.6, 1.5, 1.0, th) for _ in range(8)]
+    pl += [surface(rng, 40.0, 60.0, 0.1, th) for _ in range(far)]   # a site's far ground and facades
+    return pl
+
+
+def budget_of(pl, tier_name="desktop", tiers_=tiers):
+    rs = T.levels(4, 4096)
+    tb = [T.error_table(x, rs) for x in pl]
+    tier = tiers_[tier_name]
+    k = T.DEFAULTS["theta_px"] / T.theta_of(tier)
+    tb_t = [T.error_table([(w, x1 * k, c) for w, x1, c in x], rs) for x in pl]
+    ceils = [max(16, T.useful_ceiling([x1 * k for _, x1, _ in x], [w for w, _, _ in x], hi=2048)) for x in pl]
+    floors = [16] * len(pl)
+    bpt = T.bytes_per_texel()
+    res, info = T.allocate_auto(tb_t, floors, ceils, bpt, T.lambda_min(tier), tier["resident_mb"] * 2 ** 20,
+                                int(tier["max_atlases"] * 2048 * 2048 * T.PACK_FILL))
+    return res, info, tb_t, floors, ceils
+
+
+small, apart, site = scene(1), scene(6), scene(6, far=40)
+rs_s, i_s, _, _, _ = budget_of(small)
+rs_a, i_a, tb_a, fl_a, ce_a = budget_of(apart)
+rs_x, i_x, _, _, _ = budget_of(site)
+check(i_s["stop"] == "knee" and i_s["texels"] < i_a["texels"] < i_x["texels"],
+      "budgets scale with the scene: room %d, apartment %d, site %d texels (%s / %s / %s)"
+      % (i_s["texels"], i_a["texels"], i_x["texels"], i_s["stop"], i_a["stop"], i_x["stop"]))
+check(all(r <= c for r, c in zip(rs_a, ce_a)), "never over the useful ceiling")
+lamp = [r for i, r in enumerate(rs_a) if i % 14 == 5]
+plain = [r for i, r in enumerate(rs_a) if i % 14 == 0]
+check(min(lamp) >= max(plain), "the lamp's lit wall gets at least what a plain wall gets: %s vs %s" % (lamp, plain))
+tight = T.tiers_from({"desktop": {"resident_mb": 4}})
+_, i_c, _, _, _ = budget_of(site, "desktop", tight)
+check(i_c["stop"].startswith("cap") and i_c["resident_mb"] <= 4.0, "a cap stops it: %s" % i_c)
+# Quest derived from desktop by the error curve: under its cap, every chart at most desktop's, the cheapest lowered
+qt = T.tiers_from({"quest": {"resident_mb": 3}})["quest"]
+kq = T.DEFAULTS["theta_px"] / T.theta_of(qt)
+tq = [T.error_table([(w, x1 * kq, c) for w, x1, c in x], T.levels(4, 4096)) for x in apart]
+rq, iq = T.derive_tier(tq, rs_a, fl_a, [min(c, 2048) for c in ce_a], T.bytes_per_texel(), T.lambda_min(qt),
+                       qt["resident_mb"] * 2 ** 20, 10 ** 9)
+check(iq["resident_mb"] <= 3.0 and all(q <= d for q, d in zip(rq, rs_a)) and iq["halvings"] > 0,
+      "Quest derived under its cap: %s" % iq)
+uniform = [max(f, d // 2) for d, f in zip(rs_a, fl_a)]
+eq = sum(t[r] for t, r in zip(tq, rq))
+eu = sum(t[r] for t, r in zip(tq, uniform))
+tex_u = sum(r * r for r in uniform)
+check(iq["texels"] <= tex_u or eq <= eu, "derived by the error curve beats a uniform halving at the same or less memory")
 
 print("WEBSHIP_TEXEL_DENSITY_TEST %s (%d failed)" % ("FAIL" if fails else "PASS", len(fails)))
 sys.exit(1 if fails else 0)

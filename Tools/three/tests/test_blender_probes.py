@@ -40,6 +40,11 @@ try:
     open(os.path.join(three, "probes_blender", "a.hdr"), "wb").write(b"#?RADIANCE")
     json.dump({"bake": {"seconds": 1}, "probes": [{"baked": {"hdr": "probes_blender/a.hdr"}}]},
               open(os.path.join(three, "probes_blender.json"), "w"))
+    bp.stamp(proj)
+    check((bp.plan(proj)["stale"] or "").startswith("no planar mirrors list"), "made before mirrors: stale")
+    json.dump({"bake": {"seconds": 1}, "probes": [{"baked": {"hdr": "probes_blender/a.hdr"}}], "planar": []},
+              open(os.path.join(three, "probes_blender.json"), "w"))
+    os.remove(os.path.join(proj, "WebShip", "cycles", "probes_stamp.json"))
     check(bp.plan(proj)["stale"] == "no probes_stamp.json (made outside this step)", "no stamp: stale")
     bp.stamp(proj)
     check(bp.plan(proj)["stale"] is None, "after the stamp: current")

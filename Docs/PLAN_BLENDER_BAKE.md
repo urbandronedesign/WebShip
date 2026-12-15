@@ -1573,6 +1573,135 @@ show it (white or untextured interiors; exteriors are direct-lit).
 8. export-all's tour shots of the original export show the "Start", CameraActor3 and CameraActor5 stops from above the
    ceiling (not investigated); the region shots set each view directly and are not affected.
 
+### Vol3 with the owner's render settings (2026-12-14, evening)
+
+The owner set the .blend's Cycles render settings (GPU, 1024 samples, adaptive min 256, OIDN, bounces 16 / 8 diffuse / 8
+glossy / 16 transmission, transparent 32, clamp indirect 10, caustics, Filter Glossy 1, ACES 1.3 +2.40) and asked that
+the bake use them, shown in the add-on, and that both routes be judged against a Cycles render made with them
+(`<data_root>\exports\Vol3Blender\reference_owner\`, 1280 x 720, the file's settings untouched).
+
+**1. The bake takes the scene's render settings** (`light_bake.py` preset `scene`, the new default for the add-on, the
+headless job and export-all for a Blender source; `Tools/blender/README.md` "Bake settings"). Samples = the scene's
+(Cycles bakes have no adaptive sampling: the maximum, recorded in bake.json `settings.render.adaptive_sampling`), device =
+the scene's with the session's GPU compute type carried in the job (`compute_type`: the runner's --factory-startup
+Blender has none), denoise = the scene's on / off (the bake's own per-chart OIDN). The light paths, clamps, caustics,
+Filter Glossy and fast GI (`sidecar.LIGHT_PATH_KEYS`) are set explicitly in every bake (bake.json `settings.cycles`, read
+back; it used to record the buried pass' max_bounces 1). The presets stay as overrides of samples and denoise. The
+exporter writes the same settings to the sidecar (`render`), cyclesmaps passes them on as the job's `render` (an
+explicit intake preset wins; `blender_intake.py` seeds `"scene"`); BAKE_REV S1 re-bakes. The add-on panel lists them
+under the Bake choice, read-only. The Unreal plugin has no Cycles preset choice: nothing to expose there.
+
+**2. The over-bright bounces were the bake copies' material slots.** `Mesh.materials.clear()` (light_bake's material
+swap on each placement's copy) also resets every face's `material_index` to 0, so every multi-material mesh bounced
+light off its FIRST material everywhere: Vol3's room-walls mesh (slot 0 the white plaster, 0.73) on the dark wood walls
+(0.04), the kitchen's, the tables'. Found by rendering the start camera's diffuse passes in the bake session itself,
+right before the bake: Diffuse Color 0.04 -> 0.70 on the dark walls, indirect +1.0 to +1.8 stops everywhere. It explains
+every finding above (grey materials agree; "textures read as Non-Color" only looked alike); the Classroom and the
+Pavilion have multi-material meshes too. Fix: `light_bake.set_materials` keeps each face's slot;
+`tests/test_light_bake_scene_blender.py` fails before it (+5.0 stops on its room) and passes after (-0.03).
+**Gate:** the test's textured room -0.03 stop against its Cycles render; Vol3 (owner's settings, 1024 spp, 198 s) from the
+start camera, `lit_view` against the render's Diffuse Direct + Indirect: median of the regions -0.02 stop (walls dark
++0.02, wood -0.02, ceiling -0.02, blinds -0.06, furniture +0.01, lamps -0.04, props +0.17, view outside -0.26), was
++0.4 to +1.1.
+
+**3. The lavender side table was the material bake writing into a shared texture.** SM_Kitchen's atlas (mesh mode,
+M_Kitchen_wood + M_Kitchen_marble) also carries M_Wall_Black, which stays out of the atlas: its slot was set to None,
+Cycles then took the mesh's own material for that slot and, with use_clear, cleared its active image node, the dark
+wood T_Wood_5_dark_a, to the normal pass' flat (0.5, 0.5, 1). The USD export wrote those pixels over
+`textures/T_Wood_5_dark_a.jpg`; Unreal imported a flat normal as the side table's (M_Coffe_Table_1) base colour, and its
+glTF export turned the uniform texture into baseColorFactor (0.21, 0.22, 1.0). Fix: a slot outside the atlas gets a
+scratch target (`material_bake._Session.scratch_material`); and the exporter reloads any source image the material bake
+leaves changed in memory, with a warning (`material_bake_touched_images` in the report), so such a bug can never again
+reach a texture file silently. Missing images were already listed (`missing_images`).
+
+**5. The mirror.** The Lightmass level has a PlanarReflection actor at the bedroom mirror (probes.json `planar`); the
+Blender route had none (-1.7 stops). The add-on's probe step now finds a Blender scene's mirrors
+(`probe_place.mirror_material` / `mirror_plane`: metallic >= 0.9, roughness <= 0.1, the slot's faces on one plane
+within 2 cm and facing one way, >= 0.05 m2; the largest 4) and writes them as `planar` entries of probes_blender.json
+(glTF frame, the same record as probes.json's); the viewer adds them to UE's (`main.js`; `mirrors.js` unchanged), and
+`blender_probes.py` re-runs a probes_blender.json made before (no `planar`). Vol3: one mirror, the bedroom's
+(M_Mirror, a slot of the room-walls mesh, 3.5 m2, normal +X, 3 cm from the Lightmass actor's plane). Measured in the viewer
+(2026-12-15, CameraActor8): the reflector lands on the right primitive (MI_M_Mirror of SM_Room_Walls, 1.3 x 2.7 m) but
+shows the garden instead of the room (mirror region -2.33 stop; the probe reflection alone +0.30, the Lightmass route's
+planar reflection +1.0), so the Blender planars are off by default (`?bmirrors=1` turns them on) until understood;
+mirrors.js also skips glass now (Cycles glass is drawn as a metal-1 white mirror), and main.js logs the planar mirrors. Tests: test_probe_place (pure), test_probes_blender (a wall mirror found, a chrome
+ball not), test_blender_probes (staleness).
+
+**2b. The lightmaps were coarse and broken up (owner).** Three causes, measured on the export's bake (before) and the
+welded scene (after); data, UV layouts, atlas previews and shots in `<data_root>\exports\Vol3Blender\uvcheck\`.
+(a) glTF splits every mesh at its seams: `from_webship.py` now welds every mesh (custom normals kept) and can take
+Unreal's own lightmap channel (`--lightmap-uv unreal`). (b) one 2048 atlas for the whole apartment, chosen by the band
+rule as if every UV square were full (walls at 12 % UV use: 20 texels/m, ceiling 14): replaced by the **automatic
+budget** below. (c) bake.json's `settings.cycles` said max / diffuse bounces 1: a record of the buried-texel pass'
+settings, read after it; the main bake had the scene's 16 / 8 (step 1 now applies them and records them read back
+before the bake).
+
+**The automatic budget** (`texel_density.py` budget `auto`, the default of every importance bake; the owner: "the
+budget should be variable and automatically calculated according to the scene size and complexity"). Built on L3's error
+model (view demand from the cameras and the walk grid x light gradient from the point pre-bake, per placement E(res)):
+per display tier (`TIER_DEFAULTS`: desktop / Quest, overridable through `density_opts.tiers`), (1) a useful ceiling per
+placement: no texel finer than a display pixel for 90 % of its weighted demand at that tier's px/deg; (2) the error
+tables at that tier's display; (3) the allocation by error cut per BYTE (two 8 bpp coefficient halves + mips, + the
+sun mask), from the floors, stopping at the tier's price lambda_min (set by "a flat-lit wall at 2 m stops paying at
+flat_texels_per_m": 24 desktop, 16 Quest; scene-size free since each surface's curve is local) or at a cap (resident MB:
+desktop 256, Quest 64; atlas count x the tier's largest texture), whichever first: a small room stops at its knee, a
+big apartment or a site spends more up to the caps; (4) the Quest tier derived from the desktop allocation by halving
+the charts whose error rises least per byte saved, while over a cap or cheaper than Quest's price; (5) bake.json
+`density.tiers` (stop reason, texels, atlases, waste, MB resident / download, predicted error) and per placement
+`res_quest`. The bake is made at the desktop allocation in atlas_max (2048) atlases, Quest-safe as shipped today; the
+per-tier encode of the Quest allocation (cycles_lightmaps.mjs downsampling the derived charts into their own atlases)
+is the open part. Tests: tests/test_texel_density.py (a room, an apartment, a site: budgets scale, caps, the Quest
+derivation beats a uniform halving).
+
+**4. Viewer shading (2026-12-15).** With the lightmaps right (steps 2, 2b) the viewer was the gap: dark wood walls -0.6
+to -1.4 stop, the kitchen's oven and other metals -2.5 to -4.4, while the lightmap matched Cycles there. A/B on the
+viewer's switches (start, kitchen, living, bedroom): probe normalisation and the Lagarde specular occlusion together
+darkened every reflection twice: a Blender probe is a Cycles panorama of its room (its own occlusion included) and
+normalisation already scales it by the lightmap's level. `?specocc` now defaults to 0 on a Cycles-lightmapped scene
+whose probes are Cycles panoramas (main.js specOccStrength; Lightmass scenes and live captures unchanged). Measured:
+dark walls start -0.86 -> -0.03, kitchen -0.64 -> -0.07, living -1.38 -> -0.91, bedroom -1.00 -> -0.30; metals kitchen
+-2.46 -> +0.64, living -4.39 -> -0.57, bedroom -0.95 -> +0.36; lamps (kitchen) +0.86 -> +1.34. Open: the pendants'
+glass bells read warm and bright where Cycles shows smoked mirror (their mesh is lightmapped as one placement: the
+glass faces' texels hold ~11 next to the bulb; dropping the lightmap from Cycles glass made them brighter still,
++1.69, through the unlit fill), the living room's wardrobe -0.9 (the LED strip's light on its edge).
+
+**SM_Candlestick and the window (2026-12-15).** The candlestick was left on the unlit fill: its layout (from its texture
+UVs) had 55 % of its triangles without UV area, which Unreal's intake reads as collapsed (usd_intake.uv0_state) and
+replaces by its own, so the Cycles tile no longer matched. lightmap_uv.texel_check now applies the same rule (`collapsed`,
+not ok), so another method lays it out (smart project: 44 islands, none collapsed). The "view outside -0.6 stop" was the
+bake-vs-passes comparison, where the window region is glass (a non-receiver, drawn with its own material in lit_view):
+in the viewer the same regions read -0.23 / -0.19 / +0.16 (start, kitchen, bedroom), the blinds 0.00 / -0.16 / +0.32.
+
+**6. Rebuilt and compared (2026-12-15).** The whole Cycles route on the welded scene (`blend_weld_unreal`, owner's render
+settings, Unreal's lightmap channel, preset scene, budget auto), scored against `reference_owner` (median stops / SSIM,
+desktop; Quest within 0.02 stop except where noted; tables per region in `<data_root>\exports\Vol3Blender\compare_owner\`):
+
+| camera | Lightmass route | Cycles before | Cycles after |
+| --- | --- | --- | --- |
+| start | +0.75 / 0.793 | +1.24 / 0.738 | +0.04 / 0.833 |
+| kitchen (CameraActor2) | +0.45 / 0.767 | +1.09 / 0.693 | +0.02 / 0.786 |
+| living (CameraActor4) | +0.41 / 0.784 | +0.74 / 0.703 | -0.09 / 0.834 |
+| bedroom (CameraActor8) | +0.44 / 0.775 | -0.60 / 0.737 | +0.14 / 0.780 (Quest +0.35 / 0.784) |
+
+The Cycles route is now the closer one on every camera. Left: the kitchen pendants (+1.3), the metals' SSIM (0.05-0.10:
+level right, the reflection's content not), the living room's wardrobe (-0.9), the glow strip (-2.4, an emissive the
+viewer under-draws), small props at start (-0.6). Download 153.4 -> 157.4 MB (the lightmaps 4 x 2048 + tiny); bake 177 s
+-> 324 s (1024 spp, the owner's samples). Regressions: Classroom -0.078 / 0.7895 -> -0.073 / 0.8032 (bake 91 -> 125 s, 1
+-> 2 atlases). Pavilion against the X1 numbers is confounded: the .blend was saved again after X1 (2026-12-14 12:03, 351
+MB against 384) and its 9 hedges are gone from it, so their nodes stay on the unlit fill (terrace hedges +1.98, SSIM 0.876
+-> 0.83). On today's file, main's code against this branch: approach 0.781 -> 0.788, garden 0.796 -> 0.808, terrace
+0.828 -> 0.831, pool view 0.725 -> 0.721 (Quest 0.663 -> 0.664); bake 641 -> 1266 s (3 -> 6 atlases: the automatic budget,
+19 M texels, 160 MB resident with the sun mask on the desktop tier; the derived Quest tier is over its 64 MB cap at the
+floors, 72 MB, now said in bake.json and as a warning).
+
+**Owner decision needed: the Quest lightmap set.** The bake records the Quest allocation (res_quest, density.tiers) but one
+lightmap set ships to both tiers today (scene_c/; the HD tier is opt-in, and lightmaps "never resize" between tiers).
+Shipping a separate Quest set means either (a) turning the web tiers on for Blender scenes (a second scene folder for the
+desktop, more disk / upload) with cycles_lightmaps.mjs writing the derived Quest atlases and compress.mjs swapping them
+per tier (merge_static / instancing carry per-node lightmap attributes that would need the same swap), or (b) one export
+with both sets, the viewer choosing by tier (both downloaded unless the textures load lazily). Until then the shipped set is
+the desktop allocation: Vol3 42.7 MB resident (under 64), the Pavilion 160 MB (over).
+
 ## 7. Risks
 
 - **Bake time.** Per-object Cycles bakes with high samples on hundreds of placements: mitigated by density bands,

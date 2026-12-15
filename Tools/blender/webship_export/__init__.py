@@ -105,8 +105,12 @@ if bpy is not None:
             copy = os.path.join(tmp, "scene.blend")
             # the copy keeps relative paths to libraries and textures valid from the temp folder
             bpy.ops.wm.save_as_mainfile(filepath=copy, copy=True, relative_remap=True)
+            from . import exporter
+            # the compute type (OptiX, CUDA, ...) is a user preference the background Blender (--factory-startup)
+            # does not have: it travels in the job. The scene's render settings travel in the saved copy itself
             job = {"out_dir": out, "preset": context.scene.webship_bake_preset, "scene": context.scene.name,
-                   "lightmaps": context.scene.webship_lightmap_profile, "blend": bpy.data.filepath or None}
+                   "lightmaps": context.scene.webship_lightmap_profile, "blend": bpy.data.filepath or None,
+                   "compute_type": exporter.cycles_compute_type()}
             job_path = os.path.join(tmp, "job.json")
             with open(job_path, "w", encoding="utf-8") as f:
                 json.dump(job, f, indent=1)
@@ -165,7 +169,36 @@ if bpy is not None:
             col.operator("webship.lightmap_uvs", icon='UV')
             col.separator()
             col.prop(context.scene, "webship_bake_preset", text="Bake")
+            _draw_bake_settings(col, context)
             col.operator("webship.bake_lighting", icon='LIGHT_SUN')
+
+    def _draw_bake_settings(col, context):
+        """What the light bake will use, read from the scene (preset "scene") or the preset: compact, read-only."""
+        from . import exporter, light_bake
+        scene = context.scene
+        cy = getattr(scene, "cycles", None)
+        preset = scene.webship_bake_preset
+        box = col.box().column(align=True)
+        box.scale_y = 0.8
+        if cy is None:
+            box.label(text="Cycles is not enabled", icon='ERROR')
+            return
+        if preset == "scene":
+            ct = exporter.cycles_compute_type()
+            dev = "CPU" if cy.device == "CPU" else "GPU %s" % (ct or "(best found)")
+            box.label(text="Samples %d, %s" % (cy.samples, dev))
+            if cy.use_adaptive_sampling:
+                box.label(text="Bakes take every sample (no adaptive)")
+            den = "on" if cy.use_denoising else "off"
+        else:
+            p = light_bake.PRESETS[preset]
+            box.label(text="Samples %d, best GPU" % p["samples"])
+            den = "on"
+        box.label(text="Bounces %d: diffuse %d, glossy %d, transm. %d"
+                  % (cy.max_bounces, cy.diffuse_bounces, cy.glossy_bounces, cy.transmission_bounces))
+        box.label(text="Clamp direct %g, indirect %g" % (cy.sample_clamp_direct, cy.sample_clamp_indirect))
+        box.label(text="Denoise %s (per lightmap chart)" % den)
+        box.label(text="Edit them in Render Properties", icon='INFO')
 
     _classes = (WEBSHIP_OT_export, WEBSHIP_OT_lightmap_uvs, WEBSHIP_OT_bake_lighting, WEBSHIP_PT_panel)
 
@@ -182,13 +215,17 @@ if bpy is not None:
             description="The scene profile whose texel density bands size each mesh's lightmap (as WebShip's "
                         "lighting step does)")
         bpy.types.Scene.webship_bake_preset = bpy.props.EnumProperty(
-            name="Bake preset", default="preview",
-            items=[("preview", "Preview", "64 samples, texel density by size bands: minutes, to judge the lightmap "
+            name="Bake settings", default="scene",
+            items=[("scene", "Scene render", "This scene's Render Properties: samples, device, denoise, light paths "
+                                             "and clamps; the light's direction and texel density by importance, as "
+                                             "Production"),
+                   ("preview", "Preview", "64 samples, texel density by size bands: minutes, to judge the lightmap "
                                           "resolution"),
                    ("production", "Production", "512 samples, the light's direction, texel density by importance (where "
                                                 "the scene's cameras look and the light changes)"),
                    ("final", "Final", "2048 samples, the light's direction, texel density by importance")],
-            description="Cycles samples per texel for Bake lighting")
+            description="Where Bake lighting takes its samples and denoising from: the scene's render settings, or a "
+                        "preset (the light paths and clamps are the scene's either way)")
         for c in _classes:
             bpy.utils.register_class(c)
 

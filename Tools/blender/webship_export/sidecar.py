@@ -208,6 +208,74 @@ def build_sidecar(*, blender, scene, units, exported_at, usd, objects, lights, m
     return out
 
 
+# The scene's Cycles render settings (Render Properties), as the light bake uses them when its settings come from the
+# scene (light_bake.py preset "scene", the default): `render` in the sidecar, `render` in a bake job, `settings.render`
+# in bake.json.  LIGHT_PATH_KEYS are applied explicitly in the bake session (every bake, a preset too: they are the
+# scene's light, not a quality knob); samples / denoise / device only when the settings come from the scene.
+LIGHT_PATH_KEYS = ("max_bounces", "diffuse_bounces", "glossy_bounces", "transmission_bounces", "volume_bounces",
+                   "transparent_max_bounces", "sample_clamp_direct", "sample_clamp_indirect", "caustics_reflective",
+                   "caustics_refractive", "blur_glossy", "use_fast_gi", "ao_bounces_render")
+RENDER_KEYS = ("samples", "use_adaptive_sampling", "adaptive_threshold", "adaptive_min_samples", "use_denoising",
+               "denoiser", "device") + LIGHT_PATH_KEYS
+_RENDER_INT = {"samples", "adaptive_min_samples", "max_bounces", "diffuse_bounces", "glossy_bounces",
+               "transmission_bounces", "volume_bounces", "transparent_max_bounces", "ao_bounces_render"}
+_RENDER_FLOAT = {"adaptive_threshold", "sample_clamp_direct", "sample_clamp_indirect", "blur_glossy"}
+_RENDER_BOOL = {"use_adaptive_sampling", "use_denoising", "caustics_reflective", "caustics_refractive", "use_fast_gi"}
+COMPUTE_TYPES = ("OPTIX", "CUDA", "HIP", "ONEAPI", "METAL")
+
+
+def render_row(cycles, compute_type=None):
+    """The render settings of a scene's `cycles` block (or any object with those attributes) as a plain dict;
+    compute_type = the session's Cycles compute device type (a user preference, not in the .blend: None when unknown
+    or "NONE").  Keys the Blender version lacks are left out.  Pure (getattr only)."""
+    out = {}
+    for k in RENDER_KEYS:
+        if not hasattr(cycles, k):
+            continue
+        v = getattr(cycles, k)
+        if k in _RENDER_INT:
+            v = int(v)
+        elif k in _RENDER_FLOAT:
+            v = round(float(v), 6)
+        elif k in _RENDER_BOOL:
+            v = bool(v)
+        else:
+            v = str(v)
+        out[k] = v
+    ct = str(compute_type or "").upper()
+    out["compute_type"] = ct if ct in COMPUTE_TYPES else None
+    return out
+
+
+def validate_render(r):
+    """Problems with a `render` row (render_row's shape; every key optional, none unknown)."""
+    if not isinstance(r, dict):
+        return ["render must be an object"]
+    errs = []
+    for k, v in r.items():
+        if k == "compute_type":
+            if v is not None and v not in COMPUTE_TYPES:
+                errs.append("render.compute_type %r: null or one of %s" % (v, ", ".join(COMPUTE_TYPES)))
+        elif k == "device":
+            if v not in ("CPU", "GPU"):
+                errs.append("render.device %r: CPU or GPU" % (v,))
+        elif k == "denoiser":
+            if not isinstance(v, str):
+                errs.append("render.denoiser must be a string")
+        elif k in _RENDER_INT:
+            if not isinstance(v, int) or isinstance(v, bool) or v < (1 if k == "samples" else 0):
+                errs.append("render.%s %r: an integer >= %d" % (k, v, 1 if k == "samples" else 0))
+        elif k in _RENDER_FLOAT:
+            if not _is_num(v) or v < 0:
+                errs.append("render.%s %r: a number >= 0" % (k, v))
+        elif k in _RENDER_BOOL:
+            if not isinstance(v, bool):
+                errs.append("render.%s must be true or false" % k)
+        else:
+            errs.append("render: unknown key %s" % k)
+    return errs
+
+
 def validate_look(lk):
     """`look` is optional (added after schema 1 shipped, Docs/PLAN_BLENDER_BAKE.md L1; webship_export/look.py): how
     Blender displays the scene (view transform, look, exposure, gamma, display, curves, white balance, film
@@ -460,6 +528,8 @@ def validate_sidecar(sc):
         errs.extend(validate_lightmaps(sc["lightmaps"]))
     if "look" in sc:
         errs.extend(validate_look(sc["look"]))
+    if "render" in sc:
+        errs.extend(validate_render(sc["render"]))
     if "probes" in sc:
         errs.extend(_probe_place().validate_probes(sc["probes"]))
     if not isinstance(sc["sounds"], list):

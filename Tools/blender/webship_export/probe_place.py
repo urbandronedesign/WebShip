@@ -280,3 +280,53 @@ def validate_probes(rows):
                     and all(lo <= hi for lo, hi in zip(b["min"], b["max"]))):
                 errs.append("probes[%d]: %s needs min <= max (3 numbers each)" % (i, k))
     return errs
+
+
+# ---------- planar mirrors (Docs/PLAN_BLENDER_BAKE.md "Vol3 with the owner's render settings", 5.) ----------
+# A Blender scene's mirror (a flat, smooth, metallic surface) becomes a "planar" entry of probes_blender.json, the same
+# record as a PlanarReflection actor in probes.json (probes_export.py): the viewer (mirrors.js) finds the mirror's mesh
+# there and draws a real-time planar reflection in its place. One extra scene render per mirror per frame (per eye in
+# VR), so the largest MIRROR_MAX only. Measured on Vol3: the bedroom mirror (metallic 1, roughness 0.1) -1.7 stops
+# without it, against the Lightmass route's planar reflection.
+MIRROR_METALLIC = 0.9           # at least (mirrors.js: >= 0.9)
+MIRROR_ROUGHNESS = 0.1          # at most (mirrors.js finds <= 0.15; chrome trim at 0.15 stays a probe reflection)
+MIRROR_MIN_M2 = 0.05            # mirrors.js: area >= 0.05
+MIRROR_FLAT_M = 0.02            # every face centre within this of the plane (metres)
+MIRROR_ALIGN = 0.98             # |area-weighted mean normal|: all faces facing one way
+MIRROR_MAX = 4
+
+
+def mirror_material(metallic, roughness):
+    """A material is mirror-like: metallic >= MIRROR_METALLIC and roughness <= MIRROR_ROUGHNESS (None = driven by a
+    texture: not a mirror).  1e-4 of slack: Blender stores 0.1 as 0.10000000149."""
+    return (metallic is not None and roughness is not None and metallic >= MIRROR_METALLIC - 1e-4
+            and roughness <= MIRROR_ROUGHNESS + 1e-4)
+
+
+def mirror_plane(centres, normals, areas):
+    """The plane of a set of faces (world, metres): {position, normal, area_m2} when they are one flat mirror (aligned
+    normals, centres on one plane, area >= MIRROR_MIN_M2), else None.  Pure."""
+    tot = float(sum(areas))
+    if tot < MIRROR_MIN_M2 or not centres:
+        return None
+    n = [sum(a * v[i] for a, v in zip(areas, normals)) / tot for i in range(3)]
+    ln = math.sqrt(sum(x * x for x in n))
+    if ln < MIRROR_ALIGN:
+        return None
+    n = [x / ln for x in n]
+    c = [sum(a * p[i] for a, p in zip(areas, centres)) / tot for i in range(3)]
+    if max(abs(sum((p[i] - c[i]) * n[i] for i in range(3))) for p in centres) > MIRROR_FLAT_M:
+        return None
+    return {"position": c, "normal": n, "area_m2": tot}
+
+
+def to_viewer_planar(rows):
+    """Mirror rows (Blender frame) -> probes_blender.json "planar" entries (glTF frame, as probes.json's), largest
+    MIRROR_MAX first."""
+    out = []
+    for r in sorted(rows, key=lambda r: -r["area_m2"])[:MIRROR_MAX]:
+        out.append({"name": r["name"], "source": "blender", "material": r.get("material"),
+                    "position": [round(v, 5) for v in to_gltf_point(r["position"])],
+                    "normal": [round(v, 6) for v in to_gltf_point(r["normal"])],
+                    "area_m2": round(r["area_m2"], 4)})
+    return out

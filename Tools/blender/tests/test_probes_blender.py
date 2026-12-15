@@ -88,6 +88,18 @@ try:
         bpy.ops.mesh.primitive_uv_sphere_add(radius=0.3, location=loc)
         bpy.context.object.name = name
         bpy.context.object.data.materials.append(emission(name, col, 1.0))
+    # a wall mirror (metallic 1, roughness 0.1, 1 x 1.2 m, facing +Y) and a chrome ball (not flat): one planar entry
+    mir = bpy.data.materials.new("MirrorMat")
+    mir.use_nodes = True
+    bsdf = mir.node_tree.nodes["Principled BSDF"]
+    bsdf.inputs["Metallic"].default_value, bsdf.inputs["Roughness"].default_value = 1.0, 0.1
+    bpy.ops.mesh.primitive_plane_add(size=1, location=(2, 0.05, 1.5), rotation=(-1.5708, 0, 0))
+    bpy.context.object.name = "WallMirror"
+    bpy.context.object.scale = (1.0, 1.2, 1.0)
+    bpy.context.object.data.materials.append(mir)
+    bpy.ops.mesh.primitive_uv_sphere_add(radius=0.3, location=(4, 2, 0.5))
+    bpy.context.object.name = "ChromeBall"
+    bpy.context.object.data.materials.append(mir)
     job = {"out_dir": tmp, "bake": True, "gain": 2.0, "samples": 8, "size": [64, 32], "size_quest": [32, 16],
            "place": {"max_probes": 2}}
     with open(os.path.join(tmp, "job.json"), "w") as f:
@@ -96,6 +108,10 @@ try:
     check(ok, "run_job: %s" % summary)
     d = json.load(open(os.path.join(tmp, pr.PROBE_JSON)))
     check(d["frame"].startswith("glTF") and len(d["probes"]) == 2, "probes_blender.json: two probes")
+    pl = d.get("planar") or []
+    check(len(pl) == 1 and pl[0]["name"] == "WallMirror" and abs(pl[0]["area_m2"] - 1.2) < 0.01
+          and abs(pl[0]["normal"][2] + 1.0) < 1e-3 and abs(pl[0]["position"][1] - 1.5) < 1e-3,
+          "the wall mirror is one planar entry, facing Blender +Y = glTF -Z: %s %s" % (pl, d.get("planar_error")))
     p0 = min(d["probes"], key=lambda p: p["position"][0])
     check(abs(p0["position"][1] - 1.5) < 0.05, "glTF frame: eye height on y")
     check(p0["parallax"]["max"][1] <= 3.05 and p0["min"][2] <= p0["max"][2], "glTF boxes ordered")

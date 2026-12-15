@@ -56,6 +56,8 @@ def staleness(three_dir: str, job: dict, stamp_path: str) -> str | None:
             f = (p.get("baked") or {}).get(k)
             if f and not os.path.isfile(os.path.join(three_dir, f)):
                 return "panorama %s missing" % f
+    if "planar" not in d:
+        return "no planar mirrors list (made before the add-on found mirrors)"
     if job.get("bake") and not d.get("bake") and d.get("probes"):
         return "placed but not baked"
     return None

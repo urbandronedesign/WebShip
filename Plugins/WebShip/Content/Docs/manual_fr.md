@@ -436,15 +436,26 @@ Le module sait cuire l'éclairage de la scène elle-même (vos lampes, soleil, m
 dans des lightmaps qui utilisent la même disposition wsLightmap, et l'export web peut les livrer à la place de celles
 d'Unreal (voir « Les lightmaps Cycles sur la page web » plus bas).
 
-Dans l'onglet **WebShip**, choisissez la qualité sous **Bake** et appuyez sur **Bake lighting (Cycles)**. La cuisson tourne
+Dans l'onglet **WebShip**, choisissez les réglages sous **Bake** et appuyez sur **Bake lighting (Cycles)**. La cuisson tourne
 dans un second Blender en arrière-plan, sur une copie enregistrée du fichier : votre scène n'est pas modifiée, vous pouvez
 continuer à travailler, et la barre d'état montre l'avancement. Le résultat va dans `<dossier de sortie>\cycles`.
 
-| Qualité | Échantillons | Pour |
+| Bake | Échantillons | Pour |
 | --- | --- | --- |
+| Scene render (par défaut) | ceux de votre rendu | la cuisson livrée, faite avec vos propres Render Properties, avec la direction de la lumière (ci-dessous) |
 | Preview | 64 | un coup d'œil, juger la taille des lightmaps (quelques minutes) |
-| Production | 512 | la cuisson livrée, avec la direction de la lumière (ci-dessous) |
-| Final | 2048 | la meilleure qualité, avec la direction de la lumière |
+| Production | 512 | une qualité fixe, avec la direction de la lumière |
+| Final | 2048 | la meilleure qualité fixe, avec la direction de la lumière |
+
+**Scene render** cuit avec ce que vous avez réglé dans **Render Properties**, comme votre rendu F12 : les échantillons,
+le périphérique (GPU ou CPU, et le type de GPU choisi dans les préférences de Blender), le débruitage activé ou non, les
+chemins de lumière (rebonds total, diffus, brillant, transmission et transparence), les limitations (clamp), les
+caustiques et Filter Glossy. Le panneau les affiche sous le choix ; on les change dans Render Properties, pas dans le
+panneau. Deux différences avec un rendu : une cuisson n'a pas d'échantillonnage adaptatif, chaque texel prend donc votre
+maximum d'échantillons (le seuil de bruit et le minimum servent aux rendus caméra seulement), et le débruitage est fait
+par partie de lightmap par la cuisson elle-même, pas par le débruiteur du rendu. Avec Preview, Production ou Final, les
+échantillons et le débruitage viennent du préréglage ; les chemins de lumière et les clamps sont toujours ceux de la
+scène.
 
 Ce qu'elle fait : chaque placement d'un objet reçoit son propre carré dans l'atlas, même quand vingt chaises partagent un
 maillage et une disposition ; Cycles cuit la lumière reçue par chaque surface (sans la couleur de la surface : les
@@ -479,11 +490,13 @@ Sans ouvrir Blender :
 blender -b -Y D:\Scenes\Loft.blend --python C:\WebShip\Tools\blender\bake_blend.py -- D:\Exports\Loft\bake_job.json
 ```
 
-Le fichier de tâche nomme au moins le dossier de sortie : `{"out_dir": "D:\\Exports\\Loft\\cycles", "preset":
-"production"}` ; les autres clés (`atlas_max`, le plus grand côté d'atlas, 2048 par défaut ; `texel_budget` ; `lightmaps`,
-le profil de densité ; `device`) sont listées dans `Tools\blender\README.md`. La dernière ligne est
-`WEBSHIP_BLENDER_LIGHTBAKE PASS` ou `FAIL` avec la raison. La cuisson utilise la carte graphique quand il y en a une
-(OptiX, sinon CUDA) et dit laquelle.
+Le fichier de tâche nomme au moins le dossier de sortie : `{"out_dir": "D:\\Exports\\Loft\\cycles"}` (les réglages
+de rendu de la scène) ou `{"out_dir": "...", "preset": "production"}` ; les autres clés (`atlas_max`, le plus grand côté
+d'atlas, 2048 par défaut ; `texel_budget` ; `lightmaps`, le profil de densité ; `device` ; `compute_type`, le type de GPU :
+un Blender en arrière-plan ne lit pas vos préférences) sont listées dans `Tools\blender\README.md`. La dernière ligne
+est `WEBSHIP_BLENDER_LIGHTBAKE PASS` ou `FAIL` avec la raison. La cuisson utilise la carte graphique quand il y en a une
+(OptiX, sinon CUDA) et dit laquelle ; `bake.json` note les échantillons, chemins de lumière et clamps utilisés et d'où
+vient chacun.
 
 ### Les lightmaps Cycles sur la page web
 
@@ -491,8 +504,12 @@ Pour livrer la lumière de Cycles au lieu de celle d'Unreal, choisissez le cuise
 (à modifier avec un éditeur de texte qui enregistre en UTF-8 sans BOM) :
 
 ```json
-"lighting": { "baker": "cycles", "cycles": { "preset": "production" } }
+"lighting": { "baker": "cycles", "cycles": { "preset": "scene" } }
 ```
+
+`"scene"` (ce qu'écrit aussi un import Blender, et ce que veut dire un préréglage absent) cuit avec les réglages de rendu
+que l'export du module a notés dans `webship_blender.json` ; `"preview"`, `"production"` ou `"final"` prennent ce
+préréglage à la place.
 
 La valeur par défaut reste `"lightmass"` pour l'instant. Avec `"cycles"`, l'export web gagne une étape, **cyclesmaps**,
 juste après l'export de la scène éclairée : elle lance la cuisson dans Blender quand il n'y en a pas encore ou quand le

@@ -3,9 +3,13 @@
     blender -b -Y <file.blend> --python Tools/blender/bake_blend.py -- <job.json>
 
 The job (JSON; webship_export/light_bake.py DEFAULT_JOB has every key):
-    {"out_dir": "<folder>", "preset": "preview" | "production" | "final", "scene": null, "atlas_max": 2048,
+    {"out_dir": "<folder>", "preset": "scene" | "preview" | "production" | "final", "scene": null, "atlas_max": 2048,
      "texel_budget": 33554432, "resolution_scale": 1, "lightmaps": "interior", "lightmap_mode": "auto",
-     "device": "AUTO", "samples": null, "denoise": true, "stitch": true, "previews": true, "blend": null}
+     "device": "AUTO", "compute_type": null, "render": null, "samples": null, "denoise": null, "stitch": true,
+     "previews": true, "blend": null}
+preset "scene" (the default) bakes with the scene's Render Properties: samples, device, denoise on / off, light paths
+and clamps (`render`, the export's copy of them, wins over the file's); compute_type = the GPU type to use (OPTIX,
+CUDA, ...): this runner's --factory-startup Blender has no user preferences.
 
 Writes <out_dir>/bake.json and <out_dir>/lightmaps/WSLM_<n>.exr (+ _mask.png, _preview.png).  Prints progress lines
 `WEBSHIP_BLENDER_PROGRESS i/N phase` and, last, `WEBSHIP_BLENDER_LIGHTBAKE PASS <summary>` only when bake.json was

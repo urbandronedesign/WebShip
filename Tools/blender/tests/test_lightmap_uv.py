@@ -169,5 +169,13 @@ check(c0["folds"] > 0 and not c0["ok"], "no positions: a fold")
 check(c1["folds"] == 0 and c1["same_place"] > 0 and c1["ok"], "same place in 3D: not a fold: %s" % c1)
 check(c2["folds"] > 0 and not c2["ok"], "the overlap 0.5 apart in 3D: a fold")
 
+# Unreal's collapsed rule: most real triangles without UV area -> not ok (another method lays it out)
+good = (0.1, 0.1, 0.4, 0.1, 0.1, 0.4)
+sliver = (0.5, 0.5, 0.6, 0.6, 0.7, 0.7)          # collinear: no area
+pos = (0, 0, 0, 1, 0, 0, 0, 1, 0)
+c1 = L.texel_check([good, sliver, sliver], [0, 1, 2], 64, tri_pos=[pos] * 3)
+c2 = L.texel_check([good, good, sliver], [0, 0, 1], 64, tri_pos=[pos] * 3)
+check(c1["collapsed"] and not c1["ok"] and not c2["collapsed"], "a mostly-sliver layout reads collapsed: %s %s" % (c1["collapsed"], c2["collapsed"]))
+
 print("WEBSHIP_LIGHTMAP_UV_TEST", "FAIL %d" % len(fails) if fails else "PASS")
 sys.exit(1 if fails else 0)

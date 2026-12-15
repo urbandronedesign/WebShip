@@ -46,6 +46,7 @@ import sys
 import time
 
 from . import lightmap_uv as lmu
+from . import sidecar as sc
 from . import texel_density as td
 
 SCHEMA = 1
@@ -64,8 +65,11 @@ PROGRESS_TAG = "WEBSHIP_BLENDER_PROGRESS"
 # BC5.  "directional" = C4's MonoSH term (three tilted bakes more: L0 colour + an L1 luminance direction per texel)
 # "density" = L3: "importance" spends the band rule's texels where the cameras / walk grid see them and the light
 # changes (texel_density.py: a point pre-bake, a greedy allocation, charts of a big surface scaled apart); "bands" = the
-# band rule alone (C1-C4), the Preview's: no pre-bake
+# band rule alone (C1-C4), the Preview's: no pre-bake.  "scene" (the default): the scene's own Cycles render settings
+# (Render Properties: samples, device, denoise; the light paths are applied in every preset), with Production's
+# direction and texel density; samples None = the scene's (scene_settings)
 PRESETS = {
+    "scene": {"samples": None, "directional": True, "density": "importance", "label": "Scene render"},
     "preview": {"samples": 64, "directional": False, "density": "bands", "label": "Preview"},
     "production": {"samples": 512, "directional": True, "density": "importance", "label": "Production"},
     "final": {"samples": 2048, "directional": True, "density": "importance", "label": "Final"},
@@ -102,16 +106,23 @@ DIR_UN_RANGE = (0.0, 0.0)         # cap on u_n = B_n / E(n0) (d = u / (1 - u_n),
 
 DEFAULT_JOB = {
     "scene": None,                # None: the file's current scene
-    "preset": "preview",
+    "preset": "scene",            # scene: the scene's render settings (samples, device, denoise, light paths); preview /
+                                  # production / final: the preset's samples and denoise on the scene's light paths
     "out_dir": None,              # required
     "atlas_max": 2048,            # the largest atlas side (Quest: 2k)
     "texel_budget": 32 * 1024 * 1024,   # allocated tile texels; over it every tile is halved (warned)
     "resolution_scale": 1.0,      # a power of two: 2 = four times the texels (the reference bakes' "x2")
     "lightmaps": "interior",      # lightmap_uv.settings_from: a profile name, a profile or its "bake" block
     "lightmap_mode": "auto",      # auto: keep a clean wsLightmap already in the file; refresh: make them all again
-    "device": "AUTO",             # AUTO | OPTIX | CUDA | HIP | ONEAPI | METAL | CPU
-    "samples": None,              # None: the preset's
-    "denoise": True,
+    "device": "AUTO",             # AUTO | GPU | OPTIX | CUDA | HIP | ONEAPI | METAL | CPU; AUTO in preset "scene" = the
+                                  # scene's device (GPU: compute_type, else the first of GPU_ORDER present)
+    "compute_type": None,         # the Cycles compute device type of the session that made the job (a user preference:
+                                  # the runner's --factory-startup Blender has none); None: the first of GPU_ORDER
+    "render": None,               # the scene's render settings as the export saw them (sidecar.render_row: the sidecar's
+                                  # "render"); None: read from the scene being baked. Its keys win over the scene's
+    "samples": None,              # None: the preset's (preset "scene": the scene's)
+    "denoise": None,              # None: preset "scene" = the scene's use_denoising, a preset = on. The denoiser is
+                                  # the bake's own per-chart OIDN either way (lightmaps, not the camera's denoiser)
     "denoiser": "RT",             # RT (OIDN's camera filter, HDR, colour only) or RTLightmap (its lightmap filter, from a
                                   # library that has the weights; missing everywhere = RT with a warning). L2 measured
                                   # RTLightmap on the Classroom: smoother (audit noise 0.0019 vs 0.0047) but dark / tinted
@@ -142,6 +153,8 @@ DEFAULT_JOB = {
     "uv_cache": None,             # the export's wsLightmap_cache.json (or its folder): its layouts are put back on the
                                   # same geometry instead of being made again (C3: ~108 s on the Classroom)
     "density": None,              # L3: "importance" | "bands" (None: the preset's; texel_density.py)
+    "density_goal": "band",       # goal_res: "band" (default: the floors of the automatic budget, texel_density plan_auto); "high" = the real texel density (the layout's UV use counted) at the band's
+                                  # upper end for structure, its lower end for props; "band" = the band rule as before
     "density_opts": None,         # L3: texel_density.DEFAULTS overrides
     "views": None,                # L3: extra viewpoints [{"pos": [x, y, z] Blender world, "weight": w}] besides the
                                   # scene's cameras and their walk grid
@@ -198,6 +211,16 @@ def job_from(data):
     except (TypeError, ValueError):
         probs.append("resolution_scale must be a number")
     job["device"] = str(job["device"] or "AUTO").upper()
+    if job["compute_type"] is not None:
+        job["compute_type"] = str(job["compute_type"]).upper()
+        if job["compute_type"] in ("NONE", ""):
+            job["compute_type"] = None
+        elif job["compute_type"] not in GPU_ORDER:
+            probs.append("compute_type %r: null or one of %s" % (job["compute_type"], ", ".join(GPU_ORDER)))
+    if job["render"] is not None:
+        probs.extend(sc.validate_render(job["render"]))
+    if job["denoise"] is not None and not isinstance(job["denoise"], bool):
+        probs.append("denoise must be true, false or null")
     if job["device"] not in ("AUTO", "GPU", "CPU") + GPU_ORDER:
         probs.append("device %r: AUTO, CPU or one of %s" % (job["device"], ", ".join(GPU_ORDER)))
     if job["samples"] is not None:
@@ -215,6 +238,8 @@ def job_from(data):
         probs.append("denoise_scope %r: chart or atlas" % job["denoise_scope"])
     if job["oidn_dir"] is not None and not isinstance(job["oidn_dir"], str):
         probs.append("oidn_dir must be a path or null")
+    if job["density_goal"] not in DENSITY_GOALS:
+        probs.append("density_goal %r: one of %s" % (job["density_goal"], ", ".join(DENSITY_GOALS)))
     if job["vegetation"] not in ("constant", "atlas"):
         probs.append("vegetation %r: constant or atlas" % job["vegetation"])
     try:
@@ -260,8 +285,55 @@ def job_from(data):
     return job, probs
 
 
-def samples_of(job):
-    return int(job["samples"]) if job.get("samples") else PRESETS[job["preset"]]["samples"]
+FALLBACK_SAMPLES = 512           # preset "scene" with no samples to read (Production's)
+ADAPTIVE_NOTE = ("Cycles bakes have no adaptive sampling: every texel takes the samples (the scene's maximum); the "
+                 "scene's noise threshold and minimum samples apply to its camera renders only")
+
+
+def scene_settings(scene_row, job_row=None):
+    """(render row, keys that differ): the scene's own render settings (sidecar.render_row of the .blend being baked)
+    overlaid with the job's `render` (the export's copy: it wins, the differences are reported).  Pure."""
+    row = dict(scene_row or {})
+    diffs = []
+    for k, v in (job_row or {}).items():
+        if k in row and row[k] != v and k != "compute_type":
+            diffs.append(k)
+        row[k] = v
+    return row, sorted(diffs)
+
+
+def samples_of(job, render=None):
+    """(samples, from): the job's samples, else the preset's, else (preset "scene") the scene's render samples."""
+    if job.get("samples"):
+        return int(job["samples"]), "job"
+    s = PRESETS[job["preset"]]["samples"]
+    if s:
+        return int(s), "preset"
+    if render and render.get("samples"):
+        return int(render["samples"]), "scene"
+    return FALLBACK_SAMPLES, "fallback"
+
+
+def denoise_of(job, render=None):
+    """(on, from): the job's denoise, else (preset "scene") the scene's use_denoising, else on."""
+    if job.get("denoise") is not None:
+        return bool(job["denoise"]), "job"
+    if job.get("preset") == "scene" and render and "use_denoising" in render:
+        return bool(render["use_denoising"]), "scene"
+    return True, "preset"
+
+
+def device_of(job, render=None):
+    """The device wanted (setup_device / pick_device): an explicit job device wins; preset "scene" takes the scene's
+    device (CPU, or GPU = the compute type the job carries, else the render row's, else the best GPU present); a
+    preset takes the job's compute type when it carries one, else the best GPU (AUTO).  Pure."""
+    d = (job.get("device") or "AUTO").upper()
+    if d != "AUTO":
+        return d
+    ct = job.get("compute_type") or (render or {}).get("compute_type")
+    if job.get("preset") == "scene" and (render or {}).get("device") == "CPU":
+        return "CPU"
+    return ct if ct in GPU_ORDER else "AUTO"
 
 
 def density_of(job):
@@ -324,6 +396,30 @@ def placement_res(row, side_m, size_m, cfg):
     else:
         r = res
     return max(int(r), res_min)
+
+
+DENSITY_GOALS = ("high", "band")
+MIN_UTIL = 0.05                   # a layout's UV use is never taken under this (a broken one would ask for huge tiles)
+
+
+def goal_res(row, side_m, size_m, cfg, atlas_max, goal="high"):
+    """The tile resolution one placement gets.  "band" = placement_res (the lighting step's band rule, Lightmass'
+    numbers: it reads res / side as the density, i.e. a UV square the mesh fills entirely).  "high" (the default):
+    the density the texels really give, (res - 2) x sqrt(uv_area) / side, brought up to the band's UPPER end for
+    structure (walls, floors, ceilings: the surfaces the eye rests on; interior 40 texels/m) and its lower end for
+    props, never under the band rule, at most atlas_max.  Vol3's room walls (312 m2, 12 % UV use at 1024) came out at
+    20 texels/m under the band rule's "40 per metre", the ceiling at 14.  Pure."""
+    r0 = placement_res(row, side_m, size_m, cfg)
+    if goal != "high" or side_m <= 0:
+        return r0
+    band = (cfg.get("density_texels_per_m") or {}).get(lmu.class_of(size_m, cfg))
+    if not band:
+        return r0
+    target = float(band[1] if lmu.class_of(size_m, cfg) == "structure" else band[0])
+    u = max(float(row.get("uv_area") or 1.0), MIN_UTIL)
+    need = target * side_m / math.sqrt(u) + 2 * PAD
+    r = 2 ** int(math.ceil(math.log2(max(need, 4.0))))
+    return int(min(max(r, r0), int(atlas_max)))
 
 
 def scaled_res(res, scale, atlas_max):
@@ -1284,6 +1380,25 @@ def strip_normals(nt, seen=None):
     return cut
 
 
+def set_materials(me, mats):
+    """Replace a mesh's material list with `mats`, keeping every face's slot.  `Mesh.materials.clear()` also resets
+    every face's material_index to 0: the bake copies of a multi-material mesh then bounced light off their FIRST
+    material everywhere (Vol3's room walls: the white plaster's 0.73 on the dark wood, Diffuse Color 0.04 -> 0.70 in
+    the bake session, bounced light +1.0 to +1.8 stops; Docs/PLAN_BLENDER_BAKE.md "Vol3 through Blender")."""
+    np = _np()
+    n = len(me.polygons)
+    idx = None
+    if n:
+        idx = np.empty(n, np.int32)
+        me.polygons.foreach_get("material_index", idx)
+    me.materials.clear()
+    for m in mats:
+        me.materials.append(m)
+    if idx is not None:
+        me.polygons.foreach_set("material_index", idx)
+        me.update()
+
+
 def _ctx(scene, vl, **kw):
     return bpy.context.temp_override(scene=scene, view_layer=vl, **kw)
 
@@ -1467,6 +1582,23 @@ def _seam_texels(seams, sb_blender, W, H, res):
     ia, ib = ya * W + xa, yb * W + xb
     keep = ia != ib
     return ia[keep], ib[keep]
+
+
+def apply_render(scene, row):
+    """The light paths of a render row (sidecar.LIGHT_PATH_KEYS: bounces, clamps, caustics, filter glossy, fast GI) set
+    on the scene, explicitly; returns what is now set (read back), for bake.json."""
+    cy = scene.cycles
+    out = {}
+    for k in sc.LIGHT_PATH_KEYS:
+        if k in row and hasattr(cy, k):
+            try:
+                setattr(cy, k, row[k])
+            except (TypeError, ValueError, AttributeError):
+                pass
+        if hasattr(cy, k):
+            v = getattr(cy, k)
+            out[k] = round(v, 6) if isinstance(v, float) else v
+    return out
 
 
 def setup_device(scene, wanted, report):
@@ -1842,7 +1974,8 @@ def _sun_bake(scene, vl, joined, images, tex_nodes, copies, sun, to_sun, scale, 
 def _lit_view(scene, vl, copies, exr_paths, path, exposure=1.0, size=(1280, 720)):
     """Debug: the baked lighting seen from the scene camera.  Every bake material copy becomes emission = its atlas
     (wsAtlas UV) x exposure, so receivers show their lightmap only (white albedo); non-receivers keep their own
-    materials; lights and world are off.  Rendered with Cycles at 16 spp to `path` (PNG, the scene's view transform)."""
+    materials; lights and world are off.  Rendered with Cycles at 16 spp to `path` (PNG, the scene's view transform) and
+    next to it as linear EXR (<path>.exr: the irradiance itself, to compare with a render's Diffuse Direct + Indirect)."""
     if scene.camera is None:
         return None
     imgs = [bpy.data.images.load(p, check_existing=False) for p in exr_paths]
@@ -1876,6 +2009,15 @@ def _lit_view(scene, vl, copies, exr_paths, path, exposure=1.0, size=(1280, 720)
     scene.render.filepath = path
     with _ctx(scene, vl):
         bpy.ops.render.render(write_still=True)
+    im = scene.render.image_settings
+    try:
+        if hasattr(im, "media_type"):
+            im.media_type = "IMAGE"
+        im.file_format = "OPEN_EXR"
+        im.color_depth = "32"
+        bpy.data.images["Render Result"].save_render(os.path.splitext(path)[0] + ".exr", scene=scene)
+    except (KeyError, TypeError, RuntimeError):
+        pass
     return path
 
 
@@ -1925,10 +2067,15 @@ def _importance(scene, vl, job, pls, main, band, rows, templates, unit, report, 
     rows_d, t = td.analyse(scene, vl, items, views, opts, unit, log=log, device_ready=device_ready)
     res_min = [int(rows[p["mesh"]]["res_min"]) for p in main]
 
-    def pack(rs):
-        return pack_tiles(rs, job["atlas_max"])
+    def pack(rs, side=None):
+        return pack_tiles(rs, side or job["atlas_max"])
     _, base_shapes = pack(band)
-    res, repacks, info = td.plan(rows_d, band, res_min, job["atlas_max"], opts, pack, base_shapes, lmu.MARGIN_TEXELS)
+    sunm = sun_mask_of(job, _pick_sun(scene, vl) is not None)
+    res, repacks, info = td.plan(rows_d, band, res_min, job["atlas_max"], opts, pack, base_shapes, lmu.MARGIN_TEXELS,
+                                 sun=sunm)
+    if info.get("res_quest"):
+        for p, rq in zip(main, info["res_quest"]):
+            p["res_quest"] = int(rq)
     n_rep = 0
     for p, it, rp, row, rm in zip(main, items, repacks, rows_d, res_min):
         if rp is None:
@@ -1968,14 +2115,22 @@ def _importance(scene, vl, job, pls, main, band, rows, templates, unit, report, 
                            "err_band": round(p["repack"]["err_band"], 4), "err_repack": round(p["repack"]["err_repack"], 4)}
                           for p in main if p.get("repack")],
              "by_class": by_class, "movers": td.movers(keys, band, res, rows_d),
+             "tiers": info.get("tiers"),
              "pre_bake": {"points": t["points"], "samples": opts["samples"], "luminance_floor": round(t["floor"], 6)},
              "times": {"sample": t["sample"], "prebake": t["prebake"], "model": t["model"],
                        "total": round(time.time() - t0, 2)}}
     log("texel density (L3): %d views (%d cameras, %d walk), %d pre-bake points, %d placements, %d repacked; texels "
-        "%d -> %d (budget %d), predicted error %.4g -> %.4g, atlases %s -> %s, %.1f s" % (
+        "%d -> %d (budget %s), predicted error %.4g -> %.4g, atlases %s -> %s, %.1f s" % (
             len(views), len(vinfo["cameras"]), vinfo["walk"], t["points"], len(main), n_rep, info["texels_band"],
             info["texels"], info["budget"], info["error_band"], info["error"], info["base_shapes"], info["shapes"],
             time.time() - t0))
+    for name, tr in sorted((info.get("tiers") or {}).items()):
+        if tr.get("over_cap"):
+            report["warnings"].append("texel density: the %s tier is over its cap (%.1f MB resident for %.0f MB, %d atlases "
+                                      "for %d)" % (name, tr["resident_mb"], tr["caps"]["resident_mb"], len(tr["atlases"]),
+                                                   tr["caps"]["max_atlases"]))
+        log("texel density, tier %s: %s, %d texels in %s, %.1f MB resident, %.1f MB download, predicted error %.4g"
+            % (name, tr["stop"], tr["texels"], tr["atlases"], tr["resident_mb"], tr["download_mb"], tr["predicted_error"]))
     return res, block
 
 
@@ -2010,7 +2165,22 @@ def bake(job, log=print, allow_interactive=False):
     lm_dir = os.path.join(out_dir, "lightmaps")
     os.makedirs(lm_dir, exist_ok=True)
     cfg = lmu.settings_from(job["lightmaps"])
-    spp = samples_of(job)
+    # the render settings: the scene's own (Render Properties), the job's `render` (the export's copy) over them; the
+    # light paths applied explicitly (a preset changes samples / denoise only), samples / denoise / device per preset
+    scene.render.engine = "CYCLES"
+    rset, rdiff = scene_settings(sc.render_row(scene.cycles, job.get("compute_type")), job.get("render"))
+    if rdiff:
+        report["warnings"].append("the job's render settings differ from the .blend's (%s): the job's are used (the "
+                                  "export's copy; export again to take the file's)" % ", ".join(rdiff))
+    applied = apply_render(scene, rset)
+    spp, spp_from = samples_of(job, rset)
+    job = dict(job)
+    job["denoise"], denoise_from = denoise_of(job, rset)
+    job["device"] = device_of(job, rset)
+    dev, dev_names = setup_device(scene, job["device"], report)
+    log("light bake settings: %s, %d spp (%s), denoise %s (%s), device %s %s, light paths %s"
+        % (job["preset"], spp, spp_from, job["denoise"], denoise_from, dev, dev_names,
+           ", ".join("%s=%s" % kv for kv in sorted(applied.items()))))
     directional = directional_of(job)
     unit = scene.unit_settings.scale_length or 1.0
 
@@ -2118,7 +2288,8 @@ def bake(job, log=print, allow_interactive=False):
         pls.append({"src": key, "object": o.name, "instancer": inst.parent.original.name if inst.is_instance and
                     inst.parent is not None else None, "persistent_id": pid, "instancer_prim": ip, "prim": prim,
                     "mesh": base.name, "matrix": M, "mats": mats, "side_m": round(side, 4), "size_m": round(size, 4),
-                    "res_band": placement_res(row, side, size, cfg), "veg": bool(veg)})
+                    "res_band": goal_res(row, side, size, cfg, job["atlas_max"], job["density_goal"]),
+                    "veg": bool(veg)})
     for name, why in sorted(skipped.items()):
         report.setdefault("skipped", []).append({"object": name, "why": why})
     if not pls:
@@ -2249,9 +2420,7 @@ def bake(job, log=print, allow_interactive=False):
             seams[p["src"]] = _seams(tm)
         p["uv_sig"], p["bbox"] = tsigs[p["src"]], tbbs[p["src"]]
         me = tm.copy()
-        me.materials.clear()
-        for m in p["mats"]:
-            me.materials.append(mat_copy(m, p["atlas"]))
+        set_materials(me, [mat_copy(m, p["atlas"]) for m in p["mats"]])
         lay = me.uv_layers.new(name=UV_ATLAS, do_init=False)
         uv = np.empty(2 * len(me.loops), np.float32)
         me.uv_layers[lmu.LM_UV].data.foreach_get("uv", uv)
@@ -2292,9 +2461,8 @@ def bake(job, log=print, allow_interactive=False):
 
     # ---- 5. bake ---------------------------------------------------------------------------------------------
     progress(6, NPH, "bake")
-    scene.render.engine = "CYCLES"
-    dev, dev_names = setup_device(scene, job["device"], report)
     cy = scene.cycles
+    apply_render(scene, rset)              # again: nothing before the bake may have changed them
     cy.samples = spp
     if hasattr(cy, "use_adaptive_sampling"):
         cy.use_adaptive_sampling = False
@@ -2635,7 +2803,7 @@ def bake(job, log=print, allow_interactive=False):
             "mesh_prim": _safe(p["mesh"]),
             "matrix_world": [round(v, 6) for row in p["matrix"] for v in row],
             "side_m": p["side_m"], "size_m": p["size_m"], "res_band": p["res_band"],
-            "res": 0 if tiny_row else p["res"],
+            "res": 0 if tiny_row else p["res"], "res_quest": None if tiny_row else p.get("res_quest"),
             "atlas": None if tiny_row else p["atlas"], "tile": None if tiny_row else p["tile"],
             "scale_bias": None if tiny_row else p["scale_bias"],
             "scale_bias_blender": None if tiny_row else p["scale_bias_blender"],
@@ -2711,14 +2879,19 @@ def bake(job, log=print, allow_interactive=False):
                      "vegetation": job["vegetation"],
                      "sun_mask": sun_row is not None, "sun_mask_scale": sun_row["mask_scale"] if sun_row else None,
                      "dir_tilt": job["dir_tilt"] if tilts is not None else None,
-                     "density": (dens or {}).get("mode", density),
+                     "density": (dens or {}).get("mode", density), "density_goal": job["density_goal"],
                      "lightmaps": cfg, "lightmap_mode": job["lightmap_mode"],
-                     "cycles": {"max_bounces": cy.max_bounces, "diffuse_bounces": cy.diffuse_bounces,
-                                "glossy_bounces": cy.glossy_bounces,
-                                "transmission_bounces": cy.transmission_bounces,
-                                "transparent_max_bounces": cy.transparent_max_bounces,
-                                "sample_clamp_direct": cy.sample_clamp_direct,
-                                "sample_clamp_indirect": cy.sample_clamp_indirect}},
+                     "cycles": applied,
+                     "render": {"source": "scene" if job["preset"] == "scene" else "preset",
+                                "samples": spp, "samples_from": spp_from,
+                                "adaptive_sampling": {"scene": rset.get("use_adaptive_sampling"),
+                                                      "threshold": rset.get("adaptive_threshold"),
+                                                      "min_samples": rset.get("adaptive_min_samples"),
+                                                      "baked": False, "why": ADAPTIVE_NOTE},
+                                "denoise": bool(job["denoise"]), "denoise_from": denoise_from,
+                                "scene_denoiser": rset.get("denoiser"),
+                                "device": rset.get("device"), "compute_type": rset.get("compute_type"),
+                                "device_wanted": job["device"], "differs_from_blend": rdiff}},
         "atlases": atlas_rows, "placements": placements, "meshes": meshes,
         "skipped": report.get("skipped", []),
         "non_receivers": report.get("non_receivers", []),

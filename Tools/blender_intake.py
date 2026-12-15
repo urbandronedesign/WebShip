@@ -284,8 +284,8 @@ def sidecar_counts(result: dict) -> dict:
 def seed_lighting(intake_file: Path, keep_sun: bool = False, baker: str | None = None) -> dict | None:
     """intake.json "lighting" keys the IMPORT reads (usd_intake.run): written before the import, so that a new project
     keeps Blender's sun (keep_blender_sun; without it the import removes the sun and the lighting step puts WebShip's
-    preset sun in its place) and bakes with the baker asked for ("cycles": cyclesmaps in export-all, the preset
-    production unless the intake has one). Docs/PLAN_BLENDER_BAKE.md "Vol3 through Blender": a fresh BlendVol3 lost its
+    preset sun in its place) and bakes with the baker asked for ("cycles": cyclesmaps in export-all, preset "scene" =
+    the .blend's own render settings, unless the intake has a preset). Docs/PLAN_BLENDER_BAKE.md "Vol3 through Blender": a fresh BlendVol3 lost its
     sun because the key could only be set by hand after the project existed. Returns the lighting written, or None when
     nothing was asked for (the file is then not touched)."""
     if not keep_sun and not baker:
@@ -298,7 +298,7 @@ def seed_lighting(intake_file: Path, keep_sun: bool = False, baker: str | None =
     if baker:
         lt["baker"] = baker
         if baker == "cycles":
-            lt.setdefault("cycles", {}).setdefault("preset", "production")
+            lt.setdefault("cycles", {}).setdefault("preset", "scene")
     intake_file.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     return lt
 

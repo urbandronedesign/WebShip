@@ -513,7 +513,7 @@ def test_seed_lighting_before_the_import():
         f = Path(d) / "WebShip" / "intake.json"
         assert bi.seed_lighting(f) is None and not f.exists()            # nothing asked: nothing written
         lt = bi.seed_lighting(f, keep_sun=True, baker="cycles")
-        assert lt == {"keep_blender_sun": True, "baker": "cycles", "cycles": {"preset": "production"}}
+        assert lt == {"keep_blender_sun": True, "baker": "cycles", "cycles": {"preset": "scene"}}
         assert json.loads(f.read_text(encoding="utf-8"))["lighting"] == lt
         f.write_text(json.dumps({"map": "/Game/Maps/X", "lighting": {"cycles": {"preset": "final"}, "hdri": "a.hdr"}}),
                      encoding="utf-8")

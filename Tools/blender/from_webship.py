@@ -48,6 +48,9 @@ import struct
 import sys
 
 FRESNEL_IOR = 1.5                  # thin glass: a soda-lime pane
+LIGHTMAP_UV_CHOICES = ("regen", "unreal")   # --lightmap-uv: the add-on lays the lightmap UVs out (regen), or Unreal's own
+                                   # lightmap channel from the glTF (TEXCOORD_1, imported as UVMap.001) becomes wsLightmap
+UNREAL_LM_UV = "UVMap.001"
 SUN_ANGLE_DEFAULT_DEG = 0.5357     # Unreal's default light source angle
 EYE_M = 1.65 + 0.02                # viewer/physics.js EYE + placeOnFloor's lift
 ACES_PRESCALE = 0.6                # three.js ACESFilmicToneMapping: color *= exposure / 0.6
@@ -214,7 +217,7 @@ def tour_cameras(tour, start=None):
 # ---------------------------------------------------------------- Blender
 def _args(argv):
     a = {"export": None, "out": None, "glb": None, "lights": None, "per_watt": 1.0, "viewer_exposure": None,
-         "exposure": None, "view_transform": "ACES 1.3", "samples": 512}
+         "exposure": None, "view_transform": "ACES 1.3", "samples": 512, "weld": "1e-4", "lightmap_uv": "regen"}
     i = 0
     while i < len(argv):
         k = argv[i].lstrip("-").replace("-", "_")
@@ -228,7 +231,32 @@ def _args(argv):
         if a[k] is not None:
             a[k] = float(a[k])
     a["samples"] = int(a["samples"])
+    a["weld"] = float(a["weld"])
+    if a["lightmap_uv"] not in LIGHTMAP_UV_CHOICES:
+        raise SystemExit("WEBSHIP_FROM_WEBSHIP FAIL --lightmap-uv %r: one of %s" % (a["lightmap_uv"], ", ".join(LIGHTMAP_UV_CHOICES)))
     return a
+
+
+def weld_mesh(me, dist):
+    """Merge the vertices glTF split at every UV seam and hard edge (Unreal's export: Vol3's room walls came in as 49,784
+    vertices at 21,845 places, 7,770 loose pieces, and the add-on's lightmap UVs then had 10,104 islands on them).
+    Per-corner data (every UV map, so the texture seams stay, colours) lives on the loops and is kept; the shading is
+    kept by putting each corner's imported normal back as a custom normal (the weld would otherwise smooth the hard
+    edges). Returns (vertices before, after); a mesh whose face count the weld changed keeps no custom normals."""
+    import bmesh
+    n0, f0 = len(me.vertices), len(me.polygons)
+    if not n0:
+        return 0, 0
+    cn = [tuple(c.vector) for c in me.corner_normals] if hasattr(me, "corner_normals") else None
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=dist)
+    bm.to_mesh(me)
+    bm.free()
+    if cn is not None and len(me.polygons) == f0 and len(me.loops) == len(cn):
+        me.normals_split_custom_set(cn)
+    me.update()
+    return n0, len(me.vertices)
 
 
 def _closed(me):
@@ -325,6 +353,24 @@ def main():
         bpy.data.objects.remove(o, do_unlink=True)
     rep["removed_empties"] = len(empties)
     meshes = [o for o in scene.objects if o.type == "MESH"]
+
+    # weld every mesh (weld_mesh), once per mesh data; then the lightmap UV choice
+    if a["weld"] > 0:
+        w0 = w1 = 0
+        for me in {o.data for o in meshes}:
+            b, c = weld_mesh(me, a["weld"])
+            w0 += b
+            w1 += c
+        rep["weld"] = {"dist_m": a["weld"], "vertices_before": w0, "vertices_after": w1}
+    rep["lightmap_uv"] = {"source": a["lightmap_uv"], "unreal_channel": 0, "missing": []}
+    if a["lightmap_uv"] == "unreal":
+        for me in {o.data for o in meshes}:
+            src = me.uv_layers.get(UNREAL_LM_UV)
+            if src is None:
+                rep["lightmap_uv"]["missing"].append(me.name)
+                continue
+            src.name = "wsLightmap"                    # the add-on (lightmap_uv, mode auto) keeps a clean one
+            rep["lightmap_uv"]["unreal_channel"] += 1
 
     # glass
     gl = glass_materials(gj)

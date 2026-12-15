@@ -27,10 +27,44 @@ check(B.PRESETS["preview"]["samples"] == 64 and B.PRESETS["production"]["samples
 
 # --- the job
 job, probs = B.job_from({"out_dir": "x", "preset": "Production"})
-check(not probs and job["preset"] == "production" and job["atlas_max"] == 2048 and B.samples_of(job) == 512,
+check(not probs and job["preset"] == "production" and job["atlas_max"] == 2048 and B.samples_of(job) == (512, "preset"),
       "a minimal job: %s %s" % (probs, job))
 job, probs = B.job_from({"out_dir": "x", "samples": 8})
-check(not probs and B.samples_of(job) == 8, "samples override the preset")
+check(not probs and B.samples_of(job) == (8, "job"), "samples override the preset")
+
+# --- the scene's render settings (preset "scene", the default): samples, denoise, device from the scene; a preset and
+# an explicit samples / denoise / device win; the light paths come from the scene (the job's export copy over it)
+scene_row = {"samples": 1024, "use_adaptive_sampling": True, "adaptive_min_samples": 256, "use_denoising": False,
+             "device": "GPU", "max_bounces": 16, "diffuse_bounces": 8, "sample_clamp_indirect": 10.0,
+             "compute_type": None}
+job, probs = B.job_from({"out_dir": "x"})
+check(not probs and job["preset"] == "scene" and job["denoise"] is None, "the default job takes the scene's: %s" % job)
+check(B.samples_of(job, scene_row) == (1024, "scene"), "scene: the scene's samples (adaptive: its maximum)")
+check(B.samples_of(job) == (B.FALLBACK_SAMPLES, "fallback"), "scene without a row: Production's samples")
+check(B.denoise_of(job, scene_row) == (False, "scene") and B.denoise_of(job, dict(scene_row, use_denoising=True))[0],
+      "scene: the scene's denoise on / off")
+check(B.device_of(job, scene_row) == "AUTO" and B.device_of(dict(job, compute_type="OPTIX"), scene_row) == "OPTIX"
+      and B.device_of(job, dict(scene_row, device="CPU")) == "CPU"
+      and B.device_of(job, dict(scene_row, compute_type="CUDA")) == "CUDA", "scene: the scene's device + compute type")
+job, probs = B.job_from({"out_dir": "x", "preset": "production", "compute_type": "optix"})
+check(not probs and job["compute_type"] == "OPTIX" and B.samples_of(job, scene_row) == (512, "preset")
+      and B.denoise_of(job, scene_row) == (True, "preset") and B.device_of(job, dict(scene_row, device="CPU")) == "OPTIX",
+      "a preset overrides the scene's samples, denoise and device: %s" % job)
+job, probs = B.job_from({"out_dir": "x", "samples": 32, "denoise": True, "device": "CPU"})
+check(B.samples_of(job, scene_row) == (32, "job") and B.denoise_of(job, scene_row) == (True, "job")
+      and B.device_of(job, scene_row) == "CPU", "explicit samples / denoise / device win over the scene")
+check(B.job_from({"out_dir": "x", "compute_type": "none"})[0]["compute_type"] is None, "compute_type NONE = none")
+_, probs = B.job_from({"out_dir": "x", "compute_type": "TPU", "denoise": "yes",
+                       "render": {"samples": 0, "max_bounces": -1, "device": "FPGA", "bogus": 1}})
+for want in ("compute_type", "denoise", "render.samples", "render.max_bounces", "render.device", "unknown key bogus"):
+    check(any(want in p for p in probs), "a bad scene job names %s: %s" % (want, probs))
+row, diffs = B.scene_settings(scene_row, {"max_bounces": 4, "samples": 1024, "compute_type": "OPTIX"})
+check(row["max_bounces"] == 4 and row["diffuse_bounces"] == 8 and row["compute_type"] == "OPTIX" and diffs == ["max_bounces"],
+      "the job's render row wins over the scene's, the differences named: %s %s" % (row, diffs))
+check(B.scene_settings(scene_row, None) == (scene_row, []), "no job row: the scene's")
+check(B.PRESETS["scene"]["directional"] and B.PRESETS["scene"]["density"] == "importance"
+      and B.directional_of({"preset": "scene", "directional": None}) and B.density_of({"preset": "scene"}) == "importance",
+      "scene: Production's direction and texel density")
 _, probs = B.job_from({"preset": "ultra", "atlas_max": 3000, "resolution_scale": 3, "device": "TPU", "bogus": 1,
                        "lightmaps": "nope"})
 for want in ("unknown job keys", "preset", "out_dir", "atlas_max", "resolution_scale", "device", "lightmaps"):
@@ -49,6 +83,16 @@ check(B.placement_res(row, 2.0, 1.0, cfg) == 64, "a small prop placement is lowe
                                                    "res_min 64: %s" % B.placement_res(row, 2.0, 1.0, cfg))
 check(B.placement_res({"res": 32, "res_min": 32}, 0.0, 0.0, cfg) == 32, "no surface: res")
 check(B.placement_res({"res": 64, "res_min": 128}, 1.0, 1.0, cfg) == 128, "a raised mesh keeps its floor")
+# the density goal: the texels a layout really gives ((res - 2) sqrt(uv_area) / side), structure at the band's upper end
+walls = {"res": 1024, "res_min": 64, "uv_area": 0.12}
+check(B.goal_res(walls, 17.66, 12.0, cfg, 2048, "band") == B.placement_res(walls, 17.66, 12.0, cfg), "band: as before")
+r = B.goal_res(walls, 17.66, 12.0, cfg, 4096)
+check(r == 2048 and (r - 2) * 0.12 ** 0.5 / 17.66 >= 40, "Vol3's walls at 12 %% UV use: 40 texels/m needs 2048: %s" % r)
+check(B.goal_res(walls, 17.66, 12.0, cfg, 1024) == 1024, "capped at the atlas")
+check(B.goal_res(dict(walls, uv_area=0.6), 17.66, 12.0, cfg, 2048) == 1024, "at 60 %% UV use 1024 is enough")
+check(B.goal_res({"res": 64, "res_min": 32, "uv_area": 0.5}, 1.0, 1.0, cfg, 2048) == 32,
+      "a prop: the band's low end (8/m: 32 is enough), never under the band rule")
+check(any("density_goal" in p for p in B.job_from({"out_dir": "x", "density_goal": "max"})[1]), "density_goal checked")
 
 # --- scale + budget
 check(B.scaled_res(64, 2, 2048) == 128 and B.scaled_res(64, 0.5, 2048) == 32 and B.scaled_res(4, 0.25, 2048) == 4

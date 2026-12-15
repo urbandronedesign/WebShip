@@ -381,6 +381,17 @@ def give_default_surface(objs, undo=None, report=None):
     return names
 
 
+def cycles_compute_type():
+    """This session's Cycles compute device type (Preferences > System: OPTIX, CUDA, HIP, ONEAPI, METAL), or None
+    (CPU only, the add-on off, or a --factory-startup session). It is a user preference, not saved in the .blend, so a
+    light bake in a background Blender gets it through its job."""
+    try:
+        t = bpy.context.preferences.addons["cycles"].preferences.compute_device_type
+    except (KeyError, AttributeError):
+        return None
+    return t if t in sc.COMPUTE_TYPES else None
+
+
 def _eval_mesh_stats(ob, dg):
     """(has_uv, n_polygons) of the evaluated object, without keeping the temp mesh."""
     ev = ob.evaluated_get(dg)
@@ -706,7 +717,19 @@ def _export_inner(out_dir, scene, report, undo, bake_opts=None, lm_opts=None):
                   for r in [gr.glass_response(m)] if r is not None}
 
     # --- (3b) material bake: Principled duplicates swapped in, undone in `finally` ----------
+    clean = {im.name_full for im in bpy.data.images if im.source == "FILE" and not im.is_dirty}
     mb.bake_materials(scene, vl, out_dir, report, undo, bake_opts)
+    # a source texture the bake changed in memory would be written over its file by the USD export (and every other
+    # material using it would show the change): put it back from disk and say so
+    for im in bpy.data.images:
+        if im.name_full in clean and im.is_dirty:
+            try:
+                im.reload()
+            except RuntimeError:
+                pass
+            report["warnings"].append("the material bake changed the texture %s in memory: reloaded from %s (a bake "
+                                      "target must never be a source image; please report it)" % (im.name, im.filepath))
+            report.setdefault("material_bake_touched_images", []).append(im.name)
 
     # --- (3c) lightmap UVs on the meshes the USD will hold (after the bake: its atlas meshes are those) ----
     lm_res = lm_cfg = None
@@ -777,6 +800,11 @@ def _export_inner(out_dir, scene, report, undo, bake_opts=None, lm_opts=None):
         report["warnings"].append("look: the compositor's %s are not reproduced in the viewer"
                                   % ", ".join(comp["not_reproduced"]))
     report["look"] = {k: sidecar_dict["look"][k] for k in ("view_transform", "look", "exposure", "gamma")}
+    # the scene's Cycles render settings (samples, device, light paths, clamps, denoise): the web export's light bake
+    # takes them when its settings come from the scene (cyclesmaps.py, light_bake.py preset "scene"). The compute type
+    # is this session's preference (None in a --factory-startup session: the bake then picks the best GPU itself)
+    sidecar_dict["render"] = sc.render_row(scene.cycles, compute_type=cycles_compute_type())
+    report["render"] = dict(sidecar_dict["render"])
     # reflection probes (probes.py, Docs/PLAN_BLENDER_BAKE.md L5): the scene's light probe objects, else one per room
     # found in the geometry; Blender's frame. The web export's step blenderprobes places (and renders) them again on the
     # .blend with the same code; the sidecar carries them for the Unreal intake. A failure leaves them out (the viewer's

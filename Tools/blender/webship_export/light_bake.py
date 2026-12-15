@@ -2125,6 +2125,10 @@ def _importance(scene, vl, job, pls, main, band, rows, templates, unit, report, 
             info["texels"], info["budget"], info["error_band"], info["error"], info["base_shapes"], info["shapes"],
             time.time() - t0))
     for name, tr in sorted((info.get("tiers") or {}).items()):
+        if tr.get("over_cap"):
+            report["warnings"].append("texel density: the %s tier is over its cap (%.1f MB resident for %.0f MB, %d atlases "
+                                      "for %d)" % (name, tr["resident_mb"], tr["caps"]["resident_mb"], len(tr["atlases"]),
+                                                   tr["caps"]["max_atlases"]))
         log("texel density, tier %s: %s, %d texels in %s, %.1f MB resident, %.1f MB download, predicted error %.4g"
             % (name, tr["stop"], tr["texels"], tr["atlases"], tr["resident_mb"], tr["download_mb"], tr["predicted_error"]))
     return res, block

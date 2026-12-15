@@ -1103,7 +1103,14 @@ def plan_auto(rows, tables_an, repacks, band, floors, atlas_max, opts, pack, bas
             cap_b = min(cap_b, sum(w * h for w, h in shapes) * bpt * 0.95)
             info["stop"] = "cap: packing"
         err = sum(t[r] for t, r in zip(tables, res) if r in t)
+        over = sum(w * h for w, h in shapes) * bpt > float(tier["resident_mb"]) * 2 ** 20 * 1.0001 or \
+            len(shapes) > int(tier["max_atlases"])
+        if over:
+            # the floors (each layout's res_min, the band rule's lowest) alone do not fit: said, never hidden
+            # (the Pavilion's Quest tier: 72 MB for a 64 MB cap, 10 k placements at their floors + the sun mask)
+            info["stop"] = "OVER THE CAP at the floors"
         reports[name] = tier_report(name, tier, res, shapes, bpt, info, err)
+        reports[name]["over_cap"] = over
         reports[name]["ceilings_texels"] = sum(int(c) ** 2 for c in ceils)
         per_tier[name] = res
         if prev is None:

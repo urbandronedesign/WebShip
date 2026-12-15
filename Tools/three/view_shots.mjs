@@ -83,7 +83,7 @@ try {
     page.on('console', m => {
       const t = m.text();
       if (m.type() === 'error') errors.push(t);
-      else if (/\[webship\] (probe|probes|Blender probes|tier|screen-space|Blender look|scenario)/.test(t)) logs.push(t);
+      else if (/\[webship\] (probe|probes|Blender probes|tier|screen-space|Blender look|scenario|planar)/.test(t)) logs.push(t);
     });
     page.on('pageerror', e => errors.push(String(e)));
     const url = `http://127.0.0.1:${opt.port}/?debug=0&wind=0&fx=0&adapt=0` + (params ? '&' + params : '');

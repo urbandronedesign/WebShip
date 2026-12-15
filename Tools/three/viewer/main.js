@@ -1018,8 +1018,12 @@ async function main() {
       if (probes.length && !start.deferProbes) await captureAllProbes();
       // planar mirrors at UE's PlanarReflection actors (after the probe capture: no mirror inside the cube maps)
       // plus a Blender scene's own mirrors (probes_blender.json "planar": flat, smooth, metallic surfaces the add-on
-      // found, Docs/PLAN_BLENDER_BAKE.md "Vol3 with the owner's render settings"); ?bprobes=0 ignores them too
-      if (params.get('mirrors') !== '0') mirrors = await addMirrors(scene, visual, [...(probeData.planar || []), ...((bp && bp.planar) || [])], WGPU);
+      // found, Docs/PLAN_BLENDER_BAKE.md "Vol3 with the owner's render settings"), only with ?bmirrors=1 for now: on
+      // Vol3's bedroom the reflector is placed on the right primitive but shows the garden instead of the room (-2.3 stop
+      // against the probe reflection's +0.3), not understood yet
+      const bPlanar = params.get('bmirrors') === '1' && bp && bp.planar ? bp.planar : [];
+      if (params.get('mirrors') !== '0') mirrors = await addMirrors(scene, visual, [...(probeData.planar || []), ...bPlanar], WGPU);
+      if (mirrors.length) console.log(`[webship] planar mirrors: ${mirrors.map(m => `${m.name} on ${m.hidden.name} (${m.material}, ${m.width} x ${m.height} m)`).join('; ')}`);
     }
     if (unlitSun || scenarioSun) await measureFill();
     loading.finish('probes');

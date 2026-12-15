@@ -15,6 +15,9 @@ function findMirror(visual, planar) {
     if (!m.isMesh || Array.isArray(m.material)) return;
     const mat = m.material;
     if (!(mat.metalness >= 0.9 && mat.roughness <= 0.15)) return;
+    // never glass: Cycles glass is drawn as a white mirror (lightmap.js: metalness 1, roughness 0) and a window pane near
+    // the mirror's plane outbid it (Vol3's bedroom: the window got the reflector and showed the garden, -2.3 stop)
+    if (mat.transparent || mat.transmission > 0 || (mat.userData && (mat.userData.wsGlass || mat.userData.wsGlassCycles))) return;
     box.setFromObject(m); box.getSize(size); box.getCenter(centre);
     const thick = Math.abs(size.dot(n));
     const area = (size.x * size.y + size.y * size.z + size.x * size.z) - thick * (size.x + size.y + size.z);

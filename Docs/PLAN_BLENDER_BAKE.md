@@ -1620,8 +1620,11 @@ Blender route had none (-1.7 stops). The add-on's probe step now finds a Blender
 within 2 cm and facing one way, >= 0.05 m2; the largest 4) and writes them as `planar` entries of probes_blender.json
 (glTF frame, the same record as probes.json's); the viewer adds them to UE's (`main.js`; `mirrors.js` unchanged), and
 `blender_probes.py` re-runs a probes_blender.json made before (no `planar`). Vol3: one mirror, the bedroom's
-(M_Mirror, a slot of the room-walls mesh, 3.5 m2, normal +X, 3 cm from the Lightmass actor's plane). Not yet measured in
-the viewer (the rebuild, step 6). Tests: test_probe_place (pure), test_probes_blender (a wall mirror found, a chrome
+(M_Mirror, a slot of the room-walls mesh, 3.5 m2, normal +X, 3 cm from the Lightmass actor's plane). Measured in the viewer
+(2026-12-15, CameraActor8): the reflector lands on the right primitive (MI_M_Mirror of SM_Room_Walls, 1.3 x 2.7 m) but
+shows the garden instead of the room (mirror region -2.33 stop; the probe reflection alone +0.30, the Lightmass route's
+planar reflection +1.0), so the Blender planars are off by default (`?bmirrors=1` turns them on) until understood;
+mirrors.js also skips glass now (Cycles glass is drawn as a metal-1 white mirror), and main.js logs the planar mirrors. Tests: test_probe_place (pure), test_probes_blender (a wall mirror found, a chrome
 ball not), test_blender_probes (staleness).
 
 **2b. The lightmaps were coarse and broken up (owner).** Three causes, measured on the export's bake (before) and the

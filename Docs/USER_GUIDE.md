@@ -127,9 +127,10 @@ WebXR** (or the panel's **WebXR (three.js)** tab):
   | **Undo last grab / variant change** | Restores variants.json as it was before the last button. Again = redo. |
   | **Edit variants.json** | Rename groups and options, edit wildcards. |
 
-  Then **reload the browser preview**: no export needed. For the Quest APK: **Set up VR for this map**, then build.
-  A variant material used nowhere in the map is missing from the three.js export (its button shows "n/a"); the
-  message says so. Put it on any object in the map (even hidden), save, export again.
+  Then **reload the browser preview**: no export needed, except for an option material used nowhere in the map (the
+  message says so): the three.js export carries it on a hidden swatch (the material library), so export again. For the
+  Quest APK: **Set up VR for this map**, then build. A Blender scene's groups are made in Blender instead (the add-on's
+  **Variants** section) and reach variants.json at the import.
 - The export only reads the map, so the editor stays usable. It saves first, because it exports what's on disk.
   Closing a preview window stops its server.
 - Once per PC: Node.js and the compression tools. **Check setup** shows them as "three.js: ..." lines

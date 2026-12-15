@@ -7,6 +7,8 @@ and puts back what it changed in `finally`):
   2. freezes rigged / deformed meshes (armature, hook, lattice, shape keys, ...) at the
      current frame into static meshes, and turns curves / text with a surface into meshes;
   3. gives every mesh that has no UV map one (smart UV project);
+  3a. the Variants section's material library: one swatch per option material (variants.py), so a
+     material nothing else wears reaches the bake, the USD and Unreal; unlinked after the USD;
   3b. bakes every non-Principled material to plain PBR textures and swaps Principled
      duplicates in (material_bake.py; the swaps are undone with the rest);
   3c. lightmap UVs (lightmap_uv.py, Docs/PLAN_BLENDER_BAKE.md C1): a `wsLightmap` UV layer on every
@@ -31,6 +33,7 @@ from . import lightmap_uv as lmu
 from . import look as lk
 from . import material_bake as mb
 from . import sidecar as sc
+from . import variants_spec as vs
 
 ROOT_PRIM = "/root"
 DEFORM_MODIFIERS = {"ARMATURE", "HOOK", "LATTICE", "MESH_DEFORM", "SURFACE_DEFORM", "CURVE"}
@@ -716,6 +719,14 @@ def _export_inner(out_dir, scene, report, undo, bake_opts=None, lm_opts=None):
     glass_rows = {m.name: r for m in bpy.data.materials if m.library is None
                   for r in [gr.glass_response(m)] if r is not None}
 
+    # --- (3a) the variant options' material library (variants.py): swatches baked and exported like any mesh ----
+    from . import variants as wv
+    # a headless export (export_blend.py, --factory-startup) has no add-on registered: the Variants data is in the .blend
+    # as ID properties, and registering the property classes exposes it again (idempotent when the add-on is on)
+    wv.register_props()
+    swatches = wv.add_swatches(scene, undo, report)
+    vgroups = wv.plain_groups(scene)                                 # the names before the bake's renames
+
     # --- (3b) material bake: Principled duplicates swapped in, undone in `finally` ----------
     clean = {im.name_full for im in bpy.data.images if im.source == "FILE" and not im.is_dirty}
     mb.bake_materials(scene, vl, out_dir, report, undo, bake_opts)
@@ -785,6 +796,23 @@ def _export_inner(out_dir, scene, report, undo, bake_opts=None, lm_opts=None):
     sidecar_dict = _build_sidecar(scene, vl, in_layer, parents, mapping, frozen, usd_name, stage,
                                   out_dir, report)
     mb.apply_to_sidecar(sidecar_dict, report.get("material_bake"), ROOT_PRIM)
+    # the Variants section (variants_spec.py): groups by material name, grabbable patterns, the swatches' prims; then the
+    # swatches leave the scene before the probes' room finder and the look read it
+    vb = wv.sidecar_variants(scene, swatches, lambda n: sc.prim_path(ROOT_PRIM, [n]), vgroups)
+    wv.hide_swatches(scene, swatches)
+    if vb is not None:
+        sidecar_dict["variants"] = vb
+        rv = report.setdefault("variants", {})
+        rv.update({"groups": len(vb["groups"]), "options": sum(len(g["options"]) for g in vb["groups"]),
+                   "grabbable": len(vb["grabbable"]), "library": len(vb["library"])})
+        for sk in vb.get("skipped") or []:
+            report["warnings"].append("variant group %s not exported: %s" % (sk["group"], sk["why"]))
+        for row in vb["library"]:
+            mrow = sidecar_dict["materials"].get(row["material"]) or {}
+            if mrow.get("kind") == "baked" and mrow.get("mode") == "mesh":
+                # an atlas follows the mesh it was baked on: on the target the option shows the swatch's layout
+                report["warnings"].append("variant option %s is baked per mesh (it depends on the mesh, not on UVs): on the "
+                                          "target it shows its bake on the swatch, tiled by the target's UVs" % row["material"])
     if lm_res is not None:
         sidecar_dict["lightmaps"] = _lightmap_section(lm_res, lm_cfg, usd_path, report)
     # how Blender displays the scene + its display chain as a 3D LUT (look.py, Docs/PLAN_BLENDER_BAKE.md L1): the
@@ -1159,7 +1187,7 @@ def _build_sidecar(scene, vl, in_layer, parents, mapping, frozen, usd_name, stag
     frozen_names = {no.name: reason for no, _, reason in frozen}
     objects = {}
     for o in scene.objects:
-        if o.name not in in_layer or o.hide_render or o.name not in mapping:
+        if o.name not in in_layer or o.hide_render or o.name not in mapping or vs.LIBRARY_PROPERTY in o:
             continue
         is_inst = o.instance_type == "COLLECTION" and o.instance_collection is not None
         if o.type != "MESH" and not is_inst:

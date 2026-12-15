@@ -94,6 +94,12 @@ with open(os.path.join(three, "sky.hdr"), "wb") as f:
     f.write(b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 2 +X 4\n" + bytes((128, 128, 128, 129)) * 8)
 
 out = os.path.join(tmp, "blend", "scene.blend")
+# the project's variants.json beside three/ (as WebShip keeps it): a group on the floor, one option the glTF has, one it
+# does not (worn by nothing in Unreal), a grabbable pattern
+json.dump({"grabbable": ["Vase*"], "groups": [{"name": "Floor", "targets": ["/Game/X/M_Floor.M_Floor"], "default": 1,
+           "options": [{"name": "Oak", "material": None}, {"name": "Glowing", "material": "/Game/X/M_Glow.M_Glow"},
+                       {"name": "Linen", "material": "/Game/X/M_Linen.M_Linen"}]}]},
+          open(os.path.join(tmp, "variants.json"), "w"))
 sys.argv = ["blender", "--", "--export", three, "--out", out, "--viewer-exposure", "3.1643", "--per-watt", "0.5"]
 bpy.ops.wm.read_factory_settings()
 rc = F.main()
@@ -138,6 +144,17 @@ flat = all(abs(c.vector.dot(vme.polygons[i].normal) - 1.0) < 1e-3
            for i, p in enumerate(vme.polygons) for c in [vme.corner_normals[j] for j in p.loop_indices])
 check(flat, "its hard edges kept: every corner normal is its face's")
 check(rep["lightmap_uv"]["source"] == "regen", "lightmap UVs: the add-on's by default")
+# variants: the Unreal groups in the add-on's Variants section, stored in the saved .blend
+vr = rep.get("variants") or {}
+check([m["option"] for m in vr.get("missing_options", [])] == ["Linen"], "the option the glTF lacks is reported: %s" % vr)
+bpy.ops.wm.open_mainfile(filepath=out)
+from webship_export import variants as WV  # noqa: E402  (main() put Tools/blender on sys.path)
+WV.register_props()
+v = bpy.context.scene.webship_variants
+check(len(v.groups) == 1 and v.groups[0].name == "Floor" and v.groups[0].target.name == "M_Floor", "the group is in the .blend")
+check([(o.name, o.material.name if o.material else None) for o in v.groups[0].options] == [("Oak", None), ("Glowing", "M_Glow")],
+      "its options, the missing one left out")
+check(v.groups[0].default == 1 and [p.name for p in v.grabbable] == ["Vase*"], "default and grabbable patterns")
 print("FAIL" if fails else "PASS", "test_from_webship_blender: %d failure(s)" % len(fails))
 if fails:
     raise SystemExit(1)

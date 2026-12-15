@@ -14,7 +14,7 @@
 // is where the big lightmap-less meshes (walls, ground) are. The Static sun's shadow is frozen once before the LODs
 // go live (viewer/main.js), so a culled caster does not lose its shadow.
 // Pure on a glTF-Transform Document (tests/cull_small.test.mjs).
-import { wildcard, sanitize, isMirrorLike, mul3 } from './merge_static.mjs';
+import { wildcard, sanitize, isMirrorLike, mul3, isLibraryNode } from './merge_static.mjs';
 
 export const CULL_DEFAULTS = { smallM: 0.35, distanceM: 12 };
 export const SIZE_CLASSES = [
@@ -50,6 +50,7 @@ export function applyCull(doc, { smallM = CULL_DEFAULTS.smallM, distanceM = CULL
   for (const node of root.listNodes()) {
     const mesh = node.getMesh();
     if (!mesh) continue;
+    if (isLibraryNode(node)) { skip('material library'); continue; }   // removed by the viewer at load (material_library.js)
     if ((mesh.getExtras() || {}).wsSources) { skip('merged'); continue; }
     if (node.getSkin()) { skip('skinned'); continue; }
     if (node.getExtension('EXT_mesh_gpu_instancing')) { skip('instanced'); continue; }

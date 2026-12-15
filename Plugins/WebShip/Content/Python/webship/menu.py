@@ -352,9 +352,8 @@ def variant_add_from_selection():
     if not r["added"]:
         lines.append("(those materials were already in the group)")
     if unused:
-        lines.append("\nNot used anywhere in this map, so missing from the three.js export (button shows n/a): "
-                     + ", ".join(unused) + ". The Quest APK is fine. For three.js: put them on any object in the "
-                     "map (even hidden), save, export again.")
+        lines.append("\nNot used anywhere in this map: " + ", ".join(unused) + ". The Quest APK is fine. The three.js "
+                     "export carries them on hidden swatches (the material library): export the scene again.")
     lines.append("\nRename the group or options with Edit variants.json.\n\n" + _NEXT)
     _say("success", "Variant group", "\n".join(lines))
 

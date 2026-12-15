@@ -44,7 +44,7 @@ import { coverageMipChain, cutoffFor } from './alpha_mips.mjs';
 import { toksvigCandidates, encodeToksvigKtx } from './toksvig_mips.mjs';
 import { encodeLightmapKtx } from './lightmap_ktx.mjs';
 import { classifyTextures, materialExtents, mipFilter, ktx2Info, CLASSES, POLICY_DEFAULTS } from './texture_policy.mjs';
-import { planMerge, applyMerge, unsharePrimitives, variantsNamesOf, MERGE_DEFAULTS } from './merge_static.mjs';
+import { planMerge, applyMerge, unsharePrimitives, variantsNamesOf, MERGE_DEFAULTS, isLibraryNode, libraryMaterialNames } from './merge_static.mjs';
 import { applyCull, CULL_DEFAULTS } from './cull_small.mjs';
 import { autoCell, AUTO_CELL } from './viewer/reflections.js';
 import { TIER_DEFAULTS, BUDGET_ITEMS, encodingKey, budgetsFor, webKeysFor, checkBudgets, shareFiles, foliageSplit } from './web_tiers.mjs';
@@ -136,7 +136,7 @@ await doc.transform(dedup());
   const groups = new Map();
   for (const node of root.listNodes()) {
     const mesh = node.getMesh();
-    if (!mesh || node.getSkin() || node.listChildren().length) continue;
+    if (!mesh || node.getSkin() || node.listChildren().length || isLibraryNode(node)) continue;   // the variants' swatches stay nodes
     const lm = node.getExtension('EPIC_lightmap_textures');
     if (lm && !lm.getTexture()) continue;
     const parent = node.getParentNode();
@@ -333,6 +333,16 @@ if (startPoint) {
   for (const p of nearFirst(placements, startPoint)) if (!meshNearest.has(p.id)) meshNearest.set(p.id, p.nearest_m);   // nearest first
 }
 
+// the variant options' material library (merge_static.mjs isLibraryNode): pinned like a hero material, since only a 1 cm
+// swatch draws it in the file and the size rule / near ranking would treat it as a tiny prop's (the target it replaces
+// may be the floor). A material name is a glob without wildcards here (UE names: letters, digits, _)
+{
+  const lib = libraryMaterialNames(doc);
+  if (lib.length) {
+    webCfg.uastc_materials = [...(webCfg.uastc_materials || []), ...lib];
+    console.log(`material library: ${lib.length} variant option materials pinned (${lib.join(', ')})`);
+  }
+}
 // per-texture policy (texture_policy.mjs); a texture is tagged by a throw-away URI so that toktx's pattern selects its class
 const policy = classifyTextures(doc, intakeZones, webCfg, { colorFar: colorMode, cap, materialSize });
 console.log(`near colour UASTC: ~${policy.nearUastcMB.toFixed(0)} MB estimated (near_colour_mb ${numOr(webCfg.near_colour_mb, POLICY_DEFAULTS.near_colour_mb)}); ` +

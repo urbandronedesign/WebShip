@@ -202,5 +202,5 @@ The first deployment takes 1–2 minutes. Follow it in the repo's **Actions** ta
 | Black or grey scene | Wrong scene file (uncompressed `scene.glb` missing its lightmaps?) or exposure: try `?exposure=1.5`. |
 | Push refused: "file exceeds 100 MB" | A raw `scene.glb` / `collision_raw.glb` got copied: delete it, amend the commit, push. |
 | Changes don't show | Pages cache (10 min) or the deployment is still running (Actions tab). |
-| Menu option greyed "(n/a)" | That variant material isn't used anywhere in the map, so the glTF export doesn't contain it (known limitation). |
+| Menu option greyed "(n/a)" | That variant material does not exist in the project (an option material used nowhere in the map is carried by the export's material library): fix the path in variants.json, or export the scene again after adding the option. |
 | Low frame rate in the headset | Use the URL parameters in section 6, then re-export with smaller textures (`--cap 1024`). |

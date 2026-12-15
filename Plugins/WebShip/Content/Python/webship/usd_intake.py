@@ -1065,6 +1065,151 @@ def apply_roles(placements: list, sidecar: dict | None, project_dir: str, map_pa
             "kept": kept}
 
 
+# ---- the artist's variant groups (the Blender add-on's Variants section, sidecar "variants"; variants_spec.py)
+
+LIBRARY_PREFIX = "WS_MatLib_"    # the add-on's swatch objects (Tools/blender/webship_export/variants_spec.py, same name)
+
+
+def library_material_of(parts: list, library: list) -> str | None:
+    """The option material a flattened actor carries when it is one of the add-on's swatches (its prim or an ancestor
+    is a `library` row's prim, or a part is named after a swatch object, the importer's _<n> counter allowed), else
+    None. library: the sidecar's variants.library rows {material, object, prim}."""
+    if not library:
+        return None
+    by_prim = {r["prim"]: r["material"] for r in library if r.get("prim")}
+    for cand in prim_candidates(parts[:-1], parts[-1]) if parts else []:
+        segs = cand.split("/")
+        for n in range(len(segs), 1, -1):
+            hit = by_prim.get("/".join(segs[:n]))
+            if hit:
+                return hit
+    by_obj = {r["object"]: r["material"] for r in library if r.get("object")}
+    for p in parts:
+        q = clean_part(p)
+        if q.startswith(LIBRARY_PREFIX):
+            hit = by_obj.get(q) or by_obj.get(strip_suffix(q))
+            if hit:
+                return hit
+    return None
+
+
+def blender_variants(side: dict | None, worn: dict, swatch: dict) -> tuple:
+    """The sidecar's `variants` groups with Blender material names -> variants.json groups with Unreal material paths.
+    worn: {Blender material: [Unreal paths the level's meshes wear for it]} (the importer makes MI_<prim> and
+    MI_<prim>_<n>_TwoSided instances, a per-mesh bake one per atlas: every one of them is a target); swatch: {Blender
+    material: the Unreal path the swatch actor wore} (an option is what its swatch wore: for a material baked per mesh
+    that is its bake on the swatch, not another mesh's atlas; else the first path the level wears for it).
+    A group whose target no mesh wears is skipped; an option with no Unreal material is dropped; both reported.
+    Returns (groups, problems)."""
+    groups, problems = [], []
+    for g in (side or {}).get("groups") or []:
+        name = g.get("name") or g.get("target")
+        targets = sorted(set(worn.get(g.get("target")) or []))
+        if not targets:
+            problems.append(f"group {name}: no mesh in the level wears its target {g.get('target')}: skipped")
+            continue
+        opts, src, at = [], g.get("options") or [], {}          # at: source option index -> its index in opts
+        for i, o in enumerate(src):
+            m = o.get("material")
+            if m is None or m == g.get("target"):
+                at[i] = len(opts)
+                opts.append({"name": o.get("name") or "Original", "material": None})
+                continue
+            path = swatch.get(m) or next(iter(worn.get(m) or []), None)
+            if path is None:
+                problems.append(f"group {name}: option {o.get('name')} ({m}) has no material in Unreal: dropped")
+                continue
+            at[i] = len(opts)
+            opts.append({"name": o.get("name") or m, "material": path})
+        if len(opts) < 2:
+            problems.append(f"group {name}: fewer than two options left: skipped")
+            continue
+        out = {"name": name, "targets": targets, "options": opts}
+        d = g.get("default") or 0
+        if isinstance(d, int) and at.get(d):
+            out["default"] = at[d]
+        groups.append(out)
+    return groups, problems
+
+
+def material_of_instance(mi_name: str, index: dict):
+    """The sidecar row (name, row) an importer instance comes from, via usd_glass.prim_index. The importer names an
+    instance MI_<prim>[_<n>_TwoSided], except that a prim already named MI_... is not prefixed again (Vol3's MI_Sofa
+    came in as MI_Sofa_0_TwoSided, which mi_leaf alone reads as 'Sofa'): the name without the suffix is tried first."""
+    from webship import usd_glass
+    for key in (re.sub(r"_\d+_TwoSided$", "", mi_name or ""), usd_glass.mi_leaf(mi_name)):
+        if key in index:
+            return index[key]
+    return None
+
+
+def is_swatch(parts: list) -> bool:
+    """True for a flattened actor that comes from one of the add-on's swatches (a prim or ancestor named WS_MatLib_*)."""
+    return any(clean_part(p).startswith(LIBRARY_PREFIX) for p in parts or [])
+
+
+def apply_variants(placements: list, sidecar: dict | None, project_dir: str, map_path: str | None = None) -> dict:
+    """The add-on's Variants section into the level and variants.json: the swatch actors (the option materials'
+    library) are read and DELETED (they only carried their materials through the USD: the level, the bake, the
+    collision never see them); the groups are resolved to Unreal paths (blender_variants) and merged into
+    <Project>/WebShip/variants.json with variants_edit.merge_groups (an existing file's groups are extended, never
+    replaced), the grabbable patterns with merge_grabbable. Returns {"placements" (the swatches taken out), "swatches",
+    "groups_added", "groups_extended", "grabbable_added", "problems"}."""
+    v = (sidecar or {}).get("variants") or {}
+    lib = v.get("library") or []
+    lib_names = {r.get("material") for r in lib}
+    from webship import usd_glass, variants_edit
+    index = usd_glass.prim_index((sidecar or {}).get("materials") or {}, (sidecar or {}).get("material_atlases") or [])
+    eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
+    kept, swatch, removed, problems = [], {}, 0, []
+    for actor, parts in placements:
+        if not is_swatch(parts):
+            kept.append((actor, parts))
+            continue
+        comp = actor.static_mesh_component
+        worn = [m for m in (comp.get_materials() if comp else []) if m is not None]
+        # which option it carries: by its MATERIAL first (the sidecar's prim index; a swatch wears one option and
+        # nothing else), by its name second (the importer's counters make names ambiguous: see variants_spec.SWATCH_SUFFIX)
+        hit = material_of_instance(worn[0].get_name(), index) if worn else None
+        mat = hit[0] if hit is not None and hit[0] in lib_names else library_material_of(parts, lib)
+        if mat is not None and worn:
+            swatch.setdefault(mat, worn[0].get_path_name())
+        else:
+            problems.append(f"swatch {actor.get_actor_label()}: its option material was not recognised")
+        eas.destroy_actor(actor)                   # never left in the level, recognised or not
+        removed += 1
+    missing = sorted(m for m in lib_names if m and m not in swatch)
+    if missing:
+        problems.append(f"swatches not found for: {', '.join(missing)}")
+    out = {"placements": kept, "swatches": removed, "groups_added": [], "groups_extended": {}, "grabbable_added": [],
+           "problems": problems, "groups_in_sidecar": len(v.get("groups") or [])}
+    if not v.get("groups") and not v.get("grabbable"):
+        return out
+    worn: dict = {}
+    for actor, _parts in kept:
+        comp = actor.static_mesh_component
+        for m in (comp.get_materials() if comp else []):
+            if m is None:
+                continue
+            hit = material_of_instance(m.get_name(), index)
+            if hit is not None and m.get_path_name() not in worn.setdefault(hit[0], []):
+                worn[hit[0]].append(m.get_path_name())
+    groups, problems = blender_variants(v, worn, swatch)
+    path = os.path.join(project_dir, "WebShip", "variants.json")
+    spec = variants_edit.load_spec(path, map_path)
+    merged = variants_edit.merge_groups(spec, groups)
+    grab = variants_edit.merge_grabbable(spec, v.get("grabbable") or [])
+    changed = bool(merged["added"] or merged["extended"] or grab)
+    if not spec.get("map") and map_path:
+        spec["map"] = map_path
+        changed = True
+    if changed:
+        variants_edit.save_spec(path, spec)
+    out.update({"groups_added": merged["added"], "groups_extended": merged["extended"], "grabbable_added": grab,
+                "problems": out["problems"] + problems, "variants_json": path if changed else None})
+    return out
+
+
 def apply_sounds(sidecar: dict | None, sidecar_dir: str | None, project_dir: str) -> dict:
     """The sidecar's speakers -> the viewer's sounds. Each sound file is copied to <Project>/WebShip/audio/<id>.<ext>,
     one row per speaker is stored in intake.json "blender_sounds" (effects.find_anchors turns them back into audio
@@ -1430,6 +1575,9 @@ def run(usd_path: str, map_path: str, content_path: str) -> dict:
     placements, kept = fl.pop("placements"), fl.pop("kept_actors")
     lights = apply_lights(kept, sidecar, units, keep_sun, cfg.get("sun_intensity"), cfg.get("drop_blender_lights"))
     _store_light_rule(lights, (sidecar or {}).get("world"))
+    # the Variants section first: its swatch actors leave the level before the roles, the lightmap UVs and the save
+    variants = apply_variants(placements, sidecar, project_dir, map_path)
+    placements = variants.pop("placements")
     roles = apply_roles(placements, sidecar, project_dir, map_path)
     fl["actors"] = roles.pop("kept")
     sounds = apply_sounds(sidecar, os.path.dirname(side_path) if side_path else None, project_dir)
@@ -1441,6 +1589,7 @@ def run(usd_path: str, map_path: str, content_path: str) -> dict:
     fl.pop("actors")
     report = {"map": map_path, "content": content_path, "source": usd_path, "seconds": seconds,
               "sidecar": side_path, "import": imp, "flatten": fl, "lights": lights, "roles": roles, "sounds": sounds,
+              "variants": variants,
               "lightmap": {k: v for k, v in lm.items() if k != "meshes"},
               "saved": saved, "counts": counts,
               "lightmap_share": share(counts["lightmap_ready"], counts["meshes"])}
@@ -1472,13 +1621,27 @@ def sidecar_markdown(report: dict) -> list:
            f"grabbable patterns added to variants.json: {len(ro['grabbable_added'])}; tagged but no consumer yet: "
            f"{ro['no_consumer'] or 'none'}",
            f"- sounds: {so['speakers']} speakers, {len(so['copied'])} files copied, {so['ambient_sounds']} AmbientSounds"
-           + (f", problems: {so['missing']}" if so["missing"] else ""), "",
+           + (f", problems: {so['missing']}" if so["missing"] else ""),
+           *variants_markdown(report.get("variants")), "",
            "| Light | Type | Blender W | Unreal | Unit | Attenuation cm | Actor |", "|---|---|---|---|---|---|---|"]
     for r in li["table"]:
         out.append(f"| {r['name']} | {r['type']} | {r['blender_w']} | {r['unreal']} | {r['unit']} | "
                    f"{r['attenuation_cm']} | {r['folder']}/{r['actor']} |")
     for p in li["problems"]:
         out.append(f"\n- {p}")
+    return out
+
+
+def variants_markdown(va: dict | None) -> list:
+    """The Variants line(s) of the import report (apply_variants' result); nothing when the sidecar had none."""
+    if not va or not (va.get("groups_in_sidecar") or va.get("swatches") or va.get("grabbable_added")):
+        return []
+    ext = va.get("groups_extended") or {}
+    out = [f"- variants: {va.get('groups_in_sidecar', 0)} groups in the sidecar, added to variants.json: "
+           f"{', '.join(va.get('groups_added') or []) or 'none'}; extended: "
+           f"{', '.join(f'{k} (+{n})' for k, n in ext.items()) or 'none'}; grabbable patterns added: "
+           f"{len(va.get('grabbable_added') or [])}; material swatches read and removed: {va.get('swatches', 0)}"]
+    out += [f"  - {p}" for p in va.get("problems") or []]
     return out
 
 

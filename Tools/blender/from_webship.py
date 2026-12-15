@@ -5,6 +5,7 @@ the judge of both routes and that the Blender route ("WebShip for Blender") can 
     blender -b -Y --factory-startup --python Tools/blender/from_webship.py -- --export <project>/WebShip/three
             --out <file.blend> [--glb <scene.glb>] [--lights <lights.json>] [--per-watt 1]
             [--viewer-exposure X | --exposure <stops>] [--view-transform "ACES 1.3"] [--samples 512]
+            [--variants <variants.json>]
 
 What comes from where (all of it is what WebShip already exports; nothing is read from Unreal itself):
 - geometry, UVs and materials: scene.glb (the gltf step's output: per material baked base colour / normal / ORM,
@@ -37,6 +38,13 @@ What comes from where (all of it is what WebShip already exports; nothing is rea
   by 0.6 before the ACES fit; measured on 2,460 colours: Blender's ACES 1.3 at +0.75 stops matches three's ACES within
   0.64 / 2.1 / 6.7 8-bit levels mean / p95 / max). X: --viewer-exposure, else the latest shots.json of the export,
   else 1.
+- variants: the export's variants.json (--variants, else <export>/variants.json, else the project's <export>/../variants.json,
+  where WebShip keeps it) becomes the scene's Variants section (the add-on's Scene.webship_variants: groups, options,
+  default, grabbable patterns), so the owner edits them in Blender and the Blender route carries them back
+  (map_variants). Unreal material paths are matched by base name to the Blender materials the glTF made, by the
+  viewer's rule (exact, else "<name>_SM_<mesh>" / "<name>_<suffix>"); an option whose material the glTF did not carry (no
+  mesh wore it in Unreal: the viewer's "(n/a)") is reported and left out, never invented. Grabbable patterns are copied
+  as they are (they match node names, which the glTF importer kept as object names).
 Writes <out>.blend (textures unpacked into <out dir>/textures), <out stem>_from_webship.json (the report). Last line
 WEBSHIP_FROM_WEBSHIP PASS|FAIL <summary>. The pure helpers (no bpy) are tested by tests/test_from_webship.py.
 """
@@ -214,10 +222,88 @@ def tour_cameras(tour, start=None):
     return cams
 
 
+def _base(path):
+    """'/Game/X/M_Floor.M_Floor' -> 'M_Floor' (viewer/variants.js baseName)."""
+    return str(path).split("/")[-1].split(".")[-1] if path else None
+
+
+def match_material(base, names):
+    """The Blender material for an Unreal material base name, by the viewer's rule (variants.js findMaterial): the exact
+    name, else '<base>_SM_<mesh>' (the exporter's per-mesh bake of an instance), else '<base>_<suffix>'; Blender's own
+    '.001' copies are tried after the plain name; an exact match settles it (the other names it prefixes are other
+    materials). -> (name, other candidates) or (None, [])."""
+    if not base:
+        return None, []
+    names = list(names)
+    exact = [n for n in names if n == base or re.fullmatch(re.escape(base) + r"\.\d{3}", n)]
+    sm = [n for n in names if n.startswith(base + "_SM_")]
+    pre = [n for n in names if n.startswith(base + "_") and n not in sm]
+    if exact:                                   # an exact name settles it (M_Floor is not M_Floor_Lamp's group)
+        return exact[0], exact[1:]
+    cands = sm + pre
+    return (cands[0], cands[1:]) if cands else (None, [])
+
+
+def map_variants(spec, material_names):
+    """variants.json (Unreal paths) -> the Variants section with Blender material names:
+    {"groups": [{"name", "target", "default", "options": [{"name", "material" (None = original)}]}], "grabbable",
+     "missing": [{"group", "option", "material"}], "skipped": [{"group", "why"}], "ambiguous": [...]}.
+    A group's first target that matches is its target (a Blender group swaps one material; more matches are reported);
+    a group with no target in the scene is skipped; an option whose material is not in the scene is reported in
+    `missing` and left out (the glTF only carries what meshes wore); a group left with one option is skipped."""
+    names = list(material_names)
+    out = {"groups": [], "grabbable": [str(p) for p in (spec or {}).get("grabbable") or [] if str(p).strip()],
+           "missing": [], "skipped": [], "ambiguous": []}
+    for g in (spec or {}).get("groups") or []:
+        gname = g.get("name") or _base((g.get("targets") or [None])[0]) or "Group"
+        target, extra = None, []
+        for t in g.get("targets") or []:
+            m, more = match_material(_base(t), names)
+            if m and target is None:
+                target, extra = m, more
+            elif m:
+                extra.append(m)
+        if target is None:
+            out["skipped"].append({"group": gname, "why": "no target material in the scene"})
+            continue
+        opts, at = [], {}
+        for i, o in enumerate(g.get("options") or []):
+            if not o.get("material"):
+                at[i] = len(opts)
+                opts.append({"name": o.get("name") or "Original", "material": None})
+                continue
+            m, _ = match_material(_base(o["material"]), names)
+            if m is None:
+                out["missing"].append({"group": gname, "option": o.get("name"), "material": o["material"]})
+                continue
+            at[i] = len(opts)
+            opts.append({"name": o.get("name") or m, "material": None if m == target else m})
+        if len(opts) < 2:
+            out["skipped"].append({"group": gname, "why": "fewer than two options in the scene"})
+            continue
+        if extra:                                   # other materials the target's name matched: not swapped by this group
+            out["ambiguous"].append({"group": gname, "target": target, "also": extra})
+        d = g.get("default")
+        out["groups"].append({"name": gname, "target": target, "options": opts,
+                              "default": at.get(d, 0) if isinstance(d, int) and not isinstance(d, bool) else 0})
+    return out
+
+
+def variants_source(three, explicit=None):
+    """The variants.json to carry: --variants, else <export>/variants.json, else <export>/../variants.json (the project's
+    WebShip folder when the export is <Project>/WebShip/three). None when there is none."""
+    for p in ([explicit] if explicit else []) + [os.path.join(three, "variants.json"),
+                                                 os.path.join(os.path.dirname(three), "variants.json")]:
+        if p and os.path.isfile(p):
+            return os.path.abspath(p)
+    return None
+
+
 # ---------------------------------------------------------------- Blender
 def _args(argv):
     a = {"export": None, "out": None, "glb": None, "lights": None, "per_watt": 1.0, "viewer_exposure": None,
-         "exposure": None, "view_transform": "ACES 1.3", "samples": 512, "weld": "1e-4", "lightmap_uv": "regen"}
+         "exposure": None, "view_transform": "ACES 1.3", "samples": 512, "weld": "1e-4", "lightmap_uv": "regen",
+         "variants": None}
     i = 0
     while i < len(argv):
         k = argv[i].lstrip("-").replace("-", "_")
@@ -298,6 +384,37 @@ def _glass_tree(mat, g, thin):
         p.inputs["Roughness"].default_value = min(g["roughness"], 0.2)
         p.inputs["Metallic"].default_value = 0.0
         nt.links.new(p.outputs["BSDF"], out.inputs["Surface"])
+
+
+def write_variants(scene, path):
+    """variants.json at `path` -> scene.webship_variants (the add-on's property classes registered for this session:
+    the data is stored in the .blend and the add-on reads it when it is enabled). Returns the report row."""
+    if not path:
+        return {"source": None}
+    import bpy
+    with open(path, encoding="utf-8-sig") as f:
+        spec = json.load(f)
+    mv = map_variants(spec, [m.name for m in bpy.data.materials])
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from webship_export import variants as WV
+    WV.register_props()
+    v = scene.webship_variants
+    for g in mv["groups"]:
+        grp, _ = WV.add_group(scene, bpy.data.materials[g["target"]], g["name"])
+        grp.options.clear()                     # the source's options, in its order and with its names
+        for o in g["options"]:
+            x = grp.options.add()
+            x.name = o["name"]
+            x.material = bpy.data.materials[o["material"]] if o["material"] else None
+        grp.default = g["default"]
+        grp.active_option = 0
+    for p in mv["grabbable"]:
+        if p not in [x.name for x in v.grabbable]:
+            v.grabbable.add().name = p
+    return {"source": path, "groups": [{"name": g["name"], "target": g["target"],
+                                        "options": [o["name"] for o in g["options"]]} for g in mv["groups"]],
+            "grabbable": len(mv["grabbable"]), "missing_options": mv["missing"], "skipped": mv["skipped"],
+            "ambiguous": mv["ambiguous"]}
 
 
 def main():
@@ -538,6 +655,9 @@ def main():
     cy.max_bounces, cy.diffuse_bounces, cy.glossy_bounces = 16, 8, 8
     cy.transmission_bounces, cy.transparent_max_bounces = 16, 32
 
+    # variants: the Unreal scene's groups and grabbables into the add-on's Variants section (map_variants)
+    rep["variants"] = write_variants(scene, variants_source(three, a["variants"]))
+
     # textures out of the .blend, next to it (the export's USD writer copies files)
     bpy.ops.wm.save_as_mainfile(filepath=out_blend)
     try:
@@ -549,9 +669,13 @@ def main():
                      "lights": len([l for l in rep["lights"] if "type" in l]), "cameras": len(rep["cameras"])}
     with open(os.path.splitext(out_blend)[0] + "_from_webship.json", "w", encoding="utf-8") as f:
         json.dump(rep, f, indent=1)
-    print("WEBSHIP_FROM_WEBSHIP PASS %d meshes, %d glass, %d emissive, %d lights, %d cameras, sky %s, exposure %.3f -> %s" % (
-        rep["counts"]["meshes"], len(rep["glass"]), len(rep["emissive"]), rep["counts"]["lights"], len(rep["cameras"]),
-        "yes" if sk else "none", vs.exposure, out_blend))
+    va = rep["variants"]
+    print("WEBSHIP_FROM_WEBSHIP PASS %d meshes, %d glass, %d emissive, %d lights, %d cameras, sky %s, exposure %.3f, "
+          "variants %s -> %s" % (
+              rep["counts"]["meshes"], len(rep["glass"]), len(rep["emissive"]), rep["counts"]["lights"], len(rep["cameras"]),
+              "yes" if sk else "none", vs.exposure,
+              ("%d groups, %d grabbable, %d options missing" % (len(va["groups"]), va["grabbable"], len(va["missing_options"]))
+               if va.get("source") else "none"), out_blend))
     return 0
 
 

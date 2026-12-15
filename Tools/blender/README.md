@@ -20,7 +20,7 @@ What it does, in memory (it never saves your `.blend`, and puts back what it tou
   area by which it finds the channel; a mesh that cannot be laid out cleanly is listed and left to Unreal;
 - exports USD (instancing kept, render evaluation, lights, cameras, textures) and checks every USD argument
   against the running Blender's operator; arguments it does not have are listed in the report;
-- writes `webship_blender.json` (roles, lights, materials, cameras, speakers, reflection probes: below), `export_report.json` / `.md`.
+- writes `webship_blender.json` (roles, lights, materials, cameras, speakers, reflection probes, variants: below), `export_report.json` / `.md`.
 
 Materials: a Principled BSDF fed by image textures goes out as it is; every other material is baked in
 Cycles to plain textures (base colour, roughness, metallic, normal, emission, opacity) on a Principled
@@ -63,6 +63,30 @@ duplicate (`webship_export/material_bake.py`, rules in its docstring):
 3. 3D View sidebar (N) > WebShip tab: choose an output folder, press Export for WebShip. **Make lightmap UVs** (with
    the **Lightmaps** density profile) puts wsLightmap on the open file to inspect or edit; the export keeps a wsLightmap
    that still bakes cleanly and makes the others again.
+
+## Variants (material choices and grabbable objects)
+
+Sidebar > WebShip > **Variants** (`webship_export/variants.py`). Stored in the `.blend` (`Scene.webship_variants`), so it
+survives save and reload; the export carries it in the sidecar's `variants` and the Unreal intake writes
+`<Project>\WebShip\variants.json` from it (the file the web viewer's menu and the Quest APK read).
+
+- **Add group from selection**: the active object's active material slot is the **target**: every mesh slot wearing
+  that material is swapped by the group. The group is named after the material (rename it in the list); its first
+  option, **Original**, is the target as it is.
+- **Options**: pick a material and **Add**, or **Add from selected objects** (their materials, the target skipped).
+  Rename in the list, reorder with the arrows, remove with **-**, **Set as default** (the tick) for the option shown when
+  the scene opens. An option material does not have to be on any object: the group keeps it in the file.
+- **Grabbable in VR**: **Grabbable on / off** adds or removes the selected objects' names; wildcard patterns (`SM_Orange*`)
+  can be typed in the list.
+
+How an option material travels when nothing wears it: the export puts it on a **swatch** (`WS_MatLib_<n>_sw`: a name ending in a letter, since Unreal adds `_<n>` counters, one quad with
+UVs 0..1, as wide as the target's metres per UV unit) for the duration of the export, so the material bake turns a
+procedural one into textures like any other and the USD writes it (Blender writes only the materials meshes wear). The
+intake reads each swatch's material and deletes the actor: the level, the bake, the collision never see it. The web
+export puts the options no mesh of the map wears on swatches again, for the glTF only, and the viewer removes them at
+load (`Docs/THREE_VIEWER.md`, variants.json). The baked lighting stays on a swap: the lightmap is the light on the mesh,
+the material only changes what the surface does with it. A material the bake makes per mesh (it depends on the mesh:
+vertex colours, generated coordinates) shows its bake on the swatch tiled by the target's UVs: the report warns.
 
 ## Run headless
 
@@ -317,8 +341,14 @@ web export is turned into a .blend that Cycles renders and that this add-on can 
 blender -b -Y --factory-startup --python Tools/blender/from_webship.py -- --export <project>/WebShip/three
         --out <file.blend> [--glb <scene.glb>] [--lights <lights.json>] [--per-watt 1]
         [--viewer-exposure X | --exposure <stops>] [--view-transform "ACES 1.3"] [--samples 512]
-        [--weld 1e-4] [--lightmap-uv regen | unreal]
+        [--weld 1e-4] [--lightmap-uv regen | unreal] [--variants <variants.json>]
 ```
+
+The Unreal scene's **variants.json** (`--variants`, else the export's own copy, else `<export>/../variants.json`, where
+WebShip keeps it) becomes the scene's Variants section: groups, options, default, grabbable patterns, with each Unreal
+material matched by name to the Blender material the glTF made (exact, else the exporter's `<name>_SM_<mesh>`, else
+`<name>_<suffix>`). An option whose material the glTF does not carry (no mesh wore it in Unreal) is listed in the report's
+`variants.missing_options` and left out: never invented.
 
 Every mesh is **welded** first (`--weld`, metres, 0 = off): glTF splits a mesh at every UV seam and hard edge (Vol3's
 room walls: 49,784 vertices at 21,845 places, 7,770 loose pieces, so 10,104 lightmap islands); the corners keep their
@@ -358,6 +388,8 @@ python Tools/blender/tests/test_probe_place.py                                  
 python Tools/three/tests/test_blender_probes.py                                         # blenderprobes plan / stamp, no Blender
 blender -b -Y --factory-startup --python Tools/blender/tests/test_probes_blender.py     # rooms, authored probe, panorama layout
 python Tools/blender/tests/test_from_webship.py                                         # web export -> Blender rules, no Blender
+python Tools/blender/tests/test_variants_spec.py                                        # the Variants block, swatch size, no Blender
+blender -b -Y --factory-startup --python Tools/blender/tests/test_variants_blender.py --python-exit-code 1   # Variants panel, save / reload, export + headless export
 blender -b -Y --factory-startup --python Tools/blender/tests/test_from_webship_blender.py --python-exit-code 1   # end to end
 python Tools/blender/tests/test_veg_place.py                                            # vegetation volume rules, no Blender
 python Tools/three/tests/test_veg_volume.py                                             # vegvolume plan / stamp, no Blender

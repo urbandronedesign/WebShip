@@ -1,7 +1,8 @@
 """WebShip Export: Blender scene -> USD + webship_blender.json for WebShip.
 
 The work lives in `exporter.py`, `material_bake.py`, `lightmap_uv.py`, `light_bake.py` (and the bpy-free
-`sidecar.py`); this file is only the buttons.  Headless: Tools/blender/export_blend.py and
+`sidecar.py`); this file is only the buttons.  The Variants section (material variant groups, grabbable objects) is
+`variants.py` with its own panel.  Headless: Tools/blender/export_blend.py and
 Tools/blender/bake_blend.py (the light bake; the button runs the same code in a background Blender).
 """
 bl_info = {
@@ -228,8 +229,12 @@ if bpy is not None:
                         "preset (the light paths and clamps are the scene's either way)")
         for c in _classes:
             bpy.utils.register_class(c)
+        from . import variants          # the Variants section (its own panel, below this one) + Scene.webship_variants
+        variants.register()
 
     def unregister():
+        from . import variants
+        variants.unregister()
         for c in reversed(_classes):
             bpy.utils.unregister_class(c)
         del bpy.types.Scene.webship_out_dir

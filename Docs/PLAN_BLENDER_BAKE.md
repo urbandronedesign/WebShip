@@ -1831,5 +1831,5 @@ MB and the largest frame hitch measured on desktop and on Quest 3 (`?debug` HUD)
 **Quest tier, owner's decision (2026-12-15):** both on by default on Quest too: Blender planar mirrors (`bmirrors`, Vol3
 bedroom mirror -0.16 / 0.773 instead of -2.01 / 0.424; one more scene render while the mirror is seen) and Cycles glass
 through the transmission pass (`glasslinear`, Vol3 pendants +0.3 / -0.3 instead of -1.0 / -1.6; about twice the draw
-calls, Pavilion Quest-tier GPU 1.6 -> 3.2 ms on the RTX). Not yet measured in the headset: `?bmirrors=0` /
-`?glasslinear=0` / `?glasslinearres=0.5` are the ways back if the frame rate drops.
+calls, Pavilion Quest-tier GPU 1.6 -> 3.2 ms on the RTX). Checked in the Quest 3 by the owner on Vol3 (2026-12-15): smooth, both
+kept on. `?bmirrors=0` / `?glasslinear=0` / `?glasslinearres=0.5` stay the ways back on a heavier scene.

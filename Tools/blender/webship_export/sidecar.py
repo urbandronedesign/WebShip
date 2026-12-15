@@ -452,6 +452,20 @@ def _probe_place():
         return m
 
 
+def _variants_spec():
+    """variants_spec.py (the `variants` block's rules), in the package or beside this file, as _probe_place."""
+    try:
+        from . import variants_spec
+        return variants_spec
+    except ImportError:
+        import importlib.util
+        import os
+        spec = importlib.util.spec_from_file_location("ws_variants_spec", os.path.join(os.path.dirname(__file__), "variants_spec.py"))
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        return m
+
+
 def validate_sidecar(sc):
     """Return a list of problems (empty = valid).  Checks shape only, not the stage."""
     errs = []
@@ -532,6 +546,8 @@ def validate_sidecar(sc):
         errs.extend(validate_render(sc["render"]))
     if "probes" in sc:
         errs.extend(_probe_place().validate_probes(sc["probes"]))
+    if "variants" in sc:          # the artist's variant groups (variants_spec.py; the intake writes variants.json from them)
+        errs.extend(_variants_spec().validate_variants(sc["variants"]))
     if not isinstance(sc["sounds"], list):
         errs.append("sounds must be a list")
     else:

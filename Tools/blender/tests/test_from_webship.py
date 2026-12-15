@@ -112,5 +112,47 @@ check([c["name"] for c in cams] == ["start", "Camera_Actor"], "start first, name
 check(near(cams[0]["location"][2], 0.5 + F.EYE_M) and cams[0]["direction"] == [1.0, -0.0, 0.0], "start at the eye over the floor")
 check(cams[1]["direction"] == [0.0, 1.0, 0.0] and cams[1]["hfov_deg"] == 75.0, "glTF -Z is Blender +Y; fov kept")
 
+# --- variants: an Unreal scene's variants.json into the Variants section (synthetic names)
+names = ["M_Floor", "M_Floor_Tiles", "M_Wood", "M_Stone.001", "MI_Couch_SM_Couch", "MI_Couch_Pillow", "M_Wall"]
+check(F.match_material("M_Floor", names) == ("M_Floor", []), "an exact name settles it")
+check(F.match_material("M_Tile", names + ["M_Tile_A", "M_Tile_B"]) == ("M_Tile_A", ["M_Tile_B"]), "else the prefix matches, the others reported")
+check(F.match_material("M_Stone", names) == ("M_Stone.001", []), "Blender's .001 copy")
+check(F.match_material("MI_Couch", names) == ("MI_Couch_SM_Couch", ["MI_Couch_Pillow"]), "the exporter's per-mesh name first")
+check(F.match_material("M_None", names) == (None, []), "no match")
+check(F._base("/Game/A/M_Floor.M_Floor") == "M_Floor" and F._base(None) is None, "base name")
+spec = {"grabbable": ["SM_Cup", "SM_Orange*", ""],
+        "groups": [
+            {"name": "Floor", "targets": ["/Game/A/M_Floor.M_Floor"], "default": 2,
+             "options": [{"name": "Oak", "material": None}, {"name": "Linen", "material": "/Game/A/M_Linen.M_Linen"},
+                         {"name": "Stone", "material": "/Game/A/M_Stone.M_Stone"},
+                         {"name": "Same", "material": "/Game/A/M_Floor.M_Floor"}]},
+            {"name": "Couch", "targets": ["/Game/A/MI_Couch.MI_Couch"],
+             "options": [{"name": "Original", "material": None}, {"name": "Linen", "material": "/Game/A/M_Linen.M_Linen"}]},
+            {"name": "Ghost", "targets": ["/Game/A/M_Ghost.M_Ghost"],
+             "options": [{"name": "Original", "material": None}, {"name": "Wood", "material": "/Game/A/M_Wood.M_Wood"}]},
+        ]}
+mv = F.map_variants(spec, names)
+check([g["name"] for g in mv["groups"]] == ["Floor"], "Floor kept; Couch left with one option, Ghost without a target")
+fl = mv["groups"][0]
+check(fl["target"] == "M_Floor" and [o["name"] for o in fl["options"]] == ["Oak", "Stone", "Same"], "options in order, the missing one out")
+check(fl["options"][1]["material"] == "M_Stone.001" and fl["options"][2]["material"] is None, "matched; the target as an option = original")
+check(fl["default"] == 1, "the default follows its option (Stone) past the missing Linen")
+check([m["option"] for m in mv["missing"]] == ["Linen", "Linen"], "missing options reported, not invented")
+check([s["group"] for s in mv["skipped"]] == ["Couch", "Ghost"], "skipped groups reported")
+check(mv["grabbable"] == ["SM_Cup", "SM_Orange*"], "grabbable patterns copied")
+check(mv["ambiguous"] == [], "no ambiguity with exact names: %s" % mv["ambiguous"])
+check(F.map_variants(None, names)["groups"] == [], "no spec")
+import tempfile  # noqa: E402
+tmp = tempfile.mkdtemp(prefix="ws_fw_var_")
+three = os.path.join(tmp, "three")
+os.makedirs(three)
+check(F.variants_source(three) is None, "no variants.json anywhere")
+with open(os.path.join(tmp, "variants.json"), "w") as f:
+    f.write("{}")
+check(F.variants_source(three) == os.path.join(tmp, "variants.json"), "the project's WebShip/variants.json beside three/")
+with open(os.path.join(three, "variants.json"), "w") as f:
+    f.write("{}")
+check(F.variants_source(three) == os.path.join(three, "variants.json"), "the export's own copy first")
+
 print("FAIL" if fails else "PASS", "test_from_webship: %d failure(s)" % len(fails))
 sys.exit(1 if fails else 0)

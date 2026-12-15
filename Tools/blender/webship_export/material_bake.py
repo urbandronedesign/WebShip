@@ -100,9 +100,9 @@ try:
 except Exception:  # Blender always ships numpy; the guard keeps the import error readable
     np = None
 
-BAKE_VERSION = 9                        # part of every cache key: bump it when the rewrite rules change (5: Add Shader opacity, 6: Add Transparent, 7: its tint,
+BAKE_VERSION = 10                       # part of every cache key: bump it when the rewrite rules change (5: Add Shader opacity, 6: Add Transparent, 7: its tint,
                                         # 8: atlases read the mesh's own UVs, view-dependent inputs frozen, UV attributes, mixed slots,
-                                        # 9: a metal-strength gloss mix, strong_coat)
+                                        # 9: a metal-strength gloss mix, strong_coat, 10: a mixed mesh's atlas lays out only its own faces)
 # Texture Coordinate outputs that depend on the view, not the surface: no texture space can hold them (an artist's
 # camera-space noise for colour variation, Poly Haven's jacaranda / island tree leaves).  Not a reason for an atlas: the
 # part of the tree that reads only them is replaced by its mean over a span of camera-space points (_freeze_view).
@@ -1865,15 +1865,39 @@ def _smart_uv(ob, me, bs, margin, faces=None, init_from=None):
     method = "smart_project"
     with bpy.context.temp_override(**ctx):
         bpy.ops.object.mode_set(mode="EDIT")
+    ts = bs.tool_settings
+    select_mode = tuple(ts.mesh_select_mode)
     try:
         with bpy.context.temp_override(edit_object=ob, **ctx):
             if faces is None:
                 bpy.ops.mesh.select_all(action="SELECT")
+            else:
+                # the face mask set in EDIT mode, in face select mode: the polygons' select flags set before do not
+                # survive the mode switch (with every vertex selected, as an imported or primitive mesh has them, the
+                # vertex select mode flushes every face back to selected), so the smart project laid out the WHOLE mesh
+                # and the slots outside the atlas lost their own UVs (Vol3's SM_Kitchen: the oven, sink and hob read
+                # their 512 px bakes at atlas coordinates; the oven's steel came out black, its glass door white)
+                import bmesh
+                ts.mesh_select_mode = (False, False, True)
+                bm = bmesh.from_edit_mesh(me)
+                bm.select_mode = {"FACE"}
+                for v in bm.verts:
+                    v.select = False
+                for e in bm.edges:
+                    e.select = False
+                bm.faces.ensure_lookup_table()
+                for f in bm.faces:
+                    f.select = False
+                for f in bm.faces:
+                    if sel[f.index]:
+                        f.select_set(True)
+                bmesh.update_edit_mesh(me)
             bpy.ops.uv.smart_project(angle_limit=math.radians(66.0), island_margin=margin,
                                      area_weight=0.0, correct_aspect=True, scale_to_bounds=False)
     finally:
         with bpy.context.temp_override(**ctx):
             bpy.ops.object.mode_set(mode="OBJECT")
+        ts.mesh_select_mode = select_mode
     layer = me.uv_layers[UV_ATLAS]          # by name: a mode switch leaves the held reference on another layer
     cover = _uv_cover(me, layer, None if faces is None else sel)
     if cover < ATLAS_MIN_COVER and sum(sel) <= ATLAS_REPACK_MAX_FACES:

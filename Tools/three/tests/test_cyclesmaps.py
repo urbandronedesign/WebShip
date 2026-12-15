@@ -283,6 +283,12 @@ try:
     with open(os.path.join(p["bake_dir"], "a_dir.exr"), "w") as f:
         f.write("x")
     check(C.plan(proj)["stale"] is None, "C4: with its direction atlas: current")
+    C.stamp(proj)
+    with open(os.path.join(usd_dir, "wsLightmap_cache.json"), "w") as f:
+        f.write('{"meshes": {"x": 1}}')
+    check(C.plan(proj)["stale"] == "the export's lightmap UVs changed", "a new export's layouts: stale (%s)" % C.plan(proj)["stale"])
+    C.stamp(proj)
+    check(C.plan(proj)["stale"] is None, "stamped with the new layouts: current")
     check(C.BAKE_REV == "S1", "the bake revision moved with the scene settings + material slots (S1: re-bakes)")
     # preset "scene" (the default for a Blender source): the sidecar's render settings go in the job
     with open(os.path.join(usd_dir, "webship_blender.json"), "w", encoding="utf-8") as f:

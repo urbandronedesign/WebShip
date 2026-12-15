@@ -181,6 +181,11 @@ def staleness(bake_dir: str, job: dict, blend: str | None) -> str | None:
     now = blend_state(blend)
     if now and stamp.get("blend") != now:
         return "the .blend changed"
+    uc = uv_cache_state(job.get("uv_cache"))
+    if uc and stamp.get("uv_cache") != uc:
+        # the export laid some meshes out again: the bake's tiles would hold the old layouts, and cyclesmaps' match then
+        # refuses those nodes (Vol3, 2026-12-15: the walls and the candlestick left on the unlit fill)
+        return "the export's lightmap UVs changed"
     d = read_json(os.path.join(bake_dir, "bake.json"), {})
     for a in d.get("atlases") or []:
         if not os.path.isfile(os.path.join(bake_dir, a.get("file") or "")):
@@ -190,6 +195,18 @@ def staleness(bake_dir: str, job: dict, blend: str | None) -> str | None:
         if a.get("sun_file") and not os.path.isfile(os.path.join(bake_dir, a["sun_file"])):
             return "sun mask %s missing" % a.get("sun_file")
     return None
+
+
+def uv_cache_state(path: str | None) -> str | None:
+    """A hash of the export's wsLightmap_cache.json (the layouts the USD holds), or None without one. Not part of the
+    job's identity (the bake only reuses it), but a new export with other layouts makes the last bake stale."""
+    if not path:
+        return None
+    f = path if path.lower().endswith(".json") else os.path.join(path, "wsLightmap_cache.json")
+    if not os.path.isfile(f):
+        return None
+    with open(f, "rb") as fh:
+        return hashlib.sha1(fh.read()).hexdigest()[:16]
 
 
 def find_blender() -> str | None:
@@ -234,7 +251,7 @@ def plan(project: str) -> dict:
 def stamp(project: str) -> dict:
     bake_dir = os.path.join(project, "WebShip", "cycles")
     job = read_json(os.path.join(bake_dir, "job.json"), {})
-    s = {"job": job_hash(job), "blend": blend_state(job.get("blend"))}
+    s = {"job": job_hash(job), "blend": blend_state(job.get("blend")), "uv_cache": uv_cache_state(job.get("uv_cache"))}
     with open(os.path.join(bake_dir, "stamp.json"), "w", encoding="utf-8") as f:
         json.dump(s, f, indent=1)
     return s

@@ -522,8 +522,9 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null, mesh = nu
     if (saa) shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec2 uWsSpecAA;')
       .replace('#include <lights_physical_fragment>', CHUNKS.physical);
     if (ssr) shader.fragmentShader = patchSsr(shader.fragmentShader);
+    if (LM_OPTS.term) shader.fragmentShader = termDebug(shader.fragmentShader, LM_OPTS.term);
   };
-  c.customProgramCacheKey = () => 'ws-lightmap' + (tex ? (inst ? '-lmi' : '-lm') : '') + (dir ? '-dir' : '') +
+  c.customProgramCacheKey = () => 'ws-lightmap' + (LM_OPTS.term ? `-T${LM_OPTS.term}` : '') + (tex ? (inst ? '-lmi' : '-lm') : '') + (dir ? '-dir' : '') +
     (lay ? `-L${nLay}${layInst ? 'i' : ''}${dirLay ? 'd' : ''}` : '') + (probe ? '-box' : '') + (fill ? (irr ? '-irr' : '-fill') + c.defines.WS_WRAP : '') + (noDirect ? '-nd' : '') +
     (leaf ? '-leaf' : '') + (a2c ? '-a2c' : '') + (leafVar ? '-lv' : '') + (plantAmb ? (irr.ambInst ? '-pai' : '-pa') : '') + (canopy ? '-cn' : '') +
     (glassF ? '-gf' : '') + (glassM ? '-gm' : '') + (glassC ? (glassL ? '-gcl' : '-gc') : '') + (pn ? '-pn' : '') + (saa ? '-saa' : '') + (dirMode !== 'n' ? `-d${dirMode}` : '') + (shSpec ? (shAA ? '-shsaa' : '-shs') : '') + (bicubic ? '-bc' : '') + (sunM && !glassC ? (SUN_MASK.on ? '-sun' : '-sun1') : '') + (ssr ? (SSR_OPTS.half ? '-ssrh' : '-ssr') + (ssrBaked ? 'b' : '') : '') + (veg ? (vegAo ? '-vegao' : '-veg') : '');
@@ -531,6 +532,18 @@ export function makeMaterial(src, tex, lm, lmIndex, probe, irr = null, mesh = nu
   if (glassHook && (c.userData.wsGlass || c.transmission > 0)) glassHook(c);   // glass.js: the chosen tint survives a rebuild
   materialCache.set(key, c);
   return c;
+}
+
+// ?wsterm= (debug, main.js): one term of the shading alone, to see what a surface's light is made of: d = the diffuse
+// (lightmap / fill / SH x albedo, transmission included), s = the specular (probes, SSR, lights), e = the emissive; on Cycles
+// glass r = its reflection (the white mirror x R) and t = what it lets through (the scene behind x T)
+export function termDebug(fs, term) {
+  const OUT = 'vec3 outgoingLight = totalDiffuse + totalSpecular + totalEmissiveRadiance;';
+  const pick = { d: 'totalDiffuse', s: 'totalSpecular', e: 'totalEmissiveRadiance' }[term];
+  if (pick && fs.includes(OUT)) fs = fs.replace(OUT, `vec3 outgoingLight = ${pick};`);
+  if (term === 'r') fs = fs.replace('gl_FragColor = vec4( gl_FragColor.rgb * wsR + wsBehind * wsT, 1.0 );', 'gl_FragColor = vec4( gl_FragColor.rgb * wsR, 1.0 );');
+  if (term === 't') fs = fs.replace('gl_FragColor = vec4( gl_FragColor.rgb * wsR + wsBehind * wsT, 1.0 );', 'gl_FragColor = vec4( wsBehind * wsT, 1.0 );');
+  return fs;
 }
 
 // returns { lit, skipped, entries }: entries = every standard-material slot, so reflections.js can reassign

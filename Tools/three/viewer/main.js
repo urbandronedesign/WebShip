@@ -852,6 +852,7 @@ async function main() {
     const maxAniso = renderer.capabilities ? renderer.capabilities.getMaxAnisotropy() : renderer.getMaxAnisotropy ? renderer.getMaxAnisotropy() : 1;
     // the lightmap set this device draws (lightmap_decode.js LM_OPTS.set): the Quest tier's own atlases when the export
     // carries them (cycles_lightmaps.mjs webshipQuest), else the main set; ?lmset=quest|desktop forces
+    LM_OPTS.term = ['d', 's', 'e', 'r', 't'].includes(params.get('wsterm')) ? params.get('wsterm') : null;   // debug: lightmap.js termDebug
     LM_OPTS.set = ['quest', 'desktop'].includes(params.get('lmset')) ? params.get('lmset') : (DEVICE_TIER === 'quest' ? 'quest' : 'desktop');
     // the materials' own textures only: parser.getDependencies('texture') would load (download) every texture of the
     // glTF, the other tier's lightmap set included

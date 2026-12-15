@@ -525,13 +525,18 @@ def test_seed_lighting_before_the_import():
 
 def test_variants_library_actors():
     """The add-on's swatches (sidecar variants.library) are found by prim (with the importer's counters) or by name."""
-    lib = [{"material": "Marble", "object": "WS_MatLib_0", "prim": "/root/WS_MatLib_0"},
-           {"material": "Linen.001", "object": "WS_MatLib_1", "prim": "/root/WS_MatLib_1"}]
-    assert ui.library_material_of(["Blender", "Scene", "root", "WS_MatLib_0", "WS_MatLib_0"], lib) == "Marble"
-    assert ui.library_material_of(["root", "WS_MatLib_1_0", "WS_MatLib_1"], lib) == "Linen.001"
-    assert ui.library_material_of(["WS_MatLib_1_3"], [dict(lib[1], prim=None)]) == "Linen.001"
+    lib = [{"material": "Marble", "object": "WS_MatLib_0_sw", "prim": "/root/WS_MatLib_0_sw"},
+           {"material": "Linen.001", "object": "WS_MatLib_1_sw", "prim": "/root/WS_MatLib_1_sw"}]
+    assert ui.library_material_of(["Blender", "Scene", "root", "WS_MatLib_0_sw", "WS_MatLib_0_sw"], lib) == "Marble"
+    assert ui.library_material_of(["root", "WS_MatLib_1_sw_0", "WS_MatLib_1_sw"], lib) == "Linen.001"
+    assert ui.library_material_of(["WS_MatLib_1_sw_3"], [dict(lib[1], prim=None)]) == "Linen.001"
     assert ui.library_material_of(["root", "Sofa", "Sofa"], lib) is None
-    assert ui.library_material_of(["root", "WS_MatLib_0"], []) is None
+    assert ui.library_material_of(["root", "WS_MatLib_0_sw"], []) is None
+    assert ui.is_swatch(["root", "WS_MatLib_7_sw_2"]) and not ui.is_swatch(["root", "SM_Sofa"])
+    # the names end in a letter so the importer's counters cannot pass for a swatch number (Vol3, 2026-12-15:
+    # MI_M_Kitchen_wood__WS_MatLib_1_TwoSided was a per-mesh bake of swatch 0, read back as swatch 1's)
+    from webship import usd_glass
+    assert usd_glass.mi_leaf("MI_M_Kitchen_wood__WS_MatLib_0_sw_1_TwoSided") == "M_Kitchen_wood__WS_MatLib_0_sw"
 
 
 def test_blender_variants_resolved_to_unreal():
@@ -547,7 +552,7 @@ def test_blender_variants_resolved_to_unreal():
     worn = {"M_Floor": ["/Game/V/MI_M_Floor_0_TwoSided.MI_M_Floor_0_TwoSided", "/Game/V/MI_M_Floor.MI_M_Floor"],
             "M_Kitchen_wood": ["/Game/V/MI_M_Kitchen_wood__SM_Kitchen.MI_M_Kitchen_wood__SM_Kitchen"],
             "M_Wall": ["/Game/V/MI_M_Wall.MI_M_Wall"]}
-    swatch = {"M_Kitchen_wood": "/Game/V/MI_M_Kitchen_wood__WS_MatLib_0.MI_M_Kitchen_wood__WS_MatLib_0",
+    swatch = {"M_Kitchen_wood": "/Game/V/MI_M_Kitchen_wood__WS_MatLib_0_sw.MI_M_Kitchen_wood__WS_MatLib_0_sw",
               "M_Marble": "/Game/V/MI_M_Marble.MI_M_Marble"}
     groups, problems = ui.blender_variants(side, worn, swatch)
     assert [g["name"] for g in groups] == ["Floor"]
@@ -555,7 +560,7 @@ def test_blender_variants_resolved_to_unreal():
     assert f["targets"] == sorted(worn["M_Floor"])
     assert [o["name"] for o in f["options"]] == ["Oak", "Kitchen wood", "Marble"]
     assert f["options"][0]["material"] is None
-    assert f["options"][1]["material"].endswith("__WS_MatLib_0"), "an option is what its swatch wore (its own bake)"
+    assert f["options"][1]["material"].endswith("__WS_MatLib_0_sw"), "an option is what its swatch wore (its own bake)"
     assert f["default"] == 2, "the default follows its option past the dropped one"
     assert any("Gone" in p for p in problems) and any("Ghost" in p for p in problems) and any("Lonely" in p for p in problems)
     # worn without a swatch: the level's own instance

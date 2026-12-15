@@ -1132,6 +1132,11 @@ def blender_variants(side: dict | None, worn: dict, swatch: dict) -> tuple:
     return groups, problems
 
 
+def is_swatch(parts: list) -> bool:
+    """True for a flattened actor that comes from one of the add-on's swatches (a prim or ancestor named WS_MatLib_*)."""
+    return any(clean_part(p).startswith(LIBRARY_PREFIX) for p in parts or [])
+
+
 def apply_variants(placements: list, sidecar: dict | None, project_dir: str, map_path: str | None = None) -> dict:
     """The add-on's Variants section into the level and variants.json: the swatch actors (the option materials'
     library) are read and DELETED (they only carried their materials through the USD: the level, the bake, the
@@ -1141,25 +1146,34 @@ def apply_variants(placements: list, sidecar: dict | None, project_dir: str, map
     "groups_added", "groups_extended", "grabbable_added", "problems"}."""
     v = (sidecar or {}).get("variants") or {}
     lib = v.get("library") or []
+    lib_names = {r.get("material") for r in lib}
+    from webship import usd_glass, variants_edit
+    index = usd_glass.prim_index((sidecar or {}).get("materials") or {}, (sidecar or {}).get("material_atlases") or [])
     eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
-    kept, swatch, removed = [], {}, 0
+    kept, swatch, removed, problems = [], {}, 0, []
     for actor, parts in placements:
-        mat = library_material_of(parts, lib)
-        if mat is None:
+        if not is_swatch(parts):
             kept.append((actor, parts))
             continue
         comp = actor.static_mesh_component
         worn = [m for m in (comp.get_materials() if comp else []) if m is not None]
-        if worn:
+        # which option it carries: by its MATERIAL first (the sidecar's prim index; a swatch wears one option and
+        # nothing else), by its name second (the importer's counters make names ambiguous: see variants_spec.SWATCH_SUFFIX)
+        hit = index.get(usd_glass.mi_leaf(worn[0].get_name())) if worn else None
+        mat = hit[0] if hit is not None and hit[0] in lib_names else library_material_of(parts, lib)
+        if mat is not None and worn:
             swatch.setdefault(mat, worn[0].get_path_name())
-        eas.destroy_actor(actor)
+        else:
+            problems.append(f"swatch {actor.get_actor_label()}: its option material was not recognised")
+        eas.destroy_actor(actor)                   # never left in the level, recognised or not
         removed += 1
+    missing = sorted(m for m in lib_names if m and m not in swatch)
+    if missing:
+        problems.append(f"swatches not found for: {', '.join(missing)}")
     out = {"placements": kept, "swatches": removed, "groups_added": [], "groups_extended": {}, "grabbable_added": [],
-           "problems": [], "groups_in_sidecar": len(v.get("groups") or [])}
+           "problems": problems, "groups_in_sidecar": len(v.get("groups") or [])}
     if not v.get("groups") and not v.get("grabbable"):
         return out
-    from webship import usd_glass, variants_edit
-    index = usd_glass.prim_index((sidecar or {}).get("materials") or {}, (sidecar or {}).get("material_atlases") or [])
     worn: dict = {}
     for actor, _parts in kept:
         comp = actor.static_mesh_component
@@ -1181,7 +1195,7 @@ def apply_variants(placements: list, sidecar: dict | None, project_dir: str, map
     if changed:
         variants_edit.save_spec(path, spec)
     out.update({"groups_added": merged["added"], "groups_extended": merged["extended"], "grabbable_added": grab,
-                "problems": problems, "variants_json": path if changed else None})
+                "problems": out["problems"] + problems, "variants_json": path if changed else None})
     return out
 
 

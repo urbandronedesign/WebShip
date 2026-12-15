@@ -6,7 +6,7 @@ The artist's variant groups (the add-on's Variants section, `variants.py`) trave
       "groups": [ {"name": "Floor", "target": "<Blender material>", "default": 0,
                    "options": [ {"name": "Oak", "material": null}, {"name": "Marble", "material": "<Blender material>"} ]} ],
       "grabbable": ["SM_Cup", "SM_Orange*"],
-      "library": [ {"material": "<Blender material>", "object": "WS_MatLib_0", "prim": "/root/WS_MatLib_0"} ]
+      "library": [ {"material": "<Blender material>", "object": "WS_MatLib_0_sw", "prim": "/root/WS_MatLib_0_sw"} ]
     }
 
 - a group swaps every mesh slot that wears its target material; an option with material null is the original;
@@ -27,6 +27,10 @@ import re
 LIBRARY_PREFIX = "WS_MatLib_"           # swatch object names (USD prims /root/WS_MatLib_<n>); the same prefix everywhere: usd_intake,
                                         # the glTF export's library (gltf_scene.py), compress.mjs and the viewer (material_library.js)
 LIBRARY_PROPERTY = "webship_matlib"     # the swatch's custom property: the option material it carries
+# a swatch's name ends in a letter: Unreal's USD importer adds _<n> counters to prim, asset and instance names (Vol3:
+# WS_MatLib_1's per-mesh bake became MI_..._WS_MatLib_1_TwoSided, read back as another swatch's), so a name ending in a
+# number cannot be told from a counter
+SWATCH_SUFFIX = "_sw"
 ORIGINAL = "Original"                   # the first option of a new group: the target as it is
 SWATCH_MIN_M, SWATCH_MAX_M = 0.05, 20.0
 
@@ -69,6 +73,11 @@ def swatch_side_m(world_area_m2, uv_area):
     if not (w > 0 and u > 1e-12):
         return 1.0
     return round(min(SWATCH_MAX_M, max(SWATCH_MIN_M, math.sqrt(w / u))), 4)
+
+
+def swatch_name(n):
+    """The n-th swatch's object (and mesh) name: WS_MatLib_<n>_sw."""
+    return "%s%d%s" % (LIBRARY_PREFIX, n, SWATCH_SUFFIX)
 
 
 def library_materials(groups):

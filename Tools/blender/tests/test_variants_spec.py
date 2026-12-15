@@ -42,6 +42,8 @@ check(vs.swatch_side_m(10.0, 0.0) == 1.0, "no UV area: 1 m")
 check(vs.swatch_side_m(1e6, 1e-3) == vs.SWATCH_MAX_M and vs.swatch_side_m(1e-9, 1.0) == vs.SWATCH_MIN_M, "clamped")
 check(vs.swatch_side_m("x", 1) == 1.0, "garbage: 1 m")
 
+check(vs.swatch_name(3) == "WS_MatLib_3_sw", "a swatch name ends in a letter, never in a number")
+
 # --- the block
 groups = [
     {"name": "Floor", "target": "M_Floor", "default": 2,
@@ -52,7 +54,7 @@ groups = [
     {"name": "Lonely", "target": "M_Sofa", "options": [{"name": "Original", "material": None}]},
     {"name": "Bad default", "target": "M_Bed", "default": 7, "options": [{"name": "A", "material": None}, {"name": "B", "material": "M_X"}]},
 ]
-b = vs.sidecar_block(groups, ["SM_Cup", "", "SM_Cup", " SM_Orange* "], [{"material": "M_Wood", "object": "WS_MatLib_0", "prim": "/root/WS_MatLib_0"}])
+b = vs.sidecar_block(groups, ["SM_Cup", "", "SM_Cup", " SM_Orange* "], [{"material": "M_Wood", "object": "WS_MatLib_0_sw", "prim": "/root/WS_MatLib_0_sw"}])
 check([g["name"] for g in b["groups"]] == ["Floor", "Wall", "Bad default"], "names; no-target and one-option groups dropped")
 fl = b["groups"][0]
 check([o["name"] for o in fl["options"]] == ["Oak", "Wood", "Wood 2", "Original"], "option names unique, blank -> Original")

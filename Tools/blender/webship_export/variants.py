@@ -136,7 +136,7 @@ def _target_uv_density(scene, target):
 
 
 def add_swatches(scene, undo, report):
-    """The export's material library: one swatch (a square quad, UV 0..1, `LIBRARY_PREFIX` name, `LIBRARY_PROPERTY`)
+    """The export's material library: one swatch (a square quad, UV 0..1, named swatch_name(n), `LIBRARY_PROPERTY`)
     per option material, linked to the scene so the material bake and the USD see it. Its side is the target's metres
     per UV unit (swatch_side_m), so a UV-space bake gets the resolution it would get on the target. The swatches sit at
     the origin; the export unlinks them after the USD (hide_swatches) and `undo` removes them. -> [swatch objects]."""
@@ -153,14 +153,14 @@ def add_swatches(scene, undo, report):
                 continue
             sides[m.name] = vs.swatch_side_m(*_target_uv_density(scene, g.target))
             n = len(made)
-            me = bpy.data.meshes.new(vs.LIBRARY_PREFIX + str(n))
+            me = bpy.data.meshes.new(vs.swatch_name(n))
             s = sides[m.name] / 2.0
             me.from_pydata([(-s, -s, 0.0), (s, -s, 0.0), (s, s, 0.0), (-s, s, 0.0)], [], [(0, 1, 2, 3)])
             uv = me.uv_layers.new(name="UVMap")
             for li, (a, b) in zip(range(4), ((0, 0), (1, 0), (1, 1), (0, 1))):
                 uv.data[li].uv = (a, b)
             me.materials.append(m)
-            ob = bpy.data.objects.new(vs.LIBRARY_PREFIX + str(n), me)
+            ob = bpy.data.objects.new(vs.swatch_name(n), me)
             ob[vs.LIBRARY_PROPERTY] = m.name
             scene.collection.objects.link(ob)
             made.append(ob)

@@ -1665,6 +1665,13 @@ glass bells read warm and bright where Cycles shows smoked mirror (their mesh is
 glass faces' texels hold ~11 next to the bulb; dropping the lightmap from Cycles glass made them brighter still,
 +1.69, through the unlit fill), the living room's wardrobe -0.9 (the LED strip's light on its edge).
 
+**SM_Candlestick and the window (2026-12-15).** The candlestick was left on the unlit fill: its layout (from its texture
+UVs) had 55 % of its triangles without UV area, which Unreal's intake reads as collapsed (usd_intake.uv0_state) and
+replaces by its own, so the Cycles tile no longer matched. lightmap_uv.texel_check now applies the same rule (`collapsed`,
+not ok), so another method lays it out (smart project: 44 islands, none collapsed). The "view outside -0.6 stop" was the
+bake-vs-passes comparison, where the window region is glass (a non-receiver, drawn with its own material in lit_view):
+in the viewer the same regions read -0.23 / -0.19 / +0.16 (start, kitchen, bedroom), the blinds 0.00 / -0.16 / +0.32.
+
 ## 7. Risks
 
 - **Bake time.** Per-object Cycles bakes with high samples on hundreds of placements: mitigated by density bands,

@@ -328,11 +328,15 @@ def texel_check(tri_uvs, tri_island, res, gap_texels=MARGIN_TEXELS, tri_pos=None
     over = set()
     hits = {}
     folds = out = degen = same = 0
+    real = flat = 0                     # Unreal's collapsed rule (usd_intake.uv0_state), on 3D-real triangles
     tol = 1e-6
     for t, (q, isl) in enumerate(zip(tri_uvs, tri_island)):
         if any(x != x or x < -tol or x > 1 + tol for x in q):
             out += 1
             continue
+        if tri_pos is not None and t < len(tri_pos) and _tri_area3(tri_pos[t]) > COLLAPSE_TRI_M2:
+            real += 1
+            flat += abs((q[2] - q[0]) * (q[5] - q[1]) - (q[3] - q[1]) * (q[4] - q[0])) / 2.0 <= COLLAPSE_UV_AREA
         ax, ay, bx, by, cx, cy = (x * g for x in q)
         d2 = abs((bx - ax) * (cy - ay) - (by - ay) * (cx - ax))
         if d2 <= AREA_EPS:
@@ -376,7 +380,24 @@ def texel_check(tri_uvs, tri_island, res, gap_texels=MARGIN_TEXELS, tri_pos=None
     return {"res": int(res), "texels": g, "overlap": len(over), "tight": tight, "folds": folds, "same_place": same,
             "out_of_range": out,
             "degenerate": degen, "covered": len(own), "islands": len(set(tri_island)), "uv_area": area,
-            "ok": not over and not folds and not out and area <= 1.0 + 1e-3}
+            "collapsed": bool(real) and flat / real >= COLLAPSE_SHARE,
+            "ok": not over and not folds and not out and area <= 1.0 + 1e-3 and not (real and flat / real >= COLLAPSE_SHARE)}
+
+
+# Unreal's intake reads a lightmap channel whose real triangles are mostly without UV area as collapsed and generates
+# its own (usd_intake.uv0_state: UV_AREA_EPS 1e-9, COLLAPSED_SHARE 0.5): the Cycles tile then no longer matches the node
+# (Vol3's SM_Candlestick: 55 % slivers from its texture UVs, left on the unlit fill). Such a layout is not "ok" here, so
+# another method lays it out
+COLLAPSE_UV_AREA = 1e-9
+COLLAPSE_SHARE = 0.5
+COLLAPSE_TRI_M2 = 1e-10
+
+
+def _tri_area3(p):
+    ux, uy, uz = p[3] - p[0], p[4] - p[1], p[5] - p[2]
+    vx, vy, vz = p[6] - p[0], p[7] - p[1], p[8] - p[2]
+    cx, cy, cz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
+    return 0.5 * math.sqrt(cx * cx + cy * cy + cz * cz)
 
 
 def fan_triangles(counts, indices, uvs_per_corner):

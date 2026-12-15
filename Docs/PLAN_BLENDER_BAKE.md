@@ -1650,6 +1650,18 @@ per-tier encode of the Quest allocation (cycles_lightmaps.mjs downsampling the d
 is the open part. Tests: tests/test_texel_density.py (a room, an apartment, a site: budgets scale, caps, the Quest
 derivation beats a uniform halving).
 
+**4. Viewer shading (2026-12-15).** With the lightmaps right (steps 2, 2b) the viewer was the gap: dark wood walls -0.6
+to -1.4 stop, the kitchen's oven and other metals -2.5 to -4.4, while the lightmap matched Cycles there. A/B on the
+viewer's switches (start, kitchen, living, bedroom): probe normalisation and the Lagarde specular occlusion together
+darkened every reflection twice: a Blender probe is a Cycles panorama of its room (its own occlusion included) and
+normalisation already scales it by the lightmap's level. `?specocc` now defaults to 0 on a Cycles-lightmapped scene
+whose probes are Cycles panoramas (main.js specOccStrength; Lightmass scenes and live captures unchanged). Measured:
+dark walls start -0.86 -> -0.03, kitchen -0.64 -> -0.07, living -1.38 -> -0.91, bedroom -1.00 -> -0.30; metals kitchen
+-2.46 -> +0.64, living -4.39 -> -0.57, bedroom -0.95 -> +0.36; lamps (kitchen) +0.86 -> +1.34. Open: the pendants'
+glass bells read warm and bright where Cycles shows smoked mirror (their mesh is lightmapped as one placement: the
+glass faces' texels hold ~11 next to the bulb; dropping the lightmap from Cycles glass made them brighter still,
++1.69, through the unlit fill), the living room's wardrobe -0.9 (the LED strip's light on its edge).
+
 ## 7. Risks
 
 - **Bake time.** Per-object Cycles bakes with high samples on hundreds of placements: mitigated by density bands,

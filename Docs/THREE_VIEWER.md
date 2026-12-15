@@ -407,7 +407,7 @@ Combine with `&`, e.g. `?xrscale=0.8&mirrors=0`.
 | `cull=0` | on | No distance culling of small props (`lod.js`) |
 | `wind=0\|<m>` | on | `0`: no foliage wind sway (`wind.js`); a number is the amplitude in metres for every foliage material (a Quest still caps it at 0.02) |
 | `contactshadow=0` | on | No contact shadow under grabbed objects (`contact_shadow.js`) |
-| `specocc=<k>` | 1 | Specular occlusion of the probe reflections in dim corners: 0 = off, k scales the effect |
+| `specocc=<k>` | 1 (0 on a Cycles-lightmapped scene reflecting Cycles panoramas) | Specular occlusion of the probe reflections in dim corners: 0 = off, k scales the effect. A Blender probe's panorama already holds its room's occlusion and probe normalisation scales it by the lightmap, so the default is off there (Vol3: dark walls -0.6..-1.4 -> -0.0..-0.9 stop, the oven -2.5 -> +0.6) |
 | `probenorm=0\|<lo>,<hi>[,<glossy>]` | on (0.25, 1, 0.3) | Probe normalisation (section 8 "Probe normalisation"): on lightmapped surfaces the probe reflection is scaled by the lightmap's irradiance over the probe's own (calibrated) SH irradiance, clamped to `lo`..`hi`, with the exponent `glossy` on mirror-like surfaces. `0` = off (the materials compile as before) |
 | `bprobes=0\|place` | on (`probes_blender.json` when the export has one) | Blender's probes (section 8, "Blender probes"): `0` ignores the file (the viewer as before L5), `place` keeps their placement and parallax boxes but captures them here (no Cycles panoramas) |
 | `bprobek=cal\|<k>` | `cal` | Probe normalisation's factor on a probe drawn from its Cycles panorama: `cal` = calibrated on the floor like any probe (measured best), `<k>` = a fixed factor (1 = trust the units) |

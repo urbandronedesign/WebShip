@@ -8,7 +8,7 @@ Tools/blender/bake_blend.py (the light bake; the button runs the same code in a 
 bl_info = {
     "name": "WebShip for Blender",
     "author": "WebShip",
-    "version": (0, 3, 0),
+    "version": (0, 4, 0),
     "blender": (4, 2, 0),
     "location": "3D View > Sidebar > WebShip",
     "description": "Export the scene to USD plus a sidecar for WebShip",

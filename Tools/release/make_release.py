@@ -78,6 +78,25 @@ def binaries(build: Path, plugin: str) -> dict[str, Path]:
     return found
 
 
+def private_hits(path: Path) -> list[str]:
+    """Entries of a release zip that carry this machine's home folder or Windows user name (names or bytes, UTF-8 or
+    UTF-16, any case). The compiled DLLs embed the source paths of the BUILD folder (__FILE__ in checks and logs): a
+    0.6.0 build under %TEMP% put C:\\Users\\<user>\\... into both DLLs, caught here by hand. Build under a neutral folder
+    (E:\\WebShipData\\release\\<version>, as 0.5.0 was)."""
+    needles = []
+    for n in {str(Path.home()), os.environ.get("USERNAME", "")}:
+        if n and len(n) >= 3:
+            for v in {n, n.replace("\\", "/")}:
+                needles += [v.lower().encode("utf-8"), v.lower().encode("utf-16-le")]
+    hits = []
+    with zipfile.ZipFile(path) as z:
+        for info in z.infolist():
+            data = info.filename.lower().encode("utf-8") + b"\n" + (z.read(info) if not info.is_dir() else b"").lower()
+            if any(x in data for x in needles):
+                hits.append(info.filename)
+    return hits
+
+
 def write_zip(path: Path, entries: dict[str, bytes | Path]) -> None:
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
         for arc in sorted(entries):
@@ -134,13 +153,21 @@ def main(argv=None) -> int:
     zips[f"WebShip-{tag}-Toolkit.zip"] = kit
 
     sums = []
+    leaks = []
     for name, ent in zips.items():
         path = out / name
         write_zip(path, ent)
+        leaks += [f"{name}: {h}" for h in private_hits(path)]
         h = hashlib.sha256(path.read_bytes()).hexdigest()
         sums.append(f"{h}  {name}")
         print(f"  {name}: {path.stat().st_size / 1e6:.1f} MB, {len(ent)} files, sha256 {h[:16]}")
     (out / "SHA256SUMS.txt").write_text("\n".join(sums) + "\n", encoding="utf-8")
+    if leaks:
+        for line in leaks:
+            print(f"  PRIVATE (home folder or user name): {line}")
+        print(f"WEBSHIP_RELEASE FAIL: {len(leaks)} file(s) carry this machine's home folder or user name: build with --out "
+              "outside the user profile (e.g. E:\\WebShipData\\release\\<version>)")
+        return 1
     print(f"WEBSHIP_RELEASE PASS: {out}")
     return 0
 

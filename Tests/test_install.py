@@ -36,7 +36,7 @@ def tree(p):
 
 
 def test_parse():
-    for name in ("Install-WebShip.ps1", "machine.ps1"):
+    for name in ("Install-WebShip.ps1", "machine.ps1", "Get-WebShip.ps1", "Test-WebShipMachine.ps1", "Copy-Twinmotion.ps1"):
         f = INSTALL / name
         check(f"{name} exists", f.is_file())
         code, out = ps(["-Command", "$e=$null; [void][System.Management.Automation.Language.Parser]::ParseFile("
@@ -69,6 +69,11 @@ def test_check_only():
         check("Install-WebShip.ps1 lists the winget id and the add-on install command",
               "BlenderFoundation.Blender" in (INSTALL / "Install-WebShip.ps1").read_text(encoding="ascii")
               and "extension install-file -r user_default" in (INSTALL / "Install-WebShip.ps1").read_text(encoding="ascii"))
+        tm_line = [l for l in lines if re.match(r"^\[( OK |FAIL)\] Twinmotion 2027\.1", l)]
+        check("step 1 enforces Twinmotion 2027.1 (OK when installed, else FAIL: an older one does not count)",
+              len(tm_line) == 1 and (tm_line[0].startswith("[ OK ]") or "required" in tm_line[0]), "\n".join(l for l in lines if "Twinmotion" in l))
+        check("-CheckOnly opens no Launcher and runs no installer (step 1 says what to click)", "installing Unreal Engine" not in out
+              and "installing EpicGames" not in out)
         check("-CheckOnly changed nothing in the temp tree", tree(tmp) == before, str(tree(tmp)))
         check("-CheckOnly wrote no machine.json", not mfile.exists())
         check("-CheckOnly says what a real run would do", any("would write" in l for l in lines))
@@ -116,6 +121,84 @@ def test_scripts_use_machine_json():
     check("tm_intake.py defaults from machine.load()", "machine.load()" in t and 'default=mach["projects_root"]' in t)
 
 
+def test_versions_and_tile():
+    from webship import machine_report as mr
+    ps1 = (INSTALL / "Install-WebShip.ps1").read_text(encoding="ascii")
+    m = re.search(r'\$SupportedTwinmotion = @\(([^)]*)\)', ps1)
+    ps_list = tuple(re.findall(r'"([^"]+)"', m.group(1))) if m else ()
+    check("supported Twinmotion: Install-WebShip.ps1 == machine_report.py", ps_list == tuple(mr.SUPPORTED_TWINMOTION), f"{ps_list} vs {mr.SUPPORTED_TWINMOTION}")
+    target = re.search(r'\$TwinmotionTarget = "([^"]+)"', ps1)
+    check("the Twinmotion the installer installs is supported", target and target.group(1) in ps_list)
+    check("machine.json gets the newest Twinmotion WITH a driver profile", "twinmotion_version=$tmVer" in ps1 and "Tools\\twinmotion\\profiles" in ps1)
+    check("an installed Blender is kept; -UpgradeBlender upgrades it", "$p.Upgrade -and $UpgradeBlender" in ps1 and "& $winget upgrade --id $p.Id" in ps1)
+    check("Twinmotion 2027.1 is enforced: only that version counts as installed",
+          ps1.count("Where-Object { $_.Version -eq $TwinmotionTarget })") >= 2 and "$SupportedTwinmotion -contains $_.Version })" not in ps1)
+    check("installer target == machine_report REQUIRED_TWINMOTION", target and target.group(1) == mr.REQUIRED_TWINMOTION)
+    t = (INSTALL / "Test-WebShipMachine.ps1").read_text(encoding="ascii")
+    check("Test-WebShipMachine.ps1 bakes, exports and checks the backdrop", "-Step\", \"bake\"" in t.replace('"', '\\"') or ("\"bake\"" in t and "export-all.ps1" in t and "backdrop" in t))
+    check("Unreal offline installer runs silently with Source kept (GPU Lightmass patch)", "/qn" in ps1 and "ENGINE_SOURCE_CHECKED=1" in ps1)
+    # the WebShip tile: category in the plugin's Templates folder, the template names its key, the icon is there
+    cat = ROOT / "Plugins" / "WebShip" / "Templates" / "TemplateCategories.ini"
+    t = cat.read_text(encoding="utf-8-sig") if cat.is_file() else ""
+    key = re.search(r'Categories=\(Key="([^"]+)".*Icon="([^"]+)".*IsMajorCategory=true\)', t)
+    check("TemplateCategories.ini defines a major category", bool(key), t[:200])
+    if key:
+        icon = cat.parent / key.group(2)
+        ok = icon.is_file() and icon.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+        wh = tuple(int.from_bytes(icon.read_bytes()[i:i + 4], "big") for i in (16, 20)) if ok else None
+        check("category icon is a 600x200 PNG (Epic's banner size)", wh == (600, 200), str(wh))
+        defs = (ROOT / "Tools" / "template" / "TP_WebXR_BP" / "Config" / "TemplateDefs.ini").read_text(encoding="utf-8-sig")
+        check("the WebXR template names the WebShip category (and keeps AEC)",
+              re.search(r"(?m)^Categories=%s\s*$" % re.escape(key.group(1)), defs) and re.search(r"(?m)^Categories=AEC\s*$", defs))
+    for sub in (ROOT / "Plugins" / "WebShip" / "Templates").iterdir():
+        if sub.is_dir() and list(sub.glob("*.uproject")):
+            check(f"plugin Templates\\{sub.name} is no project template (no TemplateDefs.ini: no tile with a warning)",
+                  not (sub / "Config" / "TemplateDefs.ini").exists())
+    g = (INSTALL / "Get-WebShip.ps1").read_text(encoding="ascii")
+    check("Get-WebShip.ps1 checks SHA-256 and never deletes a toolkit (renames it)", "Get-FileHash" in g and "Rename-Item" in g
+          and "SHA256SUMS.txt" in g and ".git" in g)
+
+
+def test_copy_twinmotion():
+    """Copy-Twinmotion.ps1 on temp folders: publish (no .egstore, share.json), install (checked, adds never deletes,
+    marker), a share changed after publishing refused. No admin, no Program Files, no prerequisites, no shortcut."""
+    script = INSTALL / "Copy-Twinmotion.ps1"
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        src = tmp / "Twinmotion2027.1"
+        exe = src / "Twinmotion" / "Binaries" / "Win64" / "TwinmotionCookedEditor-Win64-Shipping.exe"
+        exe.parent.mkdir(parents=True)
+        exe.write_bytes(b"MZ" + b"x" * 1000)
+        (src / "Twinmotion" / "Content").mkdir()
+        (src / "Twinmotion" / "Content" / "a.pak").write_bytes(b"p" * 5000)
+        (src / ".egstore").mkdir()
+        (src / ".egstore" / "x.manifest").write_text("launcher")
+        share, dest = tmp / "share", tmp / "dest"
+        code, out = ps(["-File", str(script), "-Action", "Publish", "-Folder", str(src), "-Share", str(share), "-Version", "2027.1"])
+        check("Copy-Twinmotion Publish PASS", code == 0 and "WEBSHIP_TMCOPY PASS" in out, out[-300:])
+        m = json.loads((share / "share.json").read_text(encoding="utf-8")) if (share / "share.json").exists() else {}
+        check("publish: share.json counts the program files only", m.get("files") == 2 and m.get("bytes") == 6002 and m.get("version") == "2027.1", str(m))
+        check("publish: the Launcher's .egstore is not copied", not (share / ".egstore").exists())
+        dest.mkdir()
+        (dest / "keep.txt").write_text("mine")
+        code, out = ps(["-File", str(script), "-Action", "Install", "-Share", str(share), "-Folder", str(dest), "-Version", "2027.1",
+                        "-NoPrereqs", "-NoShortcut"])
+        check("Copy-Twinmotion Install PASS", code == 0 and "WEBSHIP_TMCOPY PASS" in out, out[-300:])
+        check("install: the program is there, share.json is not", (dest / exe.relative_to(src)).is_file() and not (dest / "share.json").exists())
+        check("install: never deletes (a file already in the folder stays)", (dest / "keep.txt").read_text() == "mine")
+        mark = json.loads((dest / ".webship-copied").read_text(encoding="utf-8")) if (dest / ".webship-copied").exists() else {}
+        check("install: .webship-copied records the share", mark.get("version") == "2027.1" and mark.get("share") == str(share), str(mark))
+        code, out = ps(["-File", str(script), "-Action", "Install", "-Share", str(share), "-Folder", str(tmp / "d2"), "-Version", "2026.2",
+                        "-NoPrereqs", "-NoShortcut"])
+        check("install: another version than asked is refused", code == 1 and "not 2026.2" in out, out[-200:])
+        (share / "Twinmotion" / "Content" / "b.pak").write_bytes(b"q")
+        code, out = ps(["-File", str(script), "-Action", "Install", "-Share", str(share), "-Folder", str(tmp / "d3"), "-NoPrereqs", "-NoShortcut"])
+        check("install: a share changed after publishing is refused", code == 1 and "changed since it was published" in out, out[-200:])
+    ps1 = (INSTALL / "Install-WebShip.ps1").read_text(encoding="ascii")
+    check("Install-WebShip.ps1 installs a missing 2027.1 from the share, and -ShareTwinmotion publishes",
+          "-Action Install -Share $tmShare" in ps1 and "-Action Publish -Share $tmShareDir" in ps1)
+
+
 def fake_run(argv):
     return {"nvidia-smi": "NVIDIA GeForce RTX 4090, 24564, 561.09\n", "node": "v22.1.0\n", "git": "git version 2.45.0\n",
             "docker": "Docker version 27.0.1\n"}.get(argv[0])
@@ -147,6 +230,16 @@ def test_report():
         by = {c["name"]: c for c in rep["checks"]}
         check("report: UE 5.9.0", by["Unreal Engine"]["status"] == "ok" and rep["versions"]["unreal"] == "5.9.0")
         check("report: Twinmotion 2026.2", rep["versions"]["twinmotion"] == "2026.2" and by["Twinmotion"]["status"] == "ok")
+        check("report: 2027.1 enforced, only 2026.2 installed -> FAIL line", by["Twinmotion 2027.1 (required)"]["status"] == "fail")
+        tm27 = tmp / "pf" / "Epic Games" / "Twinmotion2027.1" / "Twinmotion" / "Binaries" / "Win64"
+        tm27.mkdir(parents=True)
+        (tm27 / "TwinmotionCookedEditor-Win64-Shipping.exe").write_bytes(b"")
+        rep27 = mr.collect(s, run=fake_run, launcher_dat=str(tmp / "nodat.dat"), program_roots=[str(tmp / "pf")])
+        by27 = {c["name"]: c for c in rep27["checks"]}
+        check("report: 2027.1 installed beside 2026.2 -> required line OK", by27["Twinmotion 2027.1 (required)"]["status"] == "ok"
+              and len(mr.all_twinmotion(None, str(tmp / "nodat.dat"), [str(tmp / "pf")])) == 2)
+        import shutil as _sh
+        _sh.rmtree(tmp / "pf" / "Epic Games" / "Twinmotion2027.1")
         check("report: GPU, driver, VRAM", by["NVIDIA GPU"]["status"] == "ok" and "24564 MB" in by["NVIDIA GPU"]["detail"] and "561.09" in by["NVIDIA GPU"]["detail"])
         check("report: Node 22 ok", rep["versions"]["node"] == "22.1.0" and by["Node.js"]["status"] == "ok")
         check("report: engine plugin older than toolkit warns", by["WebShip engine plugin"]["status"] == "warn" and "-Update" in by["WebShip engine plugin"]["detail"])
@@ -156,7 +249,7 @@ def test_report():
         check("report: missing UE / node / GPU -> FAIL overall", bad["ok"] is False and
               {c["name"] for c in bad["checks"] if c["status"] == "fail"} >= {"Unreal Engine", "Node.js"})
 
-        paths = mr.write(dict(rep, host="PC-A"), tmp / "data" / "machines")
+        paths = mr.write(dict(rep27, host="PC-A"), tmp / "data" / "machines")
         (tmp / "data" / "machines" / "install-PC-A-2026-12-12.log").write_text("not a report")
         (tmp / "data" / "machines" / "junk.json").write_text("[1,2]")
         mr.write(dict(bad, host="PC-B"), tmp / "data" / "machines")
@@ -194,7 +287,7 @@ def test_machine_cli():
 
 
 def main():
-    for t in (test_parse, test_machine_ps1, test_scripts_use_machine_json, test_report, test_machine_cli, test_check_only):
+    for t in (test_parse, test_versions_and_tile, test_copy_twinmotion, test_machine_ps1, test_scripts_use_machine_json, test_report, test_machine_cli, test_check_only):
         t()
     print("PASS" if not FAILS else "FAIL: " + ", ".join(FAILS))
     return 1 if FAILS else 0

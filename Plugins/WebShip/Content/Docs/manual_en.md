@@ -58,11 +58,15 @@ WebShip runs on **Windows 10 or 11** with **Unreal Engine 5.9**.
 | Visual Studio 2022 with **Game development with C++** | recommended | The first GPU bake (about 2 minutes, once), the Unreal Quest APK, rebuilding the plugins for another engine build |
 | Google Chrome | optional | Screenshots of the export and plant impostor cards |
 | [FFmpeg](https://ffmpeg.org) | optional | Compresses the Twinmotion sounds for the web (about 10 times smaller). Without it the original WAV files are shipped |
-| Twinmotion 2026.2 (2025.2 also works) | optional | Starting from a Twinmotion or SketchUp scene |
-| Blender 4.2 LTS or newer | optional | Starting from a `.blend` scene (chapter 4b). The installer adds it and the WebShip for Blender add-on |
+| Twinmotion **2027.1** | required | Starting from a Twinmotion or SketchUp scene. The automatic `.tm` export does not drive 2027.1 yet: it uses 2026.2 when installed; export a 2027.1 scene to Datasmith by hand |
+| Blender 4.2 LTS or newer | optional | Starting from a `.blend` scene (chapter 4b). The installer adds the latest Blender when there is none (an installed one is kept) and the WebShip for Blender add-on |
 | Android SDK, NDK and JDK 21 | optional | Only for the Unreal Quest APK. The web page needs none of it |
 
 ### Install on a machine (once per PC)
+
+**The short way:** download `Get-WebShip.ps1` from the repository's `Tools/install` folder and run it in an administrator
+PowerShell (`powershell -ExecutionPolicy Bypass -File .\Get-WebShip.ps1`). It downloads the latest toolkit, checks it,
+unzips it to `C:\WebShip` and runs the installer: steps 1 to 4 below in one go.
 
 1. Download the toolkit, `WebShip-<version>-UE<engine>-Toolkit.zip`, from the releases page of the WebShip repository. It holds
    both plugins (already compiled), the `Tools` folder and the documentation.
@@ -79,14 +83,21 @@ WebShip runs on **Windows 10 or 11** with **Unreal Engine 5.9**.
 It prints one line per check, `[ OK ]`, `[WARN]` (optional, missing), `[FAIL]` (required, missing, with what to do) or
 `[TODO]` (for you to do), and ends with `WEBSHIP_INSTALL PASS` or `WEBSHIP_INSTALL FAIL`. Run it again any time: it skips
 what is done. `-CheckOnly` reports without changing anything, `-Role BuildNode` sets up a build node, `-Update` replaces
-the engine plugin by a newer one, `-SkipWinget` installs nothing with winget.
+the engine plugin by a newer one, `-SkipWinget` installs nothing with winget. `-WaitForEpic 240` waits up to 240 minutes for the Epic Games Launcher downloads;
+`-UnrealInstaller <UnrealEngineInstaller.msi>` installs Unreal 5.9 with no click (Epic's offline installer, from the Epic
+Developer Portal).
 
 What it does, in this order:
 
 1. Checks Windows 11, the NVIDIA RTX card (8 GB or more) and its driver, and 100 GB of free disk.
-2. Looks for **Unreal Engine 5.9** and **Twinmotion**. It never installs them: install them from the Epic Games Launcher
-   (open Twinmotion once and sign in); when missing, the line says so.
-3. Installs with winget what is missing: Git, Node.js LTS, 7-Zip, Google Chrome, Android platform-tools, FFmpeg, Blender (optional), then installs the WebShip for Blender add-on into every Blender 4.2 or newer it finds.
+2. Looks for **Unreal Engine 5.9** and **Twinmotion 2027.1**. What is already installed is kept (any 5.9). Twinmotion **2027.1**
+   is required: an older Twinmotion stays but does not count, and the installer fails until 2027.1 is there. Install it
+   with the Launcher on one machine and run the installer there with `-ShareTwinmotion`: the other machines then get it
+   from the shared data folder by copy, with no click (INSTALL.md, "Twinmotion with no click"). When one is missing, it runs Epic's offline installer if you
+   gave one; otherwise it installs and opens the **Epic Games Launcher**, and the line says what to click there (the
+   Launcher cannot install them without you). Sign in, install, open Twinmotion once, then run the installer again.
+3. Installs with winget what is missing: Git, Node.js LTS, 7-Zip, Google Chrome, Android platform-tools, FFmpeg, Blender
+   (optional; an installed one is kept), then installs the WebShip for Blender add-on into every Blender 4.2 or newer it finds.
 4. Checks the toolkit (`Tools\webship.ps1`).
 5. Copies the plugin to `Plugins\Marketplace\WebShip` in the engine's folder, and records its version. Only a release
    toolkit has the compiled plugin. It also copies the **WebXR (WebShip)** project template to `Templates\TP_WebXR_BP`
@@ -223,10 +234,12 @@ does the rest.
 
 Instead of the intake above, you can start from an empty project that is already set up for WebShip.
 
-1. In Unreal's Project Browser choose **New Project ▸ Architecture ▸ WebXR (WebShip)**. The tile appears once the
-   installer has run (chapter 2); restart Unreal if it was open.
+1. In Unreal's Project Browser choose **New Project ▸ WebShip ▸ WebXR (WebShip)** (it is also under **Architecture**).
+   The **WebShip** tile appears once the installer has run (chapter 2); restart Unreal if it was open.
 2. The new project already has what a WebShip project needs: **baked lighting** (lightmaps, no Lumen, no Nanite), a
-   starter map lit by the **day sky**, the **Datasmith** import tools, and no C++ (no Visual Studio needed). **Fab is
+   starter map with a small **test scene** (a pavilion of simple shapes on a ground) under the **day sky** shown as a
+   ground-projected **HDRI backdrop** (bake and export it to see the whole route work; the machine self-test,
+   `Tools\install\Test-WebShipMachine.ps1`, does exactly that), the **Datasmith** import tools, and no C++ (no Visual Studio needed). **Fab is
    turned off** in it, because a Fab plugin that the Epic Games Launcher updated apart from the engine stops Unreal from
    starting (chapter 15).
 3. The first time the project opens, the WebShip panel opens too and says what to do: bring your scene in. It shows
@@ -582,7 +595,7 @@ own sky already lights the room, so that lamp counts twice and the room comes ou
 
 Three ways, all ending in the same project; Blender 4.2 or newer must be on the PC (the installer sets it up).
 
-1. **From a new project.** Create a project from **New Project ▸ Architecture ▸ WebXR (WebShip)**. At first open, a
+1. **From a new project.** Create a project from **New Project ▸ WebShip ▸ WebXR (WebShip)**. At first open, a
    message tells you to bring the scene in: choose **WebShip ▸ Setup ▸ Import Blender scene into this
    project...** and pick the `.blend`. A `.usd` / `.usdc` you already exported is imported straight away.
 2. **In any WebShip project:** the same menu entry. Blender exports in its own console window (a few minutes, up to

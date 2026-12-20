@@ -3,6 +3,56 @@
 Read this first when resuming. The approved plan is in [PLAN.md](PLAN.md). Background knowledge from the earlier
 manual work is in `E:\UE5Projects\webproject\RUNBOOK.md` (§1–13) and `E:\UE5Projects\webproject\CLAUDE.md`.
 
+## Installer, 2026-12-20: Twinmotion 2027.1, Blender latest, Get-WebShip.ps1, the WebShip tile (uncommitted)
+
+The owner asked the installation script to install Twinmotion 2027 (2027.1, released 2026-12-15), Unreal 5.9, WebShip and
+the latest Blender, and to make the template visible in Unreal. What changed (Docs/INSTALL.md section 3 has the detail):
+
+- **Step 1 installs instead of only checking.** An offline installer given (`-UnrealInstaller` /
+  `-TwinmotionInstaller`, or left in `<DataRoot>\installers\UE_5.9` / `Twinmotion2027.1`) runs: `.msi` silent, `.exe`
+  waited for. Epic documents the unattended route for the engine only (UnrealEngineInstaller.msi, Developer Portal,
+  organization admins). Otherwise the Epic Games Launcher is installed (winget) and opened, with a [TODO] line saying
+  what to click; `-WaitForEpic <min>` waits for `LauncherInstalled.dat` to list the install. **Not run for real yet**
+  (would open the Launcher on this PC); the msiexec and launcher-URI routes are unproven on a machine.
+- **Twinmotion 2027.1 has no driver profile.** machine.json now gets `twinmotion_exe` + `twinmotion_version` of the
+  newest installed Twinmotion that HAS `Tools\twinmotion\profiles\<v>.json` (here: 2026.2). Before, it took the newest
+  exe while the version stayed 2026.2, which would have driven 2027.1 with the 2026.2 click table. **Next:** install
+  2027.1, then calibrate a `2027.1.json` profile (`driver.py calibrate`). A .tm saved in 2027.1 does not open in 2026.2.
+- **Blender:** an installed one is `winget upgrade`d; machine.json `blender_exe` follows the newest in Program Files (a
+  pin outside it stays).
+- **Get-WebShip.ps1** (Tools/install): latest release toolkit from GitHub, SHA-256 against the asset digest AND
+  SHA256SUMS.txt, an older toolkit renamed (never deleted), a git checkout refused, then Install-WebShip.ps1 (`-Update`
+  after an upgrade).
+- **The WebShip tile:** `Plugins/WebShip/Templates/TemplateCategories.ini` + `Media/WebShip_2x.png` (600x200, from
+  `Tools/template/category.svg` via `render_category.mjs`). Unreal reads a category file from every DISCOVERED plugin's
+  Templates folder (GameProjectGenerationModule.cpp), enabled or not; Epic's Templates folder can hold only its own.
+  The template lists `Categories=WebShip` beside AEC; the installer refreshes an installed template's TemplateDefs.ini.
+  Needs the engine plugin copy, so this PC needs `Install-WebShip.ps1 -Update` (elevated) to show it. **Not yet seen in
+  Unreal's Project Browser.**
+- Tests: test_install.py (versions in step with machine_report, tile files, Get-WebShip checks), test_guide_manual, test_machine: PASS.
+- **Already installed = next** (owner, same day): any UE 5.9 is kept; an installed Blender is kept (`-UpgradeBlender` to
+  update it). **Then the owner ENFORCED Twinmotion 2027.1**: only 2027.1 counts (older ones stay, untouched), missing =
+  FAIL for every role; machine_report REQUIRED_TWINMOTION + a "Twinmotion 2027.1 (required)" line. The .tm export driver
+  still runs the newest version WITH a profile (2026.2) until profiles/2027.1.json is calibrated.
+- **Twinmotion with no click** (the studio has NO Epic Developer Portal organization: no offline installers for UE or
+  Twinmotion): `Tools/install/Copy-Twinmotion.ps1` Publish (a Launcher install -> `<data_root>\installers\Twinmotion2027.1`,
+  /MIR without .egstore, share.json counts) / Install (share -> Program Files, /E never deletes, share checked BEFORE
+  copying, every file checked after, vc_redist /quiet, Start menu shortcut, `.webship-copied`). Install-WebShip.ps1
+  `-ShareTwinmotion` publishes; step 1 installs a missing 2027.1 from the share. Tested on temp folders
+  (test_copy_twinmotion); **not yet with a real 2027.1** (needs one Launcher install first; does a copied Twinmotion
+  start on a PC that never had it? first thing to check). Unreal has the same problem (no portal): a share copy would
+  work for WebShip's scripts (machine.json engine_dir) but the Launcher and .uproject double-click would not know it.
+- **Template test scene + machine self-test** (owner: "a very basic scene with a HDRI backdrop to trigger a test on every
+  machine"): make_start_map.py builds a pavilion of /Engine/BasicShapes (slab, 4 columns, 2 walls, roof, sphere, cylinder,
+  cone) on the 50 m floor, intake "backdrop_mode" "on" before the day preset: WS_HDRISky with M_WS_HDRIBackdrop (the
+  map fails without it). Template rebuilt here: WEBSHIP_TEMPLATE PASS (backdrop.plan says "no enclosed building": it
+  centres on the player start; fine). build_template.py now strips Content/Developers + Collections and scans folder
+  NAMES: **the 0.5.0 template shipped Content/Developers/<the build machine's Windows user name>** (empty folders) in
+  the public release. `Tools/install/Test-WebShipMachine.ps1`: project from the installed template ->
+  `<data_root>\machines\selftest\<host>\WSSelfTest`, tm-step bake (Preview, GPU first), export-all, bakereport,
+  selftest.json + WEBSHIP_SELFTEST; `Install-WebShip.ps1 -SelfTest` runs it as step 9; machine_report shows a "Machine
+  self-test" line and a fleet column. **Not run yet on any machine.**
+
 ## Read first too: the UE 5.9 hotfix of 2026-12-14 (engine state, afternoon)
 
 The Epic launcher patched UE 5.9 from **CL 60351404 to CL 61469031** (installed 13:13). The launcher's

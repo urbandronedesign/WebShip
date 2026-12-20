@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200" viewBox="0 0 600 200">
+  <!-- The WebShip category tile in Unreal's Project Browser (Plugins/WebShip/Templates/Media/WebShip_2x.png, 600x200 like
+       Epic's category banners). Same drawing as thumbnail.svg. Re-render: node Tools/template/render_category.mjs -->
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2b4a6e"/><stop offset="0.62" stop-color="#9cc3e0"/><stop offset="0.62" stop-color="#5d6b50"/><stop offset="1" stop-color="#2f3a28"/>
+    </linearGradient>
+  </defs>
+  <rect width="600" height="200" fill="url(#sky)"/>
+  <g fill="none" stroke="#f2f2f2" stroke-width="4" stroke-linejoin="round" transform="translate(352 -28) scale(0.72)">
+    <path d="M80 250 L80 170 L200 110 L320 170 L320 250 Z"/>
+    <path d="M140 250 L140 140 M200 250 L200 110 M260 250 L260 140 M80 205 L320 205"/>
+  </g>
+  <rect x="0" y="0" width="330" height="200" fill="#151515" fill-opacity="0.82"/>
+  <text x="34" y="104" font-family="Segoe UI, Roboto, Arial, sans-serif" font-size="64" font-weight="700" fill="#ffffff">WebShip</text>
+  <text x="36" y="146" font-family="Segoe UI, Roboto, Arial, sans-serif" font-size="26" fill="#8BC24A">Web + WebXR</text>
+</svg>

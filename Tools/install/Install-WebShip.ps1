@@ -8,20 +8,40 @@
   <DataRoot>\machines\install-<host>-<date>.log.
 
     0  checks      Windows 11, NVIDIA GPU + driver + VRAM, free disk (changes nothing)
-    1  Unreal 5.9 + Twinmotion   CHECK ONLY: found in the Epic launcher's list and the standard folders; when missing
-                   the line says what to install (Epic gives no silent install: this script never installs them)
+    1  Unreal 5.9 + Twinmotion 2027.1   found in the Epic launcher's list and the standard folders. ALREADY INSTALLED =
+                   NEXT: any 5.9 is kept. Twinmotion 2027.1 is ENFORCED: an older Twinmotion does not count (it stays
+                   installed, untouched), 2027.1 is installed beside it, and without 2027.1 the run FAILS (every role).
+                   When one is missing:
+                   (a) an offline installer given with -UnrealInstaller / -TwinmotionInstaller, or left in
+                       <DataRoot>\installers\UE_5.9\ / <DataRoot>\installers\Twinmotion2027.1\, is run: an .msi silently
+                       (msiexec /qn: Epic's UnrealEngineInstaller.msi from the Developer Portal, admin only), an .exe in
+                       the open, waited for;
+                   (a') Twinmotion only: a Launcher install PUBLISHED to <DataRoot>\installers\Twinmotion2027.1 by one
+                       machine (-ShareTwinmotion) is copied into <Program Files>\Epic Games\Twinmotion2027.1
+                       (Copy-Twinmotion.ps1: checked against share.json, Visual C++ runtime, Start menu shortcut): the
+                       automatic route for a studio without an Epic Developer Portal organization;
+                   (b) otherwise the Epic Games Launcher is installed (winget EpicGames.EpicGamesLauncher) and opened,
+                       and a [TODO] line says what to click: the Launcher has no silent install for the engine or
+                       Twinmotion. -WaitForEpic <minutes> then waits for the download to land before going on.
     2  winget      Git.Git, OpenJS.NodeJS.LTS, 7zip.7zip, Google.Chrome, Google.PlatformTools, Gyan.FFmpeg,
-                   BlenderFoundation.Blender (--exact ids; Chrome, platform-tools, FFmpeg and Blender are optional), then the
-                   WebShip for Blender add-on into every Blender 4.2+ found (blender --command extension install-file)
-    3  toolkit     already in place (this script runs from it): Tools\webship.ps1 verified
+                   BlenderFoundation.Blender (--exact ids; Chrome, platform-tools, FFmpeg and Blender are optional;
+                   a missing Blender comes at the latest release; an installed one is kept, -UpgradeBlender updates it), then the WebShip for Blender
+                   add-on into every Blender 4.2+ found (blender --command extension install-file)
+    3  toolkit     already in place (this script runs from it): Tools\webship.ps1 verified. To fetch the toolkit itself
+                   first, run Get-WebShip.ps1 (downloads the latest release, then runs this script)
     4  engine plugin + template   <toolkit>\Plugins\WebShip -> <EngineDir>\Plugins\Marketplace\WebShip, only from a
-                   release toolkit (compiled DLL present); .webship-version records the version for -Update
+                   release toolkit (compiled DLL present); .webship-version records the version for -Update. The plugin
+                   carries Templates\TemplateCategories.ini: the WebShip tile in Unreal's Project Browser
     5  viewer tools  Tools\setup-pc.ps1 (npm packages, KTX-Software, Open Image Denoise)
     6  GPU Lightmass patch   checked (webship\gpu_bake.py's stamp); copied from <DataRoot>\gpulightmass when the studio
                           shared a prebuilt one (decision D4), else built on the first GPU bake
     7  build node only   Docker Desktop (check), the auto-logon account (documented steps printed, nothing changed)
     8  machine.json (%ProgramData%\WebShip; blender_exe = the newest Blender 4.2+), <DataRoot>\{inbox,jobs,out,machines}, then the machine report
                    (doctor.py --machine -> <DataRoot>\machines\<host>.json, .html, index.html)
+
+    9  -SelfTest only: Test-WebShipMachine.ps1 bakes and exports the template's scene (a small pavilion under a
+                   ground-projected HDRI backdrop) on this machine -> <DataRoot>\machines\selftest\<host>\selftest.json,
+                   a line in the machine report and a column on the fleet page
 
   -CheckOnly changes nothing (no copy, no winget, no folder, no machine.json, no transcript unless the machines folder
   already exists) and still ends with WEBSHIP_INSTALL PASS or FAIL. A required item that is missing is a FAIL there
@@ -35,10 +55,21 @@
 .PARAMETER ProjectsRoot  new projects go here (default C:\WebShipProjects)
 .PARAMETER Update        replace the engine plugin when the toolkit's is newer
 .PARAMETER SkipWinget    do not run winget; report what is missing
+.PARAMETER UnrealInstaller      UnrealEngineInstaller.msi for 5.9 (Epic Developer Portal > Unreal Engine > Downloads >
+                                Offline Installer): installed silently into <Program Files>\Epic Games\UE_5.9
+.PARAMETER TwinmotionInstaller  a Twinmotion 2027.1 installer (.msi silent, .exe interactive)
+.PARAMETER WaitForEpic   minutes to wait for the Launcher to finish installing Unreal 5.9 / Twinmotion (default 0: do not wait)
+.PARAMETER SkipEpic      do not install or open the Epic Games Launcher, run no Epic installer: check only, as before
+.PARAMETER ShareTwinmotion  on the machine that installed Twinmotion 2027.1 with the Launcher: publish it to
+                         <DataRoot>\installers\Twinmotion2027.1 (Copy-Twinmotion.ps1), so every other machine installs it by copy
+.PARAMETER UpgradeBlender  bring an installed Blender to the latest release (default: an installed Blender is kept)
+.PARAMETER SelfTest      at the end, step 9: Test-WebShipMachine.ps1 (a project from the template, baked and exported:
+                         a few minutes, a GPU bake opens an editor window), then the machine report again with its result
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File C:\WebShip\Tools\install\Install-WebShip.ps1 -CheckOnly
-  powershell -ExecutionPolicy Bypass -File C:\WebShip\Tools\install\Install-WebShip.ps1 -Role BuildNode
+  powershell -ExecutionPolicy Bypass -File C:\WebShip\Tools\install\Install-WebShip.ps1 -WaitForEpic 180
+  powershell -ExecutionPolicy Bypass -File C:\WebShip\Tools\install\Install-WebShip.ps1 -Role BuildNode -UnrealInstaller D:\UnrealEngineInstaller.msi
 #>
 [CmdletBinding()]
 param(
@@ -47,9 +78,16 @@ param(
     [string] $EngineDir,
     [string] $DataRoot,
     [string] $ProjectsRoot,
+    [string] $UnrealInstaller,
+    [string] $TwinmotionInstaller,
+    [int] $WaitForEpic = 0,
     [switch] $CheckOnly,
     [switch] $Update,
-    [switch] $SkipWinget
+    [switch] $SkipWinget,
+    [switch] $SkipEpic,
+    [switch] $SelfTest,
+    [switch] $UpgradeBlender,
+    [switch] $ShareTwinmotion
 )
 $ErrorActionPreference = "Stop"
 $script:fails = 0
@@ -71,7 +109,11 @@ $MinDriverMajor = 551
 $MinVramMb = 8000
 $MinFreeGb = 100
 $MinNodeMajor = 20
-$SupportedTwinmotion = @("2026.2", "2025.2")      # D1: 2026.2 pinned, 2025.2 the second supported version
+# The Twinmotion the installer installs (released 2026-12-15) and the versions it accepts. The automatic .tm export
+# (Tools\twinmotion\driver.py) needs a step profile per version (Tools\twinmotion\profiles\<version>.json): machine.json
+# gets the newest installed version that HAS one, so installing 2027.1 never points the driver at a UI it has no table for.
+$TwinmotionTarget = "2027.1"
+$SupportedTwinmotion = @("2027.1", "2026.2", "2025.2")      # same list as webship\machine_report.py SUPPORTED_TWINMOTION
 
 function Say([string] $State, [string] $What, [string] $Detail = "") {
     $tag = switch ($State) { "OK" { "[ OK ]" } "WARN" { "[WARN]" } "FAIL" { "[FAIL]" } default { "[TODO]" } }
@@ -153,16 +195,21 @@ $launcherDat = if ($env:WEBSHIP_LAUNCHER_DAT) { $env:WEBSHIP_LAUNCHER_DAT } else
 
 if (-not $DataRoot) { $DataRoot = $M.data_root }
 if (-not $ProjectsRoot) { $ProjectsRoot = $M.projects_root }
-if (-not $EngineDir) {
-    $EngineDir = $M.engine_dir
-    if (-not (Test-Path -LiteralPath (Join-Path $EngineDir "Build\Build.version"))) {
+function Resolve-EngineDir([string] $Given) {
+    # -EngineDir wins; else machine.json; else where the Launcher put UE_5.9 (also called again after step 1 installs it)
+    if ($Given) { return $Given }
+    $d = $M.engine_dir
+    if (-not (Test-Path -LiteralPath (Join-Path $d "Build\Build.version"))) {
         $dat = if (Test-Path -LiteralPath $launcherDat) { Get-JsonFile $launcherDat } else { $null }
         if ($dat) {
             $ue = @($dat.InstallationList | Where-Object { $_.InstallLocation -and (Split-Path -Leaf $_.InstallLocation) -eq "UE_5.9" }) | Select-Object -First 1
-            if ($ue) { $EngineDir = Join-Path $ue.InstallLocation "Engine" }
+            if ($ue) { $d = Join-Path $ue.InstallLocation "Engine" }
         }
     }
+    return $d
 }
+$EngineDirGiven = $EngineDir
+$EngineDir = Resolve-EngineDir $EngineDirGiven
 $Python = Get-EnginePython $EngineDir
 $MachinesDir = Join-Path $DataRoot "machines"
 
@@ -224,17 +271,180 @@ foreach ($pair in @(@("DataRoot", $DataRoot), @("ProjectsRoot", $ProjectsRoot), 
     else { Say OK "Free disk ($($pair[0]))" "$free GB free" }
 }
 
-# ---------------------------------------------------------------- 1. Unreal + Twinmotion (check only)
-Step "1  Unreal Engine 5.9 and Twinmotion (checked, never installed)"
-$bv = Join-Path $EngineDir "Build\Build.version"
+# ---------------------------------------------------------------- 1. Unreal + Twinmotion
+Step "1  Unreal Engine 5.9 and Twinmotion $TwinmotionTarget"
+
+function Get-UeVersion([string] $Dir) {
+    # "5.9.1" for the Engine folder of an installed engine, $null when there is none
+    $f = Join-Path $Dir "Build\Build.version"
+    if (-not (Test-Path -LiteralPath $f)) { return $null }
+    $b = Get-JsonFile $f
+    if (-not $b) { return $null }
+    return ("{0}.{1}.{2}" -f $b.MajorVersion, $b.MinorVersion, $b.PatchVersion)
+}
+
+function Get-LauncherInstalls {
+    $dat = if (Test-Path -LiteralPath $launcherDat) { Get-JsonFile $launcherDat } else { $null }
+    if ($dat) { return @($dat.InstallationList | Where-Object { $_.InstallLocation }) } else { return @() }
+}
+
+function Get-TwinmotionInstalls {
+    # Every Twinmotion with its editor exe, newest first: the Launcher's list, then <Program Files>\Epic Games\Twinmotion*
+    $found = @()
+    foreach ($i in Get-LauncherInstalls) {
+        if ((Split-Path -Leaf $i.InstallLocation) -like "Twinmotion*") {
+            $found += [pscustomobject]@{ Folder = $i.InstallLocation; Version = [regex]::Match([string]$i.AppVersion, "\d{4}\.\d+").Value }
+        }
+    }
+    foreach ($root in @("$PF\Epic Games", $PF)) {
+        if (-not (Test-Path -LiteralPath $root)) { continue }
+        foreach ($d in @(Get-ChildItem -LiteralPath $root -Directory -Filter "Twinmotion*" -ErrorAction SilentlyContinue)) {
+            if (-not ($found | Where-Object { $_.Folder -eq $d.FullName })) {
+                $found += [pscustomobject]@{ Folder = $d.FullName; Version = [regex]::Match($d.Name, "\d{4}\.\d+").Value }
+            }
+        }
+    }
+    return @($found | Where-Object { Test-Path -LiteralPath (Join-Path $_.Folder "Twinmotion\Binaries\Win64\TwinmotionCookedEditor-Win64-Shipping.exe") } |
+        Sort-Object { Get-VersionObject $_.Version } -Descending)
+}
+
+function Find-EpicLauncher {
+    # the com.epicgames.launcher:// handler names the Launcher's exe; else its standard folders
+    $cands = @()
+    try {
+        $cmd = (Get-ItemProperty -LiteralPath "Registry::HKEY_CLASSES_ROOT\com.epicgames.launcher\shell\open\command" -ErrorAction Stop).'(default)'
+        $m = [regex]::Match([string]$cmd, '"([^"]+\.exe)"')
+        if ($m.Success) { $cands += $m.Groups[1].Value }
+    } catch { }
+    $cands += @("$PF\Epic Games\Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe",
+                "${env:ProgramFiles(x86)}\Epic Games\Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe",
+                "${env:ProgramFiles(x86)}\Epic Games\Launcher\Portal\Binaries\Win32\EpicGamesLauncher.exe")
+    return ($cands | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1)
+}
+
+function Test-Admin {
+    ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Find-Installer([string] $What, [string] $Given, [string] $Folder, [string[]] $Patterns) {
+    # -UnrealInstaller / -TwinmotionInstaller, else the newest match in <DataRoot>\installers\<Folder> (a studio drops
+    # the offline installers there once, on the shared data_root)
+    if ($Given) {
+        if (Test-Path -LiteralPath $Given -PathType Leaf) { return (Resolve-Path -LiteralPath $Given).Path }
+        Say FAIL $What "installer not found: $Given"; return $null
+    }
+    $dir = Join-Path (Join-Path $DataRoot "installers") $Folder
+    if (-not (Test-Path -LiteralPath $dir)) { return $null }
+    foreach ($p in $Patterns) {
+        $f = Get-ChildItem -LiteralPath $dir -File -Filter $p -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        if ($f) { return $f.FullName }
+    }
+    return $null
+}
+
+function Invoke-Installer([string] $What, [string] $File, [string[]] $MsiProps) {
+    # .msi: msiexec /qn (needs this shell elevated: a silent msiexec cannot raise a UAC prompt); .exe: run in the open
+    # and waited for (no silent switch is documented for one). $true when it ended with 0 or 3010 (reboot wanted).
+    Unblock-File -LiteralPath $File -ErrorAction SilentlyContinue
+    if ($File -match '\.msi$') {
+        if (-not (Test-Admin)) { Say FAIL $What "$File needs an elevated PowerShell (Run as administrator) for a silent msiexec"; return $false }
+        $log = Join-Path ([IO.Path]::GetTempPath()) ("webship-" + ($What -replace '\W', '') + "-msi.log")
+        Write-Host "   installing $What silently from $File (log $log); this takes a while ..." -ForegroundColor DarkGray
+        $a = @("/i", "`"$File`"", "/qn", "/norestart", "/l+", "`"$log`"") + $MsiProps
+        $p = Start-Process -FilePath "msiexec.exe" -ArgumentList $a -Wait -PassThru
+        if ($p.ExitCode -in 0, 3010) { return $true }
+        Say FAIL $What "msiexec ended with exit $($p.ExitCode) for $File (log $log)"; return $false
+    }
+    Write-Host "   running ${File}: finish the installer's window, this script waits for it ..." -ForegroundColor DarkGray
+    $p = Start-Process -FilePath $File -Wait -PassThru
+    if ($p.ExitCode -eq 0) { return $true }
+    Say WARN $What "$File ended with exit $($p.ExitCode)"; return $false
+}
+
+$winget = Find-Command @("winget") @("$env:LOCALAPPDATA\Microsoft\WindowsApps\winget.exe")
+$ueOk = (Get-UeVersion $EngineDir) -like "5.9.*"
+# ALREADY INSTALLED = NEXT for the engine (any 5.9). Twinmotion $TwinmotionTarget is ENFORCED (owner, 2026-12-20): only
+# that version counts, an older one beside it changes nothing.
+$tmHasTarget = [bool](@(Get-TwinmotionInstalls) | Where-Object { $_.Version -eq $TwinmotionTarget })
+$launcher = Find-EpicLauncher
+$launcherOpened = $false
+
+if (-not $CheckOnly -and -not $SkipEpic -and (-not $ueOk -or -not $tmHasTarget)) {
+    # (a) offline installers: the only unattended route Epic documents (UnrealEngineInstaller.msi, Developer Portal)
+    if (-not $ueOk) {
+        $msi = Find-Installer "Unreal Engine" $UnrealInstaller "UE_5.9" @("UnrealEngineInstaller*.msi", "*.msi")
+        if ($msi) {
+            $ueRoot = Join-Path $PF "Epic Games\UE_5.9"
+            # Source stays on (the GPU Lightmass patch is built from it), Android stays on (the native Quest app);
+            # the platforms WebShip never targets and the debug symbols (tens of GB) are left out.
+            $props = @("INSTALLLOCATION=`"$ueRoot`"", "INSTALL_CREATE_SHORTCUT=1", "ENGINE_SOURCE_CHECKED=1", "ENGINE_ANDROID_CHECKED=1",
+                       "ENGINE_SYMBOLS_CHECKED=0", "ENGINE_IOS_CHECKED=0", "ENGINE_TVOS_CHECKED=0", "ENGINE_LUMIN_CHECKED=0",
+                       "ENGINE_HOLOLENS_CHECKED=0", "ENGINE_LINUX_CHECKED=0")
+            if ((Invoke-Installer "Unreal Engine" $msi $props) -and -not $EngineDirGiven) { $EngineDir = Join-Path $ueRoot "Engine" }
+            $ueOk = (Get-UeVersion $EngineDir) -like "5.9.*"
+        }
+    }
+    if (-not $tmHasTarget) {
+        $tmShare = Join-Path $DataRoot "installers\Twinmotion$TwinmotionTarget"
+        $tmDest = Join-Path $PF "Epic Games\Twinmotion$TwinmotionTarget"
+        if (-not $TwinmotionInstaller -and (Test-Path -LiteralPath (Join-Path $tmShare "share.json"))) {
+            # a published Launcher install: copied, no click (Copy-Twinmotion.ps1)
+            if (-not (Test-Writable (Join-Path $PF "Epic Games"))) { Say FAIL "Twinmotion $TwinmotionTarget" "the studio share has it ($tmShare), but this account cannot write into $PF\Epic Games: run this script in an elevated PowerShell" }
+            else {
+                $prev = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+                $co = @(& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "Copy-Twinmotion.ps1") -Action Install -Share $tmShare -Folder $tmDest -Version $TwinmotionTarget 2>&1 | ForEach-Object { "$_" })
+                $ErrorActionPreference = $prev
+                $co | ForEach-Object { Write-Host "   $_" -ForegroundColor DarkGray }
+                if (-not ($co | Where-Object { $_ -match "^WEBSHIP_TMCOPY PASS" })) { Say FAIL "Twinmotion $TwinmotionTarget" "the copy from $tmShare failed (see above)" }
+            }
+        }
+        else {
+            $tmi = Find-Installer "Twinmotion" $TwinmotionInstaller "Twinmotion$TwinmotionTarget" @("*.msi", "*.exe")
+            if ($tmi) { [void](Invoke-Installer "Twinmotion" $tmi @()) }
+        }
+        $tmHasTarget = [bool](@(Get-TwinmotionInstalls) | Where-Object { $_.Version -eq $TwinmotionTarget })
+    }
+    # (b) the Epic Games Launcher: installed with winget when missing, then opened where the click is needed
+    if (-not $ueOk -or -not $tmHasTarget) {
+        if (-not $launcher -and $winget -and -not $SkipWinget) {
+            Write-Host "   installing EpicGames.EpicGamesLauncher ..." -ForegroundColor DarkGray
+            & $winget install --id EpicGames.EpicGamesLauncher --exact --silent --accept-package-agreements --accept-source-agreements | Out-Host
+            $launcher = Find-EpicLauncher
+        }
+        if ($launcher) {
+            # com.epicgames.launcher://ue opens the Unreal Engine section (Library holds the engine versions); for
+            # Twinmotion alone the Launcher is just started
+            try { if (-not $ueOk) { Start-Process "com.epicgames.launcher://ue" } else { Start-Process -FilePath $launcher } }
+            catch { Start-Process -FilePath $launcher }
+            $launcherOpened = $true
+        }
+    }
+    # -WaitForEpic: done = listed in LauncherInstalled.dat, which the Launcher writes when an install has FINISHED (the
+    # engine folder exists, half-filled, long before that)
+    if ($launcherOpened -and $WaitForEpic -gt 0) {
+        Write-Host "   waiting up to $WaitForEpic min for the Launcher (sign in, then install what the [TODO] lines below name; Ctrl+C stops, run this again later) ..." -ForegroundColor DarkGray
+        $until = (Get-Date).AddMinutes($WaitForEpic)
+        while ((Get-Date) -lt $until) {
+            $li = Get-LauncherInstalls
+            $ueDone = $ueOk -or [bool]($li | Where-Object { (Split-Path -Leaf $_.InstallLocation) -eq "UE_5.9" })
+            $tmDone = $tmHasTarget -or [bool]($li | Where-Object { (Split-Path -Leaf $_.InstallLocation) -like "Twinmotion*" -and "$($_.AppVersion)" -match ([regex]::Escape($TwinmotionTarget)) })
+            if ($ueDone -and $tmDone) { break }
+            Start-Sleep -Seconds 30
+        }
+        $EngineDir = Resolve-EngineDir $EngineDirGiven
+    }
+}
+$Python = Get-EnginePython $EngineDir          # step 1 may have installed the engine
+
+$ueVer = Get-UeVersion $EngineDir
 $ueOk = $false
-if (Test-Path -LiteralPath $bv) {
-    $b = Get-JsonFile $bv
-    $ver = "{0}.{1}.{2}" -f $b.MajorVersion, $b.MinorVersion, $b.PatchVersion
-    if ($b.MajorVersion -eq 5 -and $b.MinorVersion -eq 9) { Say OK "Unreal Engine" "$ver ($EngineDir)"; $ueOk = $true }
-    else { Say FAIL "Unreal Engine" "$ver found in $EngineDir; WebShip is built for 5.9. Epic Games Launcher > Unreal Engine > Library > + > 5.9, or pass -EngineDir" }
-} else {
-    Say FAIL "Unreal Engine" "5.9 not found in $EngineDir. Install it: Epic Games Launcher > Unreal Engine > Library > Install Engine > 5.9.0 (then run this again, or pass -EngineDir)"
+$epicHint = if ($launcherOpened) { " The Epic Games Launcher is open: sign in if asked." } elseif (-not $launcher) { " The Epic Games Launcher is not installed either (winget install --id EpicGames.EpicGamesLauncher --exact)." } else { "" }
+$againHint = "Run this script again when it is done (or with -WaitForEpic 240 to wait for it)."
+if ($ueVer -like "5.9.*") { Say OK "Unreal Engine" "$ueVer ($EngineDir)"; $ueOk = $true }
+elseif ($ueVer) { Say FAIL "Unreal Engine" "$ueVer found in $EngineDir; WebShip is built for 5.9. Epic Games Launcher > Unreal Engine > Library > + > 5.9, or pass -EngineDir" }
+else {
+    Say FAIL "Unreal Engine" ("5.9 not found in $EngineDir. Epic Games Launcher > Unreal Engine > Library > + (Install Engine) > 5.9 > Install.$epicHint $againHint " +
+        "Unattended: -UnrealInstaller <UnrealEngineInstaller.msi> (Epic Developer Portal, offline installer), or pass -EngineDir")
 }
 # The Launcher can update an engine plugin (Fab) separately from the engine. Its build id then differs from the engine's,
 # Unreal refuses to load it, and the editor stops before the Project Browser (seen 2026-12-12: Fab 61469031, engine 60351404).
@@ -248,44 +458,50 @@ if ($ueOk) {
     }
 }
 
-$tmFound = @()
-if (Test-Path -LiteralPath $launcherDat) {
-    $dat = Get-JsonFile $launcherDat
-    if ($dat) {
-        foreach ($i in @($dat.InstallationList)) {
-            if ($i.InstallLocation -and (Split-Path -Leaf $i.InstallLocation) -like "Twinmotion*") {
-                $v = [regex]::Match([string]$i.AppVersion, "\d{4}\.\d+").Value
-                $tmFound += [pscustomobject]@{ Folder = $i.InstallLocation; Version = $v }
-            }
+$tmFound = @(Get-TwinmotionInstalls)
+$tmTarget = $tmFound | Where-Object { $_.Version -eq $TwinmotionTarget } | Select-Object -First 1
+$how = "Epic Games Launcher > Twinmotion > Install > $TwinmotionTarget, then open it once and sign in.$epicHint No click on the other machines: once one machine has it, run this script there with -ShareTwinmotion"
+$tmShareDir = Join-Path $DataRoot "installers\Twinmotion$TwinmotionTarget"
+if ($tmTarget) {
+    $copied = Test-Path -LiteralPath (Join-Path $tmTarget.Folder ".webship-copied")
+    Say OK "Twinmotion $TwinmotionTarget" "$($tmTarget.Folder)$(if ($copied) { ' (copied from the studio share: the Launcher does not update it)' })"
+    if ($ShareTwinmotion) {
+        if ($copied) { Say WARN "Twinmotion share" "this machine's Twinmotion is itself a copy: publish from the machine that installed it with the Launcher" }
+        elseif ($CheckOnly) { Say OK "Twinmotion share" "a real run publishes $($tmTarget.Folder) to $tmShareDir" }
+        else {
+            $prev = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+            $co = @(& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "Copy-Twinmotion.ps1") -Action Publish -Share $tmShareDir -Folder $tmTarget.Folder -Version $TwinmotionTarget 2>&1 | ForEach-Object { "$_" })
+            $ErrorActionPreference = $prev
+            $co | ForEach-Object { Write-Host "   $_" -ForegroundColor DarkGray }
+            if ($co | Where-Object { $_ -match "^WEBSHIP_TMCOPY PASS" }) { Say OK "Twinmotion share" "published to ${tmShareDir}: the other machines install it from there with no click" }
+            else { Say FAIL "Twinmotion share" "publishing to $tmShareDir failed (see above)" }
         }
     }
 }
-foreach ($root in @("$PF\Epic Games", $PF)) {
-    if (Test-Path -LiteralPath $root) {
-        foreach ($d in @(Get-ChildItem -LiteralPath $root -Directory -Filter "Twinmotion*" -ErrorAction SilentlyContinue)) {
-            if (-not ($tmFound | Where-Object { $_.Folder -eq $d.FullName })) {
-                $tmFound += [pscustomobject]@{ Folder = $d.FullName; Version = [regex]::Match($d.Name, "\d{4}\.\d+").Value }
-            }
-        }
-    }
+elseif ($ShareTwinmotion) { Say WARN "Twinmotion share" "nothing to publish: Twinmotion $TwinmotionTarget is not installed here" }
+elseif ($tmFound.Count -gt 0) { Say FAIL "Twinmotion $TwinmotionTarget" "required, not installed (found $(($tmFound | ForEach-Object { $_.Version }) -join ', '): they stay, but do not count): $how $againHint" }
+else { Say FAIL "Twinmotion $TwinmotionTarget" "required, not installed: $how $againHint" }
+foreach ($t in $tmFound | Where-Object { $SupportedTwinmotion -notcontains $_.Version }) {
+    Say WARN "Twinmotion $($t.Version)" "$($t.Folder): the supported versions are $($SupportedTwinmotion -join ', ')"
 }
-$tmFound = @($tmFound | Where-Object { Test-Path -LiteralPath (Join-Path $_.Folder "Twinmotion\Binaries\Win64\TwinmotionCookedEditor-Win64-Shipping.exe") } |
-    Sort-Object { Get-VersionObject $_.Version } -Descending)
-$tmExe = $null
-if ($tmFound.Count -gt 0) {
-    $best = $tmFound[0]
-    $tmExe = Join-Path $best.Folder "Twinmotion\Binaries\Win64\TwinmotionCookedEditor-Win64-Shipping.exe"
-    if ($SupportedTwinmotion -contains $best.Version) { Say OK "Twinmotion" "$($best.Version) ($($best.Folder))" }
-    else { Say WARN "Twinmotion" "$($best.Version) ($($best.Folder)): the supported versions are $($SupportedTwinmotion -join ', ')" }
-} else {
-    $how = "install Twinmotion 2026.2 from the Epic Games Launcher (Twinmotion > Install), open it once and sign in"
-    if ($Role -eq "BuildNode") { Say FAIL "Twinmotion" "not found: $how (a build node exports from it)" }
-    else { Say TODO "Twinmotion" "not found: $how. Only needed to start from a .tm file; a Datasmith export needs no Twinmotion" }
+# The Twinmotion the automatic .tm export drives (machine.json twinmotion_exe + twinmotion_version): the newest installed
+# version that has a step profile, else the newest installed (the driver then says it has no profile for it).
+$tmProfiles = Join-Path $Toolkit "Tools\twinmotion\profiles"
+$tmAuto = $tmFound | Where-Object { Test-Path -LiteralPath (Join-Path $tmProfiles "$($_.Version).json") } | Select-Object -First 1
+$tmAutoProfiled = [bool]$tmAuto
+if (-not $tmAuto) { $tmAuto = $tmFound | Select-Object -First 1 }
+$tmExe = $null; $tmVer = $null
+if ($tmAuto) {
+    $tmExe = Join-Path $tmAuto.Folder "Twinmotion\Binaries\Win64\TwinmotionCookedEditor-Win64-Shipping.exe"
+    $tmVer = $tmAuto.Version
+    $noProfile = "a .tm saved in $TwinmotionTarget does not open in older versions: export its Datasmith file from Twinmotion $TwinmotionTarget by hand until a $TwinmotionTarget profile is calibrated (Tools\twinmotion\driver.py calibrate)"
+    if (-not $tmAutoProfiled) { Say WARN "Twinmotion .tm export" "no driver profile for Twinmotion $tmVer in ${tmProfiles}: the automatic .tm export cannot drive it; $noProfile" }
+    elseif ($tmTarget -and $tmVer -ne $TwinmotionTarget) { Say WARN "Twinmotion .tm export" "runs Twinmotion $tmVer (no driver profile for $TwinmotionTarget yet); $noProfile" }
+    else { Say OK "Twinmotion .tm export" "runs Twinmotion $tmVer (driver profile $tmVer.json)" }
 }
 
 # ---------------------------------------------------------------- 2. winget packages
 Step "2  Tools (winget)"
-$winget = Find-Command @("winget") @("$env:LOCALAPPDATA\Microsoft\WindowsApps\winget.exe")
 # Id, label, required, detector (returns the path/version text or $null)
 $packages = @(
     @{ Id = "Git.Git"; Label = "Git"; Required = $true
@@ -304,7 +520,9 @@ $packages = @(
        Find = { Find-Command @("ffmpeg") @("$env:LOCALAPPDATA\Microsoft\WinGet\Links\ffmpeg.exe", "C:\ffmpeg\bin\ffmpeg.exe", "$PF\ffmpeg\bin\ffmpeg.exe", "C:\ProgramData\chocolatey\bin\ffmpeg.exe") } },
     # a .blend scene is exported by Blender headless (Tools\blender_intake.py, Docs\PLAN_BLENDER.md B4); Blender 4.2 is the
     # oldest the add-on supports. Optional: a machine that only takes Twinmotion / Datasmith scenes does not need it.
-    @{ Id = "BlenderFoundation.Blender"; Label = "Blender 4.2+ (for .blend scenes)"; Required = $false
+    # A missing Blender is installed at the latest release (winget). An installed one is KEPT (already installed = next);
+    # -UpgradeBlender brings it to the latest (winget upgrade). The add-on and machine.json follow the newest found.
+    @{ Id = "BlenderFoundation.Blender"; Label = "Blender 4.2+ (for .blend scenes)"; Required = $false; Upgrade = $true
        Find = { $b = @(Get-BlenderInstalls) | Select-Object -First 1; if ($b) { "$($b.Version) ($($b.Exe))" } else { $null } } }
 )
 if (-not $winget -and -not $CheckOnly -and -not $SkipWinget) { Say WARN "winget" "not found (App Installer from the Microsoft Store): install the tools below by hand" }
@@ -315,6 +533,17 @@ foreach ($p in $packages) {
         & $winget install --id $p.Id --exact --silent --accept-package-agreements --accept-source-agreements | Out-Host
         Update-SessionPath
         $found = & $p.Find
+    }
+    elseif ($found -and $p.Upgrade -and $UpgradeBlender -and -not $CheckOnly -and -not $SkipWinget -and $winget) {
+        # 0x8A15002B (-1978335189): no newer version; another non-zero: the upgrade failed, the installed one stays
+        Write-Host "   upgrading $($p.Id) to the latest release ..." -ForegroundColor DarkGray
+        & $winget upgrade --id $p.Id --exact --silent --accept-package-agreements --accept-source-agreements | Out-Host
+        $up = $LASTEXITCODE
+        Update-SessionPath
+        $found = & $p.Find
+        if ($up -eq 0) { $found = "$found (upgraded to the latest)" }
+        elseif ($up -eq -1978335189) { $found = "$found (the latest)" }
+        else { Say WARN $p.Label "winget upgrade --id $($p.Id) ended with exit ${up}: the installed version stays" }
     }
     if ($found) { Say OK $p.Label "$found" }
     else {
@@ -448,6 +677,26 @@ else {
     }
 }
 
+# The WebShip tile in Unreal's Project Browser (New Project, left column, beside Games / Film / Architecture ...). The
+# engine reads a TemplateCategories.ini from the Templates folder of every DISCOVERED plugin, enabled or not
+# (GameProjectGenerationModule.cpp LoadTemplateCategories), and Epic's own Templates folder can hold only its one file:
+# so the category lives in the plugin (Plugins\WebShip\Templates) and the template, in the engine's folder, names it
+# (Categories=WebShip, besides AEC). A template installed before the tile existed gets its TemplateDefs.ini refreshed
+# from the toolkit (the template build copies that file unchanged).
+$catIni = Join-Path $pluginDst "Templates\TemplateCategories.ini"
+$defsSrc = Join-Path $Toolkit "Tools\template\TP_WebXR_BP\Config\TemplateDefs.ini"
+$defsDst = Join-Path $tplDst "Config\TemplateDefs.ini"
+if ($ueOk -and (Test-Path -LiteralPath $defsSrc) -and (Test-Path -LiteralPath $defsDst) -and
+    ((Get-FileHash -LiteralPath $defsSrc).Hash -ne (Get-FileHash -LiteralPath $defsDst).Hash)) {
+    if ($CheckOnly) { Say WARN "WebXR template" "its TemplateDefs.ini is older than the toolkit's (a real run refreshes it)" }
+    elseif (-not (Test-Writable (Split-Path $defsDst -Parent))) { Say FAIL "WebXR template" "cannot refresh ${defsDst}: run this script in an elevated PowerShell" }
+    else { Copy-Item -LiteralPath $defsSrc -Destination $defsDst -Force; Say OK "WebXR template" "TemplateDefs.ini refreshed from the toolkit" }
+}
+if (-not $ueOk) { }
+elseif (-not (Test-Path -LiteralPath (Join-Path $tplDst "Config\TemplateDefs.ini"))) { Say WARN "WebShip tile in Unreal" "no WebXR template installed (see the line above)" }
+elseif (Test-Path -LiteralPath $catIni) { Say OK "WebShip tile in Unreal" "Project Browser > New Project > WebShip > WebXR (WebShip) (restart Unreal to see it)" }
+else { Say WARN "WebShip tile in Unreal" "no $catIni (the engine plugin is not installed from this toolkit): the template shows under Architecture only" }
+
 # ---------------------------------------------------------------- 5. viewer tools
 Step "5  Viewer tools (setup-pc.ps1)"
 $setup = Join-Path $Toolkit "Tools\setup-pc.ps1"
@@ -526,7 +775,10 @@ elseif (-not (Test-Path -LiteralPath $Python)) {
 else {
     $setArgs = @("set", "role=$roleKey", "webship_root=$Toolkit", "engine_dir=$EngineDir", "projects_root=$ProjectsRoot", "data_root=$DataRoot")
     if ($tmExe) { $setArgs += @("twinmotion_exe=$tmExe") }
-    if ($blenders.Count -gt 0 -and -not $M.blender_exe) { $setArgs += @("blender_exe=$($blenders[0].Exe)") }   # a pinned one stays
+    if ($tmVer) { $setArgs += @("twinmotion_version=$tmVer") }
+    # the newest Blender found; a blender_exe pinned OUTSIDE the standard folders (a portable build) stays
+    $pinnedStd = $M.blender_exe -and ($blenders | Where-Object { $_.Exe -eq $M.blender_exe })
+    if ($blenders.Count -gt 0 -and (-not $M.blender_exe -or $pinnedStd -or -not (Test-Path -LiteralPath $M.blender_exe))) { $setArgs += @("blender_exe=$($blenders[0].Exe)") }
     $mpy = Join-Path $pluginSrc "Content\Python\webship\machine.py"
     $env:WEBSHIP_MACHINE = $MachineFile
     & $Python -I -B $mpy @setArgs | Out-Null
@@ -545,6 +797,31 @@ else {
     $rep | ForEach-Object { Write-Host "   $_" -ForegroundColor DarkGray }
     if ($repExit -eq 0) { Say OK "Machine report" "$MachinesDir\$HostName.html (fleet page: $MachinesDir\index.html)" }
     else { Say FAIL "Machine report" "has FAIL lines (see above); report written to $MachinesDir\$HostName.html" }
+}
+
+# ---------------------------------------------------------------- 9. machine self-test (opt-in)
+if ($SelfTest) {
+    Step "9  Machine self-test (the template's scene, baked and exported here)"
+    $tst = Join-Path $PSScriptRoot "Test-WebShipMachine.ps1"
+    if ($CheckOnly) { Say OK "Machine self-test" "skipped in -CheckOnly (a real run bakes and exports the template's scene)" }
+    elseif (-not $ueOk) { Say FAIL "Machine self-test" "no Unreal Engine 5.9: nothing to test with" }
+    else {
+        $prev = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+        $tout = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $tst -EngineDir $EngineDir 2>&1 | ForEach-Object { "$_" })
+        $tExit = $LASTEXITCODE
+        $ErrorActionPreference = $prev
+        $tout | ForEach-Object { Write-Host "   $_" -ForegroundColor DarkGray }
+        $tLine = ($tout | Where-Object { $_ -match "^WEBSHIP_SELFTEST" } | Select-Object -Last 1)
+        if ($tExit -eq 0) { Say OK "Machine self-test" ("$tLine" -replace "^WEBSHIP_SELFTEST PASS:?\s*", "") }
+        else { Say FAIL "Machine self-test" ("$tLine" -replace "^WEBSHIP_SELFTEST FAIL:?\s*", "") }
+        # the report written in step 8 predates the test: write it again with the result in it
+        $doctor = Join-Path $pluginSrc "Content\Python\webship\doctor.py"
+        if (Test-Path -LiteralPath $Python) {
+            $prev = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+            & $Python -I -B $doctor --machine --engine $EngineDir --data-root $DataRoot 2>&1 | Out-Null
+            $ErrorActionPreference = $prev
+        }
+    }
 }
 
 # ---------------------------------------------------------------- result

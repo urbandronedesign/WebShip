@@ -26,7 +26,10 @@ from webship import machine as _machine
 MIN_NODE = 20
 MIN_VRAM_MB = 8000
 MIN_FREE_GB = 100
-SUPPORTED_TWINMOTION = ("2026.2", "2025.2")        # D1: 2026.2 pinned, 2025.2 the second supported version
+SUPPORTED_TWINMOTION = ("2027.1", "2026.2", "2025.2")   # versions the intake can read
+REQUIRED_TWINMOTION = "2027.1"   # ENFORCED (owner, 2026-12-20): every machine has it, whatever older one is installed too;
+#                                  Install-WebShip.ps1 $TwinmotionTarget. The automatic .tm export keeps the newest version
+#                                  that has a driver profile until Tools/twinmotion/profiles/2027.1.json exists.
 VERSION_FILE = ".webship-version"                  # written by Install-WebShip.ps1 next to the engine plugin
 _NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
@@ -74,8 +77,14 @@ def ue_version(engine_dir: Path) -> str | None:
 
 
 def find_twinmotion(exe_hint: str | None = None, launcher_dat: str | None = None, roots: list[str] | None = None) -> dict | None:
-    """{exe, version, folder} of the best installed Twinmotion, or None. machine.json's twinmotion_exe first, then the
-    Epic launcher's list of installs (LauncherInstalled.dat), then the standard folders. The newest version wins."""
+    """{exe, version, folder} of the best installed Twinmotion, or None: the newest of all_twinmotion()."""
+    found = all_twinmotion(exe_hint, launcher_dat, roots)
+    return found[0] if found else None
+
+
+def all_twinmotion(exe_hint: str | None = None, launcher_dat: str | None = None, roots: list[str] | None = None) -> list[dict]:
+    """Every installed Twinmotion as {exe, version, folder}, newest first: machine.json's twinmotion_exe, the Epic
+    launcher's list of installs (LauncherInstalled.dat), the standard folders."""
     found: list[dict] = []
 
     def add(folder: Path, version: str | None = None):
@@ -111,7 +120,7 @@ def find_twinmotion(exe_hint: str | None = None, launcher_dat: str | None = None
             seen.add(f["exe"].lower())
             unique.append(f)
     unique.sort(key=lambda f: [int(x) for x in re.findall(r"\d+", f["version"] or "0")], reverse=True)
-    return unique[0] if unique else None
+    return unique
 
 
 def _free_gb(path: str) -> float | None:
@@ -180,6 +189,10 @@ def collect(settings: dict | None = None, engine_dir: str | None = None, run=Non
         checks.append(_check("Twinmotion", "ok", f"{tm['version']} ({tm['folder']}); the pinned version for automation is {s['twinmotion_version']}"))
     else:
         checks.append(_check("Twinmotion", "ok", f"{tm['version']} ({tm['folder']})"))
+    req = [t for t in all_twinmotion(s.get("twinmotion_exe"), launcher_dat, program_roots) if t["version"] == REQUIRED_TWINMOTION]
+    checks.append(_check(f"Twinmotion {REQUIRED_TWINMOTION} (required)", "ok", req[0]["folder"]) if req else
+                  _check(f"Twinmotion {REQUIRED_TWINMOTION} (required)", "fail",
+                         f"not installed: Install-WebShip.ps1 installs it (Epic Games Launcher > Twinmotion > {REQUIRED_TWINMOTION})"))
 
     # Blender (optional: only a .blend job needs it) and the WebShip Export add-on in it
     bl = _machine.find_blender(s)
@@ -280,6 +293,29 @@ def collect(settings: dict | None = None, engine_dir: str | None = None, run=Non
     checks.append(_check("fleet folder", "ok" if mdir.is_dir() else "warn", str(mdir) if mdir.is_dir() else f"{mdir} does not exist (Install-WebShip.ps1 creates it)"))
 
     host = socket.gethostname()
+    # the machine self-test (Tools/install/Test-WebShipMachine.ps1): the template's scene baked and exported on this PC,
+    # its selftest.json under <data_root>/machines/selftest/<computer>. Not run: a WARN; run and failed: a FAIL (this
+    # machine cannot take a scene through the pipeline, whatever the lines above say).
+    st_file = Path(s["data_root"]) / "machines" / "selftest" / (os.environ.get("COMPUTERNAME") or host) / "selftest.json"
+    st = None
+    if st_file.is_file():
+        try:
+            st = json.loads(st_file.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            st = None
+    if st is None:
+        versions["selftest"] = None
+        checks.append(_check("Machine self-test", "warn", "not run: Tools\\install\\Test-WebShipMachine.ps1 (or Install-WebShip.ps1 -SelfTest) "
+                             "bakes and exports the template's scene"))
+    else:
+        bk = st.get("backend")
+        used = (bk.get("used") if isinstance(bk, dict) else bk) or "?"
+        mins = (st.get("steps") or {})
+        detail = (f"{st.get('date', '?')}: bake {(mins.get('bake') or {}).get('minutes', '?')} min ({used}), export "
+                  f"{(mins.get('export') or {}).get('minutes', '?')} min, WebShip {st.get('webship')}, {st.get('engine')}")
+        versions["selftest"] = ("PASS " if st.get("ok") else "FAIL ") + str(st.get("date", ""))[:10]
+        checks.append(_check("Machine self-test", "ok", detail) if st.get("ok") else
+                      _check("Machine self-test", "fail", detail + "; failed: " + "; ".join(st.get("failed") or ["?"])))
     return {
         "schema": 1, "host": host, "role": s["role"],
         "date": _dt.datetime.now().replace(microsecond=0).isoformat(),
@@ -320,7 +356,7 @@ def to_html(rep: dict) -> str:
 
 def index_html(reports: list[dict]) -> str:
     e = html.escape
-    cols = ("webship_toolkit", "webship_engine_plugin", "unreal", "twinmotion", "node")
+    cols = ("webship_toolkit", "webship_engine_plugin", "unreal", "twinmotion", "node", "selftest")
     head = "".join(f"<th>{e(c.replace('_', ' '))}</th>" for c in cols)
     # a column whose versions differ across the fleet is the thing to look at: highlight it
     differs = {c: len({str(r["versions"].get(c)) for r in reports}) > 1 for c in cols}

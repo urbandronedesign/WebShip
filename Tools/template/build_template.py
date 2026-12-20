@@ -31,7 +31,10 @@ NAME = SRC.name
 sys.path.insert(0, str(REPO / "Plugins" / "WebShip" / "Content" / "Python"))
 from webship import machine  # noqa: E402
 
-STRIP = ("Saved", "Intermediate", "DerivedDataCache", "Plugins", "Binaries")
+STRIP = ("Saved", "Intermediate", "DerivedDataCache", "Plugins", "Binaries",
+         # the editor makes Content/Developers/<Windows user>/ (and empty Collections folders) in every project it opens:
+         # 0.5.0 shipped Content/Developers/<the build machine's user name>, which the byte scan below cannot see
+         "Content/Developers", "Content/Collections")
 
 
 def _junction(link: Path, target: Path) -> None:
@@ -69,6 +72,10 @@ def private_hits(root: Path, needles: list[str]) -> list[str]:
             pats.add(v.lower().encode("utf-16-le"))
     hits = []
     for f in root.rglob("*"):
+        rel = str(f.relative_to(root)).lower()           # a NAME can be private too (Content/Developers/<user>)
+        for n in needles:
+            if n and len(n) >= 3 and n.lower() in rel and f.is_dir():
+                hits.append(f"{f.relative_to(root)}: folder named after {n}")
         if f.is_file():
             data = f.read_bytes().lower()
             for p in pats:

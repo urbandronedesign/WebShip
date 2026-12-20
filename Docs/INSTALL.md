@@ -42,14 +42,28 @@ are not compiled, so Visual Studio is required.
 | NVIDIA RTX graphics card, 8 GB or more | Fast light baking on the GPU (GPU Lightmass). Without one, WebShip bakes on the CPU, which is much slower on big scenes |
 | Visual Studio 2022 with **Game development with C++** | Building WebShip's fixed GPU Lightmass on the first GPU bake (about 2 minutes, once per engine install; not on the 5.9 hotfix of 2026-12-14 and later), rebuilding the plugins for another engine build, and the native Quest app |
 | Google Chrome | Automatic screenshots of the web export, and plant stand-in cards for distant vegetation |
-| Twinmotion 2026.2 (2025.2 also works) | Starting from a Twinmotion scene (USER_GUIDE chapter 6) |
-| Blender 4.2 LTS or newer | Starting from a `.blend` scene (manual chapter 4b). The installer adds it with winget and installs the WebShip for Blender add-on |
+| Twinmotion **2027.1** (required on every machine) | Starting from a Twinmotion scene (USER_GUIDE chapter 6). The installer installs 2027.1 and fails without it; an older Twinmotion may stay installed beside it but does not count. The **automatic** `.tm` export drives Twinmotion through a step table per version (`Tools\twinmotion\profiles`), and 2027.1 has none yet: it keeps running 2026.2 when that is installed. A `.tm` saved in 2027.1 does not open in older versions, so export its Datasmith file from 2027.1 by hand until a 2027.1 table is calibrated |
+| Blender 4.2 LTS or newer | Starting from a `.blend` scene (manual chapter 4b). The installer adds the latest Blender with winget when there is none (an installed one is kept; `-UpgradeBlender` updates it), and installs the WebShip for Blender add-on |
 | Android SDK, NDK and JDK 21, and the engine's Android support | The native Quest app only: [ANDROID_QUEST_SETUP.md](ANDROID_QUEST_SETUP.md). The three.js page needs none of this: the Quest Browser opens it |
 
 ## 3. Install on a machine (once per PC)
 
-Unzip the toolkit first (steps 1-3 of "By hand" below: download, **unblock**, unzip to a short path such as `C:\WebShip`),
-then run the installer from an **administrator** PowerShell (the engine plugin goes into the engine's folder):
+**From nothing, one script.** Download `Tools/install/Get-WebShip.ps1` from the repository (it is also in every toolkit)
+and run it from an **administrator** PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\Get-WebShip.ps1                    # add -WaitForEpic 240 to wait for the Epic downloads
+```
+
+It downloads the latest release toolkit from GitHub, checks its SHA-256 (the digest GitHub publishes and the release's
+`SHA256SUMS.txt`), unblocks and unzips it to `C:\WebShip` (`-Dest` for another place), then runs the installer below. A
+toolkit already there is kept when it is the same version and **renamed** to `C:\WebShip-<version>-<date>` when it is
+older (never deleted; the installer then runs with `-Update`). A git checkout there is never touched. `-Tag
+v0.5.0-ue5.9.0` takes a given release, `-NoInstall` only downloads. It passes `-Role`, `-DataRoot`, `-ProjectsRoot`,
+`-UnrealInstaller`, `-TwinmotionInstaller`, `-WaitForEpic`, `-SkipWinget` and `-SkipEpic` on to the installer.
+
+**With the toolkit already unzipped** (steps 1-3 of "By hand" below: download, **unblock**, unzip to a short path such as
+`C:\WebShip`), run the installer from an **administrator** PowerShell (the engine plugin goes into the engine's folder):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File C:\WebShip\Tools\install\Install-WebShip.ps1
@@ -63,6 +77,13 @@ It is safe to run again at any time: it skips what is already done. Options:
 | `-Role Workstation` (default) / `-Role BuildNode` | A build node also needs Twinmotion and Docker, and prints the auto-logon steps |
 | `-Update` | Replace the engine plugin with this toolkit's when this one is newer |
 | `-SkipWinget` | Do not install anything with winget; report what is missing |
+| `-UnrealInstaller <file.msi>` | Install Unreal 5.9 **unattended** from Epic's offline installer `UnrealEngineInstaller.msi` (Epic Developer Portal ▸ your organization ▸ Unreal Engine ▸ Downloads ▸ Offline Installer; only organization admins with Unreal seats can download it). Silent `msiexec /qn` into `C:\Program Files\Epic Games\UE_5.9`, with the engine source and Android, without debug symbols and the other platforms. Leaving it in `<DataRoot>\installers\UE_5.9\` works too |
+| `-ShareTwinmotion` | On the machine that installed Twinmotion 2027.1 with the Epic Games Launcher: **publish** it to `<DataRoot>\installers\Twinmotion2027.1` (about 9 GB). From then on, every machine that runs the installer and lacks 2027.1 gets it **by copy, with no click** (see "Twinmotion with no click" below) |
+| `-TwinmotionInstaller <file>` | A Twinmotion 2027.1 installer: an `.msi` is installed silently, an `.exe` is opened and waited for. Or leave it in `<DataRoot>\installers\Twinmotion2027.1\` |
+| `-WaitForEpic <minutes>` | When the Epic Games Launcher had to be opened, wait up to that long for its downloads to finish (it checks every 30 s), then go on with the steps that need the engine |
+| `-UpgradeBlender` | Bring an installed Blender to the latest release (by default an installed Blender is kept) |
+| `-SelfTest` | At the end (step 9), run the **machine self-test** below, then write the machine report again with its result |
+| `-SkipEpic` | Do not install or open the Epic Games Launcher and run no Epic installer: Unreal and Twinmotion are only checked |
 | `-EngineDir`, `-DataRoot`, `-ProjectsRoot`, `-WebShipRoot` | Where the engine, the shared data (default `C:\WebShipData`), new projects (default `C:\WebShipProjects`) and the toolkit are |
 
 One line per check: `[ OK ]`, `[WARN]` (optional, missing), `[FAIL]` (required, missing: it says what to do) or
@@ -74,16 +95,38 @@ One line per check: `[ OK ]`, `[WARN]` (optional, missing), `[FAIL]` (required, 
 | Step | What |
 | --- | --- |
 | 0 | Checks Windows 11, the NVIDIA card (RTX, 8 GB or more) and driver, and 100 GB of free disk |
-| 1 | Looks for **Unreal Engine 5.9** and **Twinmotion** (the Epic launcher's list and the standard folders). It never installs them: when missing, it says what to install |
-| 2 | Installs with winget what is missing: Git, Node.js LTS, 7-Zip, Google Chrome, Android platform-tools, FFmpeg, Blender (`BlenderFoundation.Blender`; Chrome, platform-tools, FFmpeg and Blender are optional). Then builds the **WebShip for Blender** add-on with Blender's own `extension build` and installs it into every Blender 4.2 or newer it finds (`blender --command extension install-file`); a version already installed is left alone. No Blender: it warns, and only `.blend` scenes need it |
+| 1 | Looks for **Unreal Engine 5.9** and **Twinmotion 2027.1** (the Epic launcher's list and the standard folders). **What is already installed is kept and the script goes on**: any 5.9 is kept. **Twinmotion 2027.1 is enforced**: an older Twinmotion (2026.2, 2025.2) stays installed but does not count, so 2027.1 is installed beside it, and the run ends in FAIL until it is there. The machine report has a **Twinmotion 2027.1 (required)** line. When one is missing it runs the offline installer if you gave one (`-UnrealInstaller`, `-TwinmotionInstaller`, or a file in `<DataRoot>\installers\`), or for Twinmotion **copies it from the studio share** when a machine has published it (`-ShareTwinmotion`, below); otherwise it installs the **Epic Games Launcher** (winget `EpicGames.EpicGamesLauncher`) if needed and **opens it**, and a line says what to click: the Launcher has no unattended install for the engine or Twinmotion. Sign in, install, then run the script again, or start it with `-WaitForEpic 240` so that it waits. It also says which Twinmotion the automatic `.tm` export will run (the newest one with a step table) |
+| 2 | Installs with winget what is missing: Git, Node.js LTS, 7-Zip, Google Chrome, Android platform-tools, FFmpeg, Blender (`BlenderFoundation.Blender`; Chrome, platform-tools, FFmpeg and Blender are optional). Everything already installed is kept (an installed Blender too: `-UpgradeBlender` brings it to the latest release). Then builds the **WebShip for Blender** add-on with Blender's own `extension build` and installs it into every Blender 4.2 or newer it finds (`blender --command extension install-file`); a version already installed is left alone. No Blender: it warns, and only `.blend` scenes need it |
 | 3 | Checks the toolkit (`Tools\webship.ps1`) |
-| 4 | Copies the plugin to `<Engine>\Plugins\Marketplace\WebShip` and writes `.webship-version` (only from a release toolkit: compiled plugin), and the WebXR project template to `<Engine>\..\Templates\TP_WebXR_BP` |
+| 4 | Copies the plugin to `<Engine>\Plugins\Marketplace\WebShip` and writes `.webship-version` (only from a release toolkit: compiled plugin), and the WebXR project template to `<Engine>\..\Templates\TP_WebXR_BP`. The plugin adds the **WebShip** tile to Unreal's Project Browser |
 | 5 | Runs `Tools\setup-pc.ps1` (npm packages, KTX-Software, Open Image Denoise) |
 | 6 | Reports the state of the GPU Lightmass patch (it is built on the first GPU bake, never by the installer; "not needed" on the 5.9 hotfix of 2026-12-14 and later, which fixed the crash itself) |
 | 7 | Build node only: checks Docker Desktop and prints the auto-logon steps (changes no logon setting) |
 | 8 | Writes `%ProgramData%\WebShip\machine.json`, creates `<DataRoot>\inbox`, `jobs`, `out`, `machines`, and writes the **machine report** |
 
-**The engine plugin and the WebXR template (step 4).** Besides the plugin in `<Engine>\Plugins\Marketplace\WebShip`, step 4 copies the WebXR project template to `<Engine>\..\Templates\TP_WebXR_BP` (the engine's own `Templates` folder, so that WebShip is not enabled in every project). To see it, restart Unreal: **New Project > Architecture > WebXR (WebShip)**. A project made from it has baked lighting, a starter map with the day sky and the Datasmith tools, and opens the WebShip panel on first run. `-CheckOnly` reports whether the template is installed. The same step 1 check warns when the Epic launcher has updated the Fab plugin apart from the engine (Unreal then stops on `Plugin Fab failed to load`): in the launcher, Verify 5.9.
+**The engine plugin and the WebXR template (step 4).** Besides the plugin in `<Engine>\Plugins\Marketplace\WebShip`, step 4 copies the WebXR project template to `<Engine>\..\Templates\TP_WebXR_BP` (the engine's own `Templates` folder, so that WebShip is not enabled in every project). To see it, restart Unreal: the Project Browser's **New Project** column has a **WebShip** tile, which holds **WebXR (WebShip)** (it is also under **Architecture**). The tile is defined by `Templates\TemplateCategories.ini` inside the engine plugin: Unreal reads one from every plugin it finds, enabled or not, so WebShip stays off in other projects. Without the engine plugin (a git checkout) the template shows under Architecture only. A template installed before the tile existed gets its `TemplateDefs.ini` refreshed. A project made from it has baked lighting, a starter map with the day sky and the Datasmith tools, and opens the WebShip panel on first run. `-CheckOnly` reports whether the template is installed. The same step 1 check warns when the Epic launcher has updated the Fab plugin apart from the engine (Unreal then stops on `Plugin Fab failed to load`): in the launcher, Verify 5.9.
+
+**Twinmotion with no click.** The Epic Games Launcher cannot install Twinmotion unattended, and Epic's offline installers
+need an Epic Developer Portal organization. So one machine installs Twinmotion 2027.1 with the Launcher (sign in, Install,
+open it once), then runs `Install-WebShip.ps1 -ShareTwinmotion`: `Tools\install\Copy-Twinmotion.ps1` mirrors the install to
+`<DataRoot>\installers\Twinmotion2027.1` (without the Launcher's `.egstore` records) and writes `share.json` (file count
+and size). On every other machine, step 1 finds it there and copies it to `C:\Program Files\Epic Games\Twinmotion2027.1`
+(administrator PowerShell). It refuses a share changed since it was published, checks every file of the copy, installs
+the Visual C++ runtime that comes with Twinmotion, and adds a **Twinmotion 2027.1** Start menu shortcut. Two things a copy
+does not do: the Launcher does not list it or update it (for a new version, publish again from a Launcher machine), and
+each person still signs in with an Epic account when Twinmotion first starts. Put `<DataRoot>` on a shared folder so
+every machine sees the same share.
+
+**The machine self-test.** The template's starter map is a small test scene: a pavilion of engine shapes (slab, four
+columns, two walls, a roof, a sphere, a cylinder and a cone) on a 50 m ground, lit by the "day" preset with the sky as a
+**ground-projected HDRI backdrop**. `Tools\install\Test-WebShipMachine.ps1` (or `Install-WebShip.ps1 -SelfTest`) makes a
+project from the installed template, bakes it (Preview quality, GPU first, CPU fallback: the same choice as a real bake),
+exports it to three.js, and checks that the export passed and carries the backdrop. Every PC runs the same scene through
+the same steps, so the results compare. It takes a few minutes; a GPU bake opens an editor window that closes itself.
+The result is `<DataRoot>\machines\selftest\<computer>\selftest.json` (bake backend, minutes per step, export steps,
+sizes) and the line `WEBSHIP_SELFTEST PASS` or `FAIL`. The machine report gets a **Machine self-test** line (WARN when
+never run, FAIL when it failed) and the fleet page a **selftest** column. `-Serve` opens the export in the browser after
+a PASS; `-Quality Medium|High|Production` bakes at another quality.
 
 **The machine report.** `<DataRoot>\machines\<computer>.html` (and `.json`) lists this PC's versions (WebShip,
 Unreal, Twinmotion, Node.js, GPU and driver), paths and free space, PASS or FAIL per line. `index.html` in the same
@@ -111,8 +154,9 @@ The same steps, in the same order.
 3. **Unzip it** to a short path that you'll keep. The zip holds one `WebShip` folder: extracted to `C:\`, it gives
    `C:\WebShip`, the path used on this page. Don't leave it in Downloads or move it later.
 4. **Step 0, check the machine:** Windows 11; `nvidia-smi` shows an RTX card with 8 GB or more; at least 100 GB free.
-5. **Step 1, Unreal Engine 5.9 and Twinmotion:** in the Epic Games Launcher install Unreal Engine **5.9.0** and, to start
-   from a `.tm` file, Twinmotion **2026.2**; open Twinmotion once and sign in.
+5. **Step 1, Unreal Engine 5.9 and Twinmotion:** in the Epic Games Launcher install Unreal Engine **5.9** and, to start
+   from a `.tm` file, Twinmotion **2027.1**; open Twinmotion once and sign in. Unattended, for the engine:
+   `msiexec /i UnrealEngineInstaller.msi /qn /norestart INSTALLLOCATION="C:\Program Files\Epic Games\UE_5.9"`.
 6. **Step 2, the tools:** install Git, Node.js 20 or newer (LTS), 7-Zip, Google Chrome, the Android platform-tools, FFmpeg and (only for `.blend` scenes) Blender 4.2 or newer,
    from their sites or with winget:
 
@@ -124,6 +168,7 @@ The same steps, in the same order.
    winget install --id Google.PlatformTools --exact
    winget install --id Gyan.FFmpeg --exact
    winget install --id BlenderFoundation.Blender --exact
+   winget upgrade --id BlenderFoundation.Blender --exact     # optional: an installed Blender, to the latest
    ```
 
    With Blender in place, install the **WebShip for Blender** add-on by hand: build its package with
@@ -204,6 +249,9 @@ restart the editor.
 2. Rename your current folder (for example `C:\WebShip` → `C:\WebShip-old`).
 3. Unblock the new toolkit and unzip it to the same place (`C:\`, so it becomes `C:\WebShip` again), then run
    `Tools\install\Install-WebShip.ps1 -Update` (from an administrator PowerShell). By hand: repeat steps 4, 8 and 9 above.
+
+Or run `C:\WebShip\Tools\install\Get-WebShip.ps1` (administrator): it does steps 2 and 3 for you and runs the installer with
+`-Update`.
 
 The projects' links point at the path, so they pick up the new version with nothing to redo. Your projects'
 WebShip settings and exports stay in each project's own `WebShip` folder, which an update doesn't touch. When the

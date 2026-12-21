@@ -51,7 +51,18 @@ the latest Blender, and to make the template visible in Unreal. What changed (Do
   the public release. `Tools/install/Test-WebShipMachine.ps1`: project from the installed template ->
   `<data_root>\machines\selftest\<host>\WSSelfTest`, tm-step bake (Preview, GPU first), export-all, bakereport,
   selftest.json + WEBSHIP_SELFTEST; `Install-WebShip.ps1 -SelfTest` runs it as step 9; machine_report shows a "Machine
-  self-test" line and a fleet column. **Not run yet on any machine.**
+  self-test" line and a fleet column.
+- **First real run, AN-5090-1, 2026-12-21 (0.6.0 as released): FAIL, three bugs, fixed in 0.6.1.** (1) GPU Lightmass
+  asserted 1 s after editor start on the fresh project (LightmapGBuffer.h:223 TryGetShaders; material shaders still
+  compiling), CPU fallback baked: tm_bake_gpu.py now has a "shaders" phase (AutomationLibrary
+  .finish_loading_before_screenshot in rounds until one is idle) before configure/launch; covers bake, testbake and
+  bakelayers. (2) the open pavilion is an "exterior" -> exterior_mode dynamic -> Movable sun/sky, no lightmaps, export
+  denoise + audit FAIL: make_start_map.py writes lighting "exterior_mode": "baked" and fails a Movable sun. (3) no
+  "sky" in lights.json: the template's HDRI records its import source as Z:/HDRI (build_template's deliberate subst),
+  missing elsewhere: lights_export falls back to the same file name in WebShip/hdri or the plugin's Templates/HDRI.
+  Rerun on a COLD DDC (UE-LocalDataCachePath = empty folder): WEBSHIP_SELFTEST PASS, GPU bake 12/12 lightmapped,
+  backdrop yes, export all PASS (SHADERS ready: 2 rounds, 2.0 s). No control run of the old code on a cold DDC.
+  Install still FAILs here only for Twinmotion 2027.1 (not installed).
 
 ## Read first too: the UE 5.9 hotfix of 2026-12-14 (engine state, afternoon)
 

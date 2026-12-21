@@ -143,6 +143,19 @@ def _sky_dome(world, out_dir: str) -> dict | None:
         unreal.log_warning(f"WebShip lights: sky dome material unreadable: {e}")
         return None
     src = cube.get_editor_property("asset_import_data").get_first_filename() if cube else ""
+    if src and not os.path.isfile(src):
+        # the recorded import path is often not on THIS machine: the public template's sky was imported from the
+        # substituted drive build_template.py sets (WEBSHIP_HDRI_DIR, so the asset records no build-machine folder:
+        # 'Z:/HDRI/...'), and a project moved between machines keeps its first machine's path. The same file name in
+        # the project's WebShip/hdri or the plugin's bundled skies (hdri.resolve_hdr) is the same sky. Without this the
+        # machine self-test's backdrop was dropped from lights.json on every machine (AN-5090-1, 2026-12-21).
+        from webship import hdri
+        name = os.path.basename(src.replace("\\", "/"))
+        for alt in (hdri.resolve_hdr("WebShip/hdri/" + name), hdri.resolve_hdr(name)):
+            if alt and os.path.isfile(alt):
+                unreal.log(f"WebShip lights: the sky dome's .hdr {src!r} isn't on disk: using {alt}")
+                src = alt
+                break
     if not src or not os.path.isfile(src):
         unreal.log_warning(f"WebShip lights: the sky dome's .hdr isn't on disk ({src!r}): no sky for the viewer")
         return None

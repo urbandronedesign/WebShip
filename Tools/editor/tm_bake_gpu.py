@@ -12,7 +12,8 @@ Why a GUI editor and a tick callback (measured on SUITE_1, 2026-12-11; Docs/PLAN
 GPU Lightmass needs a ray-tracing RHI, so no commandlet and no -nullrhi, and it advances one batch of tiles per editor
 tick (FGPULightmassModule::EditorTick). A script that waits in a loop would block the very tick that bakes. So this
 script only registers a Slate post-tick callback and returns; the callback is a small state machine:
-  check the map the command line opened -> preflight (the live map's size against the card's free memory: TOOBIG
+  check the map the command line opened -> finish compiling every shader (a fresh project crashed GPU Lightmass
+  without it) -> preflight (the live map's size against the card's free memory: TOOBIG
   quits before baking, so tm-step bakes on CPU) -> configure (settings written and read back) -> launch -> poll until the bake
   stops -> (gpu_bake.bake_end: a stop it did not ask for is saved when the last poll was high or "Total lighting time"
   was logged) -> delete the plugin's settings actor -> save the map and its _BuiltData only -> count the components
@@ -197,6 +198,32 @@ def _tick(_dt):
             here = _world().get_path_name().split(".")[0]
             if here != s["map"]:
                 raise RuntimeError(f"the editor opened {here}, not {s['map']}: pass the map after the .uproject")
+            s["phase"] = "shaders"
+            s["shader_rounds"], s["shader_next"], s["shader_s"] = 0, s["ticks"], 0.0
+            return
+        if s["phase"] == "shaders":
+            # Every material's shaders compiled BEFORE launch. A fresh project (no shaders in the DDC for its materials
+            # yet) launched 1 s after startup asserted in GPU Lightmass's G-buffer pass, LightmapGBuffer.h:223
+            # "MaterialResource.TryGetShaders(...)", right after "Cached ray tracing scene is invalidated due to material
+            # changes" (machine self-test on AN-5090-1, 2026-12-21; the CPU fallback baked). The plugin skips its own
+            # work while GShaderCompilingManager->IsCompiling(), but not that pass. AutomationLibrary
+            # .finish_loading_before_screenshot submits the remaining material jobs and runs
+            # FAssetCompilingManager::FinishAllCompilation (blocks this tick, fine: nothing bakes yet). Rounds a few
+            # ticks apart, because a frame drawn with the new shaders can request more; launch once a round finds nothing
+            # left (it returns at once), at most 8 rounds.
+            if s["ticks"] < s["shader_next"]:
+                return
+            t = time.time()
+            unreal.AutomationLibrary.finish_loading_before_screenshot()
+            took = time.time() - t
+            s["shader_rounds"] += 1
+            s["shader_s"] += took
+            idle = took < 0.25 and s["shader_rounds"] >= 2
+            if not idle and s["shader_rounds"] < 8:
+                s["shader_next"] = s["ticks"] + 10
+                return
+            _log(f"SHADERS {'ready' if idle else 'still compiling after 8 rounds, launching anyway'}: "
+                 f"{s['shader_rounds']} rounds, {s['shader_s']:.1f} s waiting")
             s["phase"] = "configure"
             return
         if s["phase"] == "configure":

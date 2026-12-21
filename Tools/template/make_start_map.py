@@ -71,6 +71,10 @@ def main() -> bool:
     from webship import lighting_presets
     data = _intake.load_intake()
     data.setdefault("lighting", {})["backdrop_mode"] = "on"
+    # BAKED, though an open pavilion classifies as an exterior: exteriors default to exterior_mode "dynamic" (a
+    # Movable sun and sky, nothing to bake), and the machine self-test then baked nothing, exported no lightmap and
+    # failed its denoise and audit steps (AN-5090-1, 2026-12-21). The self-test exists to test the bake.
+    data["lighting"]["exterior_mode"] = "baked"
     _intake.save_intake(data)
     r = lighting_presets.apply_preset("day", world)
     report = r.get("report", []) or []
@@ -88,6 +92,12 @@ def main() -> bool:
     missing = [n for n in ["WS_StarterFloor", "WS_PlayerStart"] + [p[0] for p in PAVILION] if n not in names]
     if not any("Sun" in n or "Directional" in n for n in names):
         missing.append("a sun")
+    # a sun the bake ignores (Movable) leaves the self-test nothing to bake: see exterior_mode above
+    for a in actors:
+        if isinstance(a, unreal.DirectionalLight):
+            mob = a.root_component.get_editor_property("mobility")
+            if mob == unreal.ComponentMobility.MOVABLE:
+                missing.append(f"a baked sun ({a.get_actor_label()} is Movable)")
     dome = [a for a in actors if a.get_actor_label() == "WS_HDRISky"]
     mats = [str(m.get_path_name()) for a in dome for c in a.get_components_by_class(unreal.StaticMeshComponent)
             for m in c.get_materials() if m]

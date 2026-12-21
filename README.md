@@ -15,7 +15,7 @@ project, then ships it as a **web build** (Wasm/WebGPU or a three.js/WebXR viewe
 
 **Blender scenes work too**: the WebShip for Blender add-on writes a USD that the same pipeline takes through to the web page and the Quest app (manual: [Preparing a Blender scene](Plugins/WebShip/Content/Docs/manual_en.md#4b-preparing-a-blender-scene)).
 
-Status: experimental, version 0.6.0, Windows only, Unreal Engine 5.9.
+Status: experimental, version 0.6.1, Windows only, Unreal Engine 5.9.
 
 ## Twinmotion → baked Unreal project
 

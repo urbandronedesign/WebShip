@@ -1,7 +1,7 @@
 {
   "name": "exterior",
-  "description": "Open-air site walked on foot: landscape, streets, gardens. Lit dynamically (sun + sky), no bake, no horizon sphere (decided on Desert, 2026-11-12).",
-  "lighting": "dynamic",
+  "description": "Open-air site walked on foot: landscape, streets, gardens. Baked lighting (sun, sky and lamps; owner, 2026-12-22: exteriors need their lights baked; dynamic since Desert, 2026-11-12), no horizon sphere.",
+  "lighting": "baked",
   "zones": {"play_margin_m": 30.0, "mid_radius_m": 400.0},
   "budgets": {
     "quest": {"triangles": 1000000, "draw_calls": 400, "texture_mpix": 250.0},

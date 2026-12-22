@@ -106,6 +106,23 @@ test('copyScene: own files, the fallbacks, the folders with their marker, never 
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
+test('copyScene: probes placed but not baked (probes_blender.json, no probes_blender/) copies the json, no folder', () => {
+  // the marker sits BESIDE the folder (../probes_blender.json): path.join folds "probes_blender/.." away, so the old
+  // check passed with no folder and cpSync threw (G4 galerie, 2026-12-22; make_site raised the same in Python)
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-pf-'));
+  const three = path.join(tmp, 'Proj_B', 'WebShip', 'three');
+  fs.mkdirSync(path.join(three, 'scene_c'), { recursive: true });
+  for (const f of ['collision.glb', 'collision.json', 'scene_c/scene.gltf', 'probes_blender.json']) fs.writeFileSync(path.join(three, f), f);
+  const dest = path.join(tmp, 'out', 'scene');
+  let copied = copyScene(three, dest);
+  assert.ok(copied.includes('probes_blender.json') && !copied.includes('probes_blender/'), copied.join(' '));
+  fs.mkdirSync(path.join(three, 'probes_blender'));
+  fs.writeFileSync(path.join(three, 'probes_blender', 'p0.hdr'), 'hdr');
+  copied = copyScene(three, path.join(tmp, 'out2', 'scene'));
+  assert.ok(copied.includes('probes_blender/'));
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
 test('the optional files are the non-required ones (a 404 on them is not a problem)', () => {
   const re = optionalRegex();
   for (const p of ['/scene/tour.json', '/site.json', '/scene/scene_c/impostors.json', '/scene/variants.json']) assert.ok(re.test(p), p);

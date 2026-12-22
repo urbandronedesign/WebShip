@@ -4,8 +4,8 @@
 //            meaning, N still works), a list in the help overlay (click = go), ?tour=auto plays the stops in a loop
 //            (?dwell=<s>, default 8) until any key, click or wheel.
 //   VR:      a "Tour" page in the variant menu (variants.js setTour): the stops as buttons + Previous / Next.
-// A jump fades to black in 350 ms, places the visitor, fades back in (jumperFor: one per viewer, shared with the Rooms
-// list, rooms.js, so a room and a stop never fade over each other). Placement: feet on the floor under the stop's
+// A jump fades to black in 350 ms, places the visitor, fades back in (jumperFor: one per viewer, so two jumps never fade
+// over each other; the Rooms list, removed 2026-12-22, shared it). Placement: feet on the floor under the stop's
 // eye (physics.js teleportTarget: walkable + room to stand), else eye height - EYE; facing the stop's direction.
 // On the desktop the camera takes the whole direction (pitch too); in VR the rig only ever turns about the vertical
 // axis (xr.turnBy) so the horizon stays level, then xr.teleportTo keeps the head over the target.
@@ -127,7 +127,7 @@ export function keyAction(code, count, digits) {
 
 // ---- the viewer
 
-// The jump, shared by the tour and the rooms (rooms.js): one fader, one veil, one clock per renderer.
+// The jump: one fader, one veil, one clock per renderer (shared by whatever jumps the visitor; the tour today).
 // go(stop, by, done?): fade out, place the visitor at stop ({ position: the EYE, direction }), done(), fade in; a new go()
 // while fading only changes the target. place(stop): at once, no fade, nobody told; at(stop, by): at once, listeners told.
 // onArrive(fn(by, stop)): every arrival, whoever asked.
@@ -186,7 +186,7 @@ export function jumperFor(ctx) {
   const j = {
     go(stop, by, done) { pending = { stop, by, done }; fader.start(0, performance.now()); },
     place,
-    at(stop, by) { place(stop); for (const fn of listeners) fn(by, stop); },   // at once (a ?room= link), others told
+    at(stop, by) { place(stop); for (const fn of listeners) fn(by, stop); },   // at once (no fade), others told
     busy: () => fader.busy(),
     onArrive: fn => listeners.push(fn),
     dispose() { clearInterval(timer); veil.remove(); jumpers.delete(renderer); },
@@ -235,7 +235,7 @@ export async function createTour(ctx, params = new URLSearchParams()) {
     mark();
     for (const f of arrivals) f(i);
   }
-  // another jump (a room, rooms.js) leaves the tour: no stop, the scene's own look, no autoplay
+  // another jump (by anything but the tour) leaves the tour: no stop, the scene's own look, no autoplay
   jumper.onArrive(by => {
     if (by === 'tour') return;
     applyLook({}); index = -1; auto.stop(); mark();

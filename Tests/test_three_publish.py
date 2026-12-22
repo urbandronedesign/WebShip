@@ -55,6 +55,52 @@ def test_make_site_copies_what_the_viewer_reads():
         assert (scene / "thumb.jpg").is_file()
 
 
+def _min_export(tmp, name="Proj_B"):
+    proj = os.path.join(tmp, name)
+    src = os.path.join(proj, "WebShip", "three")
+    os.makedirs(os.path.join(src, "scene_c"))
+    for f in ("collision.glb", "scene_c/scene.gltf"):
+        Path(src, f).write_text(f, encoding="utf-8")
+    return proj, src
+
+
+def test_probes_placed_but_not_baked():
+    # blenderprobes "not baked": probes_blender.json and NO probes_blender/ folder. The marker beside the folder
+    # (../probes_blender.json) passed the old check and copytree raised FileNotFoundError (G4 galerie, 2026-12-22)
+    with tempfile.TemporaryDirectory() as tmp:
+        proj, src = _min_export(tmp)
+        Path(src, "probes_blender.json").write_text('{"probes": [{"name": "p0"}]}', encoding="utf-8")
+        r = three.make_site(proj, os.path.join(tmp, "site"))
+        assert "probes_blender.json" in r["files"] and "probes_blender/" not in r["files"], r["files"]
+        os.makedirs(os.path.join(src, "probes_blender"))                       # baked: the folder is published
+        Path(src, "probes_blender", "p0.hdr").write_bytes(b"hdr")
+        r = three.make_site(proj, os.path.join(tmp, "site"))
+        assert "probes_blender/" in r["files"] and Path(tmp, "site", "scene", "probes_blender", "p0.hdr").is_file()
+
+
+def test_a_failed_site_does_not_block_its_retry():
+    with tempfile.TemporaryDirectory() as tmp:
+        proj, _ = _min_export(tmp)
+        site = os.path.join(tmp, "site")
+        three.make_site(proj, site)
+        assert Path(site, ".webship-site").is_file()
+        # what a copy that raised before 0.6.2 left: the viewer and scene/, no marker (it was written last)
+        os.remove(os.path.join(site, ".webship-site"))
+        os.remove(os.path.join(site, "site.json"))
+        three.make_site(proj, site)
+        assert Path(site, ".webship-site").read_text(encoding="utf-8").strip()
+        # someone else's folder is still refused, and left as it was
+        other = os.path.join(tmp, "mine")
+        os.makedirs(os.path.join(other, "scene"))
+        Path(other, "thesis.docx").write_text("x", encoding="utf-8")
+        try:
+            three.make_site(proj, other)
+            raise AssertionError("a folder WebShip did not make was emptied")
+        except RuntimeError:
+            pass
+        assert Path(other, "thesis.docx").is_file()
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

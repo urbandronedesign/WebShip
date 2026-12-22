@@ -39,6 +39,9 @@ export function copyScene(threeDir, dest, pf = loadPublishFiles()) {
     fs.copyFileSync(s, path.join(dest, f.name)); copied.push(f.name);
   }
   for (const d of pf.scene.dirs) {
+    // the folder itself too: a marker beside it (probes_blender's ../probes_blender.json) exists without the folder when
+    // blenderprobes placed the probes but baked none ("not baked"), and path.join folds "<dir>/.." away unchecked
+    if (!fs.existsSync(path.join(threeDir, d.name))) continue;
     if (!fs.existsSync(path.join(threeDir, d.name, d.marker || 'scene.gltf'))) continue;
     fs.cpSync(path.join(threeDir, d.name), path.join(dest, d.name), { recursive: true }); copied.push(d.name + '/');
   }

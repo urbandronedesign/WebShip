@@ -27,7 +27,6 @@ Unreal project (baked map)
   ├─ ws_lights.py ────► lights.json                      lights NOT in the lightmaps (Stationary / Movable)
   └─ ws_tour.py ──────► tour.json                        cameras + PlayerStart as tour stops (optional)
 compress.mjs: scene.glb ─► scene_c/scene.gltf            KTX2 textures + meshopt geometry, in files < 100 MB
-rooms_export.mjs ─► rooms.json                            the rooms found in collision.glb, named (the Rooms list)
 impostor_bake.mjs ─► scene_c/impostors.json               foliage impostor atlases (hemi-octahedral, KTX2), opt-in;
                    + scene_c/impostors/*.ktx2              the viewer draws the far plants with them (impostors.js, VEGETATION.md item 7)
 tm-step.ps1 -Step bakelayers ─► scene_c/layers.json      light switches: one bake per lamp group on a map copy, their
@@ -46,7 +45,7 @@ All exports are **read-only** on the project and land in `<Project>\WebShip\thre
 **`Tools\three\export-all.ps1`**, which you can also run by hand:
 
 ```powershell
-Tools\three\export-all.ps1 -Project <dir> [-Map /Game/...] [-Only collision,gltf,denoise,audit,probes,lights,tour,compress,rooms,impostors,shots] [-Serve] [-Quest]
+Tools\three\export-all.ps1 -Project <dir> [-Map /Game/...] [-Only collision,gltf,denoise,audit,probes,lights,tour,compress,impostors,shots] [-Serve] [-Quest]
 Tools\three\export-all.ps1 -Project <dir> -ServeOnly [-Quest | -Lan] [-Port 8960]
 ```
 
@@ -78,12 +77,12 @@ The step-by-step commands (without the script) are in [PUBLISH_THREE_WEBXR.md](P
 | Lights | `Tools\editor\ws_lights.py` | `-nullrhi` | All lights with mobility; the viewer adds only the unbaked ones. |
 | Effects | `Tools\tm-step.ps1 -Step effects` (`Tools\editor\tm_effects.py`) | `-nullrhi` | Not an exporter here: the Twinmotion intake step writes `<Project>\WebShip\effects.json` (particle + sound anchors); `export-all.ps1` copies it next to `lights.json` when the `lights` step runs. The viewer draws it (`particles.js`); no file = no effects. |
 | Audio | `node Tools\three\audio_export.mjs <Project>` | `--no-encode` (ship the WAVs as they are) | Step `audio` of `export-all.ps1`, after `tour` (also `-Only audio`). Reads the `audio` list of `<Project>\WebShip\effects.json` (`file` = `audio\<id>.wav` relative to `WebShip\`), encodes each referenced WAV once (emitters share files) to **mono Ogg Opus, 80 kbps** with ffmpeg (`$env:FFMPEG`, PATH, `C:\ffmpeg\bin`, `C:\Program Files\ffmpeg\bin`, chocolatey, WinGet, scoop; nothing is downloaded) into `WebShip\three\audio\` and writes `audio\audio.json`. No ffmpeg: the WAVs ship as they are and the line carries a `WARN`. No sound anchor with a file (old `effects.json`, or none): `SKIP`, and a stale `audio\` folder is removed. The folder is published like `scene_c` (`publish_files.json` dirs, marker `audio.json`: site, native app, preview). A set over 25 MB warns. |
-| Rooms | `node Tools\three\rooms_export.mjs <Project>` | `--png <file>` (a top view to check), `--cell <m>` (0.1; a large site widens it to 1/450 of its longest side), `--out <file>`, `--verbose`, `--debug` | Step `rooms` of `export-all.ps1`, after `compress` (also `-Only rooms`; seconds, no Unreal). Finds the rooms in `collision.glb` and names them for the viewer's **Rooms** list (section 8, "Rooms"): `three\rooms.json`, and `WebShip\reports\rooms.png` (rooms coloured, names, areas, the standing points and their facing, the tour stops). Names come from `scene.glb`'s node / mesh / material names (`scene_c\scene.gltf` without it); `<Project>\WebShip\rooms.json` renames, moves, hides or adds rooms (section 7). No `collision.glb`: `SKIP` (and a stale `rooms.json` is removed). Vol3 (BlendVol3): Living room 23 m², Kitchen & dining room 24 m², Bedroom 27 m², Balcony 4 m², 0.5 s. |
 | Lightmap denoise | `node Tools\three\denoise_lightmaps.mjs <Project>` (`npm run denoise -- <Project>`) | `--strength 1` `--no-dilate` `--radius 8` `--dry` `--glb f` `--restore`; measuring: `--no-guard`, `--guard-seam 1` (default; 0.6 = also keep seam-dominated entries), `--islands` \| `--no-islands` (default) | Step `denoise` of `export-all.ps1`, between `gltf` and `audit` (so the score is the denoised atlas). node finds `oidnDenoise.exe` (`$env:WEBSHIP_OIDN`, which must exist if set; else the newest `%LOCALAPPDATA%\WebShip\oidn-*\bin`; else PATH); without it the step only dilates the charts. intake.json `"web"` `denoise` `false`: no denoising, and a `scene.glb` an earlier run denoised is put back to the export (`--restore`). Keeps the export as `scene_raw.glb` (a re-run starts again from it, same bytes) and rewrites `scene.glb`; prints the noise per atlas before / after, the entries kept as baked by the guard, and `WEBSHIP_DENOISE PASS/FAIL` (the PASS line carries `kept N entries`). A FAIL marks the step, the next ones still run. Serre_GRP01 (4 atlases, 1-2k): about 6 s |
 | Lightmap audit | `node Tools\three\lightmap_audit.mjs <Project>` | `--glb f` `--out f` `--report f` `--worst 20` | Step `audit` of `export-all.ps1`, after `gltf`: reads the **uncompressed** `scene.glb` (not `scene_c`: compression re-encodes the lightmaps). Writes `lightmap_audit.json` and `WebShip\reports\bake_quality.md`; prints `WEBSHIP_LMAUDIT PASS/FAIL`. A FAIL marks the step but the next ones still run. How to read it: USER_GUIDE section 6.3 |
 | Light layers | `Tools\tm-step.ps1 -Project <dir> -Step bakelayers [-Quality Preview\|Medium\|High\|Production]` | not in `-Step all` | Light switches (section 8): per layer a copy + light state (`tm_layers.py`), a bake of `<Map>_Layer`, an export to `WebShip\three\layers\<id>` and `node extract_layer.mjs <Project> <id>`, then `extract_layer.mjs <Project> --finish` writes `scene_c\layers.json`. One `WEBSHIP_BAKELAYER PASS <id>` line per bake. 1 + groups (+ merged) bakes, + 1 per lighting scenario (`scenario_<id>`, section 8): at Production, plan the time. `compress.mjs` keeps `scene_c\layers` across a re-compress |
 | Compression | `node Tools\three\compress.mjs <Project>` | `--cap 2048 --normal-cap 1024 --color etc1s\|uastc --no-ktx --no-meshopt --out f` | Needs KTX-Software 4.4.2 at `%LOCALAPPDATA%\WebShip\KTX-Software-4.4.2`. Vol3: 141.6 → 65.3 MB, 34 s. |
 | Impostors | `node Tools\three\impostor_bake.mjs <Project>` | `--grid 8` `--cell 128` `--ss 2` `--max-species 24` `--min-worth 4000` `--min-radius 0.3` `--only id,id` `--png <dir>` (level 0 as PNG, for a look) `--survey` (the species table only) `--no-ktx` | Step `impostors` of `export-all.ps1`, after `compress`, **opt-in**: `-Only impostors`, or intake.json `"web"` `"impostors": true` to run it with every export. Needs Chrome + puppeteer-core (as `shots`) and KTX-Software. Groups the foliage meshes of `scene_c` into species, renders each in headless Chrome (`impostor_capture.js`, three's GLTFLoader) into an albedo and a normal + depth atlas, writes `scene_c\impostors\<id>_albedo.ktx2` / `_normal.ktx2` and `scene_c\impostors.json` (contract: VEGETATION.md "Plan item 7, export half"). Adds files only; compress re-creates `scene_c`, so re-run it after every compress. Prints `WEBSHIP_IMPOSTORS PASS/FAIL`. Serre_GRP01: 24 species, 18.7 MB, 45 s. The site step publishes them with `scene_c` |
+| Shots | `node Tools\three\tests\visual\shots.mjs <Project>` | `--stops N` `--params "..."` `--ua quest` `--out <dir>` `--ready-min 15` (env `WEBSHIP_SHOTS_READY_MIN`) | Step `shots` of `export-all.ps1`, last; needs Chrome + puppeteer-core. Serves the export with `serve.py`, opens the viewer once per view (the start, then each tour stop), waits until the viewer says it has finished loading (up to `--ready-min` minutes per view), then until the network is quiet, then 10 s, and saves `<view>.png` + `shots.json` in `three\shots\<date>\`. A view fails on a console error, an HTTP error, a failed request (with its reason, e.g. `net::ERR_CONNECTION_REFUSED`) or a viewer that never finished loading (`TIMEOUT the viewer was not ready after N min`). Prints `WEBSHIP_SHOTS PASS/FAIL` |
 | Scale check | `node Tools\three\scale_check.mjs <Project>` | `--glb f` (a single output, relative to `three\`) `--src f` (default `scene.glb`) `--tol 0.01` | Step `compress` of `export-all.ps1` runs it after the compression and FAILS the step on `WEBSHIP_SCALECHECK FAIL`: every named node's world box per material and every material's world triangle area, against `scene.glb`, within 1 %. Serre_GRP01: a few seconds |
 
 `WEBSHIP_MAP` (environment) picks the map; the default is the project's `GameDefaultMap`.
@@ -324,10 +323,10 @@ triangles, fps, position, probes), the debug keys below and the "n/a" options.
 | WASD, Shift, Space | Move, run, jump |
 | Tab | Walk / orbit |
 | E | Teleport where you look (walkable and room to stand only); double-click in orbit mode |
-| R | **Rooms** list (only when the export has rooms, `rooms.json`): one button per room, click = go there (fade, feet on the floor, facing the room); its last button is **Back to start**; R or Esc closes it. Without rooms, R goes back to the start |
+| R | Back to the start |
 | F | Pick up / drop what you look at (grabbables) |
 | T | All grabbed objects back in place |
-| V | Variant menu (releases the mouse; click a button). Tabs: **Rooms** (first, when there are rooms), Options, Tour, Lights, Scenes, **Glass** (tint presets), **Photo**, **Credits** (Sketchfab models: name, author, licence; only when `credits.json` exists) |
+| V | Variant menu (releases the mouse; click a button). Tabs: Options, Tour, Lights, Scenes, **Glass** (tint presets), **Photo**, **Credits** (Sketchfab models: name, author, licence; only when `credits.json` exists) |
 | X | Sound on / off (only when the scene has sounds; remembered in the browser as `localStorage['webship.sound']`). The menu (V) has the same switch on its **Sound** tab, also in VR |
 | K | Photo mode: a still of the current view as a PNG (default 3840 x 2160) + a share link with a QR code (section 8) |
 | 1 / 2 / 3 / 5 | Collision view: shaded / wireframe / walkable in green / normal colours |
@@ -352,13 +351,11 @@ desktop.
 | Turn | Right stick left / right = 45° snap (`?turn=smooth`: 120°/s smooth) | (turn your body) |
 | Grab | Grip within 10 cm of an object's bounds; release = drop | Pinch within 5 cm of an object's bounds; release = drop |
 | Menu | Left X toggles; point + trigger presses a button | Left pinch toggles; pinch on a button, or right ray + pinch |
-| Rooms | Menu, **Rooms** tab (the first one, the page the menu opens on): one button per room, the trigger goes there | Pinch on a room's button |
 | Photo | Menu, **Photo** tab, **Take photo**: a 2048 x 2048 still from the head pose; the panel says "Saved" and shows the share link as a QR code | the same |
 
 Pinch = thumb tip to index tip under **1.5 cm**; release over **3.0 cm** (same as `UWebShipHandInteraction`).
 Teleport targets must be walkable **and** have room to stand (`physics.teleportTarget` / `standProblem`), so the arc
-refuses ceilings, tables and roof tops. With rooms (`rooms.json`), the name of the room the arc lands in floats over the
-green ring while you aim. The first time VR starts in a browser, a note in front of you says how the menu opens (left X,
+refuses ceilings, tables and roof tops. The first time VR starts in a browser, a note in front of you says how the menu opens (left X,
 or a left-hand pinch) for 9 s (`localStorage['webship.menuHint']` remembers it was shown).
 
 **Comfort:** while the stick walks or smooth-turns you, a dark vignette closes in on the edges of the view (sharper
@@ -453,8 +450,6 @@ Combine with `&`, e.g. `?xrscale=0.8&mirrors=0`.
 | `vignette=<0..1>` | 0.85 | VR: comfort vignette strength while moving (0 = off) |
 | `tour=auto\|0\|<n>` | stops listed | `auto`: play the tour in a loop until any key, click or wheel (`dwell=<s>` per stop, default 8); `0`: no tour UI; `<n>`: open at stop n |
 | `dwell=<s>` | 8 | With `tour=auto`: seconds spent at each stop |
-| `rooms=0` | rooms listed | No Rooms list, no Rooms tab, no room name over the teleport arc (`rooms.json` is not fetched) |
-| `room=<id\|n>` | the start | Open in that room (its `id` in `rooms.json`, e.g. `bedroom-2`, or its number in the list, 1-based), no fade |
 | `audio=0` | sounds on | `0`: no ambient sounds (nothing is fetched or decoded) |
 | `fx=0\|rain\|snow\|rain,snow` | effects.json only | `0`: no particle effects. `rain` / `snow`: add the scene-wide weather around the visitor (Twinmotion keeps it in the scene settings, not as an actor: nothing exports it yet) |
 | `pos=x,y,z` / `dir=x,y,z` | start point | Camera position (placed on the floor) and look direction, glTF metres. Used for headless screenshots |
@@ -529,8 +524,7 @@ and the Lightmass bake already has the bounce and AO.
 | `quality.js` | Adaptive quality + perf HUD (Quest first): fixed foveation and pixel ratio follow the measured frame time; `?foveation=` `?adapt=` `?hz=` `?debug=1` |
 | `audio.js` | Ambient sounds (`audio/audio.json`): the pure `parseAudio` / `distanceModel` / `pickSupport`, and `createAudio` (one `THREE.AudioListener` on the camera, one `PositionalAudio` per emitter, one decoded buffer per file) |
 | `credits.js` | Credits page of the menu from `credits.json`: the pure `parseCredits` / `pageItems` (six entries a page, then More) and the page definition for `variants.setPage('credits', ...)`; no file or no entry = no tab |
-| `tour.js` | Guided tour from `tour.json`: keys 1-9 / N / P, the Tour page of the menu, `?tour=` `?dwell=`; the jump (`jumperFor`, one per viewer, shared with `rooms.js`) fades through black and places the visitor on the floor |
-| `rooms.js` | The Rooms list from `rooms.json`: the pure `parseRooms` / `decodeGrid` / `roomIndexAt` / `roomFromParam`, the R panel and the help box's list, the menu's Rooms tab (first), the room name over the VR teleport arc (`xr.setAimLabel`), the first-VR menu note; `?rooms=0`, `?room=` |
+| `tour.js` | Guided tour from `tour.json`: keys 1-9 / N / P, the Tour page of the menu, `?tour=` `?dwell=`; the jump (`jumperFor`, one per viewer) fades through black and places the visitor on the floor |
 | `pose.js` | Camera pose in the URL: the pure `?pos= ?yaw= ?pitch=` encode / decode and the photo share link (used by `main.js` and `photo.js`) |
 | `impostor_math.js` | Hemi-octahedral impostor maths shared by the bake and the viewer: direction <-> atlas cell, frame axes, blend weights, depth, the suggested switch distance; no imports |
 | `instance_clusters.js` | Splits one InstancedMesh's instances into spatial clusters (k-d or grid), carrying every per-instance attribute, with world bounds; no imports |
@@ -561,7 +555,6 @@ and the Lightmass bake already has the bounce and AO.
 | `blender_probes.py plan\|stamp <Project>` | Step `blenderprobes` (Docs/PLAN_BLENDER_BAKE.md L5): the job from intake.json, whether `probes_blender.json` is stale |
 | `score_regions.mjs <regions.json> <out> label=shot.png ...` | Region scores against a reference render (section 9, "Region scores"): whole frame, named regions, crops; `.json`, `.md` table, 2x crop sheet, side by side; `--ratio a/b` |
 | `view_shots.mjs <project> <views\|regions.json> <out> --variants "tag=params;..."` | Headless viewer shots from reference cameras for `score_regions.mjs`: one page load per variant, a shot per view, load time, MB downloaded, the probe list, GPU timer medians (`--frames`), `--serve` another checkout's viewer for a before / after |
-| `rooms_export.mjs <Project>` + `rooms_plan.mjs` | Step `rooms`: the floor sampled from `collision.glb` (`sampleFloor`, `sightFn`), the scene's objects from the glTF JSON (`objectsOf`), the check picture; `rooms_plan.mjs` is the pure half (segmentation, standing point, names, overrides, the grid), tested in `tests\rooms.test.mjs` |
 | `test_walk.mjs <Project> [collision\|collision_raw] [x,y,z]` | Headless walker test: settle, 16 directions x 8 s, wall-crossing check, teleport |
 | `compare_collision.mjs` | Gap between `collision.glb` and the unsimplified `collision_raw.glb` |
 | `package.json` | Same three / three-mesh-bvh versions as the CDN, plus glTF-Transform, meshoptimizer, sharp (tests and compression only) |
@@ -587,25 +580,6 @@ and the Lightmass bake already has the bounce and AO.
 - `walkable` = triangles facing up within 45° (includes roof tops and furniture tops; `standProblem` filters them).
 
 **`tour.json`** (`ws_tour.py`, optional, copied to the site): `{"stops": [...], "frame": "gltf-metres"}`. One stop per `CameraActor` (Twinmotion cameras keep their names, `"source": "camera"`; plus each Twinmotion image of the `.tm` that has no CameraActor of that name, from its pose track in the UE frame (cm, quaternion) through the same `to_gltf`, `"source": "tm"`, same scene check; a label starting with `_` is skipped), the PlayerStart first as `"Start"`: `name`, `position` (the EYE, metres), `direction` (unit forward vector), `fov` (horizontal degrees, informational: the viewer keeps its own), `order` (position in the list). Order = the label's trailing number (`Camera 2` before `Camera 10`), then labels without one. Same conversion as every export (`collision_export.to_gltf`). Fewer than two stops: no tour. A camera with no scene within 30 m, or no floor under its eye, is not a stop: it is listed under `skipped` (name, reason) and logged as `WEBSHIP_TOUR skipped:`.
-
-**`rooms.json`** (`rooms_export.mjs`, step `rooms`, optional, copied to the site): `{"version": 1, "frame": "gltf-metres",
-"rooms": [...], "grid": {...}, "stats": {...}}`. A room: `id` (a slug of its name: `kitchen`, `bedroom-2`), `name`,
-`kind` (`living`, `kitchen`, `dining`, `bedroom`, `bathroom`, `office`, `classroom`, `laundry`, `hall`, `terrace`,
-`garden`, `outside`, `room`), `area_m2`, `stand` (the FEET, metres: a point `physics.teleportTarget` accepts),
-`direction` (unit, horizontal: the facing on arrival), `floor_y` ([lowest, highest] floor of the room), `bounds`
-(`min` / `max`, x and z), `open` (true: most of it under the sky), `why` (the words that named it), `auto_name` (when
-the owner renamed it), `manual` (a room the owner added). The list is in the viewer's order: living spaces first,
-outdoors last (an override's `order` first). `grid`: `origin` ([x, z] of cell (0, 0)'s corner), `cell` (m), `w`, `h`,
-`layers` (one per floor depth, bottom up; each run-length coded `[value, run, value, run, ...]` over the `w x h` cells
-row by row, value = room index + 1, 0 = none): the viewer's lookup for the name over the teleport arc.
-
-**`<Project>\WebShip\rooms.json`** (the owner's, optional; read by the `rooms` step, not published): corrections applied
-after the automatic names, `{"rooms": [ ... ]}`, each entry picking a room by `"id"` (as the last export named it) or
-by `"at": [x, y, z]` (glTF metres, any point in the room: survives a re-segmentation), then any of `"name"`, `"stand"`
-([x, y, z], the feet), `"direction"`, `"order"` (a number: lower first), `"hide": true`. An `"at"` in no room, with a
-`"name"`, adds a room there (standing at `"at"`). Example: `{"rooms": [{"id": "balcony", "name": "Loggia"},
-{"at": [-5.2, 0, 1.1], "name": "Master bedroom"}, {"id": "room-1", "hide": true}]}`. The step's log lists what each
-entry did (or that it matched nothing).
 
 **`credits.json`** (`webship\credits.py`, written by `tm_intake` from the `.udatasmith` into `<Project>\WebShip\`, optional; `export-all.ps1` copies it next to `tour.json`, the site step into `scene\`): `{"credits": [{"name", "author", "licence" (CC BY, CC BY-SA...; an unknown slug as is), "slug", "url"?, "count"}]}`, one entry per author + model name (case-insensitive; `count` = placed copies), every licence listed. No Sketchfab props: no file, no Credits tab (the 404 is silent).
 
@@ -1087,35 +1061,11 @@ stops are listed in the help box (click = go); in VR a **Tour** tab in the varia
 Next (the menu follows the visitor after a jump). Autoplay (`?tour=auto`) waits the dwell after each *arrival*, loops,
 and stops on any key, click or wheel (and when a VR session starts).
 
-**Rooms (`rooms_export.mjs` + `rooms_plan.mjs`, `rooms.js`).** Found once at export, so the headset only reads a small
-JSON. *Floor:* a grid over `collision.glb` (10 cm; at most 450 cells along the longest side), a ray down each column
-keeping every walkable surface that is not inside a closed solid, with its free height (open sky = none). A surface with
-1.9 m over it is standable; the others (under a table or a bed, a wall's foot) belong to the room around them but are
-never stood on. *Walls:* two neighbouring cells join unless a horizontal ray between them is blocked both at 2.2 m (85 %
-of the free height under a low ceiling) **and** at 1.2 m; blocked only at 2.2 m is a door head when walls hold that line
-at both ends (a pendant lamp's ring is not). *Zones:* the joined standable floor; a zone lying 0.2-1.6 m over another
-floor (a bed, a table top), an open zone over another floor (a roof), or one no visitor can climb to is no room.
-*Rooms:* in each zone, the distance to the walls and door heads (furniture is not an edge) is a watershed field: its
-cores (at least 0.55 m from any edge, 0.8 m² or more) seed rooms, every cell goes to the core it reaches first, so a
-doorway (under 1.1 m, or any width under a door head) splits two rooms and an L-shaped room stays one. Pieces under 2 m²
-or with nowhere to stand go to their neighbour; whole zones under 2 m² (a closet) and strips under 0.8 m wide are
-dropped. *Open plans:* a room holding uses of two families (cooking: kitchen, dining; sitting: living; working;
-sleeping; washing) 3 m or more apart, 16 m² or more, is split between them (every cell to the use whose objects it
-reaches first). *Standing point:* the standable cell farthest from anything that is not standable floor of the room
-(then nearest its widest point) that `teleportTarget` accepts. *Facing:* towards what named the room (the kitchen
-units, the bed, the sofa), else what the nearest tour stop in the room looks at, else the longest open view (72 rays,
-judged over ±10°). *Names:* words of the node, mesh and material names of every object standing in the room (camelCase
-split and joined: `blackBoard` -> blackboard), weighted by the object's size (small decor counts little) and counted for
-at most two objects per word: oven / hob / fridge / sink with a kitchen -> **Kitchen**; bed -> **Bedroom**; sofa, TV,
-armchair -> **Living room**; bath, shower, toilet, WC -> **Bathroom**; desk -> **Office**; a blackboard -> **Classroom**;
-a table (not a coffee or bedside one) with two chairs -> **Dining room**; two strong uses in one room share the name
-(**Kitchen & dining room**, **Kitchen & living room**). A tour stop named with a room word ("Kitchen view") names its
-room. A room under a roof that sees a third of the horizon or more from its standing eye is a **Balcony** (20 m² or less)
-or a **Terrace**; one under the sky is a **Terrace** (60 m² or less), a **Garden** (plants, a lawn) or **Outside**; a
-narrow empty one (under 1.8 m wide, 15 m²) a **Hallway**; else **Room**. Two of a name are numbered, largest first
-(Bedroom 1, Bedroom 2; Room 1 always). *Viewer:* the jump is the tour's (`jumperFor`, a room is a stop whose eye is
-1.65 m over its standing point): fade, feet on the floor, level horizon, head over the target in VR; a room jump ends
-the tour's stop (its look goes back to the scene's). The menu follows the visitor after a jump.
+**Rooms (removed 2026-12-22).** WebShip 0.6 found rooms in `collision.glb` and listed them (R, the menu's Rooms tab,
+`rooms.json`). The segmentation was not stable: a 10 % change of grid gave 3 to 6 rooms on one flat, and one gallery gave
+1 to 32 rooms on seven machines. The step, the list and `rooms.json` are gone; the Blender probe placer keeps its own
+room finding, which only places reflection probes.
+
 
 **Particle effects (`particles.js`).** One system per `effects.json` entry (the water types add a second one: a
 splash where the jet lands, mist at the foot of a waterfall), each a single instanced quad batch (one draw call) whose
@@ -1323,10 +1273,6 @@ Classroom (`renderCam`, 1280x720, the C3 export, compared with the Cycles render
   `tests\test_veg_volume.py` (plan / stamp); Blender side: Tools/blender/README.md "Tests".
 
 - **Walker / collision:** `node Tools\three\test_walk.mjs <Project>`. PASS on Vol3 and SUITE_1.
-- **Rooms:** `tests\rooms.test.mjs` (synthetic floors: two rooms through a doorway, a wide doorway with and without a door
-  head, an L-shaped room, a closet dropped, a bed that is no room, the standing point and the teleport check, names from
-  object names, numbering, balconies, overrides, the grid round trip, the viewer's parsing, an open plan split by use).
-  On an export: `node Tools\three\rooms_export.mjs <Project> --png rooms.png` and look at the picture.
 - **Lightmap scorer:** `npm test` in `Tools\three` (`node --test tests/`) includes `tests\lightmap_audit.test.mjs`, which runs the
   scorer on a small fixture glb with known waste, black, noisy and blocky nodes. The bake audit rules have plain-Python tests on
   recorded facts (`Tests\test_bake_rules.py`, `test_bake_rules_scene.py`, `test_bake_budget.py`, `test_bake_uv.py`,

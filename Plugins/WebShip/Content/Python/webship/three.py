@@ -175,6 +175,16 @@ def checks(project_dir: str | None = None) -> list[dict]:
     return rows
 
 
+def _half_made_site(site: str) -> bool:
+    """A site make_site began and never marked (before 0.6.2 the marker was written last, so a copy that raised left
+    one): every entry is scene/, .git or a file of the viewer, and scene/ is there. Anything else is someone's folder."""
+    viewer = os.path.join(tools_dir(), "viewer")
+    ours = {n for n in os.listdir(viewer) if os.path.isfile(os.path.join(viewer, n))} | {"scene", ".git", "site.json",
+                                                                                        ".nojekyll"}
+    names = set(os.listdir(site))
+    return "scene" in names and names <= ours
+
+
 def make_site(project_dir: str, site_dir: str | None = None) -> dict:
     """Assemble the static site (viewer + scene/ + .nojekyll) for GitHub Pages. Never copies the uncompressed glb.
 
@@ -191,7 +201,7 @@ def make_site(project_dir: str, site_dir: str | None = None) -> dict:
                            "(scene.glb is too big for GitHub)")
     file_limit, site_limit = limits(project_dir)
     if os.path.isdir(site) and os.listdir(site):
-        if not os.path.isfile(os.path.join(site, ".webship-site")):
+        if not os.path.isfile(os.path.join(site, ".webship-site")) and not _half_made_site(site):
             raise RuntimeError(f"{site} is not empty and wasn't made by WebShip: pick another folder")
         for name in os.listdir(site):
             if name == ".git":
@@ -199,6 +209,11 @@ def make_site(project_dir: str, site_dir: str | None = None) -> dict:
             p = os.path.join(site, name)
             shutil.rmtree(p) if os.path.isdir(p) else os.remove(p)
     os.makedirs(os.path.join(site, "scene"), exist_ok=True)
+    # the ownership marker FIRST: written last, a copy that failed half-way left a folder WebShip no longer recognised,
+    # and the batch runner's retry stopped on "is not empty and wasn't made by WebShip" (G4 galerie, 2026-12-22).
+    # Rewritten with the date at the end.
+    with open(os.path.join(site, ".webship-site"), "w", encoding="utf-8") as f:
+        f.write(f"WebShip three.js site of {project_dir} (incomplete until this line is dated)\n")
 
     viewer = os.path.join(tools_dir(), "viewer")
     for name in os.listdir(viewer):
@@ -215,7 +230,10 @@ def make_site(project_dir: str, site_dir: str | None = None) -> dict:
             shutil.copy2(p, os.path.join(site, "scene", f))
             copied.append(f)
     for d in SCENE_DIRS:
-        if os.path.isfile(os.path.join(src, d, SCENE_DIR_MARKERS[d])):
+        # the folder itself too: probes_blender's marker (../probes_blender.json) exists without the folder when the
+        # probes were placed but not baked, and copytree then raised FileNotFoundError (G4 galerie, 7 machines,
+        # 2026-12-22)
+        if os.path.isdir(os.path.join(src, d)) and os.path.isfile(os.path.join(src, d, SCENE_DIR_MARKERS[d])):
             shutil.copytree(os.path.join(src, d), os.path.join(site, "scene", d))
             copied.append(d + "/")
     # the loading screen (viewer/loading.js): the title (intake.json "name") and the thumbnail when there is one

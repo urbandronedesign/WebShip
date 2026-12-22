@@ -24,7 +24,20 @@ OPTIONAL = [f["name"] for f in _PF["scene"]["files"] if not f.get("required")] +
     [f["name"] for f in _PF["page"]["files"]] + ["impostors.json", "layers.json", "audio.json"]
 
 
+class Server(http.server.ThreadingHTTPServer):
+    """The listen queue Python leaves at 5 (socketserver.TCPServer.request_queue_size) refused connections as soon as
+    the viewer's parallel fetches (scene_c/tex/*, the .bin parts, the probes) outran the thread starts: 334 of 507
+    texture GETs refused at 64 concurrent sockets (BlendPavilion, 2026-12-22), and the shots step logged REQFAIL on files
+    that were on disk on every view of a 142-file export (G4 galerie, 7 machines; Chrome retried them, so the PNGs looked
+    right). daemon_threads: a keep-alive connection left open never holds the process at exit."""
+    request_queue_size = 512
+    daemon_threads = True
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
+    # keep-alive (SimpleHTTPRequestHandler is HTTP/1.0: one TCP connection per file, hundreds per view, thousands per
+    # shots run, the Windows ERR_NO_BUFFER_SPACE flake shots.mjs used to retry); files and errors carry Content-Length
+    protocol_version = "HTTP/1.1"
     scene_dir = ""
     extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map,
                       ".js": "text/javascript", ".glb": "model/gltf-binary", ".json": "application/json",
@@ -88,7 +101,7 @@ def main():
     Handler.scene_dir = scene
     Handler.verbose = a.verbose
     try:
-        httpd = http.server.ThreadingHTTPServer(("127.0.0.1", a.port), functools.partial(Handler, directory=VIEWER))
+        httpd = Server(("127.0.0.1", a.port), functools.partial(Handler, directory=VIEWER))
     except OSError:
         sys.exit(f"WebShip: port {a.port} is already in use (another preview window still open?). Close it and retry.")
     print(f"WebShip viewer running:  http://127.0.0.1:{a.port}/\n"

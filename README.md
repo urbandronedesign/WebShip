@@ -28,7 +28,7 @@ Tools\tm-step.ps1 -Project E:\UE5Projects\MyScene -Step all
 ```
 
 `-Step all` runs plan, optimize, materials, lighting, start, vr, ship and bake. It skips the bake when the scene got
-dynamic lighting (exteriors). It stops at the first step that fails; resume with `-From <step>`. Each step can also
+dynamic lighting (`exterior_mode` `dynamic`). It stops at the first step that fails; resume with `-From <step>`. Each step can also
 be run on its own, with a report in `<Project>\WebShip\reports\`. Details: [Docs/USER_GUIDE.md](Docs/USER_GUIDE.md), section 6.
 
 ## Install

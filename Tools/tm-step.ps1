@@ -11,7 +11,7 @@
     optimize   zones, LODs, Nanite fallback for huge meshes, instancing, vegetation culling   (webship\prep.py)
     materials  Twinmotion master materials -> WebShip masters                                 (webship\materials.py)
     impostors  vegetation: textured cards as the last LOD of every plant of 5,000+ triangles  (webship\impostors.py)
-    lighting   post-process, sun/sky (exteriors: dynamic, no bake), bake volume (interiors)  (webship\lighting.py)
+    lighting   post-process, sun/sky (baked; intake lighting exterior_mode dynamic: no bake), bake volume  (webship\lighting.py)
                intake.json "lighting": {"hdri": true} = HDRI sky dome + sky light (baked only; webship\hdri.py)
     bake       interiors only: Lightmass bake, CPU, Production (30+ min); -Quality Preview|Medium|High|Production overrides
                GPU FIRST (bake, testbake, bakelayers): intake.json "lighting" "backend" absent or "auto" = GPU Lightmass

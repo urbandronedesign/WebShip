@@ -1,5 +1,6 @@
 // Visual regression gate, step 1: screenshots of an exported map in headless Chrome.
 //   node tests/visual/shots.mjs <Project> [--out <dir>] [--port 8962] [--stops N] [--params "post=ssr&fill=0"] [--ua quest|<string>]
+//        [--ready-min 15]  (each view waits for the viewer's window.__ready up to that long; env WEBSHIP_SHOTS_READY_MIN)
 // Serves the export with serve.py (the engine Python, started and killed here), loads the viewer once per view
 // (the start view, then each stop of <Project>/WebShip/three/tour.json), 1280x720, and writes <view>.png + shots.json
 // (seconds, draw calls, triangles, exposure, console errors per view). The first view lets the viewer measure its
@@ -22,10 +23,12 @@ const OPTIONAL = optionalRegex();
 export const QUEST_UA = 'Mozilla/5.0 (X11; Linux x86_64; Quest 3) AppleWebKit/537.36 (KHTML, like Gecko) OculusBrowser/37.0.0.0 SamsungBrowser/4.0 Chrome/132.0.0.0 VR Safari/537.36';
 
 export function parseArgs(argv) {
-  const o = { project: null, out: null, port: 8962, stops: Infinity, params: '', ua: null };
+  const o = { project: null, out: null, port: 8962, stops: Infinity, params: '', ua: null,
+              readyMin: Number(process.env.WEBSHIP_SHOTS_READY_MIN) || 15 };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--out') o.out = argv[++i];
+    else if (a === '--ready-min') o.readyMin = Number(argv[++i]);
     else if (a === '--port') o.port = Number(argv[++i]);
     else if (a === '--stops') o.stops = Number(argv[++i]);
     else if (a === '--params') o.params = argv[++i].replace(/^[?&]/, '');
@@ -109,7 +112,11 @@ export async function main(argv) {
   let browser;
   try {
     await waitPort(o.port);
-    browser = await puppeteer.launch({ executablePath: chrome, headless: 'new', userDataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'ws-shots-')),
+    // protocolTimeout ABOVE the ready wait: waitForFunction is ONE CDP call (Runtime.callFunctionOn) that stays open until
+    // the predicate holds, and puppeteer's default protocol timeout (180 s) ended it first on a slow load: "Runtime
+    // .callFunctionOn timed out. Increase the 'protocolTimeout'..." (G4 galerie, RTX 4080 SUPER, 2026-12-22)
+    const readyMs = o.readyMin * 60000;
+    browser = await puppeteer.launch({ protocolTimeout: readyMs + 120000, executablePath: chrome, headless: 'new', userDataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'ws-shots-')),
       args: ['--use-angle=d3d11', '--ignore-gpu-blocklist', '--enable-gpu-rasterization', `--window-size=${W},${H}`, '--no-sandbox'] });
     const results = []; let exposure = null;
     // one view; the caller retries once when a request failed at the socket level (Windows ERR_NO_BUFFER_SPACE under the
@@ -126,18 +133,33 @@ export async function main(argv) {
       page.on('console', m => { if (m.type() === 'error' && !/status of 404/.test(m.text())) errors.push(m.text()); });
       page.on('response', r => { if (r.status() >= 400 && !/favicon\.ico$/.test(r.url()) && !OPTIONAL.test(new URL(r.url()).pathname)) errors.push(`HTTP ${r.status()} ${r.url()}`); });
       page.on('pageerror', e => errors.push('PAGEERROR ' + e.message));
-      page.on('requestfailed', r => errors.push('REQFAIL ' + r.url()));
+      // only while the view is being made: page.close() aborts whatever the viewer still loads (net::ERR_ABORTED), which
+      // is not a failure of the export. The reason goes with the URL.
+      let shooting = true;
+      page.on('requestfailed', r => { if (shooting) errors.push(`REQFAIL ${r.url()} (${(r.failure() || {}).errorText || '?'})`); });
       // wind=0, fx=0: the foliage sway and the particles move with time, so two shots of the same export differed on
       // every palm frond (SSIM 0.96 on Serre, 0.99 without them); --params can turn them back on for a look
       let url = `http://127.0.0.1:${o.port}/?debug=0&wind=0&fx=0${v.query}`;
       if (exposure != null) url += `&exposure=${exposure}`;
       if (o.params) url += '&' + o.params;
       await page.goto(url, { waitUntil: 'load', timeout: 120000 });
+      // the viewer's own end of loading (main.js window.__ready: scene, lightmaps, probes, tour, rooms), then the network
+      // quiet, then the settle. It used to wait for "more than 2 children in the scene" + a fixed 10 s: a 159 MB export
+      // (142 files) was still downloading at 16 s, page.close() aborted it and every view failed with REQFAIL on files
+      // that were on disk, probes.json included, which the viewer asks for only once the scene is in (G4 galerie,
+      // 2026-12-22). The PNGs of such a run were shots of a half-loaded viewer.
+      const t1 = Date.now();
       try {
-        await page.waitForFunction(() => window.__app && window.__app.scene && window.__app.scene.children.length > 2, { timeout: 240000 });
-        await sleep(8000);                               // probes, exposure, particles (the smoke script's wait) ...
-        await sleep(2000);                               // ... + 2 s
-      } catch (e) { errors.push('TIMEOUT waiting for the scene: ' + e.message); }
+        // an uncaught error stops the viewer before __ready: end the wait there instead of after --ready-min
+        const crashed = new Promise((_, rej) => page.once('pageerror', e => rej(new Error('the viewer threw: ' + e.message))));
+        crashed.catch(() => {});
+        await Promise.race([page.waitForFunction('window.__ready === true', { timeout: readyMs, polling: 500 }), crashed]);
+        await page.waitForNetworkIdle({ idleTime: 1000, timeout: 120000 }).catch(() => {});
+        await sleep(10000);                              // probes, exposure, particles (the smoke script's wait)
+      } catch (e) {
+        errors.push(`TIMEOUT the viewer was not ready after ${((Date.now() - t1) / 60000).toFixed(1)} min ` +
+                    `(--ready-min ${o.readyMin}, env WEBSHIP_SHOTS_READY_MIN): ${e.message}`);
+      }
       const info = await page.evaluate(() => {
         const r = window.__app && window.__app.renderer;
         return { calls: r ? r.info.render.calls : null, tris: r ? r.info.render.triangles : null, exposure: r ? r.toneMappingExposure : null };
@@ -146,6 +168,7 @@ export async function main(argv) {
       // the VR button is page chrome whose position races its own setTimeout (it moved between two runs of one export)
       await page.addStyleTag({ content: 'body > button { visibility: hidden !important }' });
       await page.screenshot({ path: path.join(out, file) });
+      shooting = false;
       await page.close();
       const r = { view: file.replace(/\.png$/, ''), seconds: +((Date.now() - t0) / 1000).toFixed(1), calls: info.calls, tris: info.tris,
         exposure: info.exposure != null ? +info.exposure.toFixed(4) : null, errors: errors.slice(0, 20) };

@@ -1,4 +1,4 @@
-"""Twinmotion intake, step 6: lighting for web + Quest (exteriors dynamic, interiors baked) (ports of the Vol3 / webproject lighting scripts, plus
+"""Twinmotion intake, step 6: lighting for web + Quest (baked; exterior_mode dynamic keeps an open-air scene unbaked) (ports of the Vol3 / webproject lighting scripts, plus
 what an exterior from Twinmotion needs: Twinmotion's sun and sky don't export).
 
 setup(world) — one undo transaction, then saves:
@@ -32,7 +32,7 @@ SKY_SPHERE = "/Engine/EngineSky/BP_Sky_Sphere.BP_Sky_Sphere_C"
 DEFAULTS = {
     "sun_pitch": -40.0, "sun_yaw": 135.0, "sun_intensity": 3.14, "sky_intensity": 1.0,
     "exposure_bias": 0.0,
-    "exterior_mode": "dynamic",       # exteriors: "dynamic" (Movable sun/sky, no bake) or "baked"
+    "exterior_mode": "baked",         # exteriors: "baked" (owner, 2026-12-22) or "dynamic" (Movable sun/sky, no bake)
     "dynamic_shadow_m": 150.0,
     "exterior_lightmass": {"static_lighting_level_scale": 1.0, "indirect_lighting_quality": 2.0,
                            "indirect_lighting_smoothness": 0.9, "num_indirect_lighting_bounces": 3,
@@ -695,6 +695,16 @@ def sky_turn_args(cfg) -> dict:
             "twinmotion_angle": None if tm is None else float(tm)}
 
 
+def lighting_mode(profile_mode, kind: str, cfg) -> str:
+    """"dynamic" (Movable sun and sky, nothing to bake) or "baked". The profile's "lighting" decides (every profile
+    bakes since 2026-12-22: owner, exteriors and large sites too); an open-air scene (kind "exterior") stays dynamic when
+    intake "lighting" "exterior_mode" is "dynamic", which beats the profile: the default is "baked", so that value can
+    only be the user's. Without a profile, the same key decides for an exterior. Pure."""
+    if kind == "exterior" and cfg.get("exterior_mode") == "dynamic":
+        return "dynamic"
+    return "dynamic" if profile_mode == "dynamic" else "baked"
+
+
 def hdri_applies(cfg, dynamic: bool) -> bool:
     """Whether the lighting step puts an HDRI sky on the map: any configured "hdri" (a preset's, the user's, the
     Twinmotion scene's), baked or dynamic. On the dynamic path (exteriors) the dome, the sky light cubemap, the sun aim and
@@ -919,7 +929,9 @@ def setup(world=None) -> dict:
             mode = p.get("lighting")
             kind = "interior" if profile in ("interior", "product") else "exterior"
             report.append(f"scene profile {profile}: lighting {mode}")
-        if (mode == "dynamic") or (mode is None and kind == "exterior" and cfg["exterior_mode"] == "dynamic"):
+        if lighting_mode(mode, kind, cfg) == "dynamic":
+            if mode != "dynamic":
+                report.append("intake lighting exterior_mode dynamic: no bake (Movable sun and sky)")
             src = dynamic_sky_source(bsky, hdri_applies(cfg, dynamic=True))
             if src == "blender":                       # keep_blender_sun + Blender's world: its sky, as on the baked path
                 # with its dome: an exterior SEES its sky (lights_export copies the dome's .hdr as the viewer's sky.hdr;

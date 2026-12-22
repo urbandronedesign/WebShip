@@ -1,7 +1,7 @@
 {
   "name": "large_site",
-  "description": "Exterior where people move over hundreds of metres (campus, master plan, long road). Like exterior, with a bigger play zone and harder far-scenery cuts.",
-  "lighting": "dynamic",
+  "description": "Exterior where people move over hundreds of metres (campus, master plan, long road). Like exterior (baked lighting; owner, 2026-12-22), with a bigger play zone and harder far-scenery cuts.",
+  "lighting": "baked",
   "zones": {"play_margin_m": 50.0, "mid_radius_m": 800.0},
   "budgets": {
     "quest": {"triangles": 1000000, "draw_calls": 400, "texture_mpix": 250.0},

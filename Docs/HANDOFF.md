@@ -3,6 +3,34 @@
 Read this first when resuming. The approved plan is in [PLAN.md](PLAN.md). Background knowledge from the earlier
 manual work is in `E:\UE5Projects\webproject\RUNBOOK.md` (§1–13) and `E:\UE5Projects\webproject\CLAUDE.md`.
 
+## G4 galerie batch report, 2026-12-22: the web stage fixed, Rooms removed, every profile bakes (uncommitted)
+
+A tester ran one Blender scene (G4 galerie, 159 MB compressed, 142 files) on 7 machines with 0.6.1: bake PASS
+everywhere, web stage FAIL everywhere. Fixed, each reproduced first:
+- **site** crashed on `three\probes_blender` when blenderprobes placed but did not bake: the dir's marker
+  `../probes_blender.json` sits BESIDE it, `isfile(dir/../x)` is True on Windows with no dir (same in Node: path.join
+  folds it). three.py make_site + publish_files.mjs copyScene check the folder itself. The `.webship-site` marker is
+  written FIRST now (a crash left an unmarked folder and the retry refused it); `_half_made_site` accepts a 0.6.1
+  leftover (only scene/, .git and viewer files). Tests: test_three_publish.py, publish_files.test.mjs.
+- **shots REQFAIL**: serve.py = ThreadingHTTPServer with Python's listen backlog 5 and HTTP/1.0 (a connection per
+  file): 334/507 texture GETs refused at 64 concurrent sockets; Chrome retried, PNGs looked right. Now backlog 512,
+  HTTP/1.1 keep-alive, daemon threads: 507/507 at 6, 64, 256 sockets. REQFAIL lines carry the errorText now.
+- **shots protocolTimeout**: waitForFunction is one CDP call; 240 s wait > puppeteer's 180 s protocol timeout. shots
+  waits for the viewer's `window.__ready` (`--ready-min`, default 15, env WEBSHIP_SHOTS_READY_MIN), protocolTimeout
+  above it, a pageerror ends the wait, then network idle, then 10 s.
+- **denoise/audit FAIL on dynamic lighting**: fb996e2 wrote the skips but never set `$dynamicLit`. Set in export-all
+  from steps.lighting_setup.kind "exterior-dynamic", EXCEPT lighting.baker "cycles" (BlendPavilion: Unreal-dynamic with
+  10302 Cycles lightmapped nodes, audited).
+- **Every profile bakes** (owner): exterior + large_site "lighting" "baked", DEFAULTS exterior_mode "baked".
+  `lighting.lighting_mode()`: intake "lighting" "exterior_mode": "dynamic" keeps an open-air scene unbaked and beats the
+  profile. Docs (manuals EN/FR, USER_GUIDE, READMEs) say so.
+- **Rooms REMOVED** (owner, after measurement): same input = same rooms, but a 10 % cell change gave 3-6 rooms on
+  BlendVol3 (4 real), a 5 cm grid shift split the living room, the cell came from the scene bounds; G4 gave 1-32 on 7
+  machines. Gone: rooms_export.mjs, rooms_plan.mjs, viewer/rooms.js, tests/rooms.test.mjs, the export step, rooms.json
+  in publish_files, the R list / VR Rooms tab (R = back to start again, checked). The VR menu hint moved to
+  viewer/menu_hint.js. The Blender probe placer keeps its own room flood (probes only).
+- Not fixed: the profile guesser took the gallery (12 lamps) for an exterior; with exteriors baked it matters less.
+
 ## Installer, 2026-12-20: Twinmotion 2027.1, Blender latest, Get-WebShip.ps1, the WebShip tile (uncommitted)
 
 The owner asked the installation script to install Twinmotion 2027 (2027.1, released 2026-12-15), Unreal 5.9, WebShip and

@@ -8,8 +8,8 @@
 //                pinch on a menu button = press; right pinch elsewhere = aim teleport (shoulder-to-knuckle ray),
 //                release = teleport; left pinch elsewhere = menu on/off.
 // Teleport targets go through physics.js teleportTarget (walkable triangle + room to stand), so ceilings, lamp
-// shades and furniture tops are refused. While aiming, the room the arc lands in is named over the ring (setAimLabel,
-// rooms.js).
+// shades and furniture tops are refused. setAimLabel(fn) can name the place the arc lands in over the ring
+// (the Rooms list did, until its removal on 2026-12-22; no caller today).
 // The player is `rig` (local-floor reference space: rig.position = the floor under the visitor).
 import * as THREE from 'three';
 import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js';
@@ -104,7 +104,7 @@ export function createXR(ctx, opts = {}) {
   cross.visible = false;
   scene.add(arc, ring, cross);
   let aimTarget = null, aimWasOk = false;
-  // the name of the room the arc lands in (rooms.js setAimLabel: point -> text | null), a label over the ring that faces
+  // a name for the place the arc lands in (setAimLabel: point -> text | null; no caller since the Rooms list went), a label over the ring that faces
   // the visitor; redrawn only when the text changes. Seen over everything (depthTest off): a wall must not hide it.
   let aimLabelFn = null, aimText = '';
   const labelCanvas = document.createElement('canvas');

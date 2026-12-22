@@ -441,6 +441,17 @@ def test_a_preset_sky_reaches_a_dynamic_exterior():
     bl = {"per_watt": 0.5, "world": {"kind": "hdri", "hdri": "garden_nosun.hdr", "strength": 1.0, "rotation_deg": -256.0}}
     got = run({"preset": "day", "hdri": day["hdri"], "keep_blender_sun": True}, bl)
     assert got[0] == ("apply", "garden_nosun.hdr", False) and got[-1][0] == "dynamic", got
+    # the mode (owner 2026-12-22: every profile bakes, exterior_mode dynamic is the way out for an open-air scene)
+    base = dict(lighting.DEFAULTS)
+    assert base["exterior_mode"] == "baked"
+    assert lighting.lighting_mode("baked", "exterior", base) == "baked"
+    assert lighting.lighting_mode(None, "exterior", base) == "baked"                  # no profile: an exterior bakes
+    assert lighting.lighting_mode("baked", "exterior", {**base, "exterior_mode": "dynamic"}) == "dynamic"
+    assert lighting.lighting_mode("baked", "interior", {**base, "exterior_mode": "dynamic"}) == "baked"
+    assert lighting.lighting_mode("dynamic", "exterior", base) == "dynamic"          # a profile of one's own still can
+    for name in ("interior", "product", "exterior", "large_site"):
+        prof = json.loads((PY.parents[1] / "Templates" / "Profiles" / f"{name}.json").read_text(encoding="utf-8-sig"))
+        assert prof["lighting"] == "baked", name
     assert lighting.dynamic_sky_source(None, True) == "hdri" and lighting.dynamic_sky_source(None, False) == "engine"
     assert lighting.dynamic_sky_source({"kind": "hdri"}, False) == "blender"
     # the visible dome for Blender's world: an image yes (seen through the windows), a colour or black no; BOTH paths

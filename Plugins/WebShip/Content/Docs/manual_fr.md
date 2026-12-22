@@ -298,14 +298,14 @@ C:\WebShip\Tools\tm-step.ps1 -Project D:\Projects\MyScene -Step all
 | **Start** | Le point de départ, sous une caméra Twinmotion ou à l'endroit le plus dégagé du sol |
 | **VR** | Le mode de jeu Quest et la zone de téléportation |
 | **Ship** | Une copie optimisée de la map pour les builds, seulement si vous travaillez avec des objets séparés (chapitre 13, `prep_stage`) |
-| **Bake** et **Bake report** | Le précalcul de l'éclairage et son compte rendu (intérieurs ; les extérieurs ont un éclairage dynamique, sans bake) |
+| **Bake** et **Bake report** | Le précalcul de l'éclairage et son compte rendu (tous les types de scène) |
 
 `all` s'arrête à la première étape en échec ; corrigez le problème puis reprenez avec `-From <étape>`. Un intérieur
 demande environ 30 à 45 minutes, l'essentiel pour le bake.
 
 **Le type de scène.** Si WebShip se trompe, fixez-le vous-même dans `intake.json` : `"profile": "interior"` et
-`"profile_source": "user"`, puis relancez l'étape Plan. Un extérieur reçoit un éclairage dynamique (sans bake) ;
-indiquez `"profile": "interior"` pour précalculer un site classé en extérieur.
+`"profile_source": "user"`, puis relancez l'étape Plan. Tous les types de scène sont précalculés. Pour garder une scène en plein air sans
+bake (soleil et ciel dynamiques), ajoutez `"exterior_mode": "dynamic"` sous `"lighting"`.
 
 **Contrôlez le rendu** dans l'éditeur : dans l'Outliner, clic droit sur une caméra Twinmotion ▸ **Pilot**.
 

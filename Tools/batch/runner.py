@@ -400,7 +400,7 @@ class Runner:
             if ps.data["scene"].get("triangles"):
                 notes.append(f"{ps.data['scene']['triangles']:,} triangles placed")
         elif s == "prepare":
-            # The profile decides the lighting (exterior = dynamic, nothing baked). A guess the job did not confirm is
+            # The profile decides the lighting (every profile bakes; exterior_mode dynamic does not). A guess the job did not confirm is
             # said loudly: the first end-to-end batch (Serre, 2026-12-12) was guessed "exterior" and silently not baked.
             pdir = Path(ps.data.get("project_dir") or self.ctx.projects_root / ps.name)
             intake = read_json(pdir / "WebShip" / "intake.json", {}) or {}

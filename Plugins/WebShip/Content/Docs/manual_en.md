@@ -285,14 +285,14 @@ C:\WebShip\Tools\tm-step.ps1 -Project D:\Projects\MyScene -Step all
 | **Start** | The player start, below a Twinmotion camera or on the most open floor spot |
 | **VR** | The Quest game mode and teleport area |
 | **Ship** | An optimised copy of the map for builds, only when you edit with separate objects (chapter 13, `prep_stage`) |
-| **Bake** and **Bake report** | The light bake and its summary (interiors; exteriors get dynamic light, no bake) |
+| **Bake** and **Bake report** | The light bake and its summary (every scene type) |
 
 `all` stops at the first step that fails; fix the problem, then resume with `-From <step>`. An interior takes about
 30 to 45 minutes, most of it the bake.
 
 **The scene type.** If WebShip guesses wrong, set it yourself in `intake.json`: `"profile": "interior"` and
-`"profile_source": "user"`, then run the Plan step again. An exterior gets dynamic light (no bake); set
-`"profile": "interior"` to bake a site that was typed as an exterior.
+`"profile_source": "user"`, then run the Plan step again. Every scene type is baked. To keep an open-air scene unbaked
+(dynamic sun and sky), add `"exterior_mode": "dynamic"` under `"lighting"`.
 
 **Check the look** in the editor: in the Outliner, right-click a Twinmotion camera ▸ **Pilot**.
 
@@ -1326,7 +1326,7 @@ C:\WebShip\Tools\batch\webship-batch.ps1 watch
 | `export` | The Twinmotion driver turns the `.tm` into a `.udatasmith`. Skipped when the job gives a `.udatasmith` |
 | `import` | Scene check, new project in `projects_root`, headless import |
 | `prepare` | The job's `profile` and `intake` go into `WebShip\intake.json`, then the `tm-step.ps1` steps up to the bake (`ship` only with `"prep_stage": "edit"`) |
-| `bake` | `tm-step.ps1` bake and bakereport; a test bake and its gate first when `lighting.bake_gate` is `measured`. Skipped for dynamic lighting (exteriors) |
+| `bake` | `tm-step.ps1` bake and bakereport; a test bake and its gate first when `lighting.bake_gate` is `measured`. Skipped for dynamic lighting (`exterior_mode` `dynamic`) |
 | `web` | `export-all.ps1`, then the site folder (`<Project>\Saved\WebShip\Three-Site`) |
 | `app` | The Quest app folder; the APK too where Docker has the `w2n` container (chapter 10). Without it, the stage passes with the note "APK not packed" |
 | `publish` | Off. Putting a site on GitHub Pages stays a person's decision; it runs your `publish_command` only when the job sets `"publish": "site"` |

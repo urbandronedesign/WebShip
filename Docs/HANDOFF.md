@@ -3,6 +3,19 @@
 Read this first when resuming. The approved plan is in [PLAN.md](PLAN.md). Background knowledge from the earlier
 manual work is in `E:\UE5Projects\webproject\RUNBOOK.md` (§1–13) and `E:\UE5Projects\webproject\CLAUDE.md`.
 
+## Twinmotion version read from the install, 2026-12-22 night (uncommitted, after 0.6.3)
+
+AN-5090-1 "had no 2027.1" for two days: the Launcher had updated C:\Program Files\Epic Games\Twinmotion2026.2 IN PLACE
+to 2027.1 on 2026-12-20 (Twinmotion.log AppVersion="2027.1.0"; no Launcher manifests on this PC, per-user Launcher).
+Every install carries `Twinmotion\Binaries\Win64\StaticConfig\online.cloudpublishing` = "2027.1.0" (the exe and
+Build.version do not: engine 5.8.4 CL 61585418). Install-WebShip.ps1 (Get-TwinmotionVersion), machine_report.py
+(twinmotion_folder_version, also for the machine.json exe hint) and Copy-Twinmotion.ps1 read it first, then the
+Launcher's list, then the folder name. -CheckOnly here: WEBSHIP_INSTALL PASS, Twinmotion 2027.1 OK. Consequence: the
+.tm export line now WARNs "no driver profile for 2027.1"; machine.json still pins twinmotion_version 2026.2, so
+driver.py drives the 2027.1 app with the 2026.2 step table, as it has since 2026-12-20 unnoticed. **Open: calibrate a
+2027.1 profile, or confirm the 2026.2 table still matches 2027.1's UI.** Twinmotion's MCP server (localhost:8100/mcp,
+this build) is an alternative to UI driving worth evaluating.
+
 ## Installer self-test isolated, 2026-12-22 evening (uncommitted, after 0.6.2)
 
 0.6.2 installed on AN-5090-1 (`Install-WebShip.ps1 -Update -SelfTest`, elevated, from the git checkout): steps 1-8 OK

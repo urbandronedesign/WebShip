@@ -67,7 +67,12 @@ function Invoke-Robocopy([string] $From, [string] $To, [string[]] $Mode) {
 
 if ($Action -eq "Publish") {
     if (-not (Test-Path -LiteralPath (Join-Path $Folder $ExeRel))) { throw "no Twinmotion in $Folder (no $ExeRel)" }
-    if (-not $Version) { $Version = [regex]::Match((Split-Path -Leaf $Folder), "\d{4}\.\d+").Value }
+    if (-not $Version) {
+        # the install's own version file (the Launcher updates in place: a folder named 2026.2 can hold 2027.1)
+        $vf = Join-Path $Folder "Twinmotion\Binaries\Win64\StaticConfig\online.cloudpublishing"
+        $vm = if (Test-Path -LiteralPath $vf) { [regex]::Match([string](Get-Content -LiteralPath $vf -TotalCount 1), "^\s*(\d{4}\.\d+)") } else { $null }
+        $Version = if ($vm -and $vm.Success) { $vm.Groups[1].Value } else { [regex]::Match((Split-Path -Leaf $Folder), "\d{4}\.\d+").Value }
+    }
     $src = Get-TreeSize $Folder
     Write-Host ("   publishing Twinmotion {0}: {1} files, {2:N1} GB, {3} -> {4} ..." -f $Version, $src.Files, ($src.Bytes / 1GB), $Folder, $Share)
     Invoke-Robocopy $Folder $Share @("/MIR", "/XF", "share.json")

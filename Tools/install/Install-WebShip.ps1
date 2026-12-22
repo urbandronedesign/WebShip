@@ -288,19 +288,32 @@ function Get-LauncherInstalls {
     if ($dat) { return @($dat.InstallationList | Where-Object { $_.InstallLocation }) } else { return @() }
 }
 
+function Get-TwinmotionVersion([string] $Folder, [string] $Fallback) {
+    # The version an install REALLY is: the one-line file every install carries (StaticConfig\online.cloudpublishing,
+    # "2027.1.0"), else $Fallback (the Launcher's list, the folder name). The folder name is no proof: the Launcher
+    # updates an install in place, and on 2026-12-22 C:\Program Files\Epic Games\Twinmotion2026.2 held 2027.1, so this
+    # script said "2027.1 not installed" on a PC running it. Same rule as webship\machine_report.py.
+    $f = Join-Path $Folder "Twinmotion\Binaries\Win64\StaticConfig\online.cloudpublishing"
+    if (Test-Path -LiteralPath $f) {
+        $m = [regex]::Match([string](Get-Content -LiteralPath $f -TotalCount 1 -ErrorAction SilentlyContinue), "^\s*(\d{4}\.\d+)")
+        if ($m.Success) { return $m.Groups[1].Value }
+    }
+    return $Fallback
+}
+
 function Get-TwinmotionInstalls {
     # Every Twinmotion with its editor exe, newest first: the Launcher's list, then <Program Files>\Epic Games\Twinmotion*
     $found = @()
     foreach ($i in Get-LauncherInstalls) {
         if ((Split-Path -Leaf $i.InstallLocation) -like "Twinmotion*") {
-            $found += [pscustomobject]@{ Folder = $i.InstallLocation; Version = [regex]::Match([string]$i.AppVersion, "\d{4}\.\d+").Value }
+            $found += [pscustomobject]@{ Folder = $i.InstallLocation; Version = (Get-TwinmotionVersion $i.InstallLocation ([regex]::Match([string]$i.AppVersion, "\d{4}\.\d+").Value)) }
         }
     }
     foreach ($root in @("$PF\Epic Games", $PF)) {
         if (-not (Test-Path -LiteralPath $root)) { continue }
         foreach ($d in @(Get-ChildItem -LiteralPath $root -Directory -Filter "Twinmotion*" -ErrorAction SilentlyContinue)) {
             if (-not ($found | Where-Object { $_.Folder -eq $d.FullName })) {
-                $found += [pscustomobject]@{ Folder = $d.FullName; Version = [regex]::Match($d.Name, "\d{4}\.\d+").Value }
+                $found += [pscustomobject]@{ Folder = $d.FullName; Version = (Get-TwinmotionVersion $d.FullName ([regex]::Match($d.Name, "\d{4}\.\d+").Value)) }
             }
         }
     }

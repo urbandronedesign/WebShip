@@ -240,6 +240,18 @@ def test_report():
               and len(mr.all_twinmotion(None, str(tmp / "nodat.dat"), [str(tmp / "pf")])) == 2)
         import shutil as _sh
         _sh.rmtree(tmp / "pf" / "Epic Games" / "Twinmotion2027.1")
+        # the Launcher updates in place: a folder named 2026.2 holding 2027.1 is 2027.1 (its version file says so)
+        vf = tm / "StaticConfig"
+        vf.mkdir()
+        (vf / "online.cloudpublishing").write_text("2027.1.0")
+        inplace = mr.find_twinmotion(None, str(tmp / "nodat.dat"), [str(tmp / "pf")])
+        check("find_twinmotion: version file beats the folder name", inplace and inplace["version"] == "2027.1", str(inplace))
+        hinted = mr.all_twinmotion(str(tm / "TwinmotionCookedEditor-Win64-Shipping.exe"), str(tmp / "nodat.dat"), [])
+        check("all_twinmotion: machine.json exe hint reads the version file too", hinted and hinted[0]["version"] == "2027.1", str(hinted))
+        repin = mr.collect(s, run=fake_run, launcher_dat=str(tmp / "nodat.dat"), program_roots=[str(tmp / "pf")])
+        byin = {c["name"]: c for c in repin["checks"]}
+        check("report: 2027.1 updated in place in a 2026.2 folder -> required line OK", byin["Twinmotion 2027.1 (required)"]["status"] == "ok")
+        _sh.rmtree(vf)
         check("report: GPU, driver, VRAM", by["NVIDIA GPU"]["status"] == "ok" and "24564 MB" in by["NVIDIA GPU"]["detail"] and "561.09" in by["NVIDIA GPU"]["detail"])
         check("report: Node 22 ok", rep["versions"]["node"] == "22.1.0" and by["Node.js"]["status"] == "ok")
         check("report: engine plugin older than toolkit warns", by["WebShip engine plugin"]["status"] == "warn" and "-Update" in by["WebShip engine plugin"]["detail"])

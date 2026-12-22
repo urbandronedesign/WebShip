@@ -82,6 +82,22 @@ def find_twinmotion(exe_hint: str | None = None, launcher_dat: str | None = None
     return found[0] if found else None
 
 
+TM_VERSION_FILE = ("Twinmotion", "Binaries", "Win64", "StaticConfig", "online.cloudpublishing")
+
+
+def twinmotion_folder_version(folder: Path) -> str | None:
+    """The version an install really is ("2027.1"), from the one-line file every install carries
+    (Twinmotion/Binaries/Win64/StaticConfig/online.cloudpublishing, "2027.1.0"); None when it is not there.
+    The folder name is no proof: the Epic Games Launcher updates an install IN PLACE, so on AN-5090-1 (2026-12-22)
+    C:\\Program Files\\Epic Games\\Twinmotion2026.2 held 2027.1 (Twinmotion's own log: AppVersion="2027.1.0")."""
+    try:
+        text = Path(folder).joinpath(*TM_VERSION_FILE).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    m = re.match(r"\s*(\d{4}\.\d+)", text)
+    return m.group(1) if m else None
+
+
 def all_twinmotion(exe_hint: str | None = None, launcher_dat: str | None = None, roots: list[str] | None = None) -> list[dict]:
     """Every installed Twinmotion as {exe, version, folder}, newest first: machine.json's twinmotion_exe, the Epic
     launcher's list of installs (LauncherInstalled.dat), the standard folders."""
@@ -93,6 +109,8 @@ def all_twinmotion(exe_hint: str | None = None, launcher_dat: str | None = None,
             exe = next(iter(sorted(folder.glob("**/TwinmotionCookedEditor-Win64-Shipping.exe"))), None) if folder.is_dir() else None
         if exe is None:
             return
+        # the install's own version file first, then the Launcher's list, then the folder name
+        version = twinmotion_folder_version(folder) or version
         if not version:
             m = re.search(r"(\d{4}\.\d+)", folder.name)
             version = m.group(1) if m else None
@@ -100,7 +118,9 @@ def all_twinmotion(exe_hint: str | None = None, launcher_dat: str | None = None,
 
     if exe_hint and Path(exe_hint).is_file():
         m = re.search(r"Twinmotion(\d{4}\.\d+)", exe_hint)
-        found.append({"exe": exe_hint, "version": m.group(1) if m else None, "folder": str(Path(exe_hint).parent)})
+        hint_parents = Path(exe_hint).parents          # <folder>\Twinmotion\Binaries\Win64\<exe>
+        real = twinmotion_folder_version(hint_parents[3]) if len(hint_parents) > 3 else None
+        found.append({"exe": exe_hint, "version": real or (m.group(1) if m else None), "folder": str(Path(exe_hint).parent)})
     dat = Path(launcher_dat or os.path.join(os.environ.get("ProgramData", r"C:\ProgramData"), "Epic",
                                             "UnrealEngineLauncher", "LauncherInstalled.dat"))
     d = _read_json(dat) or {}

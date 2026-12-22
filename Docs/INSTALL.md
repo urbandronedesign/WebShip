@@ -125,7 +125,9 @@ exports it to three.js, and checks that the export passed and carries the backdr
 the same steps, so the results compare. It takes a few minutes; a GPU bake opens an editor window that closes itself.
 The result is `<DataRoot>\machines\selftest\<computer>\selftest.json` (bake backend, minutes per step, export steps,
 sizes) and the line `WEBSHIP_SELFTEST PASS` or `FAIL`. The machine report gets a **Machine self-test** line (WARN when
-never run, FAIL when it failed) and the fleet page a **selftest** column. `-Serve` opens the export in the browser after
+never run, FAIL when it failed) and the fleet page a **selftest** column. Under `Install-WebShip.ps1 -SelfTest` the test
+runs in its own hidden console and its output, shown as it comes, is also kept in `selftest-run.log` next to
+`selftest.json`: if the test is stopped or crashes, the install still ends, with a FAIL that points to that log. `-Serve` opens the export in the browser after
 a PASS; `-Quality Medium|High|Production` bakes at another quality.
 
 **The machine report.** `<DataRoot>\machines\<computer>.html` (and `.json`) lists this PC's versions (WebShip,

@@ -309,6 +309,8 @@ def collect(settings: dict | None = None, engine_dir: str | None = None, run=Non
                              "bakes and exports the template's scene"))
     else:
         bk = st.get("backend")
+        if isinstance(bk, dict) and isinstance(bk.get("bake"), dict):
+            bk = bk["bake"]        # self-tests before 0.6.3 stored intake.json's bake_backend whole: {"bake": {...}}
         used = (bk.get("used") if isinstance(bk, dict) else bk) or "?"
         mins = (st.get("steps") or {})
         detail = (f"{st.get('date', '?')}: bake {(mins.get('bake') or {}).get('minutes', '?')} min ({used}), export "

@@ -141,7 +141,8 @@ if ($res.steps.bake.ok) {
 
 # ---------------------------------------------------------------- 5. result
 $intake = Read-Json $intakeFile
-if ($intake -and $intake.bake_backend) { $res.backend = $intake.bake_backend }
+# intake.json keeps the backend per step: bake_backend.bake {requested, chosen, used, ...}
+if ($intake -and $intake.bake_backend) { $res.backend = $(if ($intake.bake_backend.bake) { $intake.bake_backend.bake } else { $intake.bake_backend }) }
 $ex = Read-Json (Join-Path $Project "WebShip\three\export.json")
 if ($ex) {
     $steps = [ordered]@{}

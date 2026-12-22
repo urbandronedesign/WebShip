@@ -806,13 +806,39 @@ if ($SelfTest) {
     if ($CheckOnly) { Say OK "Machine self-test" "skipped in -CheckOnly (a real run bakes and exports the template's scene)" }
     elseif (-not $ueOk) { Say FAIL "Machine self-test" "no Unreal Engine 5.9: nothing to test with" }
     else {
-        $prev = $ErrorActionPreference; $ErrorActionPreference = "Continue"
-        $tout = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $tst -EngineDir $EngineDir 2>&1 | ForEach-Object { "$_" })
-        $tExit = $LASTEXITCODE
-        $ErrorActionPreference = $prev
-        $tout | ForEach-Object { Write-Host "   $_" -ForegroundColor DarkGray }
+        # The test runs in its OWN hidden console, its output in a log file shown here as it comes. 0.6.2 ran it in this
+        # console: on 2026-12-22 the whole elevated install (this script, the test, the export) vanished one second
+        # after an export editor exited, no error, no crash event, no result line: a console control event reaches
+        # every process of a console, and the test's output, held back until its end, was lost with it. Its own
+        # console keeps this script alive whatever happens in there, and the log (outside the test project, which the
+        # next test deletes) keeps the evidence.
+        $tDir = Join-Path $MachinesDir "selftest\$HostName"
+        New-Item -ItemType Directory -Force $tDir | Out-Null
+        $tLog = Join-Path $tDir "selftest-run.log"
+        Remove-Item -LiteralPath $tLog, "$tLog.err" -Force -ErrorAction SilentlyContinue
+        Write-Host "   log: $tLog" -ForegroundColor DarkGray
+        $tp = Start-Process powershell.exe -WindowStyle Hidden -PassThru `
+            -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$tst`"", "-EngineDir", "`"$EngineDir`"") `
+            -RedirectStandardOutput $tLog -RedirectStandardError "$tLog.err"
+        $null = $tp.Handle                     # without a handle taken now, ExitCode reads empty once it has exited
+        $shown = 0
+        $tout = @()
+        while ($true) {
+            $done = $tp.HasExited
+            if (Test-Path -LiteralPath $tLog) {
+                $tout = @(Get-Content -LiteralPath $tLog -ErrorAction SilentlyContinue)
+                for (; $shown -lt $tout.Count; $shown++) { Write-Host "   $($tout[$shown])" -ForegroundColor DarkGray }
+            }
+            if ($done) { break }
+            Start-Sleep -Seconds 2
+        }
+        $tp.WaitForExit()
+        $tExit = $tp.ExitCode
+        $tErr = @(Get-Content -LiteralPath "$tLog.err" -ErrorAction SilentlyContinue | Where-Object { $_.Trim() })
+        $tErr | ForEach-Object { Write-Host "   $_" -ForegroundColor DarkGray }
         $tLine = ($tout | Where-Object { $_ -match "^WEBSHIP_SELFTEST" } | Select-Object -Last 1)
-        if ($tExit -eq 0) { Say OK "Machine self-test" ("$tLine" -replace "^WEBSHIP_SELFTEST PASS:?\s*", "") }
+        if (-not $tLine) { Say FAIL "Machine self-test" "ended with no result line (exit code $tExit): the test was stopped or crashed, see $tLog" }
+        elseif ($tExit -eq 0) { Say OK "Machine self-test" ("$tLine" -replace "^WEBSHIP_SELFTEST PASS:?\s*", "") }
         else { Say FAIL "Machine self-test" ("$tLine" -replace "^WEBSHIP_SELFTEST FAIL:?\s*", "") }
         # the report written in step 8 predates the test: write it again with the result in it
         $doctor = Join-Path $pluginSrc "Content\Python\webship\doctor.py"

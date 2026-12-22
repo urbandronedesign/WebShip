@@ -3,6 +3,23 @@
 Read this first when resuming. The approved plan is in [PLAN.md](PLAN.md). Background knowledge from the earlier
 manual work is in `E:\UE5Projects\webproject\RUNBOOK.md` (§1–13) and `E:\UE5Projects\webproject\CLAUDE.md`.
 
+## Installer self-test isolated, 2026-12-22 evening (uncommitted, after 0.6.2)
+
+0.6.2 installed on AN-5090-1 (`Install-WebShip.ps1 -Update -SelfTest`, elevated, from the git checkout): steps 1-8 OK
+(only FAIL: Twinmotion 2027.1 missing). Step 9 vanished: the installer, the self-test and export-all all ended at
+16:48:12, one second after the gltf export editor exited. No error, no Application crash event; the Windows PowerShell
+log shows the installer + self-test engines stopped and export-all with no stop event = a console control event (Ctrl+C,
+Ctrl+Break or close) reaching every process of that console. Cause NOT found: the self-test deleted the run's logs at
+the next run, an unelevated rerun and a fresh-console rerun both PASS, an elevated rerun was declined at UAC. A window
+closed by hand is not ruled out. Fix (cause-independent): step 9 starts the test in its OWN hidden console
+(Start-Process -WindowStyle Hidden, stdout/stderr to `<DataRoot>\machines\selftest\<host>\selftest-run.log`), streams
+the log while it runs, and reports `FAIL ... ended with no result line ... see selftest-run.log` when the test dies.
+Verified with a harness running the exact step-9 block in a fresh console: PASS (own conhost, streamed), and the test
+tree killed mid-export -> the FAIL line, installer carried on, no editor left. Also fixed: the bake backend printed
+`(?)` / `@{bake=}`: intake.json keeps it as `bake_backend.bake.used` (Test-WebShipMachine + machine_report read it).
+**Still to do: one elevated `-SelfTest` run on a tester PC** to see whether the vanish repeats there (now it would
+leave a log and a FAIL).
+
 ## G4 galerie batch report, 2026-12-22: the web stage fixed, Rooms removed, every profile bakes (uncommitted)
 
 A tester ran one Blender scene (G4 galerie, 159 MB compressed, 142 files) on 7 machines with 0.6.1: bake PASS

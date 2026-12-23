@@ -176,15 +176,32 @@ def ensure_project(projects: Path, name: str, app_name: str, cpp: bool = False) 
 
 def copy_twinmotion_assets(udatasmith: Path, project_dir: Path) -> None:
     """Twinmotion writes Unreal assets the .udatasmith refers to into <export root>/Content/Twinmotion (/Game/Twinmotion).
-    When the export root isn't the project itself, copy that folder into the project's Content first."""
+    When the export root isn't the project itself, copy that folder into the project's Content first. Only what is new
+    or changed: with a scene already in the project, the open editor holds some of these shared files, and Windows
+    refuses to write over them (WinError 32) even with the same bytes."""
+    import filecmp
     import shutil
     src = udatasmith.parent / "Content" / "Twinmotion"
     dst = project_dir / "Content" / "Twinmotion"
     if not src.is_dir() or src.resolve() == dst.resolve():
         return
-    files = sum(1 for p in src.rglob("*") if p.is_file())
-    say(f"Copying Twinmotion assets ({files} files) to {dst} ...")
-    shutil.copytree(src, dst, dirs_exist_ok=True)
+    todo = []
+    for p in (p for p in src.rglob("*") if p.is_file()):
+        q = dst / p.relative_to(src)
+        if not (q.is_file() and filecmp.cmp(p, q, shallow=False)):
+            todo.append((p, q))
+    say(f"Copying Twinmotion assets ({len(todo)} new or changed files) to {dst} ...")
+    kept = []
+    for p, q in todo:
+        q.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            shutil.copy2(p, q)
+        except PermissionError:
+            if not q.is_file():
+                raise
+            kept.append(q.relative_to(dst).as_posix())       # open in Unreal: the project's own version stays
+    if kept:
+        say(f"  {len(kept)} kept as they are in the project, Unreal has them open: {', '.join(kept[:5])}")
 
 
 def run_import(uproject: Path, udatasmith: Path, name: str) -> dict:

@@ -261,7 +261,8 @@ Au lieu de l'import ci-dessus, vous pouvez partir d'un projet vide déjà régl�
    - **Import Twinmotion project into this project...** choisit un fichier `.tm`. WebShip l'exporte **tout seul** depuis
      Twinmotion, dans une fenêtre de console à part, puis importe le résultat ici. Enregistrez votre scène et fermez
      Twinmotion avant, et ne touchez pas à la souris pendant qu'il clique (environ une minute). Il travaille sur une
-     copie de votre `.tm`.
+     copie de votre `.tm`. Recommencez après une modification : la scène arrive dans une nouvelle map (`<nom>_2`),
+     l'ancienne reste.
    - **Import Datasmith file into this project...** choisit un fichier `.udatasmith` déjà exporté. Gardez ses dossiers
      `_Assets` et `Content` à côté.
 

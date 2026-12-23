@@ -52,6 +52,41 @@ def main():
         check("mark_done: fresh false + source", m["fresh"] is False and m["first_import"] == "x.udatasmith")
         check("after first import: no welcome", fr.on_startup() is False)
 
+        # the Twinmotion export from the menu: not beside an open Twinmotion, never into a folder that holds an export
+        exports = proj / "WebShip" / "twinmotion_export"
+        tm = str(tmp / "My Scene.tm")
+        from webship import machine, tmfile
+        with mock.patch.dict(sys.modules, {"webship.menu": fake_menu}), \
+             mock.patch.object(webship, "menu", fake_menu, create=True), \
+             mock.patch.object(machine, "load", lambda *a, **k: {"engine_dir": "E"}), \
+             mock.patch.object(machine, "engine_python", lambda d: "python.exe"), \
+             mock.patch.object(fr, "pick_file", return_value=tm) as pick, \
+             mock.patch.object(fr.subprocess, "Popen") as popen:
+            said.clear()
+            with mock.patch.object(tmfile, "twinmotion_running", lambda: True):
+                check("Twinmotion open: said before the file dialog, nothing started", fr.import_twinmotion_here() is False
+                      and said[0][0] == "error" and "close Twinmotion" in said[0][1] and not pick.called and not popen.called)
+            outs = []
+            with mock.patch.object(tmfile, "twinmotion_running", lambda: False):
+                for _ in range(3):
+                    check("menu export starts", fr.import_twinmotion_here() is True)
+                    out = Path(popen.call_args.args[0][6])
+                    outs.append(out.name)
+                    (out / "My_Scene.udatasmith").write_text("x", encoding="utf-8")
+                    fr._W["tick"] = None
+            check("same scene again: a new folder each time", outs == ["My_Scene", "My_Scene_2", "My_Scene_3"], str(outs))
+        shutil.rmtree(exports)
+
+        taken = {"/Game/Maps/Gallery", "/Game/Maps/Gallery_2"}
+        u.EditorAssetLibrary.does_asset_exist.side_effect = lambda p: p in taken
+        fake_intake = mock.MagicMock()
+        with mock.patch.object(fr, "_tm_intake", lambda: fake_intake), mock.patch.object(fr, "_say", lambda *a: None), \
+             mock.patch.object(fr, "mark_done", lambda s: None):
+            fr.import_datasmith_here("E:/x/Gallery.udatasmith")
+            fr.import_datasmith_here("E:/x/Other.udatasmith")
+        check("a scene imported again gets a new map name", [c.kwargs["name"] for c in
+              fake_intake.import_into_project.call_args_list] == ["Gallery_3", "Other"])
+
         # the watch loop: nothing until the result file, then an import of the driver's udatasmith
         res = tmp / "out" / "_driver" / "driver.json"
         fr._W.update(result=str(res), tm="a.tm", out=str(tmp / "out"), started=__import__("time").time(), next=0.0, tick="T")
@@ -73,6 +108,28 @@ def main():
 
         # tm_intake.import_into_project: an existing project, a stand-in importer
         import tm_intake
+        src, dst = tmp / "ex" / "Content" / "Twinmotion", tmp / "P2" / "Content" / "Twinmotion"
+        for d, same, changed in ((src, "a", "new"), (dst, "a", "old")):
+            d.mkdir(parents=True)
+            (d / "same.uasset").write_text(same)
+            (d / "changed.uasset").write_text(changed)
+            (d / "open.uasset").write_text(changed)
+        (src / "Sub").mkdir()
+        (src / "Sub" / "added.uasset").write_text("x")
+        copied, real = [], shutil.copy2
+
+        def copy2(p, q):
+            copied.append(Path(q).name)
+            if Path(q).name == "open.uasset":
+                raise PermissionError(13, "in use")
+            return real(p, q)
+        with mock.patch.object(shutil, "copy2", copy2):
+            tm_intake.copy_twinmotion_assets(tmp / "ex" / "s.udatasmith", tmp / "P2")
+        check("shared assets: only new or changed files are copied", sorted(copied) == ["added.uasset", "changed.uasset", "open.uasset"]
+              and (dst / "changed.uasset").read_text() == "new" and (dst / "Sub" / "added.uasset").is_file(), str(copied))
+        check("shared assets: one Unreal holds open stays, the import goes on", (dst / "open.uasset").read_text() == "old")
+        shutil.rmtree(tmp / "ex")
+        shutil.rmtree(tmp / "P2")
         fx = ROOT / "Tests" / "fixtures" / "tm_driver"
         uds = next(fx.rglob("*.udatasmith"))
         seen = []

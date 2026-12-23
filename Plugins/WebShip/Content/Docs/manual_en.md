@@ -248,7 +248,8 @@ Instead of the intake above, you can start from an empty project that is already
 4. Bring the scene into **this** project, from **WebShip ▸ Setup**:
    - **Import Twinmotion project into this project...** picks a `.tm` file. WebShip exports it **by itself** from
      Twinmotion, in a console window of its own, then imports the result here. Save your scene and close Twinmotion
-     first, and leave the mouse alone while it clicks (about a minute). It works on a copy of your `.tm`.
+     first, and leave the mouse alone while it clicks (about a minute). It works on a copy of your `.tm`. Do it again
+     after a change: the scene comes in as a new map (`<name>_2`), the earlier one stays.
    - **Import Datasmith file into this project...** picks a `.udatasmith` file you already exported. Keep its
      `_Assets` and `Content` folders next to it.
 

@@ -59,7 +59,7 @@ It downloads the latest release toolkit from GitHub, checks its SHA-256 (the dig
 `SHA256SUMS.txt`), unblocks and unzips it to `C:\WebShip` (`-Dest` for another place), then runs the installer below. A
 toolkit already there is kept when it is the same version and **renamed** to `C:\WebShip-<version>-<date>` when it is
 older (never deleted; the installer then runs with `-Update`). A git checkout there is never touched. `-Tag
-v0.6.5-ue5.9.0` takes a given release, `-NoInstall` only downloads. It passes `-Role`, `-DataRoot`, `-ProjectsRoot`,
+v0.6.6-ue5.9.0` takes a given release, `-NoInstall` only downloads. It passes `-Role`, `-DataRoot`, `-ProjectsRoot`,
 `-UnrealInstaller`, `-TwinmotionInstaller`, `-WaitForEpic`, `-SkipWinget` and `-SkipEpic` on to the installer.
 
 **With the toolkit already unzipped** (steps 1-3 of "By hand" below: download, **unblock**, unzip to a short path such as
@@ -150,7 +150,7 @@ The same steps, in the same order.
    Right-click the zip ▸ **Properties** ▸ tick **Unblock** ▸ **OK**, or in PowerShell:
 
    ```powershell
-   Unblock-File "$env:USERPROFILE\Downloads\WebShip-0.6.5-UE5.9.0-Toolkit.zip"
+   Unblock-File "$env:USERPROFILE\Downloads\WebShip-0.6.6-UE5.9.0-Toolkit.zip"
    ```
 
 3. **Unzip it** to a short path that you'll keep. The zip holds one `WebShip` folder: extracted to `C:\`, it gives
@@ -182,7 +182,7 @@ The same steps, in the same order.
 8. **Step 4, the engine plugin:** copy `C:\WebShip\Plugins\WebShip` to
    `C:\Program Files\Epic Games\UE_5.9\Engine\Plugins\Marketplace\WebShip` (administrator; skip it when
    `Plugins\WebShip\Binaries\Win64` is empty). Create a file `.webship-version` in the copy holding the plugin's
-   version (the `VersionName` in `WebShip.uplugin`, for example `0.6.5`).
+   version (the `VersionName` in `WebShip.uplugin`, for example `0.6.6`).
 9. **Step 5, the viewer tools:** `powershell -ExecutionPolicy Bypass -File C:\WebShip\Tools\setup-pc.ps1`. It checks
    Node.js and Chrome, and installs the three.js packages, KTX-Software 4.4.2 and Open Image Denoise 2.5.1 (SHA-256
    checked, unpacked into `%LOCALAPPDATA%\WebShip`, nothing added to the system). Each line says OK, WARN or FAIL. It ends

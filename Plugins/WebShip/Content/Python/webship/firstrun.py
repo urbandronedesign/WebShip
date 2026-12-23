@@ -17,6 +17,7 @@ drives Twinmotion for minutes; the editor watches the driver's result file on a 
 
 from __future__ import annotations
 
+import glob
 import json
 import os
 import subprocess
@@ -116,11 +117,14 @@ def import_datasmith_here(path: str | None = None, tm: str | None = None) -> boo
     path = path or pick_file("WebShip: a Datasmith file to import into this project", "Datasmith (*.udatasmith)|*.udatasmith")
     if not path:
         return False
+    from webship import tmfile
+    # the same scene imported again after a change: a new map (<name>_2), the earlier one stays
+    name = _unique_map(tmfile.project_name_for(tm or path))[0].rsplit("/", 1)[-1]
     with unreal.ScopedSlowTask(1, "WebShip: importing the scene into this project") as task:
         task.make_dialog(False)
         task.enter_progress_frame(1, os.path.basename(path))
         try:
-            _tm_intake().import_into_project(_uproject(), path, tm=tm, importer=_editor_importer)
+            _tm_intake().import_into_project(_uproject(), path, tm=tm, importer=_editor_importer, name=name)
         except Exception as e:  # noqa: BLE001 - say it, never crash the editor
             unreal.log_error(f"WebShip: import failed: {e!r}")
             _say("error", f"The import failed: {e}")
@@ -140,18 +144,33 @@ def import_datasmith_here(path: str | None = None, tm: str | None = None) -> boo
     return True
 
 
+def _export_folder(root: str, name: str) -> str:
+    """The first folder of this scene without an export in it: the driver never writes over one, so exporting the
+    same .tm again after a change goes to <name>_2, _3..."""
+    n, taken = name, 1
+    while glob.glob(os.path.join(glob.escape(os.path.join(root, n)), "*.udatasmith")):
+        taken += 1
+        n = f"{name}_{taken}"
+    return os.path.join(root, n)
+
+
 def import_twinmotion_here() -> bool:
     """Pick a .tm; the driver exports it from Twinmotion in its own window (no click; assisted if a step fails); the
     editor imports the result when the driver writes it (a Slate tick watches the file)."""
     if _W["tick"] is not None:
         _say("warning", "A Twinmotion export is already running for this project.")
         return False
+    from webship import tmfile
+    if tmfile.twinmotion_running():
+        _say("error", "Twinmotion is open. Save your scene, close Twinmotion, then choose this again: WebShip starts "
+                      "Twinmotion itself, on a copy of your scene.")
+        return False
     tm = pick_file("WebShip: a Twinmotion project to import into this project", "Twinmotion (*.tm)|*.tm")
     if not tm:
         return False
     from webship import machine, menu
     name = os.path.splitext(os.path.basename(tm))[0].replace(" ", "_")
-    out = os.path.join(_project_dir(), "WebShip", "twinmotion_export", name)
+    out = _export_folder(os.path.join(_project_dir(), "WebShip", "twinmotion_export"), name)
     os.makedirs(out, exist_ok=True)
     result = os.path.join(out, "_driver", "driver.json")
     if os.path.isfile(result):
@@ -162,8 +181,8 @@ def import_twinmotion_here() -> bool:
                      creationflags=subprocess.CREATE_NEW_CONSOLE)
     _W.update(kind="twinmotion", result=result, tm=tm, out=out, started=time.time(), next=0.0)
     _W["tick"] = unreal.register_slate_post_tick_callback(_watch)
-    _say("info", "Twinmotion is exporting your project in its own window (a few minutes; leave the mouse alone while "
-                 "it clicks). The scene is imported here when the export is done.")
+    _say("info", "Leave the mouse and keyboard alone until Twinmotion shows its export window (a minute or so). "
+                 "The scene is imported here when the export is done.")
     return True
 
 

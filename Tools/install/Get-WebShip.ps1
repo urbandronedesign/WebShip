@@ -20,7 +20,7 @@
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File .\Get-WebShip.ps1
   powershell -ExecutionPolicy Bypass -File .\Get-WebShip.ps1 -WaitForEpic 240
-  powershell -ExecutionPolicy Bypass -File .\Get-WebShip.ps1 -Tag v0.6.4-ue5.9.0 -Dest D:\WebShip -NoInstall
+  powershell -ExecutionPolicy Bypass -File .\Get-WebShip.ps1 -Tag v0.6.5-ue5.9.0 -Dest D:\WebShip -NoInstall
 #>
 [CmdletBinding()]
 param(

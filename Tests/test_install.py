@@ -6,6 +6,7 @@ Run: python Tests/test_install.py
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -159,6 +160,36 @@ def test_versions_and_tile():
           and "SHA256SUMS.txt" in g and ".git" in g)
 
 
+def test_update_guards():
+    """The update never waits on a plugin DLL an open Unreal holds, and the toolkit has every script the panel starts."""
+    src = (INSTALL / "Install-WebShip.ps1").read_text(encoding="utf-8-sig")
+    named = re.search(r"\$missing = @\(([^)]*)\)", src)
+    names = re.findall(r'"([^"]+)"', named.group(1)) if named else []
+    check("the installer checks the scripts the panel's buttons start", "prepare.ps1" in names and "three\\export-all.ps1" in names, str(names))
+    check("and this toolkit has them", names and all((ROOT / "Tools" / n).is_file() for n in names))
+    copies = [ln for ln in src.splitlines() if "& robocopy" in ln and "/MIR" in ln and " /L " not in ln]
+    check("every robocopy that writes has a retry limit", len(copies) == 3 and all("/R:" in ln and "/W:" in ln for ln in copies), str(copies))
+    fn = re.search(r"(?ms)^function Get-OpenEditors \{.*?^\}", src).group(0)
+    with tempfile.TemporaryDirectory() as tmp:
+        ours, other = Path(tmp) / "UE" / "Engine", Path(tmp) / "UE_old" / "Engine"
+        exe = ours / "Binaries" / "Win64" / "UnrealEditor.exe"           # a stand-in editor: ping under its name
+        exe.parent.mkdir(parents=True)
+        shutil.copyfile(Path(os.environ["SystemRoot"]) / "System32" / "PING.EXE", exe)
+
+        def ask(engine):
+            r = subprocess.run(["powershell.exe", "-NoProfile", "-Command", f"$EngineDir = '{engine}'\n{fn}\n"
+                                "'[' + ((Get-OpenEditors) -join ',') + ']'"], capture_output=True, text=True)
+            return r.stdout.strip()
+        p = subprocess.Popen([str(exe), "-n", "60", "127.0.0.1"], stdout=subprocess.DEVNULL)
+        try:
+            check("an editor open from this engine is found", str(p.pid) in ask(ours), ask(ours))
+            check("one from another engine is not", str(p.pid) not in ask(other), ask(other))
+        finally:
+            p.kill()
+            p.wait()
+        check("closed: nothing found", ask(ours) == "[]", ask(ours))
+
+
 def test_copy_twinmotion():
     """Copy-Twinmotion.ps1 on temp folders: publish (no .egstore, share.json), install (checked, adds never deletes,
     marker), a share changed after publishing refused. No admin, no Program Files, no prerequisites, no shortcut."""
@@ -299,7 +330,7 @@ def test_machine_cli():
 
 
 def main():
-    for t in (test_parse, test_versions_and_tile, test_copy_twinmotion, test_machine_ps1, test_scripts_use_machine_json, test_report, test_machine_cli, test_check_only):
+    for t in (test_parse, test_versions_and_tile, test_update_guards, test_copy_twinmotion, test_machine_ps1, test_scripts_use_machine_json, test_report, test_machine_cli, test_check_only):
         t()
     print("PASS" if not FAILS else "FAIL: " + ", ".join(FAILS))
     return 1 if FAILS else 0

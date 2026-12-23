@@ -124,6 +124,12 @@ function Say([string] $State, [string] $What, [string] $Detail = "") {
 
 function Step([string] $Title) { Write-Host ""; Write-Host "== $Title" -ForegroundColor White }
 
+# The editors running from this engine: they keep the engine plugin's DLL open, so it cannot be replaced.
+function Get-OpenEditors {
+    $bin = (Join-Path $EngineDir "Binaries\Win64").TrimEnd('\') + "\"
+    @(Get-Process -Name "UnrealEditor", "UnrealEditor-Cmd" -ErrorAction SilentlyContinue |
+        Where-Object { -not $_.Path -or $_.Path.StartsWith($bin, [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { $_.Id })
+}
 function Test-Writable([string]$Dir) {
     # A real write test, not an administrator test: a Launcher install often lets the user write into the engine
     # folder, and an elevated shell is then not needed (nor wanted: files written as admin stay admin-owned).
@@ -607,7 +613,10 @@ $wsps = Join-Path $Toolkit "Tools\webship.ps1"
 $pluginSrc = Join-Path $Toolkit "Plugins\WebShip"
 $tkVersion = $null
 if (Test-Path -LiteralPath (Join-Path $pluginSrc "WebShip.uplugin")) { $tkVersion = (Get-JsonFile (Join-Path $pluginSrc "WebShip.uplugin")).VersionName }
-if (Test-Path -LiteralPath $wsps) { Say OK "Toolkit" "$Toolkit (version $tkVersion)" }
+# the scripts the WebShip panel's buttons start: an engine-installed plugin finds them here (machine.json webship_root)
+$missing = @("tm-step.ps1", "prepare.ps1", "three\export-all.ps1") | Where-Object { -not (Test-Path -LiteralPath (Join-Path $Toolkit "Tools\$_")) }
+if ((Test-Path -LiteralPath $wsps) -and $missing.Count -gt 0) { Say FAIL "Toolkit" "$Toolkit is incomplete (no Tools\$($missing -join ', no Tools\')): the WebShip panel's buttons need them. Unzip the toolkit again" }
+elseif (Test-Path -LiteralPath $wsps) { Say OK "Toolkit" "$Toolkit (version $tkVersion)" }
 else { Say FAIL "Toolkit" "$wsps not found: unzip the WebShip toolkit and run this script from its Tools\install folder, or pass -WebShipRoot" }
 
 # ---------------------------------------------------------------- 4. engine plugin + template
@@ -655,10 +664,12 @@ if (-not (Test-Path -LiteralPath $dll)) {
 
     if ($needCopy) {
         if ($CheckOnly) { Say WARN "Engine plugin" "$reason (a real run copies it to $pluginDst)" }
+        elseif ($open = Get-OpenEditors) { Say FAIL "Engine plugin" "${reason}, but Unreal is open (pid $($open -join ', ')) and holds the plugin's files: close every Unreal window, then run this again" }
         elseif (-not (Test-Writable (Split-Path $pluginDst -Parent))) { Say FAIL "Engine plugin" "$reason, but this account cannot write into $EngineDir\Plugins: run this script in an elevated PowerShell (Run as administrator)" }
         else {
             New-Item -ItemType Directory -Force $pluginDst | Out-Null
-            & robocopy $pluginSrc $pluginDst /MIR /XD Intermediate Saved .git /NFL /NDL /NJH /NJS /NP | Out-Null
+            # /R /W: robocopy's own default for a file in use is a million retries, 30 s apart
+            & robocopy $pluginSrc $pluginDst /MIR /R:3 /W:2 /XD Intermediate Saved .git /NFL /NDL /NJH /NJS /NP | Out-Null
             if ($LASTEXITCODE -ge 8) { Say FAIL "Engine plugin" "robocopy failed (exit $LASTEXITCODE) copying to $pluginDst" }
             else {
                 [IO.File]::WriteAllText($verFile, "$tkVersion`n", (New-Object Text.UTF8Encoding($false)))
@@ -682,7 +693,7 @@ elseif ($tplInstalled -eq $tkVersion -and -not $Update) { Say OK "WebXR template
 elseif ($CheckOnly) { Say WARN "WebXR template" "a real run copies $tplSrc to $tplDst" }
 elseif (-not (Test-Writable (Split-Path $tplDst -Parent))) { Say FAIL "WebXR template" "this account cannot write into $(Split-Path $tplDst -Parent): run this script in an elevated PowerShell" }
 else {
-    & robocopy $tplSrc $tplDst /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
+    & robocopy $tplSrc $tplDst /MIR /R:3 /W:2 /NFL /NDL /NJH /NJS /NP | Out-Null
     if ($LASTEXITCODE -ge 8) { Say FAIL "WebXR template" "robocopy failed (exit $LASTEXITCODE) copying to $tplDst" }
     else {
         [IO.File]::WriteAllText($tplVerFile, "$tkVersion`n", (New-Object Text.UTF8Encoding($false)))
@@ -755,7 +766,7 @@ elseif ((Test-Path -LiteralPath $Python) -and (Test-Path -LiteralPath $gb)) {
     if ($built) { Say OK "GPU Lightmass patch" "fixed build ready for this engine ($pkg)" }
     elseif ($sharedOk -and $CheckOnly) { Say WARN "GPU Lightmass patch" "a real run copies the studio's prebuilt patch from $shared" }
     elseif ($sharedOk) {
-        & robocopy $shared $pkg /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
+        & robocopy $shared $pkg /MIR /R:3 /W:2 /NFL /NDL /NJH /NJS /NP | Out-Null
         if ($LASTEXITCODE -ge 8) { Say FAIL "GPU Lightmass patch" "robocopy failed (exit $LASTEXITCODE) copying $shared" }
         else { Say OK "GPU Lightmass patch" "prebuilt patch copied from the studio share ($shared)" }
     }
@@ -868,5 +879,9 @@ Write-Host ""
 Write-Host ("{0} warning(s), {1} to do by hand, {2} failure(s)." -f $script:warns, $script:todos, $script:fails)
 $result = if ($script:fails -eq 0) { "PASS" } else { "FAIL" }
 Write-Host "WEBSHIP_INSTALL $result" -ForegroundColor $(if ($result -eq "PASS") { "Green" } else { "Red" })
+if ($result -eq "PASS" -and -not $CheckOnly) {
+    Write-Host "Next: open Unreal > New Project > WebShip > WebXR (WebShip). The WebShip panel's Start tab goes from the Datasmith"
+    Write-Host "file to the web page and the headset with buttons, no PowerShell (Docs\USER_GUIDE.md)."
+}
 if ($script:transcribing) { try { Stop-Transcript | Out-Null } catch { } }
 if ($result -eq "PASS") { exit 0 } else { exit 1 }

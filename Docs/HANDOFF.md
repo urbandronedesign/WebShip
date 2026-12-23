@@ -10,8 +10,14 @@ limit 134 GB). `webship/import_memory.py` compares the export with the free memo
 measured, table in the file) and `firstrun._fits_in_memory` asks before the import, naming the groups to hide in Twinmotion
 (`check._heavy_groups`). The command-line intake prints it. Datasmith only: not the Blender/USD import. The Lumen mesh cards in
 the crash log are not the cause: same peak with `r.MeshCardRepresentation=0`.
-**Open:** the driver's click on the "Missing files" pop-up is refused when another window covers Twinmotion; the export then
-waits for a person (seen 2026-12-23 on G4_methode_A2).
+**"Missing files" pop-up** (G4_methode_A2: the click was refused, VS Code covered Twinmotion, and the export waited for a
+person). Two causes, both fixed in `Tools/twinmotion/driver.py`: the target was checked before Windows had drawn Twinmotion in
+front (now up to 2 s, and a pop-up's button is retried for 60 s, also while someone uses the PC), and the work copy left the
+scene's `<Project>/...` images behind, which is why the pop-up came at all (`copy_project_files`). Before a click with
+no menu open the driver also waits up to 60 s for someone using the mouse (it used to give up at once). Tested with Twinmotion
+2027.1 on copies of the G4 gallery, all trees hidden: the pop-up answered by the driver (image removed), then the whole way from
+Unreal with the installed plugin (no pop-up, 83 s to the imported map).
+**Export window closed:** the editor said an export was running for 3 h; `firstrun._watch` now sees the program end and says so.
 
 ## Set up project for Quest does everything, 2026-12-23 (after 0.6.6, not released)
 

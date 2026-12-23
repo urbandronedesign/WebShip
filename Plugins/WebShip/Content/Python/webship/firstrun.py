@@ -27,7 +27,7 @@ import time
 import unreal
 
 MARKER = os.path.join("WebShip", "template.json")
-_W: dict = {"tick": None, "result": None, "tm": None, "out": None, "started": 0.0, "next": 0.0}
+_W: dict = {"tick": None, "proc": None, "result": None, "tm": None, "out": None, "started": 0.0, "next": 0.0}
 TWINMOTION_TIMEOUT_S = 3 * 3600
 BLENDER_TIMEOUT_S = 3 * 3600
 USD_SUFFIXES = (".usd", ".usdc", ".usda", ".usdz")
@@ -198,9 +198,9 @@ def import_twinmotion_here() -> bool:
         os.remove(result)                                     # a previous attempt's result must not be read as this one
     py = str(machine.engine_python(machine.load()["engine_dir"]))
     driver = os.path.join(menu.webship_root(), "Tools", "twinmotion", "driver.py")
-    subprocess.Popen([py, "-I", "-B", driver, "export", tm, out, "--fallback-assisted"],
-                     creationflags=subprocess.CREATE_NEW_CONSOLE)
-    _W.update(kind="twinmotion", result=result, tm=tm, out=out, started=time.time(), next=0.0)
+    proc = subprocess.Popen([py, "-I", "-B", driver, "export", tm, out, "--fallback-assisted"],
+                            creationflags=subprocess.CREATE_NEW_CONSOLE)
+    _W.update(kind="twinmotion", proc=proc, result=result, tm=tm, out=out, started=time.time(), next=0.0)
     _W["tick"] = unreal.register_slate_post_tick_callback(_watch)
     _say("info", "Leave the mouse and keyboard alone until Twinmotion shows its export window (a minute or so). "
                  "The scene is imported here when the export is done.")
@@ -225,12 +225,23 @@ def _watch(_dt: float) -> None:
              "The Twinmotion export did not finish in 3 hours: see its window and the screenshots in "
              f"{os.path.join(_W['out'], '_driver')}.")
         return
+    # asked before the file is looked for: the program writes its result, then ends
+    ended = _W["proc"] is not None and _W["proc"].poll() is not None
     if not os.path.isfile(_W["result"]):
+        if ended:                                            # its window was closed, or it crashed: no result will come
+            _stop_watch()
+            _say("error", "The Blender export stopped before it finished (its window was closed?). Import the scene again."
+                 if blender else
+                 "The Twinmotion export stopped before it finished (its window was closed?). If Twinmotion is still open, "
+                 "close it without saving: it only holds WebShip's copy of your scene. Then import the scene again.")
         return
     try:
         with open(_W["result"], encoding="utf-8") as f:
             r = json.load(f)
-    except (OSError, ValueError):
+    except (OSError, ValueError) as e:
+        if ended:
+            _stop_watch()
+            _say("error", f"The export's result could not be read ({type(e).__name__}): {_W['result']}. Import the scene again.")
         return                                               # still being written
     _stop_watch()
     if blender:
@@ -321,9 +332,9 @@ def import_blender_here(path: str | None = None) -> bool:
         os.remove(result)                                     # a previous attempt's result must not be read as this one
     py = str(machine.engine_python(machine.load()["engine_dir"]))
     script = os.path.join(_toolkit(), "Tools", "blender_intake.py")
-    subprocess.Popen([py, "-I", "-B", script, path, "--export-only", "--out", out, "--result", result, "--no-open"],
-                     creationflags=subprocess.CREATE_NEW_CONSOLE)
-    _W.update(kind="blender", result=result, tm=path, out=out, started=time.time(), next=0.0)
+    proc = subprocess.Popen([py, "-I", "-B", script, path, "--export-only", "--out", out, "--result", result, "--no-open"],
+                            creationflags=subprocess.CREATE_NEW_CONSOLE)
+    _W.update(kind="blender", proc=proc, result=result, tm=path, out=out, started=time.time(), next=0.0)
     _W["tick"] = unreal.register_slate_post_tick_callback(_watch)
     _say("info", "Blender is exporting your scene headless in its own window (a few minutes; it never saves your .blend). "
                  "The scene is imported here when the export is done.")

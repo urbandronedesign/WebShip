@@ -106,7 +106,7 @@ def main():
 
         # the watch loop: nothing until the result file, then an import of the driver's udatasmith
         res = tmp / "out" / "_driver" / "driver.json"
-        fr._W.update(result=str(res), tm="a.tm", out=str(tmp / "out"), started=__import__("time").time(), next=0.0, tick="T")
+        fr._W.update(result=str(res), tm="a.tm", out=str(tmp / "out"), started=__import__("time").time(), next=0.0, tick="T", proc=None)
         calls = []
         with mock.patch.object(fr, "import_datasmith_here", lambda p, tm=None: calls.append((p, tm))), \
              mock.patch.object(fr, "_say", lambda k, t: calls.append((k, t))):
@@ -122,6 +122,24 @@ def main():
             fr._W.update(tick="T", next=0.0)
             fr._watch(0.1)
             check("watch: a failed export is said, not imported", calls and calls[0][0] == "error" and "menu not found" in calls[0][1])
+
+            # the export's window closed: said at once, and the next import is not refused
+            for kind, state, text, said_error in (("twinmotion", None, None, False), ("twinmotion", 1, None, True),
+                                                  ("blender", 1, None, True), ("twinmotion", 1, "{half", True)):
+                calls.clear()
+                res.unlink(missing_ok=True)
+                if text:
+                    res.write_text(text, encoding="utf-8")
+                fr._W.update(tick="T", next=0.0, kind=kind, proc=types.SimpleNamespace(poll=lambda s=state: s))
+                fr._watch(0.1)
+                check(f"watch: {kind} program {'ended' if state else 'running'}, result {text or 'none'}",
+                      (calls != [] and calls[0][0] == "error" and "again" in calls[0][1]) is said_error
+                      and (fr._W["tick"] is None) is said_error, str(calls))
+            calls.clear()
+            res.write_text(json.dumps({"ok": True, "udatasmith": "E:/x/s.udatasmith"}), encoding="utf-8")
+            fr._W.update(tick="T", next=0.0, kind="twinmotion", proc=types.SimpleNamespace(poll=lambda: 0))
+            fr._watch(0.1)
+            check("watch: ended with a result: imported", calls == [("E:/x/s.udatasmith", "a.tm")], str(calls))
 
         # tm_intake.import_into_project: an existing project, a stand-in importer
         import tm_intake

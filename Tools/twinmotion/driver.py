@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import mmap
 import os
 import re
 import shutil
@@ -58,6 +59,8 @@ PHASES = ("open", "export")
 KEYS = {"escape": 0x1B, "enter": 0x0D, "tab": 0x09, "space": 0x20, "alt": 0x12}
 USER_IDLE_MS = 2000                 # no real input within 2 s of the user's own
 POLL_S = 0.5
+TARGET_SETTLE_S = 2.0               # for Windows to draw Twinmotion over the window that covered it
+DIALOG_RETRY_S = 60                 # wait this long for a click while someone uses the PC or a window covers a pop-up
 DEFAULT_VERIFY = {"box": [24, 24], "tolerance": 18.0}
 
 
@@ -519,7 +522,26 @@ class Run:
         scale = self.be.dpi_scale(w["hwnd"]) / self.prof["ref_dpi_scale"]
         x, y = point(w["rect"], d["at"], scale)
         self.shot(f"dialog_{d['id']}_before", w["rect"])
-        self.real_click(w["hwnd"], x, y)
+        # a pop-up while the scene loads: nothing else is under way, so someone at the PC (or a window in front) is worth
+        # waiting for, and the person may press the button too
+        end = self.be.now() + min(DIALOG_RETRY_S, max(0.0, self.remaining()))
+        waiting = False
+        while True:
+            try:
+                self.real_click(w["hwnd"], x, y)
+                break
+            except DriverError as e:
+                if self.be.now() >= end:
+                    raise
+                if not waiting:
+                    waiting = True
+                    self.say(f"  not clicked yet ({e.reason}): trying again for {DIALOG_RETRY_S} s")
+            self.be.sleep(1.0)
+            self.expected_cursor = None             # the mouse may have moved since: only input in the last 2 s counts now
+            if not self.be.exists(w["hwnd"]):
+                self.say("  the pop-up was closed by someone else")
+                return
+            x, y = point(self.be.rect(w["hwnd"]), d["at"], scale)
         t_end = self.be.now() + d.get("gone_timeout_s", 15)
         while self.be.now() < t_end:
             if not self.be.exists(w["hwnd"]):
@@ -552,6 +574,22 @@ class Run:
         if self.expected_cursor is not None and tuple(self.be.cursor()) != tuple(self.expected_cursor):
             raise DriverError("the mouse moved since the driver's last action (someone is at the PC): nothing clicked")
 
+    def wait_user_idle(self) -> None:
+        """Before a click with no menu open yet: someone at the PC is waited for, not a reason to give up."""
+        end = self.be.now() + min(DIALOG_RETRY_S, max(0.0, self.remaining()))
+        waiting = False
+        while True:
+            try:
+                return self.check_user_idle()
+            except DriverError:
+                if self.be.now() >= end:
+                    raise
+            if not waiting:
+                waiting = True
+                self.say("  someone is using the mouse or keyboard: waiting for 2 quiet seconds (leave them alone, please)")
+            self.be.sleep(POLL_S)
+            self.expected_cursor = None             # it moved: only input in the last 2 s counts from here
+
     def ensure_front(self, hwnd: int) -> None:
         if not self.be.set_foreground(hwnd):
             fg = self.be.foreground()
@@ -559,9 +597,15 @@ class Run:
                 raise DriverError("Twinmotion could not be brought to the front (another window keeps the focus)")
 
     def check_target(self, x: int, y: int) -> None:
-        root = self.be.root_at(x, y)
-        if root and self.be.window_pid(root) not in self.pids:
-            raise DriverError(f"the point ({x},{y}) is not on a Twinmotion window: nothing clicked")
+        # Windows reports the new foreground window before the one that covered it is redrawn behind it: give it a moment
+        end = self.be.now() + TARGET_SETTLE_S
+        while True:
+            root = self.be.root_at(x, y)
+            if not root or self.be.window_pid(root) in self.pids:
+                return
+            if self.be.now() >= end:
+                raise DriverError(f"the point ({x},{y}) is not on a Twinmotion window: nothing clicked")
+            self.be.sleep(0.1)
 
     def before_input(self, hwnd: int, x: int, y: int) -> None:
         self.check_user_idle()
@@ -569,6 +613,7 @@ class Run:
             self.saved_cursor = self.be.cursor()
         self.ensure_front(hwnd)
         self.check_target(x, y)
+        self.check_user_idle()                      # check_target may have waited: still nobody at the PC?
 
     def after_input(self) -> None:
         self.last_injected_ms = self.be.tick_ms()
@@ -750,6 +795,8 @@ def _verified(run: Run, step: dict, w: dict, x: int, y: int, scale: float) -> st
 
 
 def step_click_rel(run: Run, step: dict, click: bool = True) -> str:
+    if click:                                        # a hover follows an open menu: that one can't wait
+        run.wait_user_idle()
     w, x, y, scale = _aim(run, step, step["at"])
     if _verified(run, step, w, x, y, scale) == "skip":
         return "skipped (target not there)"
@@ -1040,6 +1087,9 @@ def export(tm_path: str, out_dir: str, timeout_s: int = 3600, log=print, *, vers
             shutil.copy2(tm, run.tm_copy)
             result["timings"]["copy"] = round(be.now() - t0, 2)
             say(f"work copy: {run.tm_copy} ({tm.stat().st_size / 2**20:.0f} MB)")
+            n = copy_project_files(tm, work)
+            if n:
+                say(f"  with {n} image(s) the scene keeps next to its .tm")
             cmd = f'"{exe}" ' + prof["launch_args"].replace("{tm}", str(run.tm_copy))
             run.launch_time = be.now()
             run.launched_pid = be.launch(cmd)
@@ -1136,7 +1186,7 @@ def _assisted(run: Run, name: str, attach: bool) -> Path:
         run_steps(run, ("open",), only_waits=True)
     target = str(run.export_file)
     run.be.set_clipboard(target)
-    msg = ("Twinmotion export (WebShip):\n\nFile > Export to Datasmith file > Standard.\n"
+    msg = ("Twinmotion export (WebShip):\n\nIf Twinmotion shows \"Missing files\", press OK there first.\nThen: File > Export to Datasmith file > Standard.\n"
            f"The Save window is filled in by WebShip (the path is also on the clipboard: Ctrl+V):\n{target}\n\n"
            "WebShip carries on alone once the export is written.")
     run.be.notify("WebShip: export from Twinmotion", msg)
@@ -1162,6 +1212,32 @@ def _assisted(run: Run, name: str, attach: bool) -> Path:
     if not run.wait_until(look, max(0.0, run.remaining()), None, interval=1.0):
         raise DriverError("assisted export: nothing written before the timeout", ui=False)
     return wait_for_files(run, name, start, max(60.0, run.remaining()))
+
+
+def copy_project_files(tm: Path, dest: Path) -> int:
+    """Copy the files a .tm refers to as <Project>/... (images next to it) beside the work copy, or Twinmotion opens the
+    copy with a "Missing files" pop-up and exports without them. Only files that exist inside the .tm's own folder.
+    Returns how many; a problem here only brings the pop-up back, which the driver answers."""
+    done: set = set()
+    try:
+        root = tm.resolve().parent
+        with tm.open("rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as data:
+            refs = {m.group(1) for m in re.finditer(rb"<Project>[/\\\\]([^\x00-\x1f<>|?*:\"]{1,240})", data)}
+        for ref in refs:
+            rel = ref.decode("utf-8", errors="ignore")
+            while rel:                                   # the bytes after the path in the blob may look like text
+                src = (root / rel).resolve()
+                if src.is_file() and src.is_relative_to(root) and src != tm.resolve():
+                    target = dest / src.relative_to(root)
+                    if target not in done:
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(src, target)
+                        done.add(target)
+                    break
+                rel = rel[:-1]
+    except (OSError, ValueError):
+        pass
+    return len(done)
 
 
 def _project_name(tm_path) -> str:

@@ -61,7 +61,7 @@ class Fake:
         self.cmd = None
         self.menu = self.sub = self.home = self.save = None
         self.out_file = None
-        self.fg = 0
+        self.fg, self.fg_at = 0, 0.0
         self.home_visible = False
 
     # -- clock
@@ -156,6 +156,8 @@ class Fake:
         return self.wins[hwnd]["pid"] if hwnd in self.wins else 1
 
     def root_at(self, x, y):
+        if self.t < self.opt.get("covered_until", 0) or (self.fg and self.t < self.fg_at + self.opt.get("redraw_s", 0)):
+            return 0x1                        # another program's window is still drawn there
         for h, w in reversed(list(self.wins.items())):
             l, t, r, b = w["rect"]
             if l <= x < r and t <= y < b:
@@ -165,7 +167,8 @@ class Fake:
     def set_foreground(self, hwnd):
         if self.opt.get("no_focus"):
             return False
-        self.fg = hwnd
+        if self.fg != hwnd:
+            self.fg, self.fg_at = hwnd, self.t
         return True
 
     def maximize(self, hwnd):
@@ -516,6 +519,65 @@ def test_safety():
         check("Twinmotion not in front -> abort", not res["ok"] and "front" in res["reason"], res["reason"])
 
 
+def test_missing_files():
+    """The "Missing files" pop-up: G4_methode_A2, 2026-12-23, VS Code covered Twinmotion and the click was refused."""
+    with tempfile.TemporaryDirectory() as d:
+        fake = Fake(missing=True, home=True, redraw_s=0.6)
+        res, logs, *_ = run(Path(d), fake, fallback_assisted=True)
+        check("pop-up drawn a moment after it got the focus: clicked", res["ok"] and not res.get("assisted") and not fake.stray, res["reason"])
+    with tempfile.TemporaryDirectory() as d:
+        fake = Fake(missing=True, home=True, covered_until=1050)
+        res, logs, *_ = run(Path(d), fake, fallback_assisted=True)
+        check("pop-up covered for 30 s: waits, then clicks", res["ok"] and not res.get("assisted") and not fake.stray
+              and any("trying again" in x for x in logs), res["reason"])
+    with tempfile.TemporaryDirectory() as d:
+        fake = Fake(missing=True, home=True)
+        fake.last_input_ms = lambda: fake.tick_ms() - 500 if fake.t < 1040 else fake.user_input
+        fake.at(25, lambda: setattr(fake, "cursor_pos", (900, 900)))
+        res, *_ = run(Path(d), fake, fallback_assisted=True)
+        check("someone at the PC for 20 s: waits, then clicks", res["ok"] and not res.get("assisted") and not fake.stray, res["reason"])
+    with tempfile.TemporaryDirectory() as d:
+        fake = Fake(missing=True, home=True)
+        real_max = fake.maximize
+
+        def maximize(hwnd):                       # someone uses the mouse for 20 s once the scene is open (2026-12-23)
+            real_max(hwnd)
+            until = fake.t + 20
+            fake.last_input_ms = lambda: fake.tick_ms() - 500 if fake.t < until else max(fake.user_input, int(until * 1000))
+            fake.at(5, lambda: setattr(fake, "cursor_pos", (900, 900)))
+        fake.maximize = maximize
+        res, logs, *_ = run(Path(d), fake, fallback_assisted=True)
+        check("mouse used once the scene is open: waits, then clicks", res["ok"] and not res.get("assisted") and not fake.stray
+              and any("quiet seconds" in x for x in logs), res["reason"])
+    with tempfile.TemporaryDirectory() as d:
+        fake = Fake(missing=True, home=True, covered_until=1050)
+        fake.at(30, lambda: (fake._remove("missing"), fake.at(10, fake._opened)))
+        res, logs, *_ = run(Path(d), fake, fallback_assisted=True)
+        check("the person presses OK first: carries on", res["ok"] and not res.get("assisted")
+              and any("closed by someone else" in x for x in logs), res["reason"])
+    with tempfile.TemporaryDirectory() as d:
+        fake = Fake(missing=True, covered_until=1e9)
+        res, *_ = run(Path(d), fake)
+        check("covered for good: stops, nothing clicked", not res["ok"] and "not on a Twinmotion window" in res["reason"]
+              and not [a for a in fake.actions if a[0] == "click"], res["reason"])
+    # the images next to the .tm go with the work copy
+    with tempfile.TemporaryDirectory() as d:
+        src, dst = Path(d) / "scene", Path(d) / "work"
+        (src / "textures").mkdir(parents=True)
+        dst.mkdir()
+        (src / "textures" / "plain white.png").write_bytes(b"P")
+        (src / "textures" / "béton.png").write_bytes(b"B")
+        (Path(d) / "secret.png").write_bytes(b"S")
+        tm = src / "s.tm"
+        tm.write_bytes(b"\x00\x0a<Project>/textures/plain white.png2\x08\x01<Project>/textures/" + "béton.png".encode() + b"\x12"
+                       b"<Project>/textures/gone.png\x00<Project>/../secret.png\x00<Project>/textures/plain white.png\x00")
+        n = driver.copy_project_files(tm, dst)
+        got = sorted(p.relative_to(dst).as_posix() for p in dst.rglob("*") if p.is_file())
+        check("project images copied, nothing from outside the folder", n == 2 and got == ["textures/béton.png", "textures/plain white.png"], str(got))
+        tm.write_bytes(b"")
+        check("an empty .tm copies nothing", driver.copy_project_files(tm, dst) == 0)
+
+
 def test_assisted():
     with tempfile.TemporaryDirectory() as d:
         fake = Fake(operator=True)
@@ -634,7 +696,7 @@ def test_versions():
 
 def main():
     for t in (test_profiles, test_points, test_dialog_table, test_png, test_versions, test_proof, test_happy_path,
-              test_refusals, test_install_version, test_warning_dialog, test_timeouts_and_crash, test_safety, test_assisted,
+              test_refusals, test_install_version, test_warning_dialog, test_timeouts_and_crash, test_safety, test_missing_files, test_assisted,
               test_verify_crops):
         print(f"-- {t.__name__}")
         try:

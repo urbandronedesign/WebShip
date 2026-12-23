@@ -3,6 +3,22 @@
 Read this first when resuming. The approved plan is in [PLAN.md](PLAN.md). Background knowledge from the earlier
 manual work is in `E:\UE5Projects\webproject\RUNBOOK.md` (§1–13) and `E:\UE5Projects\webproject\CLAUDE.md`.
 
+## Wrong area, black export, 2026-12-23 (after 0.6.8, not released)
+
+G4_methode_A3 was prepared for the wrong building: the `WebShip_Area_15m` box was read at import, then **Use selection** with
+`roof_north_building` selected replaced it without a word. The visit started in a closed unlit room, the viewer took its exposure
+there (20.3 instead of 5.8), and the export said PASS on black shots.
+
+- `area.py`: **Use selection** and **Automatic** ask before a Twinmotion box's area is replaced (`from_marker`, `_save(confirm)`).
+- `shots.mjs` measures the near-black share of each view; from 0.70 it is a warning (`WEBSHIP_SHOTS_WARN`, `WARN` in
+  `ExportReport.txt`, the Export row of the Start tab), never a failure. Measured limit: the darkest good shot of 58 is 0.51.
+- A PlayerStart placed by the user is now the start (`start._take_hand_start`, tag `WebShipByHand`); it was ignored before.
+  Prepare asks when it is outside the area. Without an area or cameras: 15 m around it.
+
+Tested: unit tests, the shots step on copies of the bad and a good export, the start step in a headless editor. Not tested: the
+new questions clicked in the panel, a full Prepare. Open: the gallery's lamps look yellower and stronger in G4_methode_A3 than in
+G4_galerie, cause not looked for.
+
 ## Install scripts: three faults fixed, 2026-12-23 (0.6.8)
 
 - Node.js minimum is 22.12 (was 20): puppeteer-core asks for it. Same number in `Install-WebShip.ps1`, `setup-pc.ps1`,

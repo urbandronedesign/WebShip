@@ -1205,13 +1205,20 @@ def _start_init(files: dict) -> None:
         c.set_selected_option(q)
 
 
+def _start_area_ask(question: str) -> bool:
+    return _menu._ask("Best-quality area", question)
+
+
 def _start_area_use() -> None:
     try:
         margin = _area.number(_text("StMargin"), _area.DEFAULT_MARGIN_M, _area.MAX_MARGIN_M, "Margin")
         ring = _area.number(_text("StRing"), _area.DEFAULT_RING_M, _area.MAX_RING_M, "Reduced ring")
-        zones = _area.use_selection(margin, ring)
+        zones = _area.use_selection(margin, ring, confirm=_start_area_ask)
     except (ValueError, RuntimeError) as e:
         _menu._say("warning", "Best-quality area", str(e))
+        return
+    if zones is None:
+        _menu._say("info", "Best-quality area", "Kept the area of the box made in Twinmotion.")
         return
     _area.show(_menu._editor_world(), zones)
     _menu._say("success", "Best-quality area", _area.describe(zones))
@@ -1228,12 +1235,18 @@ def _start_area_show() -> None:
 
 def _start_area_auto() -> None:
     try:
-        _area.use_automatic()
+        _area.use_automatic(confirm=_start_area_ask)
     except RuntimeError as e:
         _menu._say("warning", "Best-quality area", str(e))
 
 
 def _start_prepare() -> None:
+    from webship import intake
+    data, world = intake.load_intake(), _menu._editor_world()
+    if not _area.locked(data) and world and world.get_path_name().split(".")[0] == data.get("map"):
+        question = _area.start_outside(world, data.get("zones"))
+        if question and not _menu._ask("Prepare the scene", question):
+            return
     _prepare.start(_combo("StQuality", "Production"))
 
 

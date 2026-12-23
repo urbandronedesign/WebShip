@@ -287,8 +287,13 @@ The first tab of the WebShip panel holds the whole way, one card per step. A gre
    - **In Twinmotion:** put a **box** around the building (Objects ▸ Primitives) and name it `WebShip_Area_15m`. The
      number is the margin in metres that WebShip adds around the box; without a number, the box itself is the area.
      The import reads the box, then removes it from the Unreal scene. Keep it visible when you export.
-   - **In Unreal:** select the building, type a margin, press **Use selection**.
+   - **In Unreal:** select the building, type a margin, press **Use selection**. If the scene came with a
+     Twinmotion box, WebShip asks before it replaces the box's area.
    - **Automatic:** WebShip chooses from the cameras or the whole scene.
+
+   **Choose where the visit starts (recommended).** Drag a **Player Start** (Place Actors ▸ Basic) onto the floor where the
+   visitor should appear, blue arrow towards the first view, before you press Prepare. WebShip keeps it, and asks
+   you first if it is outside the area. Without a box or a selection it also helps WebShip choose the area.
 
    **Show area** draws it in the viewport, seen from above. The **reduced ring** is the distance around the area where
    objects are kept but simplified; beyond it they are simplified most.
@@ -322,7 +327,7 @@ C:\WebShip\Tools\tm-step.ps1 -Project D:\Projects\MyScene -Step all
 | **Lighting** | Sky, sun, exposure, bake volume (chapter 6) |
 | **Audit** | The bake audit, which fixes what it safely can (chapter 7) |
 | **Effects** | Fire, smoke, water and weather placed from the Twinmotion anchors (chapter 8) |
-| **Start** | The player start, below a Twinmotion camera or on the most open floor spot |
+| **Start** | The player start: yours when you placed one, else below a Twinmotion camera or on the most open floor spot |
 | **VR** | The Quest game mode and teleport area |
 | **Ship** | An optimised copy of the map for builds, only when you edit with separate objects (chapter 13, `prep_stage`) |
 | **Bake** and **Bake report** | The light bake and its summary (every scene type) |

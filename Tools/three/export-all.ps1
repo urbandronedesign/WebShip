@@ -572,6 +572,9 @@ foreach ($s in $steps) {
         $text = if ($line) { ($line.Line -replace "^.*?WEBSHIP_SHOTS (PASS|FAIL) ", '') } else { "exit code ${code}: " + ((Get-Content $log -Tail 3) -join " | ") }
         Write-Host ("   {0} in {1} s: {2}" -f $(if ($ok) { "PASS" } else { "FAIL" }), $secs, $text)
         $report.steps["shots"] = [ordered]@{ ok = [bool]$ok; seconds = $secs; result = $text; log = $log }
+        # a view that is almost only black: everything exported, but the start point is probably in the wrong room
+        $dark = Select-String -Path $log -Pattern "WEBSHIP_SHOTS_WARN (.+)$" | Select-Object -Last 1
+        if ($dark) { $report.steps["shots"].warning = $dark.Matches[0].Groups[1].Value }
         if (-not $ok) { $failed += "shots" }
     }
     else { throw "Unknown step '$s' ($($AllSteps -join ', '))" }
@@ -606,11 +609,13 @@ if (Test-Path (Join-Path $sc "scene.gltf")) {
 }
 $report | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $Out "export.json") -Encoding UTF8
 $lines = @("WebShip three.js export: $ProjectName, map $MapPath, $($report.finished)")
-foreach ($k in $report.steps.Keys) { $lines += ("{0,-10} {1}  {2} s  {3}" -f $k, $(if ($report.steps[$k].ok) { "PASS" } else { "FAIL" }), $report.steps[$k].seconds, $report.steps[$k].result) }
+foreach ($k in $report.steps.Keys) { $lines += ("{0,-10} {1}  {2} s  {3}" -f $k, $(if (-not $report.steps[$k].ok) { "FAIL" } elseif ($report.steps[$k].warning) { "WARN" } else { "PASS" }), $report.steps[$k].seconds, $(if ($report.steps[$k].warning) { $report.steps[$k].warning + " " + $report.steps[$k].result } else { $report.steps[$k].result })) }
 $lines | Set-Content (Join-Path $Out "ExportReport.txt") -Encoding UTF8
 Write-Host ""
 $lines | ForEach-Object { Write-Host $_ }
 if ($failed) { Write-Host ""; Write-Host "FAILED: $($failed -join ', ')"; exit 1 }
 Write-Host ""
+$warned = @($report.steps.Values | Where-Object { $_.warning } | ForEach-Object { $_.warning })
+if ($warned) { Write-Host "LOOK AT THE EXPORT BEFORE YOU SHARE IT:" -ForegroundColor Yellow; $warned | ForEach-Object { Write-Host "  $_" -ForegroundColor Yellow }; Write-Host "" }
 Write-Host "Export OK. Preview: WebShip > three.js > Preview in browser (or -ServeOnly)."
 if ($Serve -or $Quest -or $Lan) { Start-Viewer }

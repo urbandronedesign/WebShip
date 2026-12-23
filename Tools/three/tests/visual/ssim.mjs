@@ -37,6 +37,21 @@ export function ssim(a, b, { win = 8, stride = 4 } = {}) {
   return count ? sum / count : 1;
 }
 
+// Share of near-black pixels (grey under 16 of 255), 0..1, and the warning of a view that is almost only black. The limit
+// is measured: over 58 distinct start / stop shots of our exports the darkest good one is 0.51 black, the G4 gallery
+// that started in a closed unlit room 0.86 (2026-12-23).
+export const BLACK_LIMIT = 0.7;
+export function blackShare(grey) {
+  let n = 0;
+  for (const v of grey) if (v < 16) n++;
+  return grey.length ? n / grey.length : 0;
+}
+export function blackWarning(view, share) {
+  if (!(share >= BLACK_LIMIT)) return null;
+  return `${view} is ${Math.round(share * 100)}% black: the start point or tour stop may be in a closed, unlit room. ` +
+    'Check the best-quality area and the start point.';
+}
+
 // PSNR in dB (255 peak); Infinity for identical images
 export function psnr(a, b) {
   if (a.data.length !== b.data.length) throw new Error('size mismatch');

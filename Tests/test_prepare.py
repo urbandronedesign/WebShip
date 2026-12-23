@@ -55,6 +55,9 @@ f3 = guided.facts(i1, {"state": "done", "finished": "x", "steps": [{"minutes": 2
                   {"exported": True, "ok": True}, True)
 r, b = guided.rows(f3), guided.buttons(f3)
 check("done + exported: every step on", r["Prepare"][1] == "Done x (30 min)." and b["BtnStHeadset"][0] and b["BtnStExport"][0])
+r = guided.rows(guided.facts(i1, {"state": "done"}, {"exported": True, "ok": True, "warnings": ["00_start is 86% black."]}, True))
+check("an almost black start view: Export asks to look", r["Export"] == ("warn", "Exported, but look at it: 00_start is 86% black."),
+      str(r["Export"]))
 check("a 0.6.4 project baked by PowerShell counts as prepared", guided.buttons(guided.facts(i1, None, {}, True))["BtnStExport"][0])
 from webship import panel_spec  # noqa: E402
 check("guided and the panel agree on the names", set(b) == {x[0] for v in panel_spec.START_BUTTONS.values() for x in v}

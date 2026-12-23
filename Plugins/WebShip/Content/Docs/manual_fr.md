@@ -302,8 +302,13 @@ Le premier onglet du panneau WebShip contient tout le parcours, une carte par é
    - **Dans Twinmotion :** placez une **boîte** autour du bâtiment (Objets ▸ Primitives) et nommez-la `WebShip_Area_15m`.
      Le nombre est la marge en mètres que WebShip ajoute autour de la boîte ; sans nombre, la boîte est la zone.
      L'import lit la boîte, puis la retire de la scène Unreal. Gardez-la visible au moment de l'export.
-   - **Dans Unreal :** sélectionnez le bâtiment, saisissez une marge, cliquez sur **Use selection**.
+   - **Dans Unreal :** sélectionnez le bâtiment, saisissez une marge, cliquez sur **Use selection**. Si la
+     scène contenait une boîte Twinmotion, WebShip demande confirmation avant de remplacer sa zone.
    - **Automatic :** WebShip choisit d'après les caméras ou toute la scène.
+
+   **Choisissez où commence la visite (conseillé).** Glissez un **Player Start** (Place Actors ▸ Basic) sur le sol à
+   l'endroit où le visiteur doit apparaître, flèche bleue vers la première vue, avant de cliquer sur Prepare. WebShip
+   le garde, et vous prévient s'il est hors de la zone. Sans boîte ni sélection, il aide aussi WebShip à choisir la zone.
 
    **Show area** la dessine dans la vue, vue de dessus. Le **reduced ring** (anneau réduit) est la distance autour de la
    zone où les objets sont gardés mais simplifiés ; au-delà, ils sont simplifiés au maximum.
@@ -339,7 +344,7 @@ C:\WebShip\Tools\tm-step.ps1 -Project D:\Projects\MyScene -Step all
 | **Lighting** | Ciel, soleil, exposition, volume de bake (chapitre 6) |
 | **Audit** | L'audit du bake, qui corrige ce qu'il peut corriger sans risque (chapitre 7) |
 | **Effects** | Feu, fumée, eau et météo placés d'après les points d'effets Twinmotion (chapitre 8) |
-| **Start** | Le point de départ, sous une caméra Twinmotion ou à l'endroit le plus dégagé du sol |
+| **Start** | Le point de départ : le vôtre si vous en avez placé un, sinon sous une caméra Twinmotion ou à l'endroit le plus dégagé du sol |
 | **VR** | Le mode de jeu Quest et la zone de téléportation |
 | **Ship** | Une copie optimisée de la map pour les builds, seulement si vous travaillez avec des objets séparés (chapitre 13, `prep_stage`) |
 | **Bake** et **Bake report** | Le précalcul de l'éclairage et son compte rendu (tous les types de scène) |

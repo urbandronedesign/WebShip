@@ -69,6 +69,8 @@ mesh = Actor("Cube", (478.5, -470.5, 600), (493.5, 470.5, 600))
 marker = Actor("WebShip_Area_15m", kids=[mesh])
 u.GameplayStatics.get_all_actors_of_class.return_value = [Actor("wall", (0, 0, 0), (9000, 9000, 100)), marker, mesh]
 z = area.take_marker("world")
+check("a marker's area is known as one", area.from_marker(z) and not area.from_marker(None)
+      and not area.from_marker({**z, "source": "the selection (x)"}))
 check("marker (empty parent + mesh): zones", z["play"] == {"min": [-1515.0, -2441.0], "max": [2472.0, 1500.0]}, str(z))
 check("marker: child then parent removed, nothing else", destroyed == ["Cube", "WebShip_Area_15m"], str(destroyed))
 u.GameplayStatics.get_all_actors_of_class.return_value = [Actor("wall", (0, 0, 0), (9, 9, 9))]
@@ -87,8 +89,65 @@ with mock.patch.object(intake, "load_intake", lambda: dict(store)), \
           and store["lighting"] == {"a": 1})
     area.use_automatic()
     check("automatic removes the zone", "zones" not in store and store["map"])
+    asked = []
+    no, yes = (lambda q: asked.append(q) or False), (lambda q: asked.append(q) or True)
+    area.use_selection(15.0, 50.0, no)
+    check("no Twinmotion box: written without a question", not asked and "zones" in store)
+    area.use_selection(15.0, 50.0, no)
+    check("a selection's area is replaced without a question", not asked)
+    box = {**store["zones"], "source": "the marker WebShip_Area_15m"}
+    store["zones"] = box
+    roof = Actor("roof_north_building", (-2225, -1506, 1060), (1185, 1643, 160))
+    sub.get_selected_level_actors.return_value = [roof]
+    check("Twinmotion box, answer No: kept", area.use_selection(15.0, 50.0, no) is None and store["zones"] == box)
+    check("the question names both areas", len(asked) == 1 and "WebShip_Area_15m" in asked[0]
+          and "roof_north_building" in asked[0], str(asked))
+    check("Automatic asks too, No: kept", area.use_automatic(no) is False and store["zones"] == box and len(asked) == 2)
+    check("Twinmotion box, answer Yes: replaced", area.use_selection(15.0, 50.0, yes) == store["zones"]
+          and "roof_north_building" in store["zones"]["source"])
+    store["zones"] = box
+    sub.get_selected_level_actors.return_value = []
+    n = len(asked)
+    check("nothing selected: no question", "Select the building" in raises(area.use_selection, 15, 50, yes) and len(asked) == n)
+    sub.get_selected_level_actors.return_value = [roof]
     store["plan"] = {"applied": "2026"}
+    check("locked: refused before any question", "already prepared" in raises(area.use_selection, 15, 50, yes) and len(asked) == n
+          and store["zones"] == box)
+    store.pop("zones")
     check("locked: refused, nothing written", "already prepared" in raises(area.use_selection, 15, 50) and "zones" not in store)
+
+# the player start the user placed
+from webship import zones as wz  # noqa: E402
+
+
+class Start(Actor):
+    def __init__(self, label, o, tags=()):
+        super().__init__(label, o)
+        self.tags = list(tags)
+
+    def get_actor_location(self): return self.o
+
+
+def with_starts(*s):
+    u.GameplayStatics.get_all_actors_of_class.return_value = list(s)
+
+
+mine, ws = Start("PlayerStart", (500, -400, 92)), Start("WS_PlayerStart", (-2235, -1525, 92))
+taken = Start("WS_PlayerStart", (0, 0, 92), [wz.BY_HAND])
+with_starts(ws)
+check("WebShip's own start is not the user's", wz.hand_starts("w") == [])
+with_starts(taken, ws, mine)
+check("the user's starts, a new one before one already taken over", wz.hand_starts("w") == [mine, taken])
+gal = {**z, "source": "the marker X"}
+gal["play"] = {"min": [-1515.0, -2441.0], "max": [2472.0, 1500.0]}
+north = {**gal, "play": {"min": [-4910.0, -4650.0], "max": [460.0, 1637.0]}, "source": "the selection (roof_north_building)"}
+with_starts(ws, mine)
+check("start in the area: no question", area.start_outside("w", gal) is None)
+check("the G4 mistake: start in the gallery, area on the north building: asked",
+      "outside" in (area.start_outside("w", north) or "") and "roof_north_building" in area.start_outside("w", north))
+with_starts(ws)
+check("no start of the user's, or no area: no question", area.start_outside("w", north) is None
+      and area.start_outside("w", None) is None)
 
 print("PASS" if not FAILS else f"FAIL ({len(FAILS)}): " + ", ".join(FAILS))
 sys.exit(1 if FAILS else 0)

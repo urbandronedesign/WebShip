@@ -4,7 +4,8 @@ Three ways, the first that applies wins:
   1. a marker made in Twinmotion: an object named WebShip_Area_15m around the building. take_marker() reads its bounds
      right after the Datasmith import, adds the margin its name carries (none = 0 m) and deletes it from the map, so it
      is never optimized, baked or exported;
-  2. the selection in the viewport + a margin (use_selection);
+  2. the selection in the viewport + a margin (use_selection). Over a marker's area it asks first (from_marker): one
+     press with a neighbour's roof selected moved the area, the start point and the bake there (G4, 2026-12-23);
   3. nothing: zones.propose() guesses it in the plan step, as before.
 
 intake.json "zones" stays the only place the area lives: every step reads it there (zones.get), and the plan step keeps
@@ -28,6 +29,7 @@ MAX_MARGIN_M = 500.0
 MAX_RING_M = 5000.0
 BACKDROP_CM = 25000.0          # half extent over this (a 500 m mesh) = ground or sky, never the building (zones.py)
 SHOW_SECONDS = 60.0
+MARKER_SOURCE = "the marker "    # zones "source" of a marker's area starts with it
 
 
 def marker_margin(label: str) -> float | None:
@@ -80,6 +82,19 @@ def describe(zones: dict | None) -> str:
             f"({zones.get('source', 'WebShip')})")
 
 
+def from_marker(zones: dict | None) -> bool:
+    """True when the area came from a box made in Twinmotion (take_marker): replacing it needs a yes."""
+    z = zones or {}
+    return bool(z.get("play")) and str(z.get("source", "")).startswith(MARKER_SOURCE)
+
+
+def replace_question(old: dict, new: dict | None) -> str:
+    """What the panel asks before the Twinmotion box's area is given up. new None = Automatic."""
+    return (f"This scene already has the area of the box made in Twinmotion:\n{describe(old)}\n\n"
+            f"Replace it with this one?\n{describe(new)}\n\n"
+            "The start point, the full detail and the sharp light follow the area. No keeps the Twinmotion box.")
+
+
 def locked(intake: dict) -> bool:
     """True once the scene was optimized for the current area."""
     return bool((intake.get("plan") or {}).get("applied") or (intake.get("steps") or {}).get("prep"))
@@ -127,7 +142,7 @@ def take_marker(world, ring_m: float = DEFAULT_RING_M) -> dict | None:
     if not boxes:
         raise RuntimeError(f"the area marker {', '.join(names)} has no visible box: in Twinmotion, make it a cube "
                            "around the building, visible, and export again")
-    zones = zones_from_boxes(boxes, max(m for _a, m in found), ring_m, f"the marker {names[0]}")
+    zones = zones_from_boxes(boxes, max(m for _a, m in found), ring_m, f"{MARKER_SOURCE}{names[0]}")
     sub = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
     for a in reversed(actors):                    # children before their parent
         if not sub.destroy_actor(a):
@@ -136,21 +151,27 @@ def take_marker(world, ring_m: float = DEFAULT_RING_M) -> dict | None:
     return zones
 
 
-def _save(zones: dict | None) -> None:
+def _save(zones: dict | None, confirm=None) -> bool:
+    """Write the area. confirm(question) -> bool is asked before a Twinmotion box's area is replaced; False = kept."""
     from webship import intake as _intake
     data = _intake.load_intake()
     if locked(data):
         raise RuntimeError("The scene is already prepared for its area: objects outside it were simplified and can't "
                            "be brought back. To use another area, export again from Twinmotion under another name and "
                            "import that file.")
+    old = data.get("zones")
+    if confirm is not None and from_marker(old) and not confirm(replace_question(old, zones)):
+        return False
     if zones is None:
         data.pop("zones", None)
     else:
         data["zones"] = zones
     _intake.save_intake(data)
+    return True
 
 
-def use_selection(margin_m: float, ring_m: float) -> dict:
+def use_selection(margin_m: float, ring_m: float, confirm=None) -> dict | None:
+    """The area around the selected objects; None when the user kept the Twinmotion box (confirm, see _save)."""
     import unreal
     sel = list(unreal.get_editor_subsystem(unreal.EditorActorSubsystem).get_selected_level_actors())
     if not sel:
@@ -164,12 +185,28 @@ def use_selection(margin_m: float, ring_m: float) -> dict:
     names = [a.get_actor_label() for a in sel]
     zones = zones_from_boxes(boxes, margin_m, ring_m,
                              f"the selection ({names[0]}" + (f" and {len(names) - 1} more)" if len(names) > 1 else ")"))
-    _save(zones)
-    return zones
+    return zones if _save(zones, confirm) else None
 
 
-def use_automatic() -> None:
-    _save(None)
+def use_automatic(confirm=None) -> bool:
+    return _save(None, confirm)
+
+
+def start_outside(world, zones: dict | None) -> str | None:
+    """The question before Prepare when the user's player start is not in the area: one of the two is in the wrong
+    place, and the area can't be changed afterwards. None when they agree or one is missing."""
+    from webship import zones as _zones
+    if not (zones or {}).get("play"):
+        return None
+    hand = _zones.hand_starts(world)
+    if not hand:
+        return None
+    p, lo, hi = hand[0].get_actor_location(), zones["play"]["min"], zones["play"]["max"]
+    if lo[0] <= p.x <= hi[0] and lo[1] <= p.y <= hi[1]:
+        return None
+    return (f"Your player start ({hand[0].get_actor_label()}) is outside the best-quality area:\n{describe(zones)}\n\n"
+            "The visit would start among simplified objects. Press No, then Show area to see it, and move the player "
+            "start or change the area.\n\nPrepare the scene anyway?")
 
 
 _VIEW = {"tick": None, "until": 0.0, "mode": None}

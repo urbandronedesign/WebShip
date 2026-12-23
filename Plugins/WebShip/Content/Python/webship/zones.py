@@ -20,6 +20,18 @@ import unreal
 from webship import intake as _intake
 
 DEFAULTS = {"play_margin_m": 30.0, "mid_radius_m": 400.0}
+WS_START = "WS_PlayerStart"       # the start step's own player start (start.LABEL)
+BY_HAND = "WebShipByHand"         # tag of a player start the user placed and the start step took over
+START_MARGIN_M = 15.0             # an area known only from player starts: at least this much around them
+
+
+def hand_starts(world) -> list:
+    """The player starts the user placed (not the one WebShip made). One not taken over yet comes first: it is newer."""
+    def tags(a):
+        return [str(t) for t in a.tags]
+    own = [a for a in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.PlayerStart)
+           if a.get_actor_label() != WS_START or BY_HAND in tags(a)]
+    return sorted(own, key=lambda a: (BY_HAND in tags(a), a.get_actor_label()))
 
 
 def _cameras(world) -> list:
@@ -82,6 +94,12 @@ def propose(world, margin_m: float = DEFAULTS["play_margin_m"]) -> dict:
     if not points:
         points = [a.get_actor_location() for a in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.PlayerStart)]
         source = "player starts"
+        margin_m = max(margin_m, START_MARGIN_M)     # 5 m (the interior profile) around one point is not a room
+    else:
+        # cameras, and a start placed by hand somewhere else: the visitor walks there too
+        hand = [a.get_actor_location() for a in hand_starts(world)[:1]]
+        if hand:
+            points, source = points + hand, "cameras and the player start"
     floor_z = None
     if not points:
         # no cameras / starts (SketchUp models): the scene's own bounds (meshes under 500 m: no backdrops)

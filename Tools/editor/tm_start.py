@@ -15,7 +15,7 @@ try:
         from webship import intake, vr
         world = vr.load_map(intake.load_intake()["map"])
     r = start.place_start(world)
-    msg = (f"Start point placed below camera {r['camera']} (that camera was {r['eye_height_m']} m above the floor).\n"
+    msg = (f"Start point: {r['camera']} (eye {r['eye_height_m']} m above the floor).\n"
            f"Default map: {r['map']}.\nOther cameras: {', '.join(r['cameras'])}")
     unreal.log("WEBSHIP_START PASS " + msg.replace("\n", " "))
     if not unreal.SystemLibrary.is_unattended():

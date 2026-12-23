@@ -57,6 +57,8 @@ def rows(f: dict) -> dict:
         out["Export"] = ("fail", "The export failed: " + ", ".join(t.get("failed") or []) + ".")
     elif t.get("stale"):
         out["Export"] = ("warn", "Out of date: the map was saved after the last export.")
+    elif t.get("warnings"):
+        out["Export"] = ("warn", "Exported, but look at it: " + " ".join(t["warnings"]))
     else:
         out["Export"] = ("ok", "Exported.")
     out["Headset"] = (("ok", "Headset and PC on the same network. The window shows the address to open in the Quest "

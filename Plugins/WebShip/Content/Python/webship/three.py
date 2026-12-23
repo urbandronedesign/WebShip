@@ -131,6 +131,8 @@ def status(project_dir: str) -> dict:
         "map": (report or {}).get("map"),
         "ok": (report or {}).get("ok"),
         "failed": [k for k, v in steps.items() if not v.get("ok")],
+        # things to look at in an export that worked (shots: a view that is almost black)
+        "warnings": [v["warning"] for v in steps.values() if v.get("warning")],
         "gltf": (steps.get("gltf") or {}).get("result"),
         "grabbable": len(variants.get("grabbable", [])),
         "groups": len(variants.get("groups", [])),

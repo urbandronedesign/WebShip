@@ -13,6 +13,7 @@ import os from 'node:os';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { optionalRegex } from '../../publish_files.mjs';
+import { toGrey, blackShare, blackWarning } from './ssim.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SERVE = path.resolve(here, '..', '..', 'serve.py');
@@ -69,6 +70,14 @@ function findPython() {
 async function loadPuppeteer() {
   try { return (await import('puppeteer-core')).default; }
   catch { return (await import('node:module')).createRequire(import.meta.url)('puppeteer-core'); }
+}
+// near-black share of a saved shot; null without sharp (the check is then skipped, never a failure)
+export async function shotBlack(file) {
+  try {
+    const sharp = (await import('sharp')).default;
+    const { data, info } = await sharp(file).raw().toBuffer({ resolveWithObject: true });
+    return +blackShare(toGrey(data, info.width, info.height, info.channels)).toFixed(3);
+  } catch (e) { console.log(`black check skipped: ${e.message}`); return null; }
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const up = (port) => new Promise(res => {
@@ -170,8 +179,9 @@ export async function main(argv) {
       await page.screenshot({ path: path.join(out, file) });
       shooting = false;
       await page.close();
+      const black = await shotBlack(path.join(out, file));
       const r = { view: file.replace(/\.png$/, ''), seconds: +((Date.now() - t0) / 1000).toFixed(1), calls: info.calls, tris: info.tris,
-        exposure: info.exposure != null ? +info.exposure.toFixed(4) : null, errors: errors.slice(0, 20) };
+        exposure: info.exposure != null ? +info.exposure.toFixed(4) : null, black, errors: errors.slice(0, 20) };
       return r;
     };
     for (let i = 0; i < views.length; i++) {
@@ -182,6 +192,9 @@ export async function main(argv) {
     }
     fs.writeFileSync(path.join(out, 'shots.json'), JSON.stringify(results, null, 1));
     if (!o.out) fs.writeFileSync(path.join(three, 'shots', 'latest'), path.basename(out));
+    // a warning, not a failure: a night scene may be dark on purpose. export-all.ps1 reports it, the panel shows it
+    const dark = results.map(r => blackWarning(r.view, r.black)).filter(Boolean);
+    if (dark.length) console.log(`WEBSHIP_SHOTS_WARN ${dark[0]}${dark.length > 1 ? ` (${dark.length} views)` : ''}`);
     console.log(`WEBSHIP_SHOTS ${results.some(r => r.errors.length) ? 'FAIL' : 'PASS'} ${results.length} view(s) in ${out}`);
     return results.some(r => r.errors.length) ? 1 : 0;
   } finally {

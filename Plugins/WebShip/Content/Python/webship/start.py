@@ -1,5 +1,9 @@
 """Twinmotion intake, step 7a: where the visit starts. Works in the open editor or headless.
 
+A PlayerStart the user placed in the map wins over the cameras and the automatic spot: place_start sets it on the floor
+and takes it over (renamed WS_PlayerStart, tagged zones.BY_HAND so a later run keeps it). Before, WebShip added its own
+and used that one. Only intake.json "start_point" and an explicit camera_label go first.
+
 place_start(world): a PlayerStart (WS_PlayerStart, tag "VR" for the Quest game mode) on the floor below a
 Twinmotion camera, facing the camera's direction. The camera is intake.json "start_camera" (its label) or, by
 default, the camera nearest the play-zone centre. Also makes the map the project's default (GameDefaultMap,
@@ -231,13 +235,35 @@ def clear_spot(world, floor_z: float, lo, hi) -> dict | None:
             "free_m2": round(sum(free) * GRID_CM * GRID_CM / 1e4, 1), "indoors_only": need_ceiling}
 
 
+def _take_hand_start(world) -> dict | None:
+    """The user's own player start, set on the floor under it. None when there is none."""
+    hand = _zones.hand_starts(world)
+    if not hand:
+        return None
+    ps = hand[0]
+    if len(hand) > 1:
+        unreal.log_warning(f"WebShip start: {len(hand)} player starts placed by hand; using {ps.get_actor_label()}. "
+                           "Keep one.")
+    p, name = ps.get_actor_location(), ps.get_actor_label()
+    feet = p.z - CAPSULE_HALF_HEIGHT_CM
+    floor = _floor_below(world, p)
+    if floor is None or abs(floor.z - feet) > 100.0:
+        floor = unreal.Vector(p.x, p.y, feet)     # no floor close under it: the height the user chose
+    return {"actor": ps, "floor": unreal.Vector(p.x, p.y, floor.z), "yaw": ps.get_actor_rotation().yaw,
+            "label": "the player start placed by hand" + ("" if name == LABEL else f" ({name})")}
+
+
 def place_start(world=None, camera_label: str | None = None) -> dict:
     world = world or unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
     cams = cameras(world)
     data = _intake.load_intake()
     wanted = camera_label or data.get("start_camera")
     ignored = bool(cams) and bool(_zones.get(world).get("cameras_ignored"))   # cameras far from the scene (zones.py)
-    if not cams or data.get("start_point") or ignored:
+    hand = None if camera_label or data.get("start_point") else _take_hand_start(world)
+    if hand:
+        cam, label = None, hand["label"]
+        loc, rot = hand["floor"] + unreal.Vector(0, 0, 160.0), unreal.Rotator(roll=0.0, pitch=0.0, yaw=hand["yaw"])
+    elif not cams or data.get("start_point") or ignored:
         # No cameras (SketchUp models often have none) or a point set by hand (intake.json "start_point": [x, y, z],
         # cm, eye position): eye height above the floor at the middle of the scene. Move WS_PlayerStart in the
         # editor if it lands badly (in furniture), then copy its location into "start_point".
@@ -262,7 +288,7 @@ def place_start(world=None, camera_label: str | None = None) -> dict:
         cam = min(cams, key=lambda c: (c.get_actor_location() - center).length())
     if cam is not None:
         loc, rot, label = cam.get_actor_location(), cam.get_actor_rotation(), cam.get_actor_label()
-    floor = _floor_below(world, loc)
+    floor = hand["floor"] if hand else _floor_below(world, loc)
     if floor is None and cam is None and not data.get("start_point") and "floor_z" in zones:
         # no flat mesh right at the centre: the height most objects stand on (zones floor_z); clear_spot below then
         # looks for an open spot at that height across the play box
@@ -270,7 +296,7 @@ def place_start(world=None, camera_label: str | None = None) -> dict:
     if floor is None:
         raise RuntimeError(f"no floor found below {label} (collision on the ground?)")
     spot = None
-    if cam is None and not data.get("start_point"):
+    if cam is None and not hand and not data.get("start_point"):
         # the middle of the scene's box is often in furniture or outside (SUITE_1): take the most open floor spot
         spot = clear_spot(world, floor.z, lo, hi)
         if spot is None:
@@ -284,10 +310,15 @@ def place_start(world=None, camera_label: str | None = None) -> dict:
     eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
     with unreal.ScopedEditorTransaction("WebShip: start point"):
         for old in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.PlayerStart):
-            if old.get_actor_label() == LABEL:
+            if old.get_actor_label() == LABEL and not (hand and old == hand["actor"]):
                 eas.destroy_actor(old)
-        ps = eas.spawn_actor_from_class(unreal.PlayerStart, floor + unreal.Vector(0, 0, CAPSULE_HALF_HEIGHT_CM),
-                                        unreal.Rotator(roll=0.0, pitch=0.0, yaw=rot.yaw))
+        at, turn = floor + unreal.Vector(0, 0, CAPSULE_HALF_HEIGHT_CM), unreal.Rotator(roll=0.0, pitch=0.0, yaw=rot.yaw)
+        if hand:
+            ps = hand["actor"]
+            ps.set_actor_location_and_rotation(at, turn, False, True)
+            ps.tags = [t for t in ps.tags if str(t) != _zones.BY_HAND] + [_zones.BY_HAND]
+        else:
+            ps = eas.spawn_actor_from_class(unreal.PlayerStart, at, turn)
         ps.set_actor_label(LABEL)
         ps.set_editor_property("player_start_tag", "VR")
     map_path = world.get_path_name().split(".")[0]

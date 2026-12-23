@@ -1,7 +1,7 @@
 ﻿// The visual gate's metrics, headless: SSIM / PSNR on synthetic images, the diff, the report writer.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ssim, psnr, toGrey, diffPixels } from './visual/ssim.mjs';
+import { ssim, psnr, toGrey, diffPixels, blackShare, blackWarning } from './visual/ssim.mjs';
 import { report } from './visual/compare.mjs';
 
 const W = 64, H = 48;
@@ -29,6 +29,14 @@ test('different sizes throw; grey conversion and the diff', () => {
   assert.throws(() => ssim(base(), { width: 8, height: 8, data: new Uint8Array(64) }));
   assert.deepEqual([...toGrey(Uint8Array.from([255, 255, 255, 0, 0, 0]), 2, 1, 3)], [255, 0]);
   assert.deepEqual([...diffPixels(Uint8Array.from([10, 10, 10, 255]), Uint8Array.from([20, 10, 70, 255]), 4, 4)], [40, 0, 240, 255]);
+});
+
+test('an almost black view warns, a dark but readable one does not', () => {
+  const img = black => Uint8Array.from({ length: 1000 }, (_, i) => (i < black ? 3 : 120));
+  assert.equal(blackShare(img(860)), 0.86);
+  assert.match(blackWarning('00_start', blackShare(img(860))), /00_start is 86% black.*start point/);
+  assert.equal(blackWarning('00_start', blackShare(img(513))), null);
+  assert.equal(blackWarning('00_start', null), null, 'no measure, no warning');
 });
 
 test('the report: table, PASS / FAIL per view, stats deltas', () => {

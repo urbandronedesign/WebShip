@@ -11,7 +11,7 @@
   3. Unpacks it to -Dest (default C:\WebShip). A toolkit already there of the same version is kept as it is; an older one
      is RENAMED to <Dest>-<version>-<date> (never deleted: delete it yourself once the new one works). A git checkout at
      -Dest is never touched (update it with git pull).
-  4. Runs <Dest>\Tools\install\Install-WebShip.ps1 (with -Update after an upgrade) and passes on its options. Its last
+  4. Runs <Dest>\Tools\install\Install-WebShip.ps1 with -Update, and passes on its options. Its last
      line, WEBSHIP_INSTALL PASS or FAIL, is this script's result (exit 0 / 1).
 
   Run it from an elevated PowerShell: the engine plugin, the template and a silent Unreal install write into
@@ -63,7 +63,6 @@ $version = [regex]::Match($asset.name, '^WebShip-([^-]+)-').Groups[1].Value
 Write-Host "WebShip $version ($($rel.tag_name)): $($asset.name), $([math]::Round($asset.size / 1MB)) MB"
 
 # ---------------------------------------------------------------- 2. what is at -Dest
-$upgrade = $false
 $have = $null
 $uplugin = Join-Path $Dest "Plugins\WebShip\WebShip.uplugin"
 if (Test-Path -LiteralPath (Join-Path $Dest ".git")) {
@@ -78,7 +77,6 @@ elseif ((Test-Path -LiteralPath $Dest) -and @(Get-ChildItem -LiteralPath $Dest -
     $old = "{0}-{1}-{2}" -f $Dest.TrimEnd('\'), $(if ($have) { $have } else { "old" }), (Get-Date -Format "yyyyMMdd-HHmm")
     Write-Host "Toolkit $(if ($have) { $have } else { '(unknown version)' }) in $Dest is renamed to $old (delete it once $version works)"
     Rename-Item -LiteralPath $Dest -NewName (Split-Path -Leaf $old)
-    $upgrade = [bool]$have
 }
 
 # ---------------------------------------------------------------- 3. download, check, unpack
@@ -127,6 +125,9 @@ foreach ($k in "DataRoot", "ProjectsRoot", "UnrealInstaller", "TwinmotionInstall
 }
 if ($SkipWinget) { $inst.SkipWinget = $true }
 if ($SkipEpic) { $inst.SkipEpic = $true }
-if ($upgrade) { $inst.Update = $true }
+# Always -Update, also when the toolkit was already there: an update stopped half way (Unreal open, a window closed) leaves
+# the new toolkit with the OLD engine plugin, and a second run without it only warned, then said PASS. -Update copies
+# only what differs and never downgrades.
+$inst.Update = $true
 & (Join-Path $Dest "Tools\install\Install-WebShip.ps1") @inst
 exit $LASTEXITCODE

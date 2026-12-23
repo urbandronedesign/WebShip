@@ -23,7 +23,7 @@ from pathlib import Path
 
 from webship import machine as _machine
 
-MIN_NODE = 20
+MIN_NODE = (22, 12)   # puppeteer-core asks for it; the same number is in Install-WebShip.ps1 and setup-pc.ps1
 MIN_VRAM_MB = 8000
 MIN_FREE_GB = 100
 SUPPORTED_TWINMOTION = ("2027.1", "2026.2", "2025.2")   # versions the intake can read
@@ -252,11 +252,11 @@ def collect(settings: dict | None = None, engine_dir: str | None = None, run=Non
     nv = (node_out or "").strip().lstrip("v")
     versions["node"] = nv or None
     try:
-        nmajor = int(nv.split(".")[0])
+        node = tuple(int(x) for x in nv.split(".")[:2])
     except ValueError:
-        nmajor = None
-    checks.append(_check("Node.js", "ok", nv) if nmajor and nmajor >= MIN_NODE else
-                  _check("Node.js", "fail", f"{nv or 'not found'}: install Node.js {MIN_NODE} or newer (LTS)"))
+        node = ()
+    checks.append(_check("Node.js", "ok", nv) if node >= MIN_NODE else
+                  _check("Node.js", "fail", f"{nv or 'not found'}: install Node.js {".".join(map(str, MIN_NODE))} or newer (LTS)"))
     for label, argv, optional_note in (("Git", ["git", "--version"], ""), ("Docker", ["docker", "--version"], "build node only")):
         o = runner(argv)
         v = (o or "").strip().splitlines()[0] if o and o.strip() else ""

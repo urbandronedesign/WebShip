@@ -3,6 +3,19 @@
 Read this first when resuming. The approved plan is in [PLAN.md](PLAN.md). Background knowledge from the earlier
 manual work is in `E:\UE5Projects\webproject\RUNBOOK.md` (§1–13) and `E:\UE5Projects\webproject\CLAUDE.md`.
 
+## Install scripts: three faults fixed, 2026-12-23 (0.6.8)
+
+- Node.js minimum is 22.12 (was 20): puppeteer-core asks for it. Same number in `Install-WebShip.ps1`, `setup-pc.ps1`,
+  `machine_report.py`; `test_install.py` compares them with the lock file.
+- `Get-WebShip.ps1` always runs the installer with `-Update`: after an update stopped by an open Unreal, the second run found the
+  new toolkit already there, left the old engine plugin and said PASS.
+- `Install-WebShip.ps1` compares the toolkit plugin's build id with the engine's (`UnrealEditor.modules`) before it copies: another
+  build of 5.9 is a FAIL and nothing is replaced. An Epic hotfix of 5.9 therefore needs a new WebShip release.
+- The G4 gallery scene (release `g4-gallery-scene-1`, never marked Latest: Get-WebShip.ps1 downloads the latest release) is linked
+  from README, INSTALL and both manuals.
+
+Tested with stand-in engines and releases in temp folders. Not tested: a real install on a fresh PC.
+
 ## Heavy scene warning before an import, 2026-12-23 (0.6.7)
 
 The G4 gallery with its 145 street trees shown imported in 200 s, was saved, then Unreal closed: out of memory (115 GB in use,

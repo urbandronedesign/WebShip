@@ -24,6 +24,9 @@ them when you open the project; that needs Visual Studio (section 2).
 You can also clone the repository instead of downloading the toolkit: it's the same folder layout, but the plugins
 are not compiled, so Visual Studio is required.
 
+**No scene of your own yet?** The [G4 gallery scene](https://github.com/urbandronedesign/WebShip/releases/tag/g4-gallery-scene-1)
+(Twinmotion 2027.1, 130 MB) is a separate download: a gallery and its surroundings, ready to export with WebShip.
+
 ## 2. What else you need
 
 **Required:**
@@ -32,7 +35,7 @@ are not compiled, so Visual Studio is required.
 | --- | --- |
 | Windows 10 or 11, 64-bit | WebShip's scripts and the GPU baker are Windows-only |
 | Unreal Engine **5.9** from the Epic Games Launcher | The plugins are built for it. The scripts expect it in `C:\Program Files\Epic Games\UE_5.9`; elsewhere, pass `-EngineDir` to them |
-| [Node.js](https://nodejs.org) 20 or newer (LTS) | The three.js export: compression, lightmap processing, the viewer's local server |
+| [Node.js](https://nodejs.org) 22.12 or newer (LTS) | The three.js export: compression, lightmap processing, the viewer's local server |
 | [7-Zip](https://www.7-zip.org) | Only for the setup script, to unpack the texture compressor |
 
 **Recommended or needed for some features:**
@@ -58,7 +61,8 @@ powershell -ExecutionPolicy Bypass -File .\Get-WebShip.ps1                    # 
 It downloads the latest release toolkit from GitHub, checks its SHA-256 (the digest GitHub publishes and the release's
 `SHA256SUMS.txt`), unblocks and unzips it to `C:\WebShip` (`-Dest` for another place), then runs the installer below. A
 toolkit already there is kept when it is the same version and **renamed** to `C:\WebShip-<version>-<date>` when it is
-older (never deleted; the installer then runs with `-Update`). A git checkout there is never touched. `-Tag
+older (never deleted). The installer runs with `-Update`, so running the script again finishes an update that was
+interrupted. A git checkout there is never touched. `-Tag
 v0.6.7-ue5.9.0` takes a given release, `-NoInstall` only downloads. It passes `-Role`, `-DataRoot`, `-ProjectsRoot`,
 `-UnrealInstaller`, `-TwinmotionInstaller`, `-WaitForEpic`, `-SkipWinget` and `-SkipEpic` on to the installer.
 
@@ -98,7 +102,7 @@ One line per check: `[ OK ]`, `[WARN]` (optional, missing), `[FAIL]` (required, 
 | 1 | Looks for **Unreal Engine 5.9** and **Twinmotion 2027.1** (the Epic launcher's list and the standard folders). **What is already installed is kept and the script goes on**: any 5.9 is kept. **Twinmotion 2027.1 is enforced**: an older Twinmotion (2026.2, 2025.2) stays installed but does not count, so 2027.1 is installed beside it, and the run ends in FAIL until it is there. A Twinmotion's version is read from the install itself (`Twinmotion\Binaries\Win64\StaticConfig\online.cloudpublishing`), not from its folder name: the Launcher updates an install in place, so a folder named `Twinmotion2026.2` can hold 2027.1, and it then counts as 2027.1. The machine report has a **Twinmotion 2027.1 (required)** line. When one is missing it runs the offline installer if you gave one (`-UnrealInstaller`, `-TwinmotionInstaller`, or a file in `<DataRoot>\installers\`), or for Twinmotion **copies it from the studio share** when a machine has published it (`-ShareTwinmotion`, below); otherwise it installs the **Epic Games Launcher** (winget `EpicGames.EpicGamesLauncher`) if needed and **opens it**, and a line says what to click: the Launcher has no unattended install for the engine or Twinmotion. Sign in, install, then run the script again, or start it with `-WaitForEpic 240` so that it waits. It also says which Twinmotion the automatic `.tm` export will run (the newest one with a step table) |
 | 2 | Installs with winget what is missing: Git, Node.js LTS, 7-Zip, Google Chrome, Android platform-tools, FFmpeg, Blender (`BlenderFoundation.Blender`; Chrome, platform-tools, FFmpeg and Blender are optional). Everything already installed is kept (an installed Blender too: `-UpgradeBlender` brings it to the latest release). Then builds the **WebShip for Blender** add-on with Blender's own `extension build` and installs it into every Blender 4.2 or newer it finds (`blender --command extension install-file`); a version already installed is left alone. No Blender: it warns, and only `.blend` scenes need it |
 | 3 | Checks the toolkit (`Tools\webship.ps1`) |
-| 4 | Copies the plugin to `<Engine>\Plugins\Marketplace\WebShip` and writes `.webship-version` (only from a release toolkit: compiled plugin), and the WebXR project template to `<Engine>\..\Templates\TP_WebXR_BP`. The plugin adds the **WebShip** tile to Unreal's Project Browser |
+| 4 | Copies the plugin to `<Engine>\Plugins\Marketplace\WebShip` and writes `.webship-version` (only from a release toolkit: compiled plugin; when the plugin is made for another build of Unreal 5.9 it is not copied, and a `[FAIL]` line says what to update), and the WebXR project template to `<Engine>\..\Templates\TP_WebXR_BP`. The plugin adds the **WebShip** tile to Unreal's Project Browser |
 | 5 | Runs `Tools\setup-pc.ps1` (npm packages, KTX-Software, Open Image Denoise) |
 | 6 | Reports the state of the GPU Lightmass patch (it is built on the first GPU bake, never by the installer; "not needed" on the 5.9 hotfix of 2026-12-14 and later, which fixed the crash itself) |
 | 7 | Build node only: checks Docker Desktop and prints the auto-logon steps (changes no logon setting) |
@@ -159,7 +163,7 @@ The same steps, in the same order.
 5. **Step 1, Unreal Engine 5.9 and Twinmotion:** in the Epic Games Launcher install Unreal Engine **5.9** and, to start
    from a `.tm` file, Twinmotion **2027.1**; open Twinmotion once and sign in. Unattended, for the engine:
    `msiexec /i UnrealEngineInstaller.msi /qn /norestart INSTALLLOCATION="C:\Program Files\Epic Games\UE_5.9"`.
-6. **Step 2, the tools:** install Git, Node.js 20 or newer (LTS), 7-Zip, Google Chrome, the Android platform-tools, FFmpeg and (only for `.blend` scenes) Blender 4.2 or newer,
+6. **Step 2, the tools:** install Git, Node.js 22.12 or newer (LTS), 7-Zip, Google Chrome, the Android platform-tools, FFmpeg and (only for `.blend` scenes) Blender 4.2 or newer,
    from their sites or with winget:
 
    ```powershell

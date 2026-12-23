@@ -52,7 +52,7 @@ WebShip runs on **Windows 10 or 11** with **Unreal Engine 5.9**.
 | --- | --- | --- |
 | Unreal Engine 5.9 (Epic Games Launcher) | required | The plugins are built for it |
 | [Git](https://git-scm.com) | required | The installer and the toolkit updates |
-| [Node.js](https://nodejs.org) 20 or newer (LTS) | required | The web export: compression, lightmap processing, the local preview server |
+| [Node.js](https://nodejs.org) 22.12 or newer (LTS) | required | The web export: compression, lightmap processing, the local preview server |
 | [7-Zip](https://www.7-zip.org) | required once | The setup script uses it to unpack the texture compressor |
 | NVIDIA RTX card, 8 GB or more | recommended | Fast light baking on the graphics card. Without one, WebShip bakes on the processor (slower) |
 | Visual Studio 2022 with **Game development with C++** | recommended | The first GPU bake (about 2 minutes, once), the Unreal Quest APK, rebuilding the plugins for another engine build |
@@ -62,11 +62,14 @@ WebShip runs on **Windows 10 or 11** with **Unreal Engine 5.9**.
 | Blender 4.2 LTS or newer | optional | Starting from a `.blend` scene (chapter 4b). The installer adds the latest Blender when there is none (an installed one is kept) and the WebShip for Blender add-on |
 | Android SDK, NDK and JDK 21 | optional | Only for the Unreal Quest APK. The web page needs none of it |
 
+**No scene of your own yet?** Download the [G4 gallery scene](https://github.com/urbandronedesign/WebShip/releases/tag/g4-gallery-scene-1)
+(Twinmotion 2027.1, 130 MB): a gallery and its surroundings, ready to export. Unzip the whole folder, then open `G4_gallery.tm`.
+
 ### Install on a machine (once per PC)
 
 **The short way:** download `Get-WebShip.ps1` from the repository's `Tools/install` folder and run it in an administrator
 PowerShell (`powershell -ExecutionPolicy Bypass -File .\Get-WebShip.ps1`). It downloads the latest toolkit, checks it,
-unzips it to `C:\WebShip` and runs the installer: steps 1 to 4 below in one go.
+unzips it to `C:\WebShip` and runs the installer: steps 1 to 4 below in one go. If it is interrupted, run it again.
 
 1. Download the toolkit, `WebShip-<version>-UE<engine>-Toolkit.zip`, from the releases page of the WebShip repository. It holds
    both plugins (already compiled), the `Tools` folder and the documentation.

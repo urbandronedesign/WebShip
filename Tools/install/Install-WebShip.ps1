@@ -108,7 +108,9 @@ trap {
 $MinDriverMajor = 551
 $MinVramMb = 8000
 $MinFreeGb = 100
-$MinNodeMajor = 20
+# puppeteer-core (screenshots, plant impostors) asks for 22.12 (Tools\three\package-lock.json "engines"); npm only warns.
+# The same number is in Tools\setup-pc.ps1 and webship\machine_report.py (Tests\test_install.py compares them).
+$MinNode = [version]"22.12"
 # The Twinmotion the installer installs (released 2026-12-15) and the versions it accepts. The automatic .tm export
 # (Tools\twinmotion\driver.py) needs a step profile per version (Tools\twinmotion\profiles\<version>.json): machine.json
 # gets the newest installed version that HAS one, so installing 2027.1 never points the driver at a UI it has no table for.
@@ -526,7 +528,8 @@ $packages = @(
     @{ Id = "Git.Git"; Label = "Git"; Required = $true
        Find = { Find-Command @("git") @("$PF\Git\cmd\git.exe") } },
     @{ Id = "OpenJS.NodeJS.LTS"; Label = "Node.js"; Required = $true
-       Find = { $n = Find-Command @("node") @("$PF\nodejs\node.exe"); if ($n) { $v = (& $n -v) -replace "^v", ""; if ((Get-VersionObject $v).Major -ge $MinNodeMajor) { "$v ($n)" } else { $null } } else { $null } } },
+       Find = { $n = Find-Command @("node") @("$PF\nodejs\node.exe"); if ($n) { $v = (& $n -v) -replace "^v", ""; if ((Get-VersionObject $v) -ge $MinNode) { "$v ($n)" } else { $null } } else { $null } }
+       Old = { $n = Find-Command @("node") @("$PF\nodejs\node.exe"); if ($n) { "$((& $n -v) -replace '^v', '') ($n) is older than $MinNode" } else { $null } } },
     @{ Id = "7zip.7zip"; Label = "7-Zip"; Required = $true
        Find = { Find-Command @("7z") @("$PF\7-Zip\7z.exe", "${env:ProgramFiles(x86)}\7-Zip\7z.exe") } },
     @{ Id = "Google.Chrome"; Label = "Google Chrome"; Required = $false
@@ -569,6 +572,8 @@ foreach ($p in $packages) {
         $why = if ($CheckOnly) { "missing (a real run installs it: winget install --id $($p.Id) --exact)" }
                elseif ($SkipWinget -or -not $winget) { "missing: winget install --id $($p.Id) --exact --accept-package-agreements --accept-source-agreements" }
                else { "still missing after winget install --id $($p.Id) (a new PowerShell may be needed to see it)" }
+        $old = if ($p.Old) { & $p.Old } else { $null }          # there, but too old: "missing" would be wrong
+        if ($old) { $why = $old + ": " + ($why -replace "^(still )?missing( after)?:? ?", "") }
         if ($p.Required) { Say FAIL $p.Label $why } else { Say WARN $p.Label $why }
     }
 }
@@ -634,6 +639,12 @@ if (-not (Test-Path -LiteralPath $dll)) {
     $tkV = Get-VersionObject $tkVersion
     $inV = Get-VersionObject $installedVer
     $needCopy = $false
+    # The build ids Unreal compares before it loads a plugin's DLL: the engine's own (Binaries\Win64\UnrealEditor.modules,
+    # else Build.version's changelist) and the one a plugin folder was compiled for.
+    $bid = { param($dir) $f = Join-Path $dir "Binaries\Win64\UnrealEditor.modules"; if (Test-Path -LiteralPath $f) { try { (Get-Content -LiteralPath $f -Raw | ConvertFrom-Json).BuildId } catch { $null } } }
+    $engBid = & $bid $EngineDir
+    if (-not $engBid) { try { $engBid = "$((Get-Content -LiteralPath (Join-Path $EngineDir "Build\Build.version") -Raw | ConvertFrom-Json).Changelist)" } catch { } }
+    $tkBid = & $bid $pluginSrc
     if (-not $installedVer) { $needCopy = $true; $reason = "not installed" }
     elseif ($inV -and $tkV -and $tkV -gt $inV) {
         if ($Update) { $needCopy = $true; $reason = "update $installedVer -> $tkVersion" }
@@ -646,11 +657,7 @@ if (-not (Test-Path -LiteralPath $dll)) {
         # a 0.x plugin compiled for the previous build, which the editor refuses to load ("module 'WebShipEditor' could
         # not be found"), and a fix committed after the last copy changes files without a version bump. -Update always
         # re-mirrors (robocopy /MIR only copies what differs); without it a mismatch is a WARN that says so.
-        $bid = { param($dir) $f = Join-Path $dir "Binaries\Win64\UnrealEditor.modules"; if (Test-Path -LiteralPath $f) { try { (Get-Content -LiteralPath $f -Raw | ConvertFrom-Json).BuildId } catch { $null } } }
-        $engBid = $null
-        try { $engBid = "$((Get-Content -LiteralPath (Join-Path $EngineDir "Build\Build.version") -Raw | ConvertFrom-Json).Changelist)" } catch { }
         $inBid = & $bid $pluginDst
-        $tkBid = & $bid $pluginSrc
         $dllSame = (Test-Path -LiteralPath (Join-Path $pluginDst "Binaries\Win64\UnrealEditor-WebShipEditor.dll")) -and
             ((Get-FileHash -LiteralPath $dll).Hash -eq (Get-FileHash -LiteralPath (Join-Path $pluginDst "Binaries\Win64\UnrealEditor-WebShipEditor.dll")).Hash)
         $diff = @(& robocopy $pluginSrc $pluginDst /L /MIR /XD Intermediate Saved .git __pycache__ /XF .webship-version /NJH /NJS /NDL /NP | Where-Object { "$_".Trim() }).Count
@@ -663,7 +670,14 @@ if (-not (Test-Path -LiteralPath $dll)) {
     }
 
     if ($needCopy) {
-        if ($CheckOnly) { Say WARN "Engine plugin" "$reason (a real run copies it to $pluginDst)" }
+        # Never copy a plugin this engine refuses to load: it would replace one that may work, and the run would say PASS.
+        if ($engBid -and $tkBid -and $tkBid -ne $engBid) {
+            $e = 0L; $t = 0L
+            $fix = if ([long]::TryParse($engBid, [ref]$e) -and [long]::TryParse($tkBid, [ref]$t) -and $e -lt $t) { "update Unreal: Epic Games Launcher > Unreal Engine > Library > 5.9 > (arrow) > Update, then run this again" }
+                   else { "get the WebShip release made for your Unreal (github.com/urbandronedesign/WebShip/releases), or rebuild the plugin with Visual Studio" }
+            Say FAIL "Engine plugin" "$reason, but this toolkit's plugin is made for Unreal build $tkBid and this Unreal is build ${engBid}, which would refuse to load it: not copied. Fix: $fix"
+        }
+        elseif ($CheckOnly) { Say WARN "Engine plugin" "$reason (a real run copies it to $pluginDst)" }
         elseif ($open = Get-OpenEditors) { Say FAIL "Engine plugin" "${reason}, but Unreal is open (pid $($open -join ', ')) and holds the plugin's files: close every Unreal window, then run this again" }
         elseif (-not (Test-Writable (Split-Path $pluginDst -Parent))) { Say FAIL "Engine plugin" "$reason, but this account cannot write into $EngineDir\Plugins: run this script in an elevated PowerShell (Run as administrator)" }
         else {

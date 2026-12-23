@@ -54,7 +54,7 @@ WebShip fonctionne sous **Windows 10 ou 11** avec **Unreal Engine 5.9**.
 | --- | --- | --- |
 | Unreal Engine 5.9 (Epic Games Launcher) | obligatoire | Les plugins sont compilés pour cette version |
 | [Git](https://git-scm.com) | obligatoire | L'installateur et les mises à jour de la boîte à outils |
-| [Node.js](https://nodejs.org) 20 ou plus récent (LTS) | obligatoire | L'export web : compression, traitement des lightmaps, serveur de prévisualisation local |
+| [Node.js](https://nodejs.org) 22.12 ou plus récent (LTS) | obligatoire | L'export web : compression, traitement des lightmaps, serveur de prévisualisation local |
 | [7-Zip](https://www.7-zip.org) | obligatoire une fois | Le script d'installation s'en sert pour décompresser l'outil de compression de textures |
 | Carte NVIDIA RTX, 8 Go ou plus | recommandé | Bake rapide sur la carte graphique. Sans elle, WebShip calcule sur le processeur (plus lent) |
 | Visual Studio 2022 avec **Game development with C++** | recommandé | Le premier bake GPU (environ 2 minutes, une seule fois), l'APK Quest Unreal, la recompilation des plugins pour une autre version du moteur |
@@ -64,11 +64,14 @@ WebShip fonctionne sous **Windows 10 ou 11** avec **Unreal Engine 5.9**.
 | Blender 4.2 LTS ou plus récent | facultatif | Partir d'une scène `.blend` (chapitre 4 bis). L'installateur ajoute la dernière version de Blender s'il n'y en a aucune (celle qui est installée est gardée) avec le module WebShip for Blender |
 | Android SDK, NDK et JDK 21 | facultatif | Uniquement pour l'APK Quest Unreal. La page web n'en a pas besoin |
 
+**Pas encore de scène à vous ?** Téléchargez la [scène de la galerie G4](https://github.com/urbandronedesign/WebShip/releases/tag/g4-gallery-scene-1)
+(Twinmotion 2027.1, 130 Mo) : une galerie et ses alentours, prête à exporter. Décompressez tout le dossier, puis ouvrez `G4_gallery.tm`.
+
 ### Installer sur une machine (une fois par PC)
 
 **Le plus court :** téléchargez `Get-WebShip.ps1` depuis le dossier `Tools/install` du dépôt et lancez-le dans un
 PowerShell administrateur (`powershell -ExecutionPolicy Bypass -File .\Get-WebShip.ps1`). Il télécharge la dernière boîte
-à outils, la vérifie, la décompresse dans `C:\WebShip` et lance l'installateur : les étapes 1 à 4 ci-dessous d'un coup.
+à outils, la vérifie, la décompresse dans `C:\WebShip` et lance l'installateur : les étapes 1 à 4 ci-dessous d'un coup. S'il est interrompu, relancez-le.
 
 1. Téléchargez la boîte à outils, `WebShip-<version>-UE<engine>-Toolkit.zip`, depuis la page des versions (Releases) du
    dépôt WebShip. Elle contient les deux plugins (déjà compilés), le dossier `Tools` et la documentation.

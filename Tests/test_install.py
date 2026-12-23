@@ -3,6 +3,7 @@ No admin, no network, no winget, no Unreal. Windows PowerShell 5.1 (powershell.e
 Run: python Tests/test_install.py
 """
 
+import hashlib
 import json
 import os
 import re
@@ -230,8 +231,132 @@ def test_copy_twinmotion():
           "-Action Install -Share $tmShare" in ps1 and "-Action Publish -Share $tmShareDir" in ps1)
 
 
+def make_toolkit(root, version, build):
+    """A stand-in release toolkit: the real install scripts, a fake compiled plugin, a setup-pc.ps1 that only passes."""
+    plug = root / "Plugins" / "WebShip"
+    (plug / "Binaries" / "Win64").mkdir(parents=True)
+    (plug / "WebShip.uplugin").write_text(json.dumps({"VersionName": version}))
+    (plug / "Binaries" / "Win64" / "UnrealEditor-WebShipEditor.dll").write_bytes(f"dll {version}".encode())
+    (plug / "Binaries" / "Win64" / "UnrealEditor.modules").write_text(json.dumps({"BuildId": build}))
+    (root / "Tools" / "three").mkdir(parents=True)
+    shutil.copytree(INSTALL, root / "Tools" / "install")
+    for n in ("webship.ps1", "tm-step.ps1", "prepare.ps1", "setup-project.ps1", "setup-pc.ps1", "three/export-all.ps1"):
+        (root / "Tools" / n).write_text("exit 0\n")
+    return root
+
+
+def make_engine(root, build):
+    """A stand-in engine: only what the installer reads (no Python: machine.json is never written)."""
+    (root / "Build").mkdir(parents=True)
+    (root / "Build" / "Build.version").write_text(json.dumps({"MajorVersion": 5, "MinorVersion": 9, "PatchVersion": 0, "Changelist": int(build)}))
+    b = root / "Binaries" / "Win64"
+    b.mkdir(parents=True)
+    (b / "UnrealEditor.modules").write_text(json.dumps({"BuildId": build}))
+    (root / "Plugins").mkdir()
+    return root
+
+
+def line_of(out, what):
+    return next((ln for ln in out.splitlines() if re.match(r"^\[( OK |WARN|FAIL|TODO)\] " + re.escape(what), ln)), "")
+
+
+def test_engine_build():
+    """A plugin made for another build of 5.9 is refused, on a first install and on an update, and nothing is copied."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        tk = make_toolkit(tmp / "tk", "0.6.8", "200")
+        env = {"WEBSHIP_MACHINE": str(tmp / "machine.json")}
+
+        def run(eng, *more):
+            return ps(["-File", str(tk / "Tools" / "install" / "Install-WebShip.ps1"), "-SkipWinget", "-SkipEpic", "-EngineDir", str(eng),
+                       "-DataRoot", str(tmp / "data"), "-ProjectsRoot", str(tmp / "proj"), *more], env=env)
+        for build, hint in (("100", "update Unreal"), ("300", "release made for your Unreal")):
+            eng = make_engine(tmp / build / "Engine", build)
+            for more in (["-CheckOnly"], []):
+                code, out = run(eng, *more)
+                ln = line_of(out, "Engine plugin")
+                check(f"engine build {build}, plugin for 200 {more}: refused, says what to do",
+                      ln.startswith("[FAIL]") and hint in ln and code == 1 and "WEBSHIP_INSTALL FAIL" in out, ln or out[-300:])
+            dst = eng / "Plugins" / "Marketplace" / "WebShip"
+            check(f"engine build {build}: nothing copied", not (dst / "WebShip.uplugin").exists())
+            dst.mkdir(parents=True, exist_ok=True)
+            (dst / ".webship-version").write_text("0.6.6\n")
+            (dst / "mine.txt").write_text("the one that works")
+            code, out = run(eng, "-Update")
+            check(f"engine build {build}: an update does not replace the installed plugin", line_of(out, "Engine plugin").startswith("[FAIL]")
+                  and (dst / "mine.txt").exists() and (dst / ".webship-version").read_text().strip() == "0.6.6", line_of(out, "Engine plugin"))
+        eng = make_engine(tmp / "200" / "Engine", "200")
+        code, out = run(eng)
+        dst = eng / "Plugins" / "Marketplace" / "WebShip"
+        check("the same build: installed", line_of(out, "Engine plugin").startswith("[ OK ]") and (dst / ".webship-version").read_text().strip() == "0.6.8",
+              line_of(out, "Engine plugin") or out[-300:])
+
+
+def test_interrupted_update():
+    """Get-WebShip.ps1 on a stand-in release (no network): an update stopped by an open Unreal is finished by the next run."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        dest = make_toolkit(tmp / "WebShip", "0.6.6", "200")
+        eng = make_engine(tmp / "UE" / "Engine", "200")
+        dst = eng / "Plugins" / "Marketplace" / "WebShip"
+        shutil.copytree(dest / "Plugins" / "WebShip", dst)
+        (dst / ".webship-version").write_text("0.6.6\n")
+        make_toolkit(tmp / "new" / "WebShip", "0.6.8", "200")
+        name = "WebShip-0.6.8-UE5.9.0-Toolkit.zip"
+        z = Path(shutil.make_archive(str(tmp / name[:-4]), "zip", tmp / "new", "WebShip"))
+        rel = {"tag_name": "v0.6.8", "assets": [{"name": name, "size": z.stat().st_size, "browser_download_url": "local",
+                                                 "digest": "sha256:" + hashlib.sha256(z.read_bytes()).hexdigest()}]}
+        (tmp / "rel.json").write_text(json.dumps(rel))
+        (tmp / "machine.json").write_text(json.dumps({"engine_dir": str(eng)}))
+        run = (f"function Invoke-RestMethod {{ Get-Content -Raw '{tmp / 'rel.json'}' | ConvertFrom-Json }}\n"
+               f"function Invoke-WebRequest {{ param($Uri, $OutFile, $Headers, [switch]$UseBasicParsing) Copy-Item '{z}' $OutFile }}\n"
+               f"& '{INSTALL / 'Get-WebShip.ps1'}' -Dest '{dest}' -DataRoot '{tmp / 'data'}' -ProjectsRoot '{tmp / 'proj'}' -SkipWinget -SkipEpic")
+        env = {"WEBSHIP_MACHINE": str(tmp / "machine.json")}
+        exe = eng / "Binaries" / "Win64" / "UnrealEditor.exe"           # a stand-in editor: ping under its name
+        shutil.copyfile(Path(os.environ["SystemRoot"]) / "System32" / "PING.EXE", exe)
+        p = subprocess.Popen([str(exe), "-n", "120", "127.0.0.1"], stdout=subprocess.DEVNULL)
+        try:
+            code, out = ps(["-Command", run], env=env)
+        finally:
+            p.kill()
+            p.wait()
+        ln = line_of(out, "Engine plugin")
+        check("update with Unreal open: FAIL, the old plugin stays", ln.startswith("[FAIL]") and "Unreal is open" in ln and code == 1
+              and (dst / ".webship-version").read_text().strip() == "0.6.6", ln or out[-400:])
+        check("the new toolkit is there, the old one renamed", json.loads((dest / "Plugins/WebShip/WebShip.uplugin").read_text())["VersionName"] == "0.6.8"
+              and len(list(tmp.glob("WebShip-0.6.6-*"))) == 1)
+        code, out = ps(["-Command", run], env=env)
+        ln = line_of(out, "Engine plugin")
+        check("run again: toolkit kept, the plugin is updated", "already in" in out and ln.startswith("[ OK ]")
+              and (dst / ".webship-version").read_text().strip() == "0.6.8"
+              and (dst / "Binaries/Win64/UnrealEditor-WebShipEditor.dll").read_bytes() == b"dll 0.6.8", ln or out[-400:])
+
+
+def test_node_minimum():
+    """One minimum, high enough for every package of the lock file; an older Node is named, not called missing."""
+    from webship import machine_report as mr
+    want = "%d.%d" % mr.MIN_NODE
+    for f in (INSTALL / "Install-WebShip.ps1", ROOT / "Tools" / "setup-pc.ps1"):
+        check(f"{f.name}: Node minimum is {want}", f'$MinNode = [version]"{want}"' in f.read_text(encoding="utf-8-sig"))
+    need = max((tuple(int(x) for x in m) for v in json.loads((ROOT / "Tools/three/package-lock.json").read_text(encoding="utf-8"))["packages"].values()
+                for m in re.findall(r"^>=(\d+)\.(\d+)", (v.get("engines") or {}).get("node", "") if isinstance(v.get("engines"), dict) else "")), default=(0, 0))
+    check("the lock file's packages ask for no newer Node", need <= mr.MIN_NODE, str(need))
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        for ver, ok in (("22.11.0", False), ("22.12.0", True)):
+            (tmp / "node.cmd").write_text(f"@echo v{ver}\n")
+            env = {"PATH": str(tmp) + os.pathsep + os.environ["PATH"], "WEBSHIP_MACHINE": str(tmp / "none.json")}
+            code, out = ps(["-File", str(ROOT / "Tools" / "setup-pc.ps1"), "-CheckOnly"], env=env)
+            ln = next((x for x in out.splitlines() if x.startswith("Node.js")), "")
+            check(f"setup-pc.ps1: Node {ver}", ("OK" in ln) == ok and (ok or "older than 22.12" in ln), ln)
+            code, out = ps(["-File", str(INSTALL / "Install-WebShip.ps1"), "-CheckOnly", "-SkipWinget", "-DataRoot", str(tmp / "d"),
+                            "-ProjectsRoot", str(tmp / "p"), "-EngineDir", str(tmp / "e")], env=env)
+            ln = line_of(out, "Node.js")
+            check(f"Install-WebShip.ps1: Node {ver}", ln.startswith("[ OK ]") if ok else ln.startswith("[FAIL]") and "older than 22.12" in ln, ln)
+
+
 def fake_run(argv):
-    return {"nvidia-smi": "NVIDIA GeForce RTX 4090, 24564, 561.09\n", "node": "v22.1.0\n", "git": "git version 2.45.0\n",
+    return {"nvidia-smi": "NVIDIA GeForce RTX 4090, 24564, 561.09\n", "node": "v22.12.0\n", "git": "git version 2.45.0\n",
             "docker": "Docker version 27.0.1\n"}.get(argv[0])
 
 
@@ -284,7 +409,11 @@ def test_report():
         check("report: 2027.1 updated in place in a 2026.2 folder -> required line OK", byin["Twinmotion 2027.1 (required)"]["status"] == "ok")
         _sh.rmtree(vf)
         check("report: GPU, driver, VRAM", by["NVIDIA GPU"]["status"] == "ok" and "24564 MB" in by["NVIDIA GPU"]["detail"] and "561.09" in by["NVIDIA GPU"]["detail"])
-        check("report: Node 22 ok", rep["versions"]["node"] == "22.1.0" and by["Node.js"]["status"] == "ok")
+        check("report: Node 22.12 ok", rep["versions"]["node"] == "22.12.0" and by["Node.js"]["status"] == "ok")
+        for nv, want in (("v22.11.0", "fail"), ("v20.19.0", "fail"), ("v22.12.0", "ok"), ("v24.1.0", "ok"), ("junk", "fail")):
+            r = mr.collect(s, run=lambda a, nv=nv: nv + "\n" if a[0] == "node" else fake_run(a), launcher_dat=str(tmp / "nodat.dat"), program_roots=[])
+            got = {c["name"]: c for c in r["checks"]}["Node.js"]
+            check(f"report: Node {nv} -> {want}", got["status"] == want and (want == "ok" or "22.12" in got["detail"]), str(got))
         check("report: engine plugin older than toolkit warns", by["WebShip engine plugin"]["status"] == "warn" and "-Update" in by["WebShip engine plugin"]["detail"])
         check("report: Blender line (OK or WARN: optional)", by["Blender"]["status"] in ("ok", "warn") and "blender" in rep["versions"])
         check("report: free space lines", any(c["name"].startswith("free space") for c in rep["checks"]))
@@ -330,7 +459,7 @@ def test_machine_cli():
 
 
 def main():
-    for t in (test_parse, test_versions_and_tile, test_update_guards, test_copy_twinmotion, test_machine_ps1, test_scripts_use_machine_json, test_report, test_machine_cli, test_check_only):
+    for t in (test_parse, test_versions_and_tile, test_update_guards, test_node_minimum, test_engine_build, test_interrupted_update, test_copy_twinmotion, test_machine_ps1, test_scripts_use_machine_json, test_report, test_machine_cli, test_check_only):
         t()
     print("PASS" if not FAILS else "FAIL: " + ", ".join(FAILS))
     return 1 if FAILS else 0

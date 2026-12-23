@@ -3,7 +3,7 @@
   Once per PC: the tools the three.js / WebXR export needs, checked and (where it is safe) fetched.
 
 .DESCRIPTION
-  - Node.js 20 or newer: checked only (install it from nodejs.org; the LTS installer).
+  - Node.js 22.12 or newer: checked only (install it from nodejs.org; the LTS installer).
   - Tools\three\node_modules: `npm ci` (the exact versions in package-lock.json).
   - KTX-Software 4.4.2 (texture compression): the Windows installer from Khronos' GitHub release, SHA-256 checked
     against the digest GitHub publishes, UNPACKED (not installed: no PATH or registry change) with 7-Zip into
@@ -59,12 +59,14 @@ function Get-Checked([hashtable] $T) {
     return $out
 }
 
-# Node.js: the three.js tools are ES modules using node:test and fetch; 20 is the oldest LTS they are run on
+# Node.js: the three.js tools are ES modules using node:test and fetch, and puppeteer-core
+# (screenshots, plant impostors) asks for 22.12; npm ci only warns about it. Same number as Install-WebShip.ps1.
+$MinNode = [version]"22.12"
 $node = Get-Command node -ErrorAction SilentlyContinue
 if (-not $node) { Say "Node.js" "FAIL" "not found: install the LTS from https://nodejs.org, then run this again" }
 else {
-    $v = (& node -v).TrimStart("v"); $major = [int]($v.Split(".")[0])
-    if ($major -lt 20) { Say "Node.js" "FAIL" "$v is older than 20: install the LTS from https://nodejs.org" }
+    $v = (& node -v).TrimStart("v"); $nv = [version][regex]::Match($v, "^\d+\.\d+").Value
+    if ($nv -lt $MinNode) { Say "Node.js" "FAIL" "$v is older than ${MinNode}: install the LTS from https://nodejs.org" }
     else { Say "Node.js" "OK" $v }
 }
 

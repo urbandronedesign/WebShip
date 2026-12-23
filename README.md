@@ -43,6 +43,12 @@ Requirements, the plugin-only zips, updating and uninstalling: **[Docs/INSTALL.m
 
 Cloning this repo works too: the same layout, but the plugins aren't compiled, so you need Visual Studio 2022 with C++.
 
+## Try it with a ready-made scene
+
+[**G4 gallery scene**](https://github.com/urbandronedesign/WebShip/releases/tag/g4-gallery-scene-1): a Twinmotion 2027.1 scene (130 MB) of a gallery and its
+surroundings, with 10 spotlights and the best-quality area already set. Unzip the folder, open `G4_gallery.tm`, then follow
+the panel's **Start** tab.
+
 ## License
 
 [MIT](LICENSE). The bundled sky HDRI (`Plugins/WebShip/Templates/HDRI/`) is from Poly Haven under CC0; see its own

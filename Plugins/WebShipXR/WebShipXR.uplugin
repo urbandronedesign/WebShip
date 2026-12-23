@@ -1,7 +1,7 @@
 {
 	"FileVersion": 3,
-	"Version": 14,
-	"VersionName": "0.6.8",
+	"Version": 15,
+	"VersionName": "0.6.9",
 	"EngineVersion": "5.9.0",
 	"FriendlyName": "WebShip XR",
 	"Description": "Internal: runtime VR walkthrough logic for WebShip Quest builds (hand pinch teleport/select, variant menu, floor spawn). Win64 + Android only; never part of the web build.",

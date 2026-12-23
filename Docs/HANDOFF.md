@@ -3,7 +3,7 @@
 Read this first when resuming. The approved plan is in [PLAN.md](PLAN.md). Background knowledge from the earlier
 manual work is in `E:\UE5Projects\webproject\RUNBOOK.md` (§1–13) and `E:\UE5Projects\webproject\CLAUDE.md`.
 
-## Wrong area, black export, 2026-12-23 (after 0.6.8, not released)
+## Wrong area, black export, 2026-12-23 (0.6.9)
 
 G4_methode_A3 was prepared for the wrong building: the `WebShip_Area_15m` box was read at import, then **Use selection** with
 `roof_north_building` selected replaced it without a word. The visit started in a closed unlit room, the viewer took its exposure

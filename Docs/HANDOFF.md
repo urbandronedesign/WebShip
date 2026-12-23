@@ -3,7 +3,7 @@
 Read this first when resuming. The approved plan is in [PLAN.md](PLAN.md). Background knowledge from the earlier
 manual work is in `E:\UE5Projects\webproject\RUNBOOK.md` (§1–13) and `E:\UE5Projects\webproject\CLAUDE.md`.
 
-## Heavy scene warning before an import, 2026-12-23 (after 0.6.6, not released)
+## Heavy scene warning before an import, 2026-12-23 (0.6.7)
 
 The G4 gallery with its 145 street trees shown imported in 200 s, was saved, then Unreal closed: out of memory (115 GB in use,
 limit 134 GB). `webship/import_memory.py` compares the export with the free memory (about 1 GB per million triangles of mesh,
@@ -19,7 +19,7 @@ no menu open the driver also waits up to 60 s for someone using the mouse (it us
 Unreal with the installed plugin (no pop-up, 83 s to the imported map).
 **Export window closed:** the editor said an export was running for 3 h; `firstrun._watch` now sees the program end and says so.
 
-## Set up project for Quest does everything, 2026-12-23 (after 0.6.6, not released)
+## Set up project for Quest does everything, 2026-12-23 (0.6.7)
 
 Found on a template project with WebShip installed in the engine: `three.webship_root()` ignored machine.json, so the Setup tab
 said `npm ci` was missing and **Web site folder...** refused to package; `config` looked for WebShipXR beside the engine's copy,

@@ -3,6 +3,17 @@
 Read this first when resuming. The approved plan is in [PLAN.md](PLAN.md). Background knowledge from the earlier
 manual work is in `E:\UE5Projects\webproject\RUNBOOK.md` (§1–13) and `E:\UE5Projects\webproject\CLAUDE.md`.
 
+## Set up project for Quest does everything, 2026-12-23 (after 0.6.6, not released)
+
+Found on a template project with WebShip installed in the engine: `three.webship_root()` ignored machine.json, so the Setup tab
+said `npm ci` was missing and **Web site folder...** refused to package; `config` looked for WebShipXR beside the engine's copy,
+so **Set up project for Quest...** failed. Both fixed (`test_projectsetup.py` runs a copy laid out as in the engine).
+New: `webship/projectsetup.py` + `Tools/setup-project.ps1` (editor closed: C++ module, Wasm + Android platforms, Quest and web
+profiles, compile, editor opened again; everything put back after a failure, or Unreal could not open the project),
+**Install missing tools...** (`setup-pc.ps1`), Setup rows by purpose (`panel.setup_groups`; grey, not red, when the project was
+never set up for the Unreal builds). The panel asset was regenerated. Tested in a real editor on a template project (compile
+50 s, reopened, no error). Not tested: an APK or Wasm build of such a project, a PC without Visual Studio, a student PC.
+
 ## Automatic .tm export drives Twinmotion 2027.1, 2026-12-23 (0.6.6)
 
 `Tools/twinmotion/profiles/2027.1.json`, calibrated on AN-5090-1 (2027.1.0, English UI, 1920x1080, 100 %): every position is

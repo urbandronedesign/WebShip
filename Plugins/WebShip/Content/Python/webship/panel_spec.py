@@ -37,7 +37,7 @@ LAYOUT_JSON = "EUW_WebShip.layout.json"     # Plugins/WebShip/Content/UI/<this>,
 # A widget that only marks the layout version (an invisible Spacer). panel_build.build() does NOT rebuild on its
 # own any more (designer edits belong to the designer): a missing mark only produces a warning.
 LAYOUT_MARK = "LayoutV7"
-SETUP_ROWS = ("Android toolchain", "Web toolchain", "Project", "Quest headset")
+SETUP_ROWS = ("WebXR export", "Unreal web build", "Quest app", "Quest headset")
 # The Audits & Baking tab's "last bake" facts: (name infix, label). Each row is a KeyValue: Bake<key>Value is the text.
 BAKE_ROWS = (("Lightmass", "Lightmass time"), ("Maps", "Lightmaps"), ("Built", "BuiltData asset"),
              ("Uv", "UV overlap"), ("Oracle", "Oracle (engine warnings left)"))
@@ -392,6 +392,7 @@ def panel() -> Spec:
                    padding=(0, 0, 0, ROW_GAP))
 
     button_row(s, "Footer", pg)
+    s.button("BtnWebTools", "Footer", "Install missing tools...")
     s.button("BtnQuestProfile", "Footer", "Set up project for Quest...")
     s.button("BtnOutput", "Footer", "Open output folder")
 
@@ -533,7 +534,7 @@ NAMES = (
     + ["VersionText", "Pages", "GuideBrowser", "ProjectText", "MapText", "BtnCheck", "BtnDetails",
        "QuestProfileText", "QuestVrText", "BtnEditVr", "BtnSetupVr", "QuestLastText", "QuestConfig", "BtnBuildApk",
        "BtnInstall", "BtnCheckQuest", "WebLastText", "WebChecksText", "WebConfig", "BtnBuildWeb", "BtnPlayWeb",
-       "BtnQuestProfile", "BtnOutput", "StatusText",
+       "BtnWebTools", "BtnQuestProfile", "BtnOutput", "StatusText",
        "ThreeText", "ThreeDetailText", "BtnThreeExport", "BtnThreePreview", "BtnThreeQuest", "BtnThreeSite",
        "BtnGrabAdd", "BtnGrabRemove", "BtnVariantAdd",
        "BakeAuditText", "BakeLastText", "BakeTestText", "BakeQualityText", "BtnBakeAudit", "BtnBakeApply",

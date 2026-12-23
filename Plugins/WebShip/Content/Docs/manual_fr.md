@@ -186,7 +186,7 @@ tourne et quand il est terminé.
 | Onglet | Ce qu'il montre | Boutons |
 | --- | --- | --- |
 | **Start** (démarrer) | Tout le parcours en six étapes numérotées : import, zone de meilleure qualité, préparation et bake, rendu et lumière, export web, casque. Chacune indique où elle en est (chapitre 4) | **Import Datasmith file...**, **Use selection**, **Show area**, **Automatic**, **Prepare the scene**, **Resume**, **Lighting and bake**, **Open reports**, **Export + preview**, **Preview in browser**, **Show on Quest (network)** |
-| **Setup** | Le projet, sa map, s'il est configuré pour le Quest ; une ligne d'état pour les outils Android, les outils web, le projet et le casque (vert OK, jaune avertissement, rouge bloque un build) | **Details**, **Check again**, **Set up project for Quest...**, **Open output folder** |
+| **Setup** | Le projet, sa map, s'il est configuré pour le Quest ; une ligne d'état pour l'export WebXR, le build web Unreal, l'application Quest et le casque (vert prêt, jaune avertissement, rouge bloque un build, gris facultatif et non configuré). Pour le WebXR, seule la première ligne compte | **Details**, **Check again**, **Install missing tools...** (ce qui manque à l'export WebXR sur ce PC), **Set up project for Quest...**, **Open output folder** |
 | **WebXR (three.js)** | Le dernier export : taille, date, map, groupes de variantes, objets saisissables | **Export + preview**, **Preview in browser**, **Preview on Quest**, **Web site folder...** |
 | **Quest APK** | Le dernier APK Quest Unreal ; un choix Development / Shipping | **Build APK**, **Install and launch**, **Check connection** |
 | **Web** | Le dernier build web Unreal ; un choix Development / Shipping | **Build web**, **Play last build** |
@@ -1242,9 +1242,11 @@ besoin du moteur de rendu d'Unreal.
 
 - **APK Quest :** Android SDK, NDK et JDK 21 (environ une heure d'installation), le support Android du moteur (Epic
   Games Launcher ▸ Library ▸ 5.9 ▸ Options ▸ **Android**), Visual Studio 2022 avec C++. **Build web :** Emscripten.
-- **WebShip ▸ Meta Quest 3 ▸ Set up project for Quest...** (panneau : **Set up project for Quest...**) : ajoute les
-  plugins VR, les réglages d'empaquetage et de rendu Quest et le contenu des modèles VR. Redémarrez l'éditeur et
-  répondez **Yes** quand il propose de compiler.
+- **WebShip ▸ Meta Quest 3 ▸ Set up project for Quest...** (panneau : **Set up project for Quest...**) : pour
+  l'application Quest et le build web Unreal. WebShip enregistre, ferme Unreal, ajoute un petit module C++, les plugins
+  VR, les réglages Quest et web et le contenu des modèles, compile (quelques minutes), puis rouvre Unreal et indique le
+  résultat. En cas d'échec, le projet est remis dans son état d'origine. Il faut Visual Studio 2022 avec C++, et un nom
+  de projet sans accents ni espaces (lettres, chiffres et _).
 - Ouvrez la map sur laquelle l'application doit démarrer (ce doit être la Game Default Map du projet), réglez la
   saisie et les variantes (chapitre 8), puis **Set up VR for this map** (ajoute un NavMesh pour la téléportation).
   Relancez-le après chaque modification de `variants.json`.

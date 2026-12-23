@@ -165,7 +165,7 @@ def test_update_guards():
     src = (INSTALL / "Install-WebShip.ps1").read_text(encoding="utf-8-sig")
     named = re.search(r"\$missing = @\(([^)]*)\)", src)
     names = re.findall(r'"([^"]+)"', named.group(1)) if named else []
-    check("the installer checks the scripts the panel's buttons start", "prepare.ps1" in names and "three\\export-all.ps1" in names, str(names))
+    check("the installer checks the scripts the panel's buttons start", "prepare.ps1" in names and "setup-project.ps1" in names and "three\\export-all.ps1" in names, str(names))
     check("and this toolkit has them", names and all((ROOT / "Tools" / n).is_file() for n in names))
     copies = [ln for ln in src.splitlines() if "& robocopy" in ln and "/MIR" in ln and " /L " not in ln]
     check("every robocopy that writes has a retry limit", len(copies) == 3 and all("/R:" in ln and "/W:" in ln for ln in copies), str(copies))

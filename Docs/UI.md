@@ -99,7 +99,7 @@ The panel is the Editor Utility Widget `/WebShip/EUW_WebShip` (`Plugins/WebShip/
 | --- | --- |
 | Tab bar | Eight tab buttons (`TabStart`, `TabSetup`, `TabWebXR`, `TabQuest`, `TabWeb`, `TabVR`, `TabBake`, `TabGuide`; a wrap row, so they flow onto a second line when the panel is narrow) and the version. The selected tab wears the `PrimaryButton` style, the others `Button`: `panel._show_page` sets it, so it is not in the spec. The tab is remembered for the session. |
 | **Start** | Six cards, one per step of the route (`panel_spec.START_STEPS`, `START_BUTTONS`): **Import**, **Area** (`area.py`; the boxes `StMargin`, `StRing`), **Prepare** (`prepare.py`; the combo `StQuality`), **Look**, **Export**, **Headset**. `guided.py` gives every card's text, state and enabled buttons from files only. |
-| **Setup** | **Project** card (name, map, whether it is set up for Quest) · **Setup** card (the four toolchain status rows, **Details**, **Check again**) · footer buttons (**Set up project for Quest...**, **Open output folder**). |
+| **Setup** | **Project** card (name, map, whether it is set up for Quest) · **Setup** card (four status rows by purpose, `panel.setup_groups`: WebXR export, Unreal web build, Quest app, Quest headset; **Details**, **Check again**) · footer buttons (**Install missing tools...**, **Set up project for Quest...**, **Open output folder**). |
 | **WebXR (three.js)** | The **three.js / WebXR** card: last export, **Export + preview**, **Preview in browser**, **Preview on Quest**, **Web site folder...**. |
 | **Quest APK** | The **Meta Quest 3** card: last APK, Build combo, **Build APK**, **Install and launch**, **Check connection**. |
 | **Web** | The **Web** card: last build, checks, Build combo, **Build web**, **Play last build**. |

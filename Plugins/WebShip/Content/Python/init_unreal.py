@@ -28,6 +28,13 @@ except Exception as e:  # never block editor start
     unreal.log_warning(f"WebShip: result of Prepare not shown ({e!r})")
 
 try:
+    from webship import projectsetup
+    if _ui and projectsetup.on_startup():
+        unreal.log("WebShip: the result of Set up project for Quest was shown")
+except Exception as e:  # never block editor start
+    unreal.log_warning(f"WebShip: result of Set up project for Quest not shown ({e!r})")
+
+try:
     from webship import toolsets
 except ImportError as e:  # ToolsetRegistry plugin not enabled: the menu and plain-Python modules still work
     unreal.log_warning(f"WebShip: toolsets not registered ({e})")

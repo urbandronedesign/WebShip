@@ -165,6 +165,7 @@ def collect_files(project_dir: str) -> dict:
         "map": re.sub(r"\.[^/]+$", "", default_map),
         "quest_profile": "WebShipXR" in plugins and "webship-managed" in _read(
             os.path.join(project_dir, "Config", "Android", "AndroidEngine.ini")),
+        "cpp": bool(uproject.get("Modules")),
         "variants": None, "vr_applied": None, "apk": None, "web": None,
         "three": _three.status(project_dir),
         "bake": collect_bake(project_dir),
@@ -227,25 +228,51 @@ def headset_label(adb_detail: str) -> str:
     return ", ".join(labels) or adb_detail
 
 
+WEB_TOOLS = ("three.js: packages", "three.js: KTX-Software", "three.js: Open Image Denoise")   # what setup-pc.ps1 fetches
+
+
+def setup_groups(doctor: dict) -> tuple[list[dict], list[dict], list[dict]]:
+    """doctor()'s checks by what they are needed for: the WebXR export, the Unreal web build, the Quest app."""
+    project = {c["name"]: c for c in doctor.get("project", [])}
+    web = doctor.get("web", [])
+    pick = lambda *names: [project[n] for n in names if n in project]
+    webxr = [c for c in web if c["name"] != "EMSDK"] + pick("project", "WebShip entry")
+    unreal_web = pick("C++ module", "TargetPlatforms Wasm", "XR plugins web-safe") + [c for c in web if c["name"] == "EMSDK"]
+    quest = pick("C++ module", "TargetPlatforms Android") + [c for c in doctor.get("android", []) if c["name"] != "Quest (adb)"]
+    return webxr, unreal_web, quest
+
+
+def missing_web_tools(doctor: dict | None) -> list[str]:
+    return [c["name"].split(": ", 1)[1] for c in (doctor or {}).get("web", []) if c["name"] in WEB_TOOLS and c["status"] != "ok"]
+
+
+def _setup_row(checks: list[dict], optional: bool) -> tuple[str, str]:
+    bad = [c for c in checks if c["status"] != "ok"]
+    if not checks:
+        return "unknown", "not checked"
+    if not bad:
+        return "ok", "Ready"
+    if optional and not any(c["name"] == "XR plugins web-safe" for c in bad):
+        # a project nobody set up for the Unreal builds has no problem: grey, never red (WebXR needs none of it)
+        return "unknown", "Optional, not set up. WebXR doesn't need it"
+    worst = _worst(checks)
+    first = next(c for c in bad if c["status"] == worst)
+    more = f" (+{len(bad) - 1} more: Details)" if len(bad) > 1 else ""
+    word = "Blocks builds" if worst == "fail" else "Warning"               # not by colour alone (F11)
+    return worst, f"{word}: {first['name']}: {first['detail']}{more}"
+
+
 def summarize(doctor: dict | None, quest: dict | None) -> list[tuple[str, str]]:
-    """(status, detail) for the 4 setup rows: Android toolchain, Web toolchain, Project, Quest headset."""
+    """(status, detail) for the 4 setup rows: WebXR export, Unreal web build, Quest app, Quest headset."""
     if doctor is None:
         rows = [("unknown", "checking...")] * 3
     elif "error" in doctor:
         rows = [("fail", f"check failed: {doctor['error']}")] * 3
     else:
-        rows = []
-        android = [c for c in doctor.get("android", []) if c["name"] != "Quest (adb)"]
-        for checks in (android, doctor.get("web", []), doctor.get("project", [])):
-            bad = [c for c in checks if c["status"] != "ok"]
-            if not checks:
-                rows.append(("unknown", "not checked"))
-            elif not bad:
-                rows.append(("ok", "OK"))
-            else:
-                more = f" (+{len(bad) - 1} more: Details)" if len(bad) > 1 else ""
-                word = "Blocks builds" if _worst(checks) == "fail" else "Warning"   # not by colour alone (F11)
-                rows.append((_worst(checks), f"{word}: {bad[0]['name']}: {bad[0]['detail']}{more}"))
+        # without a C++ module neither Unreal build was ever set up here: both are optional
+        optional = any(c["name"] == "C++ module" and c["status"] != "ok" for c in doctor.get("project", []))
+        webxr, unreal_web, quest_app = setup_groups(doctor)
+        rows = [_setup_row(webxr, False), _setup_row(unreal_web, optional), _setup_row(quest_app, optional)]
         if quest is None:
             quest = next((c for c in doctor.get("android", []) if c["name"] == "Quest (adb)"), None)
     if quest is None:
@@ -652,7 +679,7 @@ def refresh_ui() -> None:
 
     # ---- Quest card
     if not f["quest_profile"]:
-        _set_text("QuestProfileText", "Project not set up for Quest yet", "warn")
+        _set_text("QuestProfileText", "Quest app: not set up (optional, WebXR doesn't need it)", "unknown")
     elif not xr_loaded:
         _set_text("QuestProfileText", "Set up for Quest: restart the editor (compiles WebShipXR)", "warn")
     else:
@@ -695,8 +722,9 @@ def refresh_ui() -> None:
                 if profile_ready and v else "Needs: Set up project for Quest (and an editor restart), then Edit variants.json.")
     _set_button("BtnEditVr", True, "Open variants.json: rename groups and options, edit wildcards (a draft is made "
                 "from the open map if missing). Used by three.js and the Quest APK.")
-    _set_button("BtnBuildApk", f["quest_profile"] and not running,
-                busy_tip if running else ("Build the APK in its own window (saves first)." if f["quest_profile"]
+    can_apk = f["quest_profile"] and f["cpp"]
+    _set_button("BtnBuildApk", can_apk and not running,
+                busy_tip if running else ("Build the APK in its own window (saves first)." if can_apk
                                           else "Needs: Set up project for Quest."))
     cfg = _combo("QuestConfig")
     has_apk = cfg in (f.get("apks") or {})
@@ -704,7 +732,9 @@ def refresh_ui() -> None:
                 f"Install the last {cfg} APK on the Quest and start it." if has_apk and quest_ok else
                 (f"No {cfg} APK yet: build one." if not has_apk else "The Quest isn't connected (developer mode, USB debugging)."))
     _set_button("BtnCheckQuest", True, "Show what the PC sees of the headset (adb, USB).")
-    _set_button("BtnBuildWeb", not running, busy_tip if running else "Build the web version in its own window (saves first).")
+    _set_button("BtnBuildWeb", f["cpp"] and not running,
+                busy_tip if running else "Build the web version in its own window (saves first)." if f["cpp"]
+                else "Needs: Set up project for Quest (Setup tab). For the web, the WebXR export doesn't need it.")
     _set_button("BtnPlayWeb", web is not None, "Serve the newest web build and open it in the browser." if web
                 else "No web build yet.")
     exported = bool((f.get("three") or {}).get("exported"))
@@ -729,7 +759,11 @@ def refresh_ui() -> None:
     _set_button("BtnGrabRemove", True, "Select objects in the viewport, then click: they can't be picked up any more.")
     _set_button("BtnVariantAdd", True, "Select the object (viewport) and the new materials (Content Browser), "
                 "then click: adds a material swap to the variant menu.")
-    _set_button("BtnQuestProfile", True, "Add the Quest settings to this project (asks first). Doesn't change the web build.")
+    lacking = missing_web_tools(_S["doctor"])
+    _set_button("BtnWebTools", bool(lacking), f"Download and install: {', '.join(lacking)}." if lacking
+                else "Nothing to install: the WebXR export has its tools.")
+    _set_button("BtnQuestProfile", True, "Only for the Quest app (APK) and the Unreal web build: adds the C++ module and "
+                "the settings, compiles, opens Unreal again (asks first).")
     _set_button("BtnOutput", True, "Open Saved/WebShip: APKs, web builds, logs, reports.")
     _set_button("BtnCheck", not _S["doctor_busy"], "Run the setup checks again.")
     _set_button("BtnDetails", _S["doctor"] is not None, "Full report of every check.")
@@ -1305,6 +1339,7 @@ ACTIONS = {
     "BtnCheckQuest": _check_quest,
     "BtnBuildWeb": lambda: _start_build("Web", "WebConfig"),
     "BtnPlayWeb": _menu.play_web,
+    "BtnWebTools": _menu.install_web_tools,
     "BtnQuestProfile": _menu.apply_quest_profile,
     "BtnOutput": _menu.open_output_folder,
 }

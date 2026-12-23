@@ -614,7 +614,7 @@ $pluginSrc = Join-Path $Toolkit "Plugins\WebShip"
 $tkVersion = $null
 if (Test-Path -LiteralPath (Join-Path $pluginSrc "WebShip.uplugin")) { $tkVersion = (Get-JsonFile (Join-Path $pluginSrc "WebShip.uplugin")).VersionName }
 # the scripts the WebShip panel's buttons start: an engine-installed plugin finds them here (machine.json webship_root)
-$missing = @("tm-step.ps1", "prepare.ps1", "three\export-all.ps1") | Where-Object { -not (Test-Path -LiteralPath (Join-Path $Toolkit "Tools\$_")) }
+$missing = @("tm-step.ps1", "prepare.ps1", "setup-project.ps1", "setup-pc.ps1", "three\export-all.ps1") | Where-Object { -not (Test-Path -LiteralPath (Join-Path $Toolkit "Tools\$_")) }
 if ((Test-Path -LiteralPath $wsps) -and $missing.Count -gt 0) { Say FAIL "Toolkit" "$Toolkit is incomplete (no Tools\$($missing -join ', no Tools\')): the WebShip panel's buttons need them. Unzip the toolkit again" }
 elseif (Test-Path -LiteralPath $wsps) { Say OK "Toolkit" "$Toolkit (version $tkVersion)" }
 else { Say FAIL "Toolkit" "$wsps not found: unzip the WebShip toolkit and run this script from its Tools\install folder, or pass -WebShipRoot" }

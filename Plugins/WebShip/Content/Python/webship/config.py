@@ -23,7 +23,7 @@ from webship.doctor import DEFAULT_ENGINE_DIR  # noqa: E402
 
 PLUGIN_DIR = Path(__file__).resolve().parents[3]
 TEMPLATES_DIR = PLUGIN_DIR / "Templates"
-XR_PLUGIN_DIR = PLUGIN_DIR.parent / "WebShipXR"   # runtime VR logic (C++), shared through a junction like WebShip
+XR_PLUGIN_NAME = "WebShipXR"                      # runtime VR logic (C++), shared through a junction like WebShip
 MANAGED_MARKER = "webship-managed"
 
 # Plugins the Quest build needs; PlatformAllowList keeps them out of the web (Wasm) build.
@@ -173,6 +173,18 @@ def write_managed_ini(dest: Path, template: Path, values: dict[str, str], transf
     return True
 
 
+def xr_plugin_dir() -> Path:
+    """The WebShipXR plugin: beside this one (repo / toolkit), else in the toolkit (WebShip installed in the engine)."""
+    beside = PLUGIN_DIR.parent / XR_PLUGIN_NAME
+    if beside.is_dir():
+        return beside
+    from webship import machine
+    found = Path(machine.webship_root()) / "Plugins" / XR_PLUGIN_NAME
+    if not found.is_dir():
+        raise FileNotFoundError(f"{found} not found: reinstall the WebShip toolkit")
+    return found
+
+
 def ensure_plugin_junction(project_dir: Path, source: Path) -> bool:
     """Link <Project>/Plugins/<name> to the shared plugin folder (a junction: no admin rights needed)."""
     link = project_dir / "Plugins" / source.name
@@ -214,8 +226,8 @@ def apply_quest_profile(project: str | Path, package_name: str | None = None, ap
         raise ValueError(f"invalid Android package name: {values['package_name']}")
 
     changes = []
-    if ensure_plugin_junction(project_dir, XR_PLUGIN_DIR):
-        changes.append(f"Plugins/{XR_PLUGIN_DIR.name} (junction)")
+    if ensure_plugin_junction(project_dir, xr_plugin_dir()):
+        changes.append(f"Plugins/{XR_PLUGIN_NAME} (junction)")
     for name in XR_PLUGINS:
         if _project.ensure_plugin_entry(uproject, name, True, platform_allow_list=XR_PLATFORMS):
             changes.append(f".uproject: {name} (Win64, Android)")

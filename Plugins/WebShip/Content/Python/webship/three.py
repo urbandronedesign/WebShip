@@ -27,9 +27,18 @@ def limits(project_dir: str) -> tuple[int, int]:
 
 
 def webship_root() -> str:
-    """WebShip folder (Tools/, Docs/), through the plugin junction."""
+    """WebShip folder (Tools/, Docs/): the one this plugin sits in, through the junction; a plugin installed in the
+    engine has no Tools/ beside it, so then machine.json's. (Up to 0.6.6 only the first: an engine-installed WebShip
+    said `npm ci` was missing and refused to package a site.)"""
     here = os.path.realpath(__file__)                     # <WebShip>/Plugins/WebShip/Content/Python/webship/three.py
-    return os.path.normpath(os.path.join(os.path.dirname(here), *[".."] * 5))
+    own = os.path.normpath(os.path.join(os.path.dirname(here), *[".."] * 5))
+    if os.path.isfile(os.path.join(own, "Tools", "three", "publish_files.json")):
+        return own
+    try:
+        from webship import machine
+        return machine.webship_root(plugin_file=__file__)
+    except (ImportError, OSError, RuntimeError, ValueError):   # no toolkit on this PC: the plugin must still load
+        return own
 
 
 def tools_dir() -> str:
@@ -154,10 +163,10 @@ def checks(project_dir: str | None = None) -> list[dict]:
     rows.append(c("three.js: Node.js", bool(node), node or "not on PATH (https://nodejs.org): needed by compress.mjs"))
     nm = os.path.join(tools_dir(), "node_modules", "@gltf-transform")
     rows.append(c("three.js: packages", os.path.isdir(nm),
-                  "Tools/three/node_modules OK" if os.path.isdir(nm) else "run `npm ci` in Tools/three"))
+                  "Tools/three/node_modules OK" if os.path.isdir(nm) else "not installed yet"))
     ktx = os.path.join(os.environ.get("LOCALAPPDATA", ""), "WebShip", "KTX-Software-4.4.2", "bin", "ktx.exe")
     rows.append(c("three.js: KTX-Software", os.path.isfile(ktx) or bool(shutil.which("ktx")),
-                  ktx if os.path.isfile(ktx) else "KTX-Software 4.4.2 not found (THREE_VIEWER.md section 1)"))
+                  ktx if os.path.isfile(ktx) else "KTX-Software 4.4.2 not found"))
     oidn = oidn_path()
     rows.append(c("three.js: Open Image Denoise", bool(oidn), oidn or
                   "not found: the export only dilates the lightmap charts (no denoising). Unzip the Windows x64 release "

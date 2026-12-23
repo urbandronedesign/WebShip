@@ -187,7 +187,8 @@ def check_project(project_dir: str | Path) -> list[dict]:
 
     checks.append(_check("C++ module", "ok", ", ".join(m["Name"] for m in data["Modules"]))
                   if _project.has_code_module(uproject)
-                  else _check("C++ module", "fail", "none: Wasm and Android need one (ensure_code_module, M1)"))
+                  else _check("C++ module", "warn", "none. Only the Quest app and the Unreal web build need one: "
+                              "Set up project for Quest adds it"))
 
     platforms = data.get("TargetPlatforms")  # absent = all platforms
     for plat in ("Android", "Wasm"):

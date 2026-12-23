@@ -606,23 +606,21 @@ def bake_lighting_now():
 
 @_guard
 def apply_quest_profile():
-    """Set the project up for Quest (XR plugins, Android config, VR template content). Web build unaffected."""
-    if not _ask("Set up for Quest", (
-            "This changes the project for a Meta Quest 3 build, without changing the web build:\n\n"
-            "- .uproject: OpenXR, OpenXRHandTracking and WebShipXR (Windows + Android only)\n"
-            "- Config/DefaultEngine.ini: Android packaging settings (Quest, Vulkan, arm64)\n"
-            "- Config/DefaultDeviceProfiles.ini: Android texture size caps\n"
-            "- Config/Android/*.ini: VR game mode and mobile VR rendering\n"
-            "- Content: copies the VR template packs (XRFramework, XRMannequins)\n\n"
-            "Run it again at any time; it only rewrites WebShip's own settings. Continue?")):
+    """Set the project up for the Quest app and the Unreal web build (C++ module, XR plugins, settings, template content),
+    compile it and open Unreal again (projectsetup.py). The WebXR export doesn't need it."""
+    from webship import projectsetup
+    projectsetup.start()
+
+
+@_guard
+def install_web_tools():
+    """Install what the WebXR export is missing on this PC (Tools/setup-pc.ps1: npm packages, KTX-Software, Open Image
+    Denoise), in its own window. What is there already is skipped."""
+    if not _ask("Install missing tools", (
+            "Download and install what the WebXR export is missing on this PC? It runs in its own window and needs the "
+            "internet.\n\nWhen the window says PASS, press Check again.")):
         return
-    with _progress("setting up the project for Quest") as task:
-        task.enter_progress_frame(1, "Writing the plugins, config and VR template content")
-        result = _config.apply_quest_profile(_project_dir(), None, None, _engine_dir())
-    changes = "\n".join(f"- {c}" for c in result.get("changes", [])) or "- nothing (already set up)"
-    _say("success", "Set up for Quest", f"Package: {result.get('package_name')}\n\n{changes}\n\n"
-         "Restart the editor now (it will offer to compile WebShipXR: answer Yes). "
-         "Then: WebShip > Edit variants.json, and WebShip > Set up VR for this map.", modal=True)
+    _open_console(["setup-pc.ps1"], "installing the WebXR tools")
 
 
 @_guard

@@ -31,9 +31,11 @@ selected tab is the blue one, and the panel remembers it until you close the edi
 stays under every tab: it says when a build is running and when it's done.
 
 - **Setup:** the project's name and game default map, and whether it is set up for Quest. Then one line each for the
-  Android tools, the web tools, the project and the headset: green is OK, yellow is a warning, red blocks a build.
+  WebXR export, the Unreal web build, the Quest app and the headset: green is ready, yellow is a warning, red blocks a
+  build, grey is optional and not set up.
   **Details** shows every check; **Check again** reruns them. The headset line updates by itself every 10 seconds.
-  Buttons: **Set up project for Quest...** and **Open output folder**.
+  Buttons: **Install missing tools...** (what the WebXR export lacks on this PC), **Set up project for Quest...** and
+  **Open output folder**.
 - **WebXR (three.js):** the last export (scene size, date, map, variant groups, grabbable patterns). Buttons:
   **Export + preview**, **Preview in browser**, **Preview on Quest**, **Web site folder...**.
 - **Quest APK:** the last APK. Pick Development or Shipping, then **Build APK**, **Install and launch** or **Check
@@ -188,9 +190,9 @@ Then open your project and choose **WebShip ▸ Check setup**. Every FAIL line s
    This links the plugins into the project (all projects share one copy) and enables WebShip for the editor only.
    Open the project: the **WebShip** menu appears.
 
-2. **WebShip ▸ Set up project for Quest...** adds the VR plugins (Windows + Android only), the Quest packaging
-   settings, the VR rendering settings and the VR template content. Restart the editor and answer **Yes** when it
-   offers to compile the WebShip modules.
+2. **WebShip ▸ Set up project for Quest...** closes Unreal, adds a C++ module, the VR plugins (Windows + Android
+   only), the Quest and web settings and the template content, compiles, and opens Unreal again. If it fails, the
+   project is put back as it was. Needs Visual Studio 2022 with C++.
 
 3. **Open the map you want in VR.** It must be the map the app starts on: *Project Settings → Maps & Modes → Game
    Default Map*.
@@ -754,7 +756,7 @@ How the viewer works (local run, desktop and Quest controls, URL parameters, `va
 | three.js scene black or grey | Map not baked (no lightmaps): Build ▸ Build Lighting, then export again. Or exposure: add `?exposure=1.5` to the URL. |
 | Preview on Quest: "No Quest in adb devices" | Connect adb first (4.1: USB, or Wi-Fi `adb connect <ip>:5555`). |
 | Panel buttons do nothing | Close the tab and open it again from **WebShip ▸ Open WebShip panel**. Check the Output Log for "WebShip panel". |
-| "WebShipXR plugin isn't loaded" | Set up project for Quest, then restart the editor and accept the compile. |
+| "WebShipXR plugin isn't loaded" | Run Set up project for Quest (it compiles the plugin and opens Unreal again). |
 | Install: "No authorized device" | Developer mode is off, the cable is power-only, or the USB debugging prompt in the headset wasn't accepted. **Check Quest connection**. |
 | Build fails in Gradle | JDK must be 17–23 (21 recommended), not Android Studio's JDK 25. **Check setup**. |
 | A material fails to compile for Quest | Variant targets must be the materials the meshes use. Don't list a parent material that nothing uses directly. |

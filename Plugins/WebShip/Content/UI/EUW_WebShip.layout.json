@@ -4,7 +4,7 @@
   {
    "asset": "EUW_WebShip",
    "style_library": true,
-   "styled_by_library": 243,
+   "styled_by_library": 245,
    "nodes": [
     {
      "class": "Border",
@@ -2268,7 +2268,7 @@
      "halign": null,
      "valign": null,
      "props": {
-      "text": "Android toolchain",
+      "text": "WebXR export",
       "wrap": false
      },
      "typeface": "Regular",
@@ -2365,7 +2365,7 @@
      "halign": null,
      "valign": null,
      "props": {
-      "text": "Web toolchain",
+      "text": "Unreal web build",
       "wrap": false
      },
      "typeface": "Regular",
@@ -2462,7 +2462,7 @@
      "halign": null,
      "valign": null,
      "props": {
-      "text": "Project",
+      "text": "Quest app",
       "wrap": false
      },
      "typeface": "Regular",
@@ -2604,6 +2604,39 @@
      },
      "built_class": "WrapBox",
      "built_name": "Footer"
+    },
+    {
+     "class": "Button",
+     "name": "BtnWebTools",
+     "parent": "Footer",
+     "role": "Button",
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {},
+     "built_class": "Button",
+     "built_name": "BtnWebTools"
+    },
+    {
+     "class": "TextBlock",
+     "name": "BtnWebToolsLabel",
+     "parent": "BtnWebTools",
+     "role": "ButtonText",
+     "color": "Foreground",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Install missing tools...",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10,
+     "built_class": "TextBlock",
+     "built_name": "BtnWebToolsLabel"
     },
     {
      "class": "Button",

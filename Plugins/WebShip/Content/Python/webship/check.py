@@ -108,6 +108,38 @@ def _find_duplicates(actors: list) -> list:
     return pairs
 
 
+def _heavy_groups(scene, meshes: dict) -> list[dict]:
+    """The groups that hold the triangles, heaviest first: [{"label", "tris_est", "meshes"}], to say what to hide in
+    Twinmotion. Starts at the top of the scene; a group with over half of all the triangles gives way to its own groups
+    while one of them holds several objects (Trees and plants -> Street trees, not one line per tree). A mesh used
+    twice counts once, where it is met first: it is imported once."""
+    seen: set = set()
+
+    def read(elem) -> dict:
+        ref = elem.find("mesh")
+        name = ref.get("name") if ref is not None else None
+        own = name in meshes and name not in seen
+        if own:
+            seen.add(name)
+        kids = elem.find("children")
+        kids = [read(k) for k in kids] if kids is not None else []
+        # Twinmotion's labels arrive with _ for spaces and brackets
+        label = " ".join((elem.get("label") or elem.get("name") or "?").replace("_", " ").split())
+        return {"label": label, "kids": kids, "tris_est": (meshes[name]["tris_est"] if own else 0) + sum(k["tris_est"] for k in kids),
+                "meshes": int(own) + sum(k["meshes"] for k in kids)}
+
+    groups = [read(e) for e in scene if e.tag.startswith("Actor")]
+    total = sum(g["tris_est"] for g in groups)
+    while True:
+        big = next((g for g in groups if g["tris_est"] > total / 2 and any(k["meshes"] > 1 for k in g["kids"])), None)
+        if big is None:
+            break
+        groups.remove(big)
+        groups += big["kids"]
+    return [{k: g[k] for k in ("label", "tris_est", "meshes")}
+            for g in sorted(groups, key=lambda g: -g["tris_est"])[:10] if g["tris_est"]]
+
+
 def check(udatasmith: str | Path, tm_path: str | Path | None = None, tm_inventory: dict | None = None,
           tm_error: str | None = None) -> dict:
     """tm_path: the project's .tm, read for the "tm-lost-<feature>" issues (fidelity.lost_issues); tm_inventory: an
@@ -241,6 +273,8 @@ def check(udatasmith: str | Path, tm_path: str | Path | None = None, tm_inventor
     facts.update({
         "meshes": len(meshes), "placed_copies": placed, "veg_components": sum(1 for m in meshes.values() if m["veg_instances"]),
         "veg_instances": veg_instances, "triangles_placed_est": tris_placed,
+        "mesh_triangles_est": sum(m["tris_est"] for m in meshes.values()),      # what the import holds in memory
+        "mesh_groups": _heavy_groups(scene, meshes),
         "heaviest": sorted(({"mesh": m["label"], "tris_est": m["tris_est"], "copies": m["copies"] + m["veg_instances"]}
                             for m in meshes.values()), key=lambda r: -r["tris_est"] * max(1, r["copies"]))[:10],
         "cameras": cameras, "camera_span_m": cam_span,

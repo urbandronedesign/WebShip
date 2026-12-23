@@ -87,6 +87,23 @@ def main():
         check("a scene imported again gets a new map name", [c.kwargs["name"] for c in
               fake_intake.import_into_project.call_args_list] == ["Gallery_3", "Other"])
 
+        # an export too heavy for the memory: asked before the import; No imports nothing, a session without a user goes on
+        from webship import import_memory
+        real_check = __import__("webship.check", fromlist=["check"])
+        for name, text, unattended, answer, asked, imported in (
+                ("fits: no question", None, False, False, 0, True), ("heavy, No: nothing imported", "heavy", False, False, 1, False),
+                ("heavy, Yes: imported", "heavy", False, True, 1, True), ("heavy, no user: imported, not asked", "heavy", True, False, 0, True)):
+            questions, told, it = [], [], mock.MagicMock()
+            ask_menu = types.SimpleNamespace(_ask=lambda t, x: questions.append(x) or answer)
+            u.SystemLibrary.is_unattended.return_value = unattended
+            with mock.patch.dict(sys.modules, {"webship.menu": ask_menu}), mock.patch.object(webship, "menu", ask_menu, create=True), \
+                 mock.patch.object(real_check, "check", lambda p: {}), mock.patch.object(import_memory, "warning", lambda f: text), \
+                 mock.patch.object(fr, "_tm_intake", lambda: it), mock.patch.object(fr, "mark_done", lambda s: None), \
+                 mock.patch.object(fr, "_say", lambda k, x: told.append((k, x))):
+                ok = fr.import_datasmith_here("E:/x/Heavy.udatasmith")
+            check(name, ok is imported and len(questions) == asked and it.import_into_project.called is imported
+                  and (imported or told == [("info", "Nothing was imported. The export is still there: E:/x/Heavy.udatasmith")]), str(told))
+
         # the watch loop: nothing until the result file, then an import of the driver's udatasmith
         res = tmp / "out" / "_driver" / "driver.json"
         fr._W.update(result=str(res), tm="a.tm", out=str(tmp / "out"), started=__import__("time").time(), next=0.0, tick="T")

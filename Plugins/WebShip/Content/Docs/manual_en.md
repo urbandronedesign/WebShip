@@ -256,6 +256,11 @@ Instead of the intake above, you can start from an empty project that is already
    Both run the same checks as a new project from the intake (missing files, huge meshes, decals, glass) and write the
    same import report.
 
+**If WebShip says the scene may be too heavy.** Before the import it compares the scene with the memory your PC has
+free. When it may not fit, a window names the heaviest groups (often trees) and asks **Import it anyway?** Answer **No**,
+hide those groups in Twinmotion (hidden objects are not exported), save, then export and import again. The amount is a
+rough estimate. If you answer Yes and memory runs out, Unreal closes and the import is lost.
+
 **While Twinmotion exports.** The driver operates Twinmotion's own **File ▸ Export to Datasmith file ▸ Standard** for
 you: **it moves the mouse and types**. Leave mouse and keyboard alone for a few minutes, and do not use another
 program on top of Twinmotion. The original `.tm` is never opened: the driver works on a copy.

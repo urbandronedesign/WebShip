@@ -12,7 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Plugins" / "WebShip" / "Content" / "Python"))
 
-from webship import check, classify  # noqa: E402
+from webship import check, classify, import_memory  # noqa: E402
 
 
 def _png(path: Path, w: int, h: int) -> None:
@@ -102,6 +102,39 @@ def test_missing_twinmotion_content_fails():
     with tempfile.TemporaryDirectory() as d:
         f = check.check(_export(Path(d), interior=False, content=False))
         assert f["status"] == "fail" and any(i["code"] == "no-twinmotion-content" for i in f["issues"])
+
+
+def _trees_export(folder: Path) -> Path:
+    """Trees and plants > Street trees (6 heavy meshes, one group each, as Twinmotion writes them) and 2 near ones."""
+    assets = folder / "t_Assets"
+    assets.mkdir()
+    meshes, street, near = "", "", ""
+    for i in range(8):
+        (assets / f"g{i}.udsmesh").write_bytes(b"\0" * 20_000_000)
+        meshes += f'<StaticMesh name="g{i}" label="Growth_1"><file path="t_Assets/g{i}.udsmesh"/><Size a="1" x="500" y="500" z="900"/></StaticMesh>'
+        tree = (f'<Actor name="p{i}" label="Oriental_Planetree_A"><children><ActorMesh name="a{i}" label="Growth_1"><mesh name="g{i}"/>'
+                f'<Transform tx="{i * 900}" ty="0" tz="0" sx="1" sy="1" sz="1"/></ActorMesh></children></Actor>')
+        street, near = (street + tree, near) if i < 6 else (street, near + tree)
+    path = folder / "t.udatasmith"
+    path.write_text(f'''<DatasmithUnrealScene><Host>Twinmotion</Host>{meshes}<Actor name="t" label="Trees_and_plants"><children>
+<Actor name="s" label="Street_trees__hide_for_speed_"><children>{street}</children></Actor>
+<Actor name="n" label="Trees_near"><children>{near}</children></Actor></children></Actor></DatasmithUnrealScene>''', encoding="utf-8")
+    return path
+
+
+def test_memory_warning():
+    with tempfile.TemporaryDirectory() as d:
+        f = check.check(_trees_export(Path(d)))
+    # the group to hide, not its parent and not one line per tree
+    assert [(g["label"], g["meshes"]) for g in f["mesh_groups"][:2]] == [("Street trees hide for speed", 6), ("Trees near", 2)], f["mesh_groups"]
+    need = import_memory.need_gb(f)
+    assert abs(need - 8 * check.estimate_triangles(20_000_000) / 1e6) < 0.1 and need > import_memory.MIN_NEED_GB, need
+    assert import_memory.warning(f, need * 2) is None
+    text = import_memory.warning(f, need)              # just enough on paper: the estimate is rough, so it is said
+    assert "Street trees hide for speed: 6 objects" in text and "hide" in text, text
+    assert import_memory.warning({"mesh_triangles_est": 1e6, "mesh_groups": []}, 0.5) is None      # a small scene on a busy PC
+    assert import_memory.warning({}, 1.0) is None      # facts without the estimate (USD): never a false alarm
+    assert (import_memory.free_gb() or 1) > 0
 
 
 def test_mirrored_and_duplicates():

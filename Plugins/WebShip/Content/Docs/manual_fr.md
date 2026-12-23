@@ -269,6 +269,12 @@ Au lieu de l'import ci-dessus, vous pouvez partir d'un projet vide déjà régl�
    Les deux font les mêmes vérifications qu'un nouveau projet créé par l'import (fichiers manquants, maillages énormes,
    decals, vitrages) et écrivent le même rapport d'import.
 
+**Si WebShip dit que la scène est peut-être trop lourde.** Avant l'import, il compare la scène à la mémoire libre de
+votre PC. Si elle risque de ne pas tenir, une fenêtre nomme les groupes les plus lourds (souvent des arbres) et demande
+**Import it anyway?** (importer quand même ?). Répondez **Non**, masquez ces groupes dans Twinmotion (les objets masqués
+ne sont pas exportés), enregistrez, puis exportez et importez de nouveau. La quantité est une estimation grossière. Si
+vous répondez Oui et que la mémoire manque, Unreal se ferme et l'import est perdu.
+
 **Pendant que Twinmotion exporte.** Le pilote actionne l'exporteur de Twinmotion, **File ▸ Export to Datasmith file ▸
 Standard**, à votre place : **il déplace la souris et tape au clavier**. Ne touchez ni à la souris ni au clavier
 pendant quelques minutes, et n'ouvrez aucun autre programme par-dessus Twinmotion. Le `.tm` d'origine n'est jamais

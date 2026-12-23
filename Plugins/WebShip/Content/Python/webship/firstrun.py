@@ -112,10 +112,31 @@ def _editor_importer(uproject, udatasmith, name):
     return intake.import_datasmith(str(udatasmith), name)
 
 
+def _fits_in_memory(path: str) -> bool:
+    """Before the import: an export too heavy for this PC's free memory is said, with what to hide, and the user chooses.
+    True: go on. A session without a user is never stopped here."""
+    from webship import check, import_memory
+    try:
+        text = import_memory.warning(check.check(path))
+    except Exception as e:  # noqa: BLE001 - a broken export: the import's own check says what is wrong
+        unreal.log_warning(f"WebShip: memory not checked before the import ({e!r})")
+        return True
+    if not text:
+        return True
+    unreal.log_warning(f"WebShip: {text}")
+    if unreal.SystemLibrary.is_unattended():
+        return True
+    from webship import menu
+    return menu._ask("Heavy scene", text + "\n\nImport it anyway?")
+
+
 def import_datasmith_here(path: str | None = None, tm: str | None = None) -> bool:
     """Import a .udatasmith into the open project, with tm_intake's checks and facts. True when it is in."""
     path = path or pick_file("WebShip: a Datasmith file to import into this project", "Datasmith (*.udatasmith)|*.udatasmith")
     if not path:
+        return False
+    if not _fits_in_memory(path):
+        _say("info", f"Nothing was imported. The export is still there: {path}")
         return False
     from webship import tmfile
     # the same scene imported again after a change: a new map (<name>_2), the earlier one stays

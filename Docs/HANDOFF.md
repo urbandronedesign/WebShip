@@ -3,6 +3,16 @@
 Read this first when resuming. The approved plan is in [PLAN.md](PLAN.md). Background knowledge from the earlier
 manual work is in `E:\UE5Projects\webproject\RUNBOOK.md` (§1–13) and `E:\UE5Projects\webproject\CLAUDE.md`.
 
+## Heavy scene warning before an import, 2026-12-23 (after 0.6.6, not released)
+
+The G4 gallery with its 145 street trees shown imported in 200 s, was saved, then Unreal closed: out of memory (115 GB in use,
+limit 134 GB). `webship/import_memory.py` compares the export with the free memory (about 1 GB per million triangles of mesh,
+measured, table in the file) and `firstrun._fits_in_memory` asks before the import, naming the groups to hide in Twinmotion
+(`check._heavy_groups`). The command-line intake prints it. Datasmith only: not the Blender/USD import. The Lumen mesh cards in
+the crash log are not the cause: same peak with `r.MeshCardRepresentation=0`.
+**Open:** the driver's click on the "Missing files" pop-up is refused when another window covers Twinmotion; the export then
+waits for a person (seen 2026-12-23 on G4_methode_A2).
+
 ## Set up project for Quest does everything, 2026-12-23 (after 0.6.6, not released)
 
 Found on a template project with WebShip installed in the engine: `three.webship_root()` ignored machine.json, so the Setup tab

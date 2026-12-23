@@ -400,6 +400,11 @@ def finish(args, name: str, udatasmith: Path, app_name: str, source: dict, uproj
             say(f"  {i['severity'].upper()}: {i['message']}")
     if facts["status"] == "fail":
         raise RuntimeError("the export can't be used (see above)")
+    if importer is None:                 # the open editor asks its user before it gets here (firstrun._fits_in_memory)
+        from webship import import_memory   # here: an open editor may run an older installed plugin without it
+        heavy = import_memory.warning(facts)
+        if heavy:
+            say(f"  WARN: {heavy}")
 
     if uproject is None:
         uproject = ensure_project(Path(args.projects), name, app_name, cpp=getattr(args, "cpp", False))

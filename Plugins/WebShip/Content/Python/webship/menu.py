@@ -228,6 +228,22 @@ def three_preview_quest():
 
 
 @_guard
+def three_preview_lan():
+    """Show the last three.js export on the Quest over the network, no cable: the window that opens shows the address to
+    type in the Quest Browser (https), then ENTER VR. Headset and PC on the same network."""
+    if _need_export():
+        _open_console([THREE_SCRIPT, "-Project", _uproject(), "-ServeOnly", "-Lan"], "three.js on the network")
+
+
+@_guard
+def prepare_scene():
+    """Prepare the imported scene: optimize, materials, light, start point, bake. Closes Unreal while it runs, then opens
+    it again (the panel's Start tab, step 3)."""
+    from webship import intake, prepare
+    prepare.start((intake.load_intake().get("lighting") or {}).get("bake_quality") or "Production")
+
+
+@_guard
 def three_site():
     """Assemble the static web site (viewer + scene + .nojekyll) for GitHub Pages in Saved/WebShip/Three-Site and
     check GitHub's size limits. Publishing it stays manual (Docs/PUBLISH_THREE_WEBXR.md)."""
@@ -846,6 +862,7 @@ ENTRIES = [
     ("Three", "Export for three.js / WebXR (and preview)", three_export),
     ("Three", "Preview three.js in the browser", three_preview),
     ("Three", "Preview three.js on Quest (Browser, WebXR)", three_preview_quest),
+    ("Three", "Preview three.js on Quest (network, no cable)", three_preview_lan),
     ("Three", "Prepare web site folder (GitHub Pages)...", three_site),
     ("Interact", "Make selected objects grabbable", grab_add_selected),
     ("Interact", "Make selected objects not grabbable", grab_remove_selected),
@@ -857,6 +874,7 @@ ENTRIES = [
     ("Setup", "Import Twinmotion project into this project...", import_twinmotion_here),
     ("Setup", "Import Datasmith file into this project...", import_datasmith_here),
     ("Setup", "Import Blender scene into this project...", import_blender_here),
+    ("Setup", "Prepare the scene (optimize, light, bake)...", prepare_scene),
     ("Setup", "Check setup (doctor)", run_doctor),
     ("Setup", "Rebuild panel (reset design)", rebuild_panel),
     ("Setup", "Rebuild Niagara library", rebuild_fx_library),
@@ -895,7 +913,7 @@ ICON_SET = "EditorStyle"
 ICON_LIGHTS = "PlacementBrowser.Icons.Lights"
 ICONS = {
     "three_export": "Icons.Export", "three_preview": "Icons.OpenInBrowser", "three_preview_quest": "Icons.Visibility",
-    "three_site": "Icons.Package",
+    "three_site": "Icons.Package", "three_preview_lan": "Icons.Visibility", "prepare_scene": "Icons.Play",
     "grab_add_selected": "Icons.Plus", "grab_remove_selected": "Icons.Delete", "variant_add_from_selection": "Icons.Link",
     "variants_undo": "Icons.Refresh", "edit_variants": "Icons.Edit",
     "open_panel": "Icons.Details", "new_from_twinmotion": "Icons.Import",

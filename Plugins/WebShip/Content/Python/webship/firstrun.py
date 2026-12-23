@@ -80,9 +80,9 @@ def on_startup() -> bool:
         menu.open_panel()
     except Exception as e:  # noqa: BLE001 - the welcome must never block the editor
         unreal.log_warning(f"WebShip: panel not opened at first run ({e!r})")
-    _say("info", "New WebXR project. Bring your scene in: WebShip > Setup > Import Twinmotion project into this "
-                 "project (exported for you), Import Datasmith file into this project, or Import Blender scene into "
-                 "this project (.blend, .usd or .usdc). Then follow the panel's steps.")
+    _say("info", "New WebXR project. Export your scene from Twinmotion (File > Export to Datasmith file > Standard), "
+                 "then press Import Datasmith file on the WebShip panel's Start tab and follow its steps. A Blender "
+                 "scene: WebShip > Setup > Import Blender scene into this project.")
     return True
 
 
@@ -126,8 +126,17 @@ def import_datasmith_here(path: str | None = None, tm: str | None = None) -> boo
             _say("error", f"The import failed: {e}")
             return False
     mark_done(tm or path)
-    _say("success", "Scene imported. Next, in the WebShip panel: materials, lighting, bake, then export for the web "
-                    "and the Quest. The import report is in WebShip/reports.")
+    from webship import area, intake
+    zones = intake.load_intake().get("zones")
+    try:
+        from webship import panel
+        panel.open_panel()
+        panel.show_start()
+    except Exception as e:  # noqa: BLE001 - the scene is in, whatever the panel does
+        unreal.log_warning(f"WebShip: panel not opened after the import ({e!r})")
+    _say("success", "Scene imported. "
+         + (f"Best-quality area: {area.describe(zones)}. " if zones else "")
+         + "Next, on the panel's Start tab: check the area, then Prepare. The import report is in WebShip/reports.")
     return True
 
 

@@ -1,9 +1,9 @@
 """Style lint of the WebShip editor UI (webship/ui_lint.py) and the panel spec (webship/panel_spec.py), no Unreal:
 
     python Tests/test_ui_lint.py                     (the checks)
-    python Tests/test_ui_lint.py --write-fixture     (rewrite fixtures/ui_layout_v6.json from the spec, then check)
+    python Tests/test_ui_lint.py --write-fixture     (rewrite fixtures/ui_layout_v7.json from the spec, then check)
 
-Fixture: fixtures/ui_layout_v6.json, the panel and the five WBP_WS_* trees recorded from panel_spec (the same shape
+Fixture: fixtures/ui_layout_v7.json, the panel and the five WBP_WS_* trees recorded from panel_spec (the same shape
 panel_build writes to Plugins/WebShip/Content/UI/EUW_WebShip.layout.json at build time, minus built_class /
 built_name, which only Unreal knows). The deliberately wrong tree breaks every rule once.
 """
@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT / "Plugins" / "WebShip" / "Content" / "Python"))
 
 from webship import panel_spec, ui_lint  # noqa: E402
 
-FIXTURE = ROOT / "Tests" / "fixtures" / "ui_layout_v6.json"
+FIXTURE = ROOT / "Tests" / "fixtures" / "ui_layout_v7.json"
 failures = []
 
 
@@ -40,7 +40,7 @@ if "--write-fixture" in sys.argv:
 doc = json.loads(FIXTURE.read_text(encoding="utf-8"))
 problems = ui_lint.lint(doc)
 report("fixture lint clean", not problems, "; ".join(problems[:5]))
-report("fixture is LayoutV6", doc.get("layout_mark") == panel_spec.LAYOUT_MARK == "LayoutV6", doc.get("layout_mark"))
+report("fixture is LayoutV7", doc.get("layout_mark") == panel_spec.LAYOUT_MARK == "LayoutV7", doc.get("layout_mark"))
 live = {t["asset"]: [n["name"] for n in t["nodes"]] for t in records()}
 recorded = {t["asset"]: [n["name"] for n in t["nodes"]] for t in doc["trees"]}
 report("fixture matches the spec", live == recorded, "rerun with --write-fixture" if live != recorded else "")
@@ -59,14 +59,15 @@ report("NAMES all in the panel", not missing, f"{len(panel_spec.NAMES)} names, m
 report("one Edit variants button", "BtnThreeEditVr" not in names and "BtnThreeEditVr" not in panel_spec.NAMES
        and names.count("BtnEditVr") == 1)
 tabs = [n for n in spec.children("Tabs")]
-report("tab buttons, in order", tabs == ["TabSetup", "TabWebXR", "TabQuest", "TabWeb", "TabVR", "TabBake", "TabGuide"]
+report("tab buttons, in order", tabs == ["TabStart", "TabSetup", "TabWebXR", "TabQuest", "TabWeb", "TabVR", "TabBake", "TabGuide"]
        and tabs == list(panel_spec.TAB_BUTTONS) and "TabShip" not in names, str(tabs))
 pages = spec.children("Pages")
-report("one page per tab", pages == ["SetupScroll", "WebXRScroll", "QuestScroll", "WebScroll", "VRScroll", "BakeScroll",
+report("one page per tab", pages == ["StartScroll", "SetupScroll", "WebXRScroll", "QuestScroll", "WebScroll", "VRScroll", "BakeScroll",
                                      "GuideBrowser"] and len(pages) == len(tabs), str(pages))
 report("status line under every tab", spec.node("StatusText")["parent"] == "Main"
        and spec.children("Main")[-1] == "StatusText")
-expect_pages = {"SetupPage": ["Project_Card", "Setup_Card", "Footer"], "WebXRPage": ["Three_Card"],
+expect_pages = {"StartPage": [f"St{k}_Card" for k in ("Import", "Area", "Prepare", "Look", "Export", "Headset")],
+                "SetupPage": ["Project_Card", "Setup_Card", "Footer"], "WebXRPage": ["Three_Card"],
                 "QuestPage": ["Quest_Card"], "WebPage": ["Web_Card"], "VRPage": ["VR_Card"],
                 "BakePage": ["Light_Card", "BakeRun_Card", "Audit_Card", "Bake_Card", "Test_Card"]}
 got_pages = {p: spec.children(p) for p in expect_pages}
@@ -88,14 +89,16 @@ report("buttons on their tab", all(under(b, c) for b, c in where.items()), str([
                                                                               if not under(b, c)]))
 primaries = sorted(n["name"] for n in spec.nodes if n["role"] == "PrimaryButton")
 report("one primary per action card", primaries == ["BtnBakeAudit", "BtnBakeRun", "BtnBuildApk", "BtnBuildWeb", "BtnLightApply",
+                                                    "BtnStAreaUse", "BtnStExport", "BtnStHeadset", "BtnStImport", "BtnStLook", "BtnStPrepare",
                                                     "BtnThreeExport"],
        str(primaries))
 icons = sorted(n["props"]["brush"] for n in spec.nodes if n["class"] == "Image")
-report("primary buttons carry editor icons", icons == ["Icons.Audit", "Icons.Export", "Icons.Package", "Icons.Package", "Icons.Play",
+report("primary buttons carry editor icons", icons == ["Icons.Adjust", "Icons.Audit", "Icons.Export", "Icons.Export", "Icons.Import", "Icons.Package", "Icons.Package",
+                                                       "Icons.Play", "Icons.Play", "Icons.Visibility", "PlacementBrowser.Icons.Lights",
                                                        "PlacementBrowser.Icons.Lights"],
        str(icons))
 titles = [n for n in spec.nodes if n["name"].endswith("Title_Bold")]
-report("card titles bold 10, sentence case", len(titles) == 10 and all(
+report("card titles bold 10, sentence case", len(titles) == 16 and all(
     n["font_size"] == 10 and n["role"] == "NormalBold" and not any(w.strip("()").isupper() and len(w.strip("()")) > 3
                                                                    for w in n["props"]["text"].split()) for n in titles),
     str([n["props"]["text"] for n in titles]))

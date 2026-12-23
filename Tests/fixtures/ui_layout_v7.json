@@ -1,9 +1,9 @@
 {
- "layout_mark": "LayoutV6",
+ "layout_mark": "LayoutV7",
  "trees": [
   {
    "asset": "EUW_WebShip",
-   "layout_mark": "LayoutV6",
+   "layout_mark": "LayoutV7",
    "nodes": [
     {
      "class": "Border",
@@ -38,7 +38,7 @@
     },
     {
      "class": "Spacer",
-     "name": "LayoutV6",
+     "name": "LayoutV7",
      "parent": "Main",
      "role": null,
      "color": null,
@@ -81,6 +81,35 @@
        8
       ]
      }
+    },
+    {
+     "class": "Button",
+     "name": "TabStart",
+     "parent": "Tabs",
+     "role": "Button",
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "TextBlock",
+     "name": "TabStartLabel",
+     "parent": "TabStart",
+     "role": "ButtonText",
+     "color": "Foreground",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Start",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10
     },
     {
      "class": "Button",
@@ -315,6 +344,1343 @@
      "props": {
       "active_index": 0
      }
+    },
+    {
+     "class": "ScrollBox",
+     "name": "StartScroll",
+     "parent": "Pages",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "VerticalBox",
+     "name": "StartPage",
+     "parent": "StartScroll",
+     "role": null,
+     "color": null,
+     "padding": [
+      16,
+      0,
+      16,
+      16
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "Border",
+     "name": "StImport_Card",
+     "parent": "StartPage",
+     "role": "Card",
+     "color": "Panel",
+     "padding": [
+      0,
+      0,
+      0,
+      8
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "pad": [
+       12,
+       12,
+       12,
+       12
+      ]
+     }
+    },
+    {
+     "class": "VerticalBox",
+     "name": "StImportBox",
+     "parent": "StImport_Card",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "TextBlock",
+     "name": "StImportTitle_Bold",
+     "parent": "StImportBox",
+     "role": "NormalBold",
+     "color": "Foreground",
+     "padding": [
+      0,
+      0,
+      0,
+      8
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "1. Import the scene",
+      "wrap": false
+     },
+     "typeface": "Bold",
+     "font_size": 10
+    },
+    {
+     "class": "TextBlock",
+     "name": "StImportText",
+     "parent": "StImportBox",
+     "role": "NormalText",
+     "color": "Foreground",
+     "padding": [
+      0,
+      0,
+      0,
+      8
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "-",
+      "wrap": true
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "WrapBox",
+     "name": "StImportButtons",
+     "parent": "StImportBox",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "inner_padding": [
+       8,
+       8
+      ]
+     }
+    },
+    {
+     "class": "Button",
+     "name": "BtnStImport",
+     "parent": "StImportButtons",
+     "role": "PrimaryButton",
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "HorizontalBox",
+     "name": "BtnStImportRow",
+     "parent": "BtnStImport",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "Image",
+     "name": "BtnStImportIcon",
+     "parent": "BtnStImportRow",
+     "role": null,
+     "color": null,
+     "padding": [
+      0,
+      0,
+      8,
+      0
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "brush": "Icons.Import"
+     }
+    },
+    {
+     "class": "TextBlock",
+     "name": "BtnStImportLabel",
+     "parent": "BtnStImportRow",
+     "role": "ButtonText",
+     "color": "Foreground",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "text": "Import Datasmith file...",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "Border",
+     "name": "StArea_Card",
+     "parent": "StartPage",
+     "role": "Card",
+     "color": "Panel",
+     "padding": [
+      0,
+      0,
+      0,
+      8
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "pad": [
+       12,
+       12,
+       12,
+       12
+      ]
+     }
+    },
+    {
+     "class": "VerticalBox",
+     "name": "StAreaBox",
+     "parent": "StArea_Card",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "TextBlock",
+     "name": "StAreaTitle_Bold",
+     "parent": "StAreaBox",
+     "role": "NormalBold",
+     "color": "Foreground",
+     "padding": [
+      0,
+      0,
+      0,
+      8
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "2. Best-quality area",
+      "wrap": false
+     },
+     "typeface": "Bold",
+     "font_size": 10
+    },
+    {
+     "class": "TextBlock",
+     "name": "StAreaText",
+     "parent": "StAreaBox",
+     "role": "NormalText",
+     "color": "Foreground",
+     "padding": [
+      0,
+      0,
+      0,
+      8
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "-",
+      "wrap": true
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "HorizontalBox",
+     "name": "StMarginRow",
+     "parent": "StAreaBox",
+     "role": null,
+     "color": null,
+     "padding": [
+      0,
+      0,
+      0,
+      4
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "SizeBox",
+     "name": "StMarginBox",
+     "parent": "StMarginRow",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "min_width": 144
+     }
+    },
+    {
+     "class": "TextBlock",
+     "name": "StMarginLabel_Muted",
+     "parent": "StMarginBox",
+     "role": "NormalText",
+     "color": "Foreground@60",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Margin around it (m)",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "SizeBox",
+     "name": "StMarginField",
+     "parent": "StMarginRow",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "min_width": 96
+     }
+    },
+    {
+     "class": "EditableTextBox",
+     "name": "StMargin",
+     "parent": "StMarginField",
+     "role": "NormalText",
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "hint": "15"
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "HorizontalBox",
+     "name": "StRingRow",
+     "parent": "StAreaBox",
+     "role": null,
+     "color": null,
+     "padding": [
+      0,
+      0,
+      0,
+      4
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "SizeBox",
+     "name": "StRingBox",
+     "parent": "StRingRow",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "min_width": 144
+     }
+    },
+    {
+     "class": "TextBlock",
+     "name": "StRingLabel_Muted",
+     "parent": "StRingBox",
+     "role": "NormalText",
+     "color": "Foreground@60",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Reduced ring (m)",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "SizeBox",
+     "name": "StRingField",
+     "parent": "StRingRow",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "min_width": 96
+     }
+    },
+    {
+     "class": "EditableTextBox",
+     "name": "StRing",
+     "parent": "StRingField",
+     "role": "NormalText",
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "hint": "50"
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "WrapBox",
+     "name": "StAreaButtons",
+     "parent": "StAreaBox",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "inner_padding": [
+       8,
+       8
+      ]
+     }
+    },
+    {
+     "class": "Button",
+     "name": "BtnStAreaUse",
+     "parent": "StAreaButtons",
+     "role": "PrimaryButton",
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "HorizontalBox",
+     "name": "BtnStAreaUseRow",
+     "parent": "BtnStAreaUse",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "Image",
+     "name": "BtnStAreaUseIcon",
+     "parent": "BtnStAreaUseRow",
+     "role": null,
+     "color": null,
+     "padding": [
+      0,
+      0,
+      8,
+      0
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "brush": "Icons.Adjust"
+     }
+    },
+    {
+     "class": "TextBlock",
+     "name": "BtnStAreaUseLabel",
+     "parent": "BtnStAreaUseRow",
+     "role": "ButtonText",
+     "color": "Foreground",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "text": "Use selection",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "Button",
+     "name": "BtnStAreaShow",
+     "parent": "StAreaButtons",
+     "role": "Button",
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "TextBlock",
+     "name": "BtnStAreaShowLabel",
+     "parent": "BtnStAreaShow",
+     "role": "ButtonText",
+     "color": "Foreground",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Show area",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "Button",
+     "name": "BtnStAreaAuto",
+     "parent": "StAreaButtons",
+     "role": "Button",
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "TextBlock",
+     "name": "BtnStAreaAutoLabel",
+     "parent": "BtnStAreaAuto",
+     "role": "ButtonText",
+     "color": "Foreground",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Automatic",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "Border",
+     "name": "StPrepare_Card",
+     "parent": "StartPage",
+     "role": "Card",
+     "color": "Panel",
+     "padding": [
+      0,
+      0,
+      0,
+      8
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "pad": [
+       12,
+       12,
+       12,
+       12
+      ]
+     }
+    },
+    {
+     "class": "VerticalBox",
+     "name": "StPrepareBox",
+     "parent": "StPrepare_Card",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "TextBlock",
+     "name": "StPrepareTitle_Bold",
+     "parent": "StPrepareBox",
+     "role": "NormalBold",
+     "color": "Foreground",
+     "padding": [
+      0,
+      0,
+      0,
+      8
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "3. Prepare and bake",
+      "wrap": false
+     },
+     "typeface": "Bold",
+     "font_size": 10
+    },
+    {
+     "class": "TextBlock",
+     "name": "StPrepareText",
+     "parent": "StPrepareBox",
+     "role": "NormalText",
+     "color": "Foreground",
+     "padding": [
+      0,
+      0,
+      0,
+      8
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "-",
+      "wrap": true
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "HorizontalBox",
+     "name": "StQualityRow",
+     "parent": "StPrepareBox",
+     "role": null,
+     "color": null,
+     "padding": [
+      0,
+      0,
+      0,
+      8
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "SizeBox",
+     "name": "StQualityBox",
+     "parent": "StQualityRow",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "min_width": 144
+     }
+    },
+    {
+     "class": "TextBlock",
+     "name": "StQualityLabel_Muted",
+     "parent": "StQualityBox",
+     "role": "NormalText",
+     "color": "Foreground@60",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Light bake",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "ComboBoxString",
+     "name": "StQuality",
+     "parent": "StQualityRow",
+     "role": "NormalText",
+     "color": null,
+     "padding": null,
+     "fill": true,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "options": [
+       "Preview",
+       "Medium",
+       "High",
+       "Production"
+      ],
+      "selected": "Production"
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "WrapBox",
+     "name": "StPrepareButtons",
+     "parent": "StPrepareBox",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "inner_padding": [
+       8,
+       8
+      ]
+     }
+    },
+    {
+     "class": "Button",
+     "name": "BtnStPrepare",
+     "parent": "StPrepareButtons",
+     "role": "PrimaryButton",
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "HorizontalBox",
+     "name": "BtnStPrepareRow",
+     "parent": "BtnStPrepare",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "Image",
+     "name": "BtnStPrepareIcon",
+     "parent": "BtnStPrepareRow",
+     "role": null,
+     "color": null,
+     "padding": [
+      0,
+      0,
+      8,
+      0
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "brush": "Icons.Play"
+     }
+    },
+    {
+     "class": "TextBlock",
+     "name": "BtnStPrepareLabel",
+     "parent": "BtnStPrepareRow",
+     "role": "ButtonText",
+     "color": "Foreground",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "text": "Prepare the scene",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "Button",
+     "name": "BtnStResume",
+     "parent": "StPrepareButtons",
+     "role": "Button",
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "TextBlock",
+     "name": "BtnStResumeLabel",
+     "parent": "BtnStResume",
+     "role": "ButtonText",
+     "color": "Foreground",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Resume",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "Border",
+     "name": "StLook_Card",
+     "parent": "StartPage",
+     "role": "Card",
+     "color": "Panel",
+     "padding": [
+      0,
+      0,
+      0,
+      8
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "pad": [
+       12,
+       12,
+       12,
+       12
+      ]
+     }
+    },
+    {
+     "class": "VerticalBox",
+     "name": "StLookBox",
+     "parent": "StLook_Card",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "TextBlock",
+     "name": "StLookTitle_Bold",
+     "parent": "StLookBox",
+     "role": "NormalBold",
+     "color": "Foreground",
+     "padding": [
+      0,
+      0,
+      0,
+      8
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "4. Look and light",
+      "wrap": false
+     },
+     "typeface": "Bold",
+     "font_size": 10
+    },
+    {
+     "class": "TextBlock",
+     "name": "StLookText",
+     "parent": "StLookBox",
+     "role": "NormalText",
+     "color": "Foreground",
+     "padding": [
+      0,
+      0,
+      0,
+      8
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "-",
+      "wrap": true
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "WrapBox",
+     "name": "StLookButtons",
+     "parent": "StLookBox",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "inner_padding": [
+       8,
+       8
+      ]
+     }
+    },
+    {
+     "class": "Button",
+     "name": "BtnStLook",
+     "parent": "StLookButtons",
+     "role": "PrimaryButton",
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "HorizontalBox",
+     "name": "BtnStLookRow",
+     "parent": "BtnStLook",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "Image",
+     "name": "BtnStLookIcon",
+     "parent": "BtnStLookRow",
+     "role": null,
+     "color": null,
+     "padding": [
+      0,
+      0,
+      8,
+      0
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "brush": "PlacementBrowser.Icons.Lights"
+     }
+    },
+    {
+     "class": "TextBlock",
+     "name": "BtnStLookLabel",
+     "parent": "BtnStLookRow",
+     "role": "ButtonText",
+     "color": "Foreground",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "text": "Lighting and bake",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "Button",
+     "name": "BtnStReports",
+     "parent": "StLookButtons",
+     "role": "Button",
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "TextBlock",
+     "name": "BtnStReportsLabel",
+     "parent": "BtnStReports",
+     "role": "ButtonText",
+     "color": "Foreground",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Open reports",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "Border",
+     "name": "StExport_Card",
+     "parent": "StartPage",
+     "role": "Card",
+     "color": "Panel",
+     "padding": [
+      0,
+      0,
+      0,
+      8
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "pad": [
+       12,
+       12,
+       12,
+       12
+      ]
+     }
+    },
+    {
+     "class": "VerticalBox",
+     "name": "StExportBox",
+     "parent": "StExport_Card",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "TextBlock",
+     "name": "StExportTitle_Bold",
+     "parent": "StExportBox",
+     "role": "NormalBold",
+     "color": "Foreground",
+     "padding": [
+      0,
+      0,
+      0,
+      8
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "5. Web export",
+      "wrap": false
+     },
+     "typeface": "Bold",
+     "font_size": 10
+    },
+    {
+     "class": "TextBlock",
+     "name": "StExportText",
+     "parent": "StExportBox",
+     "role": "NormalText",
+     "color": "Foreground",
+     "padding": [
+      0,
+      0,
+      0,
+      8
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "-",
+      "wrap": true
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "WrapBox",
+     "name": "StExportButtons",
+     "parent": "StExportBox",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "inner_padding": [
+       8,
+       8
+      ]
+     }
+    },
+    {
+     "class": "Button",
+     "name": "BtnStExport",
+     "parent": "StExportButtons",
+     "role": "PrimaryButton",
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "HorizontalBox",
+     "name": "BtnStExportRow",
+     "parent": "BtnStExport",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "Image",
+     "name": "BtnStExportIcon",
+     "parent": "BtnStExportRow",
+     "role": null,
+     "color": null,
+     "padding": [
+      0,
+      0,
+      8,
+      0
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "brush": "Icons.Export"
+     }
+    },
+    {
+     "class": "TextBlock",
+     "name": "BtnStExportLabel",
+     "parent": "BtnStExportRow",
+     "role": "ButtonText",
+     "color": "Foreground",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "text": "Export + preview",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "Button",
+     "name": "BtnStPreview",
+     "parent": "StExportButtons",
+     "role": "Button",
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "TextBlock",
+     "name": "BtnStPreviewLabel",
+     "parent": "BtnStPreview",
+     "role": "ButtonText",
+     "color": "Foreground",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "Preview in browser",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "Border",
+     "name": "StHeadset_Card",
+     "parent": "StartPage",
+     "role": "Card",
+     "color": "Panel",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "pad": [
+       12,
+       12,
+       12,
+       12
+      ]
+     }
+    },
+    {
+     "class": "VerticalBox",
+     "name": "StHeadsetBox",
+     "parent": "StHeadset_Card",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "TextBlock",
+     "name": "StHeadsetTitle_Bold",
+     "parent": "StHeadsetBox",
+     "role": "NormalBold",
+     "color": "Foreground",
+     "padding": [
+      0,
+      0,
+      0,
+      8
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "6. Headset",
+      "wrap": false
+     },
+     "typeface": "Bold",
+     "font_size": 10
+    },
+    {
+     "class": "TextBlock",
+     "name": "StHeadsetText",
+     "parent": "StHeadsetBox",
+     "role": "NormalText",
+     "color": "Foreground",
+     "padding": [
+      0,
+      0,
+      0,
+      8
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "text": "-",
+      "wrap": true
+     },
+     "typeface": "Regular",
+     "font_size": 10
+    },
+    {
+     "class": "WrapBox",
+     "name": "StHeadsetButtons",
+     "parent": "StHeadsetBox",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {
+      "inner_padding": [
+       8,
+       8
+      ]
+     }
+    },
+    {
+     "class": "Button",
+     "name": "BtnStHeadset",
+     "parent": "StHeadsetButtons",
+     "role": "PrimaryButton",
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "HorizontalBox",
+     "name": "BtnStHeadsetRow",
+     "parent": "BtnStHeadset",
+     "role": null,
+     "color": null,
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": null,
+     "props": {}
+    },
+    {
+     "class": "Image",
+     "name": "BtnStHeadsetIcon",
+     "parent": "BtnStHeadsetRow",
+     "role": null,
+     "color": null,
+     "padding": [
+      0,
+      0,
+      8,
+      0
+     ],
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "brush": "Icons.Visibility"
+     }
+    },
+    {
+     "class": "TextBlock",
+     "name": "BtnStHeadsetLabel",
+     "parent": "BtnStHeadsetRow",
+     "role": "ButtonText",
+     "color": "Foreground",
+     "padding": null,
+     "fill": false,
+     "halign": null,
+     "valign": "center",
+     "props": {
+      "text": "Show on Quest (network)",
+      "wrap": false
+     },
+     "typeface": "Regular",
+     "font_size": 10
     },
     {
      "class": "ScrollBox",
@@ -5191,7 +6557,7 @@
   },
   {
    "asset": "WBP_WS_Card",
-   "layout_mark": "LayoutV6",
+   "layout_mark": "LayoutV7",
    "nodes": [
     {
      "class": "Border",
@@ -5262,7 +6628,7 @@
   },
   {
    "asset": "WBP_WS_SectionHeader",
-   "layout_mark": "LayoutV6",
+   "layout_mark": "LayoutV7",
    "nodes": [
     {
      "class": "HorizontalBox",
@@ -5319,7 +6685,7 @@
   },
   {
    "asset": "WBP_WS_StatusRow",
-   "layout_mark": "LayoutV6",
+   "layout_mark": "LayoutV7",
    "nodes": [
     {
      "class": "HorizontalBox",
@@ -5407,7 +6773,7 @@
   },
   {
    "asset": "WBP_WS_KeyValue",
-   "layout_mark": "LayoutV6",
+   "layout_mark": "LayoutV7",
    "nodes": [
     {
      "class": "HorizontalBox",
@@ -5473,7 +6839,7 @@
   },
   {
    "asset": "WBP_WS_ButtonRow",
-   "layout_mark": "LayoutV6",
+   "layout_mark": "LayoutV7",
    "nodes": [
     {
      "class": "WrapBox",

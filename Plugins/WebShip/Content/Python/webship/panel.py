@@ -19,13 +19,16 @@ import time
 
 import unreal
 
+from webship import area as _area
 from webship import doctor as _doctor
+from webship import guided as _guided
 from webship import guide_html as _guide
 from webship import menu as _menu
 from webship import panel_build as _pb
 from webship import panel_gpu as _pg
 from webship import panel_lighting as _pl
 from webship import panel_spec as _spec
+from webship import prepare as _prepare
 from webship import style as _style
 from webship import three as _three
 from webship import testbake as _testbake
@@ -166,7 +169,10 @@ def collect_files(project_dir: str) -> dict:
         "three": _three.status(project_dir),
         "bake": collect_bake(project_dir),
         "lighting": collect_lighting(project_dir),
+        "start": None,
     }
+    intake = _json_file(os.path.join(project_dir, "WebShip", "intake.json"))
+    out["start"] = _guided.facts(intake, _prepare.read(project_dir), out["three"], bool(intake.get("bake_last")))
 
     vpath = os.path.join(project_dir, "WebShip", "variants.json")
     if os.path.exists(vpath):
@@ -568,6 +574,14 @@ def refresh_ui() -> None:
     quest_ok = (_S["quest"] or {}).get("status") == "ok" or (
         _S["quest"] is None and any(c["name"] == "Quest (adb)" and c["status"] == "ok"
                                     for c in (_S["doctor"] or {}).get("android", [])))
+
+    # ---- Start tab
+    st = f.get("start")
+    if st:
+        for key, (state, text) in _guided.rows(st).items():
+            _set_text(f"St{key}Text", text, state)
+        for name, (enabled, tip) in _guided.buttons(st).items():
+            _set_button(name, enabled, tip)
 
     # ---- three.js card
     t = f.get("three") or {}
@@ -1134,6 +1148,69 @@ def _three_export() -> None:
                        "label": "three.js export"}
 
 
+def show_start() -> None:
+    """Bring the Start tab to the front (after an import, after Prepare)."""
+    _S["files"] = collect_files(_menu._project_dir())
+    _start_init(_S["files"])
+    _show_page(_spec.TAB_BUTTONS.index("TabStart"))
+    refresh_ui()
+
+
+def _start_init(files: dict) -> None:
+    """The Start tab's fields when the tab binds: the project's own margin, ring and bake quality."""
+    i = (files.get("start") or {}).get("intake") or {}
+    z = i.get("zones") or {}
+    for name, value in (("StMargin", z.get("play_margin_m", _area.DEFAULT_MARGIN_M)),
+                        ("StRing", z.get("mid_radius_m", _area.DEFAULT_RING_M))):
+        w = _w(name)
+        if w is not None:
+            w.set_text(unreal.Text(f"{value:g}"))
+    q = (i.get("lighting") or {}).get("bake_quality")
+    c = _w("StQuality")
+    if c is not None and q in _prepare.QUALITIES:
+        c.set_selected_option(q)
+
+
+def _start_area_use() -> None:
+    try:
+        margin = _area.number(_text("StMargin"), _area.DEFAULT_MARGIN_M, _area.MAX_MARGIN_M, "Margin")
+        ring = _area.number(_text("StRing"), _area.DEFAULT_RING_M, _area.MAX_RING_M, "Reduced ring")
+        zones = _area.use_selection(margin, ring)
+    except (ValueError, RuntimeError) as e:
+        _menu._say("warning", "Best-quality area", str(e))
+        return
+    _area.show(_menu._editor_world(), zones)
+    _menu._say("success", "Best-quality area", _area.describe(zones))
+
+
+def _start_area_show() -> None:
+    from webship import intake
+    zones = intake.load_intake().get("zones")
+    if not zones:
+        _menu._say("info", "Best-quality area", "No area set yet.")
+        return
+    _area.show(_menu._editor_world(), zones)
+
+
+def _start_area_auto() -> None:
+    try:
+        _area.use_automatic()
+    except RuntimeError as e:
+        _menu._say("warning", "Best-quality area", str(e))
+
+
+def _start_prepare() -> None:
+    _prepare.start(_combo("StQuality", "Production"))
+
+
+def _start_resume() -> None:
+    _prepare.resume(_combo("StQuality", "Production"))
+
+
+def _start_look() -> None:
+    _show_page(_spec.TAB_BUTTONS.index("TabBake"))
+
+
 def _open_reports() -> None:
     folder = os.path.join(_menu._project_dir(), "WebShip", "reports")
     os.makedirs(folder, exist_ok=True)
@@ -1193,6 +1270,17 @@ def load_guide(lang: str | None = None) -> bool:
 
 
 ACTIONS = {
+    "BtnStImport": _menu.import_datasmith_here,
+    "BtnStAreaUse": _start_area_use,
+    "BtnStAreaShow": _start_area_show,
+    "BtnStAreaAuto": _start_area_auto,
+    "BtnStPrepare": _start_prepare,
+    "BtnStResume": _start_resume,
+    "BtnStLook": _start_look,
+    "BtnStReports": _open_reports,
+    "BtnStExport": _three_export,
+    "BtnStPreview": _menu.three_preview,
+    "BtnStHeadset": _menu.three_preview_lan,
     "BtnThreeExport": _three_export,
     "BtnThreePreview": _menu.three_preview,
     "BtnThreeQuest": _menu.three_preview_quest,
@@ -1249,6 +1337,7 @@ def _bind(widget) -> None:
         if c is not None and files.get(key):
             c.set_selected_option(files[key]["config"])
     _S["files"] = files
+    _start_init(files)
     _light_init(files)
     _bake_init()
     _gpu_init()                              # after _bake_init: it reads the Lightmass and Quality combos

@@ -97,7 +97,8 @@ The panel is the Editor Utility Widget `/WebShip/EUW_WebShip` (`Plugins/WebShip/
 
 | Part | Contents |
 | --- | --- |
-| Tab bar | Seven tab buttons (`TabSetup`, `TabWebXR`, `TabQuest`, `TabWeb`, `TabVR`, `TabBake`, `TabGuide`; a wrap row, so they flow onto a second line when the panel is narrow) and the version. The selected tab wears the `PrimaryButton` style, the others `Button`: `panel._show_page` sets it, so it is not in the spec. The tab is remembered for the session. |
+| Tab bar | Eight tab buttons (`TabStart`, `TabSetup`, `TabWebXR`, `TabQuest`, `TabWeb`, `TabVR`, `TabBake`, `TabGuide`; a wrap row, so they flow onto a second line when the panel is narrow) and the version. The selected tab wears the `PrimaryButton` style, the others `Button`: `panel._show_page` sets it, so it is not in the spec. The tab is remembered for the session. |
+| **Start** | Six cards, one per step of the route (`panel_spec.START_STEPS`, `START_BUTTONS`): **Import**, **Area** (`area.py`; the boxes `StMargin`, `StRing`), **Prepare** (`prepare.py`; the combo `StQuality`), **Look**, **Export**, **Headset**. `guided.py` gives every card's text, state and enabled buttons from files only. |
 | **Setup** | **Project** card (name, map, whether it is set up for Quest) · **Setup** card (the four toolchain status rows, **Details**, **Check again**) · footer buttons (**Set up project for Quest...**, **Open output folder**). |
 | **WebXR (three.js)** | The **three.js / WebXR** card: last export, **Export + preview**, **Preview in browser**, **Preview on Quest**, **Web site folder...**. |
 | **Quest APK** | The **Meta Quest 3** card: last APK, Build combo, **Build APK**, **Install and launch**, **Check connection**. |
@@ -212,9 +213,9 @@ Those parts of the panel stay empty until you rebuild it.
 
 In Python: `panel_build.build(force=True)`. This is the only way the panel gets rebuilt.
 
-**LayoutV3 to LayoutV4 (the tab split), LayoutV4 to LayoutV5 (the Lighting card) and LayoutV5 to LayoutV6 (the Bake lighting card) need this rebuild, and so do rows added within LayoutV6 (`LightBackdrop`, the `Gpu*` GPU Lightmass settings): the log names them as missing until then.** The layout mark
-is only checked by name: an asset without `LayoutV6` (and without the `Light*` widgets) is kept and logs the missing
-widgets, it is not rebuilt. The committed `EUW_WebShip.uasset` is already LayoutV6; an editor with an older copy runs
+**LayoutV3 to LayoutV4 (the tab split), LayoutV4 to LayoutV5 (the Lighting card), LayoutV5 to LayoutV6 (the Bake lighting card) and LayoutV6 to LayoutV7 (the Start tab) need this rebuild, and so do rows added within LayoutV6 (`LightBackdrop`, the `Gpu*` GPU Lightmass settings): the log names them as missing until then.** The layout mark
+is only checked by name: an asset without `LayoutV7` (and without the `Light*` widgets) is kept and logs the missing
+widgets, it is not rebuilt. The committed `EUW_WebShip.uasset` is already LayoutV7; an editor with an older copy runs
 **Rebuild panel**.
 
 ### The Lighting card

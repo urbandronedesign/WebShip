@@ -1,4 +1,4 @@
-"""M5 headless check of the WebShip panel: the asset (LayoutV6) has every widget the code uses, build() never
+"""M5 headless check of the WebShip panel: the asset (LayoutV7) has every widget the code uses, build() never
 rebuilds on its own, the UI library exists, the recorded layout passes the style lint, every button action has a
 widget, and the panel's state functions work on a real project (read-only: files only).
 
@@ -42,8 +42,8 @@ try:
     report("asset", bp is not None, panel_build.ASSET_PATH)
     missing = panel_build.missing_names(bp)
     report("named widgets", not missing, f"{len(panel_build.NAMES)} names, missing {missing}")
-    report("layout mark", lib.find_source_widget_by_name(bp, "LayoutV6") is not None
-           and panel_build.LAYOUT_MARK == "LayoutV6", panel_build.LAYOUT_MARK)
+    report("layout mark", lib.find_source_widget_by_name(bp, "LayoutV7") is not None
+           and panel_build.LAYOUT_MARK == "LayoutV7", panel_build.LAYOUT_MARK)
     light = ["LightSky", "LightSun", "LightExposure", "LightRotation", "LightCurrentValue", "BtnLightApply"]
     lw = {n: lib.find_source_widget_by_name(bp, n) for n in light}
     report("lighting card widgets", all(lw.values()) and isinstance(lw["LightSky"], unreal.ComboBoxString)
@@ -51,7 +51,7 @@ try:
            str({n: type(w).__name__ for n, w in lw.items()}))
     bake_page = lib.find_source_widget_by_name(bp, "BakePage")
     report("lighting card first on the Bake tab", bake_page is not None
-           and [w.get_name() for w in bake_page.get_all_children()][:2] == ["Light_Card", "Audit_Card"])
+           and [w.get_name() for w in bake_page.get_all_children()][:3] == ["Light_Card", "BakeRun_Card", "Audit_Card"])
     report("one Edit variants button", lib.find_source_widget_by_name(bp, "BtnThreeEditVr") is None
            and "BtnThreeEditVr" not in panel.ACTIONS)
     report("actions have widgets", set(panel.ACTIONS) <= set(panel_build.NAMES),
@@ -62,9 +62,9 @@ try:
            str(menu.ENTRIES[0][:2]))
     pages = lib.find_source_widget_by_name(bp, "Pages")
     order = [w.get_name() for w in pages.get_all_children()] if pages else []
-    report("tab pages", order == ["SetupScroll", "WebXRScroll", "QuestScroll", "WebScroll", "VRScroll", "BakeScroll",
+    report("tab pages", order == ["StartScroll", "SetupScroll", "WebXRScroll", "QuestScroll", "WebScroll", "VRScroll", "BakeScroll",
                                   "GuideBrowser"], str(order))
-    report("tab buttons", panel_spec.TAB_BUTTONS == ("TabSetup", "TabWebXR", "TabQuest", "TabWeb", "TabVR", "TabBake",
+    report("tab buttons", panel_spec.TAB_BUTTONS == ("TabStart", "TabSetup", "TabWebXR", "TabQuest", "TabWeb", "TabVR", "TabBake",
                                                      "TabGuide") and set(panel_spec.TAB_BUTTONS) <= set(panel.ACTIONS))
     main = lib.find_source_widget_by_name(bp, "Main")
     report("status under the tabs", main is not None and [w.get_name() for w in main.get_all_children()][-1] == "StatusText")
@@ -84,7 +84,7 @@ try:
         unreal.log(f"WEBSHIP_TEST style library {doc['trees'][0].get('style_library')}, styled "
                    f"{doc['trees'][0].get('styled_by_library')} widgets, icons found {icons}")
     else:
-        report("layout lint", False, f"no {layout} (the asset was built before LayoutV6: WEBSHIP_TEST_REBUILD=1)")
+        report("layout lint", False, f"no {layout} (the asset was built before LayoutV7: WEBSHIP_TEST_REBUILD=1)")
 
     project_dir = os.environ.get("WEBSHIP_TEST_PROJECT") or unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir())
     files = panel.collect_files(project_dir)

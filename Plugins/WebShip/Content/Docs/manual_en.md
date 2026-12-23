@@ -154,10 +154,10 @@ The **WebShip** menu in the menu bar has seven sections. Every entry has a toolt
 
 | Section | Entries |
 | --- | --- |
-| **three.js / WebXR** | Export for three.js / WebXR (and preview) · Preview three.js in the browser · Preview three.js on Quest (Browser, WebXR) · Prepare web site folder (GitHub Pages)... |
+| **three.js / WebXR** | Export for three.js / WebXR (and preview) · Preview three.js in the browser · Preview three.js on Quest (Browser, WebXR) · Preview three.js on Quest (network, no cable) · Prepare web site folder (GitHub Pages)... |
 | **Light baking** | Bake audit: what to keep out of the light bake · Apply bake audit advice · Open last bake audit report · Equalise lightmap density · Open lightmap quality report · Open bake report · Test bake (headless): copy the command · Lighting preset: (five presets) · Remove Twinmotion lighting... · Bake lighting now (in the editor) |
 | **Grab and variants** | Make selected objects grabbable · Make selected objects not grabbable · Add variant group from selection (object + materials) · Undo last grab / variant change · Edit variants.json (rename groups, options, wildcards) |
-| **Setup** | Open WebShip panel · New project from Twinmotion / SketchUp... · Check setup (doctor) · Rebuild panel (reset design) · Rebuild Niagara library |
+| **Setup** | Open WebShip panel · New project from Twinmotion / SketchUp... · Import Twinmotion project into this project... · Import Datasmith file into this project... · Import Blender scene into this project... · Prepare the scene (optimize, light, bake)... · Check setup (doctor) · Rebuild panel (reset design) · Rebuild Niagara library |
 | **Meta Quest 3** | Set up project for Quest... · Set up VR for this map · Build Quest APK (Development) · Build Quest APK (Shipping) · Install and launch on Quest · Check Quest connection |
 | **Web** | Build web (Development) and play · Build web (Shipping) · Play last web build |
 | **Help** | Open output folder · Open WebShip guide · Guide WebShip (français) · Open guide in web browser |
@@ -175,6 +175,7 @@ when it is done.
 
 | Tab | What it shows | Buttons |
 | --- | --- | --- |
+| **Start** | The whole way in six numbered steps: import, best-quality area, prepare and bake, look and light, web export, headset. Each says where it stands (chapter 4) | **Import Datasmith file...**, **Use selection**, **Show area**, **Automatic**, **Prepare the scene**, **Resume**, **Lighting and bake**, **Open reports**, **Export + preview**, **Preview in browser**, **Show on Quest (network)** |
 | **Setup** | The project, its map, whether it is set up for Quest; one status line each for the Android tools, the web tools, the project and the headset (green OK, yellow warning, red blocks a build) | **Details**, **Check again**, **Set up project for Quest...**, **Open output folder** |
 | **WebXR (three.js)** | The last export: size, date, map, variant groups, grabbable objects | **Export + preview**, **Preview in browser**, **Preview on Quest**, **Web site folder...** |
 | **Quest APK** | The last Unreal Quest APK; a Development / Shipping choice | **Build APK**, **Install and launch**, **Check connection** |
@@ -190,7 +191,7 @@ To open it:
 - **WebShip ▸ Help ▸ Guide WebShip (français)** opens it in French.
 - **WebShip ▸ Help ▸ Open guide in web browser** opens both languages in your web browser, as a page you can keep, print or send (it is saved in the project's `Saved/WebShip/guide` folder).
 
-When an update of WebShip adds widgets to the panel (for example the **Backdrop** row or the GPU Lightmass settings),
+When an update of WebShip adds widgets to the panel (for example the **Start** tab),
 a panel built earlier does not have them yet: the Output Log names what is missing. **WebShip ▸ Setup ▸ Rebuild panel
 (reset design)** adds them. It resets any restyling you did in the UMG designer, so it asks first.
 
@@ -264,10 +265,39 @@ checks the result and carries on with the import. Its screenshots are in
 
 From here the preparation is the same as for a project made by the intake (next section).
 
-### What happens next
+### The Start tab: from the export to the headset with buttons
 
-The preparation runs as steps, one command each, with the project's editor closed (chapter 14 lists them). The usual
-way is to run them all at once:
+The first tab of the WebShip panel holds the whole way, one card per step. A greyed-out button says what it waits for.
+
+1. **Import the scene.** In Twinmotion 2027.1, export by hand: **File ▸ Export to Datasmith file ▸ Standard**, into a
+   folder that contains an empty folder named `Content`. Then press **Import Datasmith file...** and pick the
+   `.udatasmith`.
+2. **Best-quality area.** Full detail, collision and sharp lightmaps are kept inside this area; around it, objects are
+   simplified. Three ways to set it:
+   - **In Twinmotion:** put a **box** around the building (Objects ▸ Primitives) and name it `WebShip_Area_15m`. The
+     number is the margin in metres that WebShip adds around the box; without a number, the box itself is the area.
+     The import reads the box, then removes it from the Unreal scene. Keep it visible when you export.
+   - **In Unreal:** select the building, type a margin, press **Use selection**.
+   - **Automatic:** WebShip chooses from the cameras or the whole scene.
+
+   **Show area** draws it in the viewport, seen from above. The **reduced ring** is the distance around the area where
+   objects are kept but simplified; beyond it they are simplified most.
+3. **Prepare and bake.** Choose the quality of the light bake and press **Prepare the scene**. WebShip saves your work,
+   **closes Unreal**, runs every step below in its own window, then opens Unreal again and says how it went. If a step
+   failed, the card names it and the reason: fix it and press **Resume**.
+4. **Look and light.** Check the materials, the start point and the lamps. After a change: **Bake lighting**, then save
+   the map.
+5. **Web export.** **Export + preview** makes the web scene and opens it in the browser.
+6. **Headset.** **Show on Quest (network)** opens a window with the address to type in the Quest Browser. Headset and PC
+   must be on the same network. Accept the certificate warning (**Advanced ▸ Proceed**), then **ENTER VR**.
+
+**The area is fixed once the scene is prepared,** because objects outside it were simplified. To change it, export
+again from Twinmotion under another name and import that file.
+
+### What Prepare does
+
+The **Prepare the scene** button runs these steps. To run them without the panel, close the project's editor and use
+PowerShell (chapter 14 lists the steps):
 
 ```powershell
 C:\WebShip\Tools\tm-step.ps1 -Project D:\Projects\MyScene -Step all

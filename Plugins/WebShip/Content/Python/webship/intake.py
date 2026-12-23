@@ -90,6 +90,8 @@ def import_datasmith(udatasmith: str, name: str | None = None) -> dict:
     if not result.get_editor_property("import_succeed"):
         raise RuntimeError("Datasmith import failed (see the Output Log)")
     world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
+    from webship import area as _area
+    zones = _area.take_marker(world)        # a WebShip_Area_15m box made in Twinmotion: read, then removed from the map
     if not unreal.EditorLoadingAndSavingUtils.save_map(world, map_path):
         raise RuntimeError(f"could not save {map_path}")
     unreal.EditorLoadingAndSavingUtils.save_dirty_packages(True, True)
@@ -100,9 +102,16 @@ def import_datasmith(udatasmith: str, name: str | None = None) -> dict:
     report = write_report("import", _survey.to_markdown(stats, f"Import report: {name} ({seconds} s)")
                           + f"\nSource: `{udatasmith}`\n")
     intake = load_intake()
+    if intake.get("map") and intake["map"] != map_path:
+        # another scene in the same project: the old map's plan, steps, copy and bake say nothing about this one (the
+        # plan step would only compare against the old plan, and the bake would light the old ship map)
+        for k in ("plan", "steps", "ship_map", "bake_last", "zones"):
+            intake.pop(k, None)
+    if zones:
+        intake["zones"] = zones
     intake.update({"source": udatasmith, "name": name, "map": map_path, "content": f"{CONTENT_ROOT}/{name}",
                    "imported": time.strftime("%Y-%m-%d %H:%M"), "steps": {**intake.get("steps", {}),
                    "import": {"done": time.strftime("%Y-%m-%d %H:%M"), "report": report}}})
     save_intake(intake)
     unreal.log(f"WebShip intake: imported {udatasmith} into {map_path} in {seconds} s; report {report}")
-    return {"map": map_path, "report": report, "stats": stats, "seconds": seconds}
+    return {"map": map_path, "report": report, "stats": stats, "seconds": seconds, "zones": zones}

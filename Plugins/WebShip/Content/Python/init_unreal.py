@@ -21,6 +21,13 @@ except Exception as e:  # never block editor start
     unreal.log_warning(f"WebShip: first-run welcome not shown ({e!r})")
 
 try:
+    from webship import prepare
+    if _ui and prepare.on_startup():
+        unreal.log("WebShip: the result of Prepare was shown")
+except Exception as e:  # never block editor start
+    unreal.log_warning(f"WebShip: result of Prepare not shown ({e!r})")
+
+try:
     from webship import toolsets
 except ImportError as e:  # ToolsetRegistry plugin not enabled: the menu and plain-Python modules still work
     unreal.log_warning(f"WebShip: toolsets not registered ({e})")

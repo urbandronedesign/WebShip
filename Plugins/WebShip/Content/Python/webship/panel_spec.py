@@ -36,7 +36,7 @@ LAYOUT_JSON = "EUW_WebShip.layout.json"     # Plugins/WebShip/Content/UI/<this>,
 
 # A widget that only marks the layout version (an invisible Spacer). panel_build.build() does NOT rebuild on its
 # own any more (designer edits belong to the designer): a missing mark only produces a warning.
-LAYOUT_MARK = "LayoutV6"
+LAYOUT_MARK = "LayoutV7"
 SETUP_ROWS = ("Android toolchain", "Web toolchain", "Project", "Quest headset")
 # The Audits & Baking tab's "last bake" facts: (name infix, label). Each row is a KeyValue: Bake<key>Value is the text.
 BAKE_ROWS = (("Lightmass", "Lightmass time"), ("Maps", "Lightmaps"), ("Built", "BuiltData asset"),
@@ -63,6 +63,21 @@ BAKE_QUALITIES = ("Preview", "Medium", "High", "Production")
 # On / Off: the same widget the card already uses, no new class for the builder or the lint, and Compress needs three
 # states anyway. A panel built before them lacks the rows: WebShip > Rebuild panel (reset design).
 GPU_FIELDS = tuple((f.name, f.label, f.kind, f.options, f.hint, f.placeholder) for f in _pg.FIELDS)
+
+# The Start tab (Docs/PLAN_PREPARE_IN_UNREAL.md): (step, card title), and each step's buttons (name, label, icon of the
+# primary one). guided.py gives the texts and what is enabled; panel.py the actions.
+START_STEPS = (("Import", "1. Import the scene"), ("Area", "2. Best-quality area"), ("Prepare", "3. Prepare and bake"),
+               ("Look", "4. Look and light"), ("Export", "5. Web export"), ("Headset", "6. Headset"))
+START_AREA_FIELDS = (("Margin", "Margin around it (m)", "15"), ("Ring", "Reduced ring (m)", "50"))
+START_BUTTONS = {
+    "Import": (("BtnStImport", "Import Datasmith file...", "import"),),
+    "Area": (("BtnStAreaUse", "Use selection", "area"), ("BtnStAreaShow", "Show area", None),
+             ("BtnStAreaAuto", "Automatic", None)),
+    "Prepare": (("BtnStPrepare", "Prepare the scene", "bake"), ("BtnStResume", "Resume", None)),
+    "Look": (("BtnStLook", "Lighting and bake", "light"), ("BtnStReports", "Open reports", None)),
+    "Export": (("BtnStExport", "Export + preview", "export"), ("BtnStPreview", "Preview in browser", None)),
+    "Headset": (("BtnStHeadset", "Show on Quest (network)", "headset"),),
+}
 
 # EStyleColor names (Engine/Source/Runtime/SlateCore/Public/Styling/StyleColors.h, 5.9): the only colours allowed.
 COLOR_TOKENS = (
@@ -123,7 +138,8 @@ ROW_GAP = 4         # between text rows
 
 # Editor icons on the primary buttons (names in FAppStyle; skipped when the style library can't find them)
 ICONS = {"export": "Icons.Export", "build": "Icons.Package", "audit": "Icons.Audit",
-         "light": "PlacementBrowser.Icons.Lights", "bake": "Icons.Play"}            # the same icon the menu gives the lighting presets
+         "light": "PlacementBrowser.Icons.Lights", "bake": "Icons.Play",
+         "import": "Icons.Import", "area": "Icons.Adjust", "headset": "Icons.Visibility"}            # the same icon the menu gives the lighting presets
 
 
 def margin(p) -> tuple | None:
@@ -301,7 +317,7 @@ def library() -> dict[str, Spec]:
 
 # The tabs, in order: (button, page name, label). Page i of the "Pages" switcher is the one of TABS[i]; the last is the
 # Guide (a WebBrowser, not a scroll page). panel.py reads this to wire the buttons and to restyle the selected one.
-TABS = (("TabSetup", "Setup", "Setup"), ("TabWebXR", "WebXR", "WebXR (three.js)"), ("TabQuest", "Quest", "Quest APK"),
+TABS = (("TabStart", "Start", "Start"), ("TabSetup", "Setup", "Setup"), ("TabWebXR", "WebXR", "WebXR (three.js)"), ("TabQuest", "Quest", "Quest APK"),
         ("TabWeb", "Web", "Web"), ("TabVR", "VR", "VR interaction"), ("TabBake", "Bake", "Audits & Baking"),
         ("TabGuide", "Guide", "Guide"))
 TAB_BUTTONS = tuple(t[0] for t in TABS)
@@ -309,7 +325,7 @@ GUIDE_INDEX = len(TABS) - 1
 
 
 def panel() -> Spec:
-    """EUW_WebShip. Order: tab bar; the Pages switcher (one scrolling page per tab: Setup, WebXR, Quest APK, Web,
+    """EUW_WebShip. Order: tab bar; the Pages switcher (one scrolling page per tab: Start, Setup, WebXR, Quest APK, Web,
     VR interaction, Audits & Baking, then the Guide); the status line under every tab."""
     s = Spec(ASSET_NAME)
     s.border("Root_Background", None, "Background", 0)
@@ -331,6 +347,29 @@ def panel() -> Spec:
         s.add("ScrollBox", f"{name}Scroll", "Pages")
         s.vbox(f"{name}Page", f"{name}Scroll", padding=(OUTER, 0, OUTER, OUTER))
         return f"{name}Page"
+
+    # ---- Start: the whole way from a Datasmith file to the headset, one card per step, in order (guided.py says what
+    # each shows). One primary button per card, as everywhere.
+    pg = page("Start")
+    for key, title in START_STEPS:
+        last = key == START_STEPS[-1][0]
+        card(s, f"St{key}_Card", f"St{key}Box", f"St{key}Title_Bold", title, pg, **({} if last else {"padding": below}))
+        s.text(f"St{key}Text", f"St{key}Box", "-", wrap=True, padding=(0, 0, 0, GRID))
+        if key == "Area":
+            for name, label, hint in START_AREA_FIELDS:
+                s.hbox(f"St{name}Row", "StAreaBox", padding=(0, 0, 0, ROW_GAP))
+                s.sizebox(f"St{name}Box", f"St{name}Row", 18 * GRID, valign="center")
+                s.text(f"St{name}Label_Muted", f"St{name}Box", label, color=MUTED)
+                s.sizebox(f"St{name}Field", f"St{name}Row", 12 * GRID, valign="center")
+                s.text_box(f"St{name}", f"St{name}Field", hint)
+        if key == "Prepare":
+            s.hbox("StQualityRow", "StPrepareBox", padding=(0, 0, 0, GRID))
+            s.sizebox("StQualityBox", "StQualityRow", 18 * GRID, valign="center")
+            s.text("StQualityLabel_Muted", "StQualityBox", "Light bake", color=MUTED)
+            s.combo("StQuality", "StQualityRow", BAKE_QUALITIES, "Production", fill=True)
+        button_row(s, f"St{key}Buttons", f"St{key}Box")
+        for name, label, icon in START_BUTTONS[key]:
+            s.button(name, f"St{key}Buttons", label, primary=icon is not None, icon=ICONS[icon] if icon else None)
 
     # ---- Setup: the project, the toolchain checks, the Quest project profile
     pg = page("Setup")
@@ -501,7 +540,8 @@ NAMES = (
        "BtnBakeReports", "BakeGateValue", "LightSky", "LightBackdrop", "LightSun", "LightExposure", "LightRotation",
        "LightCurrentValue", "BtnLightApply", "BakeRunBackend", "BakeRunQuality", "BakeRunText", "BtnBakeRun",
        "GpuBox", "GpuText", "BtnGpuSave", "BtnGpuReset",
-       LAYOUT_MARK]
+       "StMargin", "StRing", "StQuality", LAYOUT_MARK]
+    + [f"St{k}Text" for k, _t in START_STEPS] + [b[0] for k, _t in START_STEPS for b in START_BUTTONS[k]]
     + [f"Gpu{n}{part}" for n, *_rest in GPU_FIELDS for part in ("", "Note")]
     + [f"Bake{k}Value" for k, _l in BAKE_ROWS]
     + [f"{p}{i}" for i in range(len(SETUP_ROWS)) for p in ("Dot", "Name", "Detail")]

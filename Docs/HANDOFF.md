@@ -3,6 +3,17 @@
 Read this first when resuming. The approved plan is in [PLAN.md](PLAN.md). Background knowledge from the earlier
 manual work is in `E:\UE5Projects\webproject\RUNBOOK.md` (§1–13) and `E:\UE5Projects\webproject\CLAUDE.md`.
 
+## Prepare from inside Unreal, 0.6.5, 2026-12-23
+
+The Start tab (first tab of the panel): import, best-quality area, prepare and bake, look, web export, headset, with buttons
+only. Design, tests and what was not tested: [PLAN_PREPARE_IN_UNREAL.md](PLAN_PREPARE_IN_UNREAL.md). New: `webship/area.py`
+(the `WebShip_Area_15m` marker made in Twinmotion, the selection, Show area), `prepare.py` + `Tools/prepare.ps1` (runs
+`tm-step.ps1 -Step all` with the editor closed, then opens it again; Resume after a failure), `guided.py` (the tab's texts).
+A thin slab under the floor works as the marker: only its width and depth count (a cube around the building hides it in
+Twinmotion). Installer: stops when Unreal is open during a plugin update (robocopy retried a locked DLL for ever), checks the
+scripts the panel's buttons start, ends with the next step.
+**`Tools/test-ui.ps1` needs the WebShip tab docked:** in the editor's sidebar nothing is drawn and it stops.
+
 ## Twinmotion version read from the install, 2026-12-22 night (uncommitted, after 0.6.3)
 
 AN-5090-1 "had no 2027.1" for two days: the Launcher had updated C:\Program Files\Epic Games\Twinmotion2026.2 IN PLACE

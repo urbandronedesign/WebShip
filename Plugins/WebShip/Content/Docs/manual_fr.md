@@ -60,7 +60,7 @@ WebShip fonctionne sous **Windows 10 ou 11** avec **Unreal Engine 5.9**.
 | Visual Studio 2022 avec **Game development with C++** | recommandé | Le premier bake GPU (environ 2 minutes, une seule fois), l'APK Quest Unreal, la recompilation des plugins pour une autre version du moteur |
 | Google Chrome | facultatif | Captures d'écran de l'export et cartes d'imposteurs de la végétation |
 | [FFmpeg](https://ffmpeg.org) | facultatif | Compresse les sons Twinmotion pour le web (environ 10 fois plus petits). Sans lui, les fichiers WAV d'origine sont livrés |
-| Twinmotion **2027.1** | obligatoire | Partir d'une scène Twinmotion ou SketchUp. L'export `.tm` automatique ne pilote pas encore 2027.1 : il utilise 2026.2 s'il est installé ; exportez une scène 2027.1 en Datasmith à la main |
+| Twinmotion **2027.1** | obligatoire | Partir d'une scène Twinmotion ou SketchUp. L'export `.tm` automatique pilote 2027.1 avec son interface en anglais ; dans une autre langue, exportez en Datasmith à la main |
 | Blender 4.2 LTS ou plus récent | facultatif | Partir d'une scène `.blend` (chapitre 4 bis). L'installateur ajoute la dernière version de Blender s'il n'y en a aucune (celle qui est installée est gardée) avec le module WebShip for Blender |
 | Android SDK, NDK et JDK 21 | facultatif | Uniquement pour l'APK Quest Unreal. La page web n'en a pas besoin |
 
@@ -259,7 +259,9 @@ Au lieu de l'import ci-dessus, vous pouvez partir d'un projet vide déjà régl�
    s'affiche qu'une fois ; après le premier import, il ne revient plus.
 4. Amenez la scène dans **ce** projet, par **WebShip ▸ Setup** :
    - **Import Twinmotion project into this project...** choisit un fichier `.tm`. WebShip l'exporte **tout seul** depuis
-     Twinmotion, dans une fenêtre de console à part, puis importe le résultat ici.
+     Twinmotion, dans une fenêtre de console à part, puis importe le résultat ici. Enregistrez votre scène et fermez
+     Twinmotion avant, et ne touchez pas à la souris pendant qu'il clique (environ une minute). Il travaille sur une
+     copie de votre `.tm`.
    - **Import Datasmith file into this project...** choisit un fichier `.udatasmith` déjà exporté. Gardez ses dossiers
      `_Assets` et `Content` à côté.
 

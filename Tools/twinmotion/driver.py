@@ -726,6 +726,10 @@ def _aim(run: Run, step: dict, at: dict) -> tuple[dict, int, int, float]:
 def _verified(run: Run, step: dict, w: dict, x: int, y: int, scale: float) -> str:
     """Wait for the reference crop to match (the UI may still be animating); "skip" for an optional step whose
     target is not there; DriverError for a required one."""
+    if step.get("verify") and run.be.foreground() != w["hwnd"]:
+        run.check_user_idle()
+        run.ensure_front(w["hwnd"])                  # the crop is read off the screen: Twinmotion must be on it
+        run.be.sleep(POLL_S)
     end = run.be.now() + float(step.get("verify_timeout_s", 5))
     while True:
         res = run.verify(step, w["rect"], x, y, scale)
@@ -905,6 +909,21 @@ def _settings() -> dict:
         return {}
 
 
+def install_version(exe: str | Path) -> str:
+    """The version of the Twinmotion this exe belongs to: the install's own version file, else its path. The Launcher
+    updates an install in place, so the folder Twinmotion2026.2 can hold 2027.1 (AN-5090-1, 2026-12-22)."""
+    parents = Path(exe).parents                          # <folder>/Twinmotion/Binaries/Win64/<exe>
+    if len(parents) > 3:
+        try:
+            from webship import machine_report
+            v = machine_report.twinmotion_folder_version(parents[3])
+            if v:
+                return v
+        except ImportError:
+            pass
+    return str(exe)
+
+
 def find_exe(settings: dict) -> str:
     if settings.get("twinmotion_exe"):
         return settings["twinmotion_exe"]
@@ -984,9 +1003,9 @@ def export(tm_path: str, out_dir: str, timeout_s: int = 3600, log=print, *, vers
             raise DriverError(f"the .tm was saved by Twinmotion {tm_ver}, newer than the driver's {version}", ui=False)
         if exe is None:
             exe = find_exe(settings)
-        exe_ver = version_tuple(exe)
+        exe_ver = version_tuple(install_version(exe))
         if exe_ver and exe_ver != version_tuple(version):
-            raise DriverError(f"Twinmotion found is {exe_ver[0]}.{exe_ver[1]} ({Path(exe).name} path), the profile is "
+            raise DriverError(f"Twinmotion found is {exe_ver[0]}.{exe_ver[1]} ({exe}), the profile is "
                               f"{version}: pin machine.json twinmotion_exe / twinmotion_version to one version", ui=False)
         inv = None
         if inventory is True and tm.is_file():

@@ -3,6 +3,16 @@
 Read this first when resuming. The approved plan is in [PLAN.md](PLAN.md). Background knowledge from the earlier
 manual work is in `E:\UE5Projects\webproject\RUNBOOK.md` (§1–13) and `E:\UE5Projects\webproject\CLAUDE.md`.
 
+## Automatic .tm export drives Twinmotion 2027.1, 2026-12-23 (after 0.6.5, not released)
+
+`Tools/twinmotion/profiles/2027.1.json`, calibrated on AN-5090-1 (2027.1.0, English UI, 1920x1080, 100 %): every position is
+where 2025.2 has it. It is the first profile with reference crops (16 px, tolerance 9: at the default 24 px / 18 a missing Home
+panel passed for its X, 14.1). Two driver bugs came out: `_verified` read the crop before Twinmotion was in front (it compared
+VS Code), and the exe's version came from its folder name (a 2027.1 updated in place in Twinmotion2026.2 was refused; now
+`install_version`). Tested on a copy of the G4 gallery: attached, and the full run (launch, Home panel, export, proof, close).
+Not tested: another UI language, display scaling other than 100 %, the missing-images pop-up in 2027.1, the menu entry inside
+Unreal.
+
 ## Prepare from inside Unreal, 0.6.5, 2026-12-23
 
 The Start tab (first tab of the panel): import, best-quality area, prepare and bake, look, web export, headset, with buttons

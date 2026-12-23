@@ -58,7 +58,7 @@ WebShip runs on **Windows 10 or 11** with **Unreal Engine 5.9**.
 | Visual Studio 2022 with **Game development with C++** | recommended | The first GPU bake (about 2 minutes, once), the Unreal Quest APK, rebuilding the plugins for another engine build |
 | Google Chrome | optional | Screenshots of the export and plant impostor cards |
 | [FFmpeg](https://ffmpeg.org) | optional | Compresses the Twinmotion sounds for the web (about 10 times smaller). Without it the original WAV files are shipped |
-| Twinmotion **2027.1** | required | Starting from a Twinmotion or SketchUp scene. The automatic `.tm` export does not drive 2027.1 yet: it uses 2026.2 when installed; export a 2027.1 scene to Datasmith by hand |
+| Twinmotion **2027.1** | required | Starting from a Twinmotion or SketchUp scene. The automatic `.tm` export drives 2027.1 with its interface in English; in another language, export to Datasmith by hand |
 | Blender 4.2 LTS or newer | optional | Starting from a `.blend` scene (chapter 4b). The installer adds the latest Blender when there is none (an installed one is kept) and the WebShip for Blender add-on |
 | Android SDK, NDK and JDK 21 | optional | Only for the Unreal Quest APK. The web page needs none of it |
 
@@ -247,7 +247,8 @@ Instead of the intake above, you can start from an empty project that is already
    once; after the first import it is not shown again.
 4. Bring the scene into **this** project, from **WebShip ▸ Setup**:
    - **Import Twinmotion project into this project...** picks a `.tm` file. WebShip exports it **by itself** from
-     Twinmotion, in a console window of its own, then imports the result here.
+     Twinmotion, in a console window of its own, then imports the result here. Save your scene and close Twinmotion
+     first, and leave the mouse alone while it clicks (about a minute). It works on a copy of your `.tm`.
    - **Import Datasmith file into this project...** picks a `.udatasmith` file you already exported. Keep its
      `_Assets` and `Content` folders next to it.
 

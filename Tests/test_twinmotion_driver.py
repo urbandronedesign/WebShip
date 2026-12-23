@@ -232,6 +232,8 @@ class Fake:
         w, h = min(r - l, 64), min(b - t, 64)
         if w <= 0 or h <= 0:
             return None
+        if self.fg not in self.wins:
+            return w, h, bytes((240, 240, 240)) * (w * h)        # another program's window covers Twinmotion
         cx, cy = (l + r) // 2, (t + b) // 2
         colour = bytes((200, 40, 40)) if self.home_visible and self._near(cx, cy, 1859, 93) else bytes((20, 20, 24))
         return w, h, colour * (w * h)
@@ -311,14 +313,27 @@ def clicks(fake):
 
 def test_profiles():
     profs = {}
-    for v in ("2025.2", "2026.2"):
+    for v in ("2025.2", "2026.2", "2027.1"):
         raw = json.loads(driver.profile_path(v).read_text(encoding="utf-8"))
         errs = driver.validate_profile(raw)
         check(f"profile {v} valid", not errs, "; ".join(errs))
         profs[v] = raw
-    check("2025.2 calibrated, 2026.2 not yet", profs["2025.2"]["calibrated"] and not profs["2026.2"]["calibrated"])
+    check("2025.2 and 2027.1 calibrated, 2026.2 not yet", profs["2025.2"]["calibrated"] and profs["2027.1"]["calibrated"]
+          and not profs["2026.2"]["calibrated"])
     ids = [s["id"] for s in profs["2025.2"]["steps"]]
-    check("same step ids in both", ids == [s["id"] for s in profs["2026.2"]["steps"]])
+    check("same step ids in all", all(ids == [s["id"] for s in p["steps"]] for p in profs.values()))
+    p27 = {s["id"]: s for s in profs["2027.1"]["steps"]}
+    crops = {}
+    for sid in ("close_home", "file_menu", "export_item", "standard"):
+        v = p27[sid].get("verify") or {}
+        path = driver.PROFILES / str(v.get("crop"))
+        if path.is_file():
+            crops[sid] = driver.pngio.read(path)
+        check(f"2027.1 {sid}: its crop is there, box and tolerance fit it", sid in crops
+              and list(crops[sid][:2]) == v["box"] and v["tolerance"] < 13)
+    close = [(a, b) for a in crops for b in crops if a < b
+             and driver.pngio.mean_abs_diff(crops[a][2], crops[b][2]) <= p27[a]["verify"]["tolerance"]]
+    check("2027.1: no crop passes for another", len(crops) == 4 and not close, str(close))
     check("spike sequence in order", ids.index("file_menu") < ids.index("export_item") < ids.index("standard")
           < ids.index("save") < ids.index("export_done"))
     bad = json.loads(json.dumps(profs["2025.2"]))
@@ -427,6 +442,16 @@ def test_refusals():
         res, *_ = run(Path(d), fake, version="2026.2")
         check("exe of another version -> refused", not res["ok"] and "pin machine.json" in res["reason"]
               and fake.cmd is None, res["reason"])
+
+
+def test_install_version():
+    with tempfile.TemporaryDirectory() as d:
+        exe = Path(d) / "Twinmotion2026.2" / "Twinmotion" / "Binaries" / "Win64" / "TwinmotionCookedEditor-Win64-Shipping.exe"
+        check("version from the folder name without a version file", driver.version_tuple(driver.install_version(exe)) == (2026, 2))
+        cfg = exe.parent / "StaticConfig"
+        cfg.mkdir(parents=True)
+        (cfg / "online.cloudpublishing").write_text("2027.1.0")
+        check("an install updated in place: its version file wins", driver.install_version(exe) == "2027.1")
 
 
 def test_warning_dialog():
@@ -609,7 +634,7 @@ def test_versions():
 
 def main():
     for t in (test_profiles, test_points, test_dialog_table, test_png, test_versions, test_proof, test_happy_path,
-              test_refusals, test_warning_dialog, test_timeouts_and_crash, test_safety, test_assisted,
+              test_refusals, test_install_version, test_warning_dialog, test_timeouts_and_crash, test_safety, test_assisted,
               test_verify_crops):
         print(f"-- {t.__name__}")
         try:

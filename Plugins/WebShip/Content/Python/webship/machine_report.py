@@ -28,8 +28,8 @@ MIN_VRAM_MB = 8000
 MIN_FREE_GB = 100
 SUPPORTED_TWINMOTION = ("2027.1", "2026.2", "2025.2")   # versions the intake can read
 REQUIRED_TWINMOTION = "2027.1"   # ENFORCED (owner, 2026-12-20): every machine has it, whatever older one is installed too;
-#                                  Install-WebShip.ps1 $TwinmotionTarget. The automatic .tm export keeps the newest version
-#                                  that has a driver profile until Tools/twinmotion/profiles/2027.1.json exists.
+#                                  Install-WebShip.ps1 $TwinmotionTarget. The automatic .tm export drives the newest version
+#                                  that has a driver profile (Tools/twinmotion/profiles: 2027.1 since 2026-12-23).
 VERSION_FILE = ".webship-version"                  # written by Install-WebShip.ps1 next to the engine plugin
 _NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 

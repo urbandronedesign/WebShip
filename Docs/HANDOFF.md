@@ -4,6 +4,17 @@ Read this first when resuming; it is loaded in every session, so keep it short (
 move an entry to [HANDOFF_ARCHIVE.md](HANDOFF_ARCHIVE.md) once it is no longer needed to start work. The archive holds
 the history, the measurements and the engine facts already researched: **search it before researching again.**
 
+## Collision export: a repeat takes half the time, 2026-12-30 (after 0.6.9, not released)
+
+The collision step tried up to four tolerances per object and repeated the failed ones on every export. It now keeps the
+one that worked in `<Project>\Saved\WebShip\collision_hints.json` and starts there; the result is still checked, and a
+changed object, another tolerance or a deleted file means the full sequence (`collision_export.simplify_checked`).
+Measured on Serre_GRP01, old code / first run / repeat: 271 / 273 / 126 s, the three `.glb` files byte-identical. The first
+export gains nothing. Stopping early on a large error was measured and rejected: the objects that fail every attempt
+cost 3 s of 259 s in all, and the rule made up to 69 others heavier. What is left in a repeat is the one
+simplification per object and reading the points to check (26 s).
+Not tested: through `export-all.ps1` or the panel, or on another scene.
+
 ## Wrong area, black export, 2026-12-23 (0.6.9)
 
 G4_methode_A3 was prepared for the wrong building: the `WebShip_Area_15m` box was read at import, then **Use selection** with

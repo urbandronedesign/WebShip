@@ -66,6 +66,60 @@ def deviation_max(tolerance: float) -> float:
     (a deviation check at 2 cm would reject every 5 cm result and fall back to the finer rungs, i.e. ignore the request
     again). The walker's capsule stops at the simplified surface: a wall 5 cm off is a step 5 cm shorter."""
     return max(DEVIATION_MAX_CM, DEVIATION_PER_TOLERANCE * tolerance)
+
+
+def simplify_checked(tolerance: float, hint: dict | None, attempt) -> tuple:
+    """The coarsest rung whose result stays close enough: (result, rung, losses); (None, None, losses) = none does,
+    simplify losslessly. attempt(tol) -> (result, deviation in cm).
+    hint = what the last export found for this same mesh ({"tol": rung or None, "losses": [...]}): its rung goes first,
+    so the attempts that failed last time are not repeated (Serre_GRP01: 127 of 259 s). The result is still checked; when
+    it fails, the whole ladder runs as without a hint."""
+    if hint:
+        losses = list(hint["losses"])
+        if hint["tol"] is None:
+            return None, None, losses
+        dm, worst = attempt(hint["tol"])
+        if worst <= deviation_max(tolerance):
+            return dm, hint["tol"], losses
+    losses = []
+    for tol in tolerance_ladder(tolerance):
+        dm, worst = attempt(tol)
+        if worst <= deviation_max(tolerance):
+            return dm, tol, losses
+        losses.append(f"{tol} cm: off by {worst:.1f} cm")
+    return None, None, losses
+
+
+def _hints_path() -> str:
+    """A cache, safe to delete: the next export then tries every rung again."""
+    return os.path.join(_intake._project_dir(), "Saved", "WebShip", "collision_hints.json")
+
+
+def hint_rule(tolerance: float) -> list:
+    """What a hint depends on besides the mesh: another tolerance, ladder or limit makes the saved hints void."""
+    return [tolerance_ladder(tolerance), deviation_max(tolerance)]
+
+
+def load_hints(path: str, tolerance: float) -> dict:
+    try:
+        with open(path, encoding="utf-8") as f:
+            d = json.load(f)
+        return dict(d["meshes"]) if d["rule"] == hint_rule(tolerance) else {}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
+def save_hints(path: str, tolerance: float, hints: dict) -> None:
+    """Never fails the export: without the file the next one is only slower."""
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + ".tmp", "w", encoding="utf-8") as f:
+            json.dump({"rule": hint_rule(tolerance), "meshes": hints}, f, indent=1)
+        os.replace(path + ".tmp", path)
+    except OSError as e:
+        unreal.log_warning(f"WebShip collision: {path} not written ({e})")
+
+
 PROBES_MAX = 20000
 
 
@@ -146,17 +200,24 @@ def _read_simplified(mesh, cache: dict, stats: dict):
         probes = _probe_points(raw)
         simplify = unreal.GeometryScriptSimplifyMeshOptions()
         simplify.set_editor_property("allow_seam_collapse", True)
-        losses = []
-        for tol in tolerance_ladder(tolerance):
-            dm = unreal.DynamicMesh()
-            unreal.GeometryScript_MeshEdits.append_mesh(dm, raw, unreal.Transform())
-            unreal.GeometryScript_MeshSimplification.apply_simplify_to_tolerance(dm, tol, simplify)
-            worst = _deviation(dm, probes)
-            if worst <= deviation_max(tolerance):
-                if losses:
-                    stats["finer_tolerance"].append(f"{mesh.get_name()} {tol} cm")
-                break
-            losses.append(f"{tol} cm: off by {worst:.1f} cm")
+
+        def attempt(tol):
+            part = unreal.DynamicMesh()
+            unreal.GeometryScript_MeshEdits.append_mesh(part, raw, unreal.Transform())
+            unreal.GeometryScript_MeshSimplification.apply_simplify_to_tolerance(part, tol, simplify)
+            return part, _deviation(part, probes)
+
+        e = mesh.get_bounds().box_extent
+        same_mesh = [before, round(area_before, 1), round(e.x, 2), round(e.y, 2), round(e.z, 2)]
+        hint = stats["hints"].get(key)
+        if hint and hint.get("mesh") != same_mesh:
+            hint = None                # the asset changed since the last export
+        dm, tol, losses = simplify_checked(tolerance, hint, attempt)
+        stats["hints"][key] = {"mesh": same_mesh, "tol": tol, "losses": losses}
+        stats["hinted"] += bool(hint)
+        if dm is not None:
+            if losses:
+                stats["finer_tolerance"].append(f"{mesh.get_name()} {tol} cm")
         else:
             stats["planar_fallback"].append(f"{mesh.get_name()} ({', '.join(losses)})")
             dm = raw
@@ -347,6 +408,7 @@ def export(world, out_dir: str | None = None, tolerance_cm: float | None = None,
         raise RuntimeError("Geometry Script is missing: enable the GeometryScripting plugin (editor-only) in the project")
     out_dir = out_dir or os.path.join(_intake._project_dir(), "WebShip", "three")
     stats = {"meshes": 0, "mesh_tris_before": 0, "mesh_tris_after": 0, "unreadable": [], "tolerance_cm": tolerance_cm,
+             "hints": load_hints(_hints_path(), tolerance_cm) if tolerance_cm > 0 else {}, "hinted": 0,
              "planar_fallback": [], "finer_tolerance": [], "area_before_m2": 0.0, "area_after_m2": 0.0,
              "left_out": {"plant": 0, "grabbable": 0, "backdrop": 0, "small": 0, "outside play zone": 0}}
     placements = _placements(world, stats)
@@ -360,6 +422,8 @@ def export(world, out_dir: str | None = None, tolerance_cm: float | None = None,
         part = _read_simplified(mesh, cache, stats)
         if part is not None:
             edits.append_mesh(combined, part, t)
+    if tolerance_cm > 0:
+        save_hints(_hints_path(), tolerance_cm, stats["hints"])
     unreal.GeometryScript_MeshRepair.compact_mesh(combined)
 
     q, lists = unreal.GeometryScript_MeshQueries, unreal.GeometryScript_List
@@ -424,7 +488,7 @@ def export(world, out_dir: str | None = None, tolerance_cm: float | None = None,
         "play_box_cm": stats["play_box_cm"], "tolerance_cm": tolerance_cm, "min_size_cm": MIN_SIZE_CM,
         "unique_mesh_area_m2": {"before": round(stats["area_before_m2"], 1), "after": round(stats["area_after_m2"], 1)},
         "planar_fallback": stats["planar_fallback"], "finer_tolerance": stats["finer_tolerance"],
-        "seconds": round(time.time() - t0, 1),
+        "meshes_from_last_export": stats["hinted"], "seconds": round(time.time() - t0, 1),
     }
     with open(os.path.join(out_dir, f"{name}.json"), "w", encoding="utf-8") as f:
         json.dump(info, f, indent=2)
@@ -444,7 +508,8 @@ def _report(info: dict) -> str:
         f"- Solid: {info['solid_triangles']:,} triangles; walkable (floor, stairs): {info['walkable_triangles']:,}",
         f"- Left out: " + ", ".join(f"{k} {v}" for k, v in info["left_out"].items()),
         f"- Start: {s.get('label', 'none')}; walkable floor under it: {s.get('walkable_under_start', '-')}",
-        f"- {info['seconds']} s",
+        f"- {info['seconds']} s; {info['meshes_from_last_export']} of {info['unique_meshes']} assets started at the tolerance "
+        "the last export found",
     ]
     if info["tolerance_cm"] > 0:
         a = info["unique_mesh_area_m2"]

@@ -10,7 +10,7 @@ project, then ships it as a **web build** (Wasm/WebGPU or a three.js/WebXR viewe
 | `Tools/` | The headless pipeline: `setup-pc.ps1` (once per PC), `install-into-project.ps1`, `tm-intake.ps1` (Twinmotion → new project), `tm-step.ps1` (one prep step, or all of them), `webship.ps1` (builds), `three/` (three.js/WebXR export and viewer). |
 | `Plugins/WebShip/Content/Docs/` | The manual, in English ([manual_en.md](Plugins/WebShip/Content/Docs/manual_en.md)) and French ([manual_fr.md](Plugins/WebShip/Content/Docs/manual_fr.md)). In Unreal: **WebShip ▸ Help ▸ Open WebShip guide**. |
 | `Docs/` | `INSTALL.md` (install), `USER_GUIDE.md` (reference), the three.js viewer, Quest setup, plans and design notes. |
-| `Tests/` | Plain-Python tests for the parts that run without the editor. |
+| `Tests/` | Plain-Python tests for the parts that run without the editor. `Tools\test.ps1` runs them all, with the viewer's Node tests. |
 | `WebShipHost.uproject`, `Source/`, `Config/` | A minimal host project the plugins compile in. |
 
 **Blender scenes work too**: the WebShip for Blender add-on writes a USD that the same pipeline takes through to the web page and the Quest app (manual: [Preparing a Blender scene](Plugins/WebShip/Content/Docs/manual_en.md#4b-preparing-a-blender-scene)).

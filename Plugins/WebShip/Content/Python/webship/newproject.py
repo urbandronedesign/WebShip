@@ -1,5 +1,5 @@
 """New WebShip project (one per Twinmotion scene): a minimal C++ project, set up for baked lighting, with WebShip and
-the Datasmith import plugins enabled for the editor only. Plain Python (no `unreal`): runs from Tools/new-project.ps1
+the Datasmith import plugins enabled for the editor only. Plain Python (no `unreal`): runs from Tools/tm_intake.py
 or the engine Python, before any editor exists for the project.
 
     python newproject.py <ParentDir> <Name> [--engine <Engine dir>] [--no-build]

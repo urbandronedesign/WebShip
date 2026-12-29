@@ -120,7 +120,7 @@ def _open_console(args: list[str], title: str) -> subprocess.Popen:
         if args[0].endswith(".ps1"):            # another script under Tools/ (e.g. three/export-all.ps1)
             script, args = args[0], args[1:]
         ps_cmd = "& '{}' {}; Write-Host ''; Write-Host 'Done. Close this window when finished.'".format(
-            os.path.join(root, "Tools", script), " ".join(_ps_quote(a) for a in args))
+            os.path.join(root, "Tools", script).replace("'", "''"), " ".join(_ps_quote(a) for a in args))
         cmd = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-NoExit", "-Command",
                f"$Host.UI.RawUI.WindowTitle = 'WebShip: {title}'; {ps_cmd}"]
     proc = subprocess.Popen(cmd, cwd=root, creationflags=subprocess.CREATE_NEW_CONSOLE)

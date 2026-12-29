@@ -112,7 +112,7 @@ def test_machine_ps1():
 
 
 def test_scripts_use_machine_json():
-    for name in ("tm-intake.ps1", "tm-step.ps1", "webship.ps1", "install-into-project.ps1"):
+    for name in ("tm-intake.ps1", "tm-step.ps1", "webship.ps1", "install-into-project.ps1", "test-ui.ps1", "three/export-all.ps1"):
         t = (ROOT / "Tools" / name).read_text(encoding="utf-8-sig")
         check(f"{name}: engine default comes from machine.json", 'install\\machine.ps1' in t and "Get-WebShipMachine" in t)
         check(f"{name}: no hard-coded engine folder default", not re.search(r'\$EngineDir\s*=\s*"C:', t))

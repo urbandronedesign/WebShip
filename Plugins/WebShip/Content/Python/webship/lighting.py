@@ -85,7 +85,7 @@ DEFAULTS = {
                             "compress_lightmaps": False, "volumetric_lightmap_detail_cell_size": 50.0},
     "reference_lightmap_x": 2,
     # Lightmass Portals (hdri.py) are OFF unless "portals": true: the auto-placed ones were wrong on SUITE_1 (the owner
-    # deleted them by hand, Docs/HANDOFF.md). Turn on for a single building whose windows the sky light must pass.
+    # deleted them by hand, Docs/HANDOFF_ARCHIVE.md). Turn on for a single building whose windows the sky light must pass.
     "portals": False,
     # "final" only: the sky light's lower hemisphere. A sky light with no floor to see lights from a black lower half
     # (lower_hemisphere_is_black): a room's upward-facing surfaces under open sky lose their ground bounce. A dark

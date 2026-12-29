@@ -11,7 +11,7 @@ Other docs:
 - **The whole path, start to finish (UE map → local network or GitHub Pages): [UE_TO_WEBXR.md](UE_TO_WEBXR.md).**
 - Plan and history: [PLAN_THREE_APP.md](PLAN_THREE_APP.md) (option B: no IWSDK).
 - Publishing on GitHub Pages: [PUBLISH_THREE_WEBXR.md](PUBLISH_THREE_WEBXR.md).
-- Measured facts and the current state: [HANDOFF.md](HANDOFF.md), "Facts" and "three.js app".
+- Measured facts and the history: [HANDOFF_ARCHIVE.md](HANDOFF_ARCHIVE.md), "Facts" and "three.js app".
 
 ## 1. Pipeline at a glance
 
@@ -691,7 +691,7 @@ contract and the frame conventions: [VEGETATION.md](VEGETATION.md), "Plan item 7
   Tests: `Tests\test_variants_edit.py` (no Unreal).
 - **Grabbable patterns** are `*` / `?` wildcards matched (case-insensitive) on glTF node names. A trailing copy
   number is ignored, so `SM_Vase_4` matches `SM_Vase_4` and `SM_Vase_4_2`.
-- **Variant targets** are the materials the meshes actually use (not their parent material; see HANDOFF M3).
+- **Variant targets** are the materials the meshes actually use (not their parent material; see HANDOFF_ARCHIVE M3).
 - **The material library** (an option no mesh wears). UE's glTF exporter writes only the materials meshes wear. For the
   export only, `gltf_scene.py` `material_library` puts every option material of `variants.json` that no static mesh of
   the map wears on a **swatch**: an engine plane 1 cm wide at the origin, named `WS_MatLib_<n>`, no shadow, no collision,

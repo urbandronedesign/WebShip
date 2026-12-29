@@ -7,7 +7,7 @@ toasts), not a private one.
 
 WebShip's panels use the Unreal Editor's own look (Starship theme) instead of a private palette. The C++ side is
 `UWebShipEditorStyle` (`Plugins/WebShip/Source/WebShipEditor`); the Python side is `webship/style.py`, which adds
-fallbacks for when the module is not compiled. Background and caveats: HANDOFF.md, "WebShipEditorStyle".
+fallbacks for when the module is not compiled. Background and caveats: HANDOFF_ARCHIVE.md, "WebShipEditorStyle".
 
 Python names are the snake_case of the C++ ones (`unreal.WebShipEditorStyle.get_color`).
 

@@ -2,7 +2,7 @@
 
 Status: **Phase 1 merged 2026-12-11** (steps 0 to 6). Phase 2 (viewer, compression, effects) merged the same day; its
 track list is in the plan file named at the end, what shipped is in the status table below. What the operator does with it: [USER_GUIDE.md](USER_GUIDE.md) section 6.2 and 6.3.
-What state it is in: [HANDOFF.md](HANDOFF.md), "2026-12-11: bake audit v2".
+What state it is in: [HANDOFF_ARCHIVE.md](HANDOFF_ARCHIVE.md), "2026-12-11: bake audit v2".
 Measured gate (`bake_gate.py`, step `testbake_gate`, opt-in `"lighting": {"bake_gate": "measured"}`): **implemented
 2026-12-11**; it enforces the profiles' `test_bake` black-share and noise limits before the Production bake. Black share is a covered-texel-weighted mean with each node's weight capped at 2 %
 of the total (uncapped, one dark-undersided structure carried 43 % of Serre's weight: 0.274 vs 0.108 capped); the
@@ -20,7 +20,7 @@ report lists the 10 biggest black areas.
 | 3 UV rules, xatlas regeneration | `95a0e18`, `1f9809b`, `5e4d72e` | Regen gate on a Rock_5 copy: 1155 to 52 charts, utilisation 0.012 to 0.371 |
 | 3 test bake (copy, save, check) | `f61e033`, `dd1849f` | Serre_GRP01 end to end, about 8 min; SUITE_1: Preview bake 2 min 40 s, export over 40 min |
 | 4a `lightmap_audit.mjs` | `5ae1300` | Node tests; measured Serre's lightmaps (blockiness caveat in UE_TO_WEBXR) |
-| 4b measured loop (`export-all` audit, `-Compare`) | `d28eee1` | Serre_GRP01: ran; numbers in the HANDOFF |
+| 4b measured loop (`export-all` audit, `-Compare`) | `d28eee1` | Serre_GRP01: ran; numbers in HANDOFF_ARCHIVE |
 | 5a scene rules | `b8044a9` | Unit tests; Blueprint-built components fixed in `4d37918`, `78c0047` |
 | 5b density bands, texel budget | `4cb60f9` | Serre_GRP01: 233 structure components raised |
 | 6b `audit` in `all`, menu, panel | `43fcece`, `34ade8f` | Serre_GRP01 `all` ran: 123 fixes; `Tests/test_m5_menu.py` needs the editor (not re-run in this pass) |
@@ -39,7 +39,7 @@ report lists the 10 biggest black areas.
 | GPU first: `"backend"` auto by default, size preflight (reduced settings or CPU), CPU fallback on any GPU failure, what baked recorded | branch `feat/gpu-auto-backend` | Unit tests (`Tests/test_gpu_bake.py`) and parse / compile checks only; no editor run (the card was busy). Section "GPU first" |
 
 Not built: the `fix_mirrored` action (reported only). Open: a re-baked Serre_GRP01 judged by eye and on
-the headset. Details: [HANDOFF.md](HANDOFF.md), "State on 2026-12-11".
+the headset. Details: [HANDOFF_ARCHIVE.md](HANDOFF_ARCHIVE.md), "State on 2026-12-11".
 
 ## Context
 

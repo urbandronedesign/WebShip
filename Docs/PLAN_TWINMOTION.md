@@ -1,6 +1,6 @@
 # Plan: Twinmotion → UE 5.9 → web + Quest (WebShip milestone M6, "Twinmotion intake")
 
-> **Status, end of 2026-11-12** (details in HANDOFF.md, how-to in USER_GUIDE.md chapter 6):
+> **Status, end of 2026-11-12** (details in HANDOFF_ARCHIVE.md, how-to in USER_GUIDE.md chapter 6):
 > - Done on Desert:
 >   - Phase 0 and steps 1–7: import, survey, optimize, materials, lighting, horizon, start, VR.
 >   - Each step is headless through `Tools\tm-step.ps1`, except the horizon, which runs in the editor.

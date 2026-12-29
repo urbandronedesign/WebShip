@@ -3,7 +3,7 @@
 > **Update 2026-11-13: the user chose option B.** No IWSDK, no Vite/npm: plain three.js 0.186.1 from the CDN
 > import map, and our own port of WebShipXR in `Tools/three/viewer/{xr,grab,variants}.js`. Wherever this plan says
 > IWSDK below (grab components, UIKitML, Havok, IWER), read "own module". The phases, data contract and
-> verification stay the same. State: [HANDOFF.md](HANDOFF.md), "three.js app" section. How the built viewer works:
+> verification stay the same. State: [HANDOFF_ARCHIVE.md](HANDOFF_ARCHIVE.md), "three.js app" section. How the built viewer works:
 > [THREE_VIEWER.md](THREE_VIEWER.md).
 >
 > **Phase status (2026-11-13):**

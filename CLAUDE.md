@@ -7,15 +7,16 @@ WebShip is an internal, **Python-first, editor-only** UE 5.9 plugin. It turns on
 
 **Direction change (user, 2026-11-13): the three.js / WebXR viewer is the Quest route** ("way better than this
 implementation"). The native APK work is stopped: its pipeline still builds, but it isn't being developed. Unreal
-is the authoring and export side. See the top of HANDOFF and [Docs/THREE_VIEWER.md](Docs/THREE_VIEWER.md).
+is the authoring and export side. See [Docs/THREE_VIEWER.md](Docs/THREE_VIEWER.md).
 **The whole path, UE map → WebXR on the local network or GitHub Pages:** [Docs/UE_TO_WEBXR.md](Docs/UE_TO_WEBXR.md)
 (keep it in sync when the export, the servers or the site folder change).
 
 ## Start here (every session)
 
-1. **Current state:** [Docs/HANDOFF.md](Docs/HANDOFF.md). It has the status checklist, the decisions already made
-   with the user, the facts already researched (don't re-research them) and the next steps in order. Update it at
-   the end of every work session.
+1. **Current state:** [Docs/HANDOFF.md](Docs/HANDOFF.md). It has the latest entries, the open work, the decisions
+   already made with the user and the facts needed often. Update it at the end of every work session and keep it short.
+   History, measurements and facts already researched are in [Docs/HANDOFF_ARCHIVE.md](Docs/HANDOFF_ARCHIVE.md), which is
+   not loaded: search it before researching something again.
 2. **Approved plan:** [Docs/PLAN.md](Docs/PLAN.md). It covers the architecture, the milestones M0–M5 and the
    verification steps.
 3. **How a teammate uses it without Claude** (editor menu **WebShip**): [Docs/USER_GUIDE.md](Docs/USER_GUIDE.md).
@@ -33,7 +34,7 @@ is the authoring and export side. See the top of HANDOFF and [Docs/THREE_VIEWER.
 ```
 WebShip/
 ├─ CLAUDE.md, .mcp.json
-├─ Docs/          HANDOFF.md (current state), PLAN.md, ANDROID_QUEST_SETUP.md, USER_GUIDE.md,
+├─ Docs/          HANDOFF.md (current state), HANDOFF_ARCHIVE.md (history), PLAN.md, ANDROID_QUEST_SETUP.md, USER_GUIDE.md,
 │                 UE_TO_WEBXR.md (end-to-end path), UI.md (editor UI), THREE_VIEWER.md + PLAN_THREE_APP.md (three.js / WebXR
 │                 viewer), PUBLISH_THREE_WEBXR.md, PLAN_BAKE_AUDIT.md (bake audit v2: rules, measured loop)
 │                 TWINMOTION_FIDELITY.md (what the Datasmith route loses vs Twinmotion, the .tm format, recovery plan)
@@ -57,7 +58,8 @@ WebShip/
 │                 twinmotion/driver.py (W3: Twinmotion's Datasmith export with no click, step tables per version
 │                 in twinmotion/profiles/, proof against the .tm inventory; Tests/test_twinmotion_driver.py),
 │                 tm-step.ps1 (one intake step headless), editor/tm_*.py (step runners)
-└─ Tests/         headless checks (UnrealEditor-Cmd -run=pythonscript)
+└─ Tests/         tests: Tools\test.ps1 runs all those that need no Unreal, Blender or headset (about 25 s); the ones that
+                  import unreal run with UnrealEditor-Cmd -run=pythonscript
 ```
 
 Also: `WebShipHost.uproject` + `Source\` (test host, minimal C++ module), `Plugins/WebShipXR/` (runtime C++ VR logic,
@@ -120,7 +122,7 @@ Close the project's editor, then `tm-step.ps1 -Step all` (USER_GUIDE 6.2). The o
 - The Unreal MCP (`.mcp.json`, `http://127.0.0.1:8000/mcp`) only works while an editor is open. Whichever project
   is open serves it.
 
-### Headless editor scripting (learned on the Twinmotion intake; details in HANDOFF)
+### Headless editor scripting (learned on the Twinmotion intake; details in HANDOFF_ARCHIVE)
 
 - **Check the effect, not the call.** Several 5.9 calls fail silently headless (deprecated `EditorStaticMeshLibrary`
   returns -1 and changes nothing when `StaticMeshEditorSubsystem` isn't loaded: call
@@ -141,7 +143,7 @@ Close the project's editor, then `tm-step.ps1 -Step all` (USER_GUIDE 6.2). The o
   another step (`tm-step.ps1` refuses while one runs on the same project).
 - **Keep the map the user edits editable**: actor-level optimizations (merging, instancing) go to a generated
   `<Map>_Ship` map (`webship\ship.py`), never into the edit map (user, SUITE_1).
-### Quest headset work (learned on Vol3, 2026-11-13; details in HANDOFF + USER_GUIDE 4.1-4.3)
+### Quest headset work (learned on Vol3, 2026-11-13; details in HANDOFF_ARCHIVE + USER_GUIDE 4.1-4.3)
 
 - **Install over Wi-Fi adb** (`adb tcpip 5555`, `adb connect <ip>:5555`, `$env:ANDROID_SERIAL`): USB stalled on
   every large transfer here. Keep the headset awake during installs.

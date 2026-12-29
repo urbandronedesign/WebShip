@@ -716,7 +716,7 @@ def apply(world=None, hdr_path: str | Path | None = None, exposure_bias: float =
     the view-direction dome (M_WS_HDRISky) over the house box, as before. The actor is WS_HDRISky either way (remove(),
     lights_export, light_layers find it by that label) and the sky light is the same single WS_SkyLight.
     portals: OPT-IN (intake lighting "portals": true; None and False place none). The automatic ones were wrong on
-    SUITE_1 (Docs/HANDOFF.md: the owner deleted them by hand), and a bad portal costs a bake. When on, a site box
+    SUITE_1 (Docs/HANDOFF_ARCHIVE.md: the owner deleted them by hand), and a bad portal costs a bake. When on, a site box
     wider than SITE_M still gets none: wall_openings rasterizes each side of the box at 10 cm, which a 1.8 km site
     can't afford, and a site's daylight doesn't come in through windows anyway.
     rotation_deg / aim: the sky's turn (rotation_for): a number of degrees, or the (pitch, yaw) of the sun the HDRI's sun must

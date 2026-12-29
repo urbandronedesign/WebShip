@@ -16,7 +16,7 @@ Write each result in PHASE_C.md (OK / problem + what happened). Claude reads the
   E:\UE5Projects\WebShip\Tools\three\export-all.ps1 -Project E:\UE5Projects\ArchvizInteriorvol3 -ServeOnly -Quest
   adb logcat -c; adb logcat -v time -s VrApi:I chromium:I > Docs\ux\phaseC_quest_logcat_<date>.txt
   ```
-- Summary of the log: FPS / refresh, App ms, Fov, Stale (the PowerShell in HANDOFF, "Phase C started").
+- Summary of the log: FPS / refresh, App ms, Fov, Stale (the PowerShell in HANDOFF_ARCHIVE, "Phase C started").
 
 ## 1. Quest frame rate, F38 (Claude + user on the headset, ~30 min)
 

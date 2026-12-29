@@ -21,7 +21,7 @@ param(
     [Parameter(Mandatory = $true)] [string] $Project,
     [switch] $NullRHI,
     [int] $TimeoutMinutes = 15,
-    [string] $EngineDir = "C:\Program Files\Epic Games\UE_5.9\Engine"
+    [string] $EngineDir                                          # default: machine.json engine_dir
 )
 $ErrorActionPreference = "Stop"
 trap {
@@ -30,6 +30,8 @@ trap {
     exit 1
 }
 
+. (Join-Path $PSScriptRoot "install\machine.ps1")          # Get-WebShipMachine
+if (-not $EngineDir) { $EngineDir = (Get-WebShipMachine).engine_dir }
 $Project = (Resolve-Path $Project).Path
 if (-not $Project.EndsWith(".uproject")) { throw "-Project must be a .uproject file ($Project)" }
 $projectDir = Split-Path -Parent $Project

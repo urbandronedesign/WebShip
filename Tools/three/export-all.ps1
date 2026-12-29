@@ -44,7 +44,7 @@ param(
     [switch] $Lan,                       # with -Serve / -ServeOnly: HTTPS on this PC's network address (serve_https.py),
                                          # so the Quest Browser gets WebXR without adb; not with -Quest
     [int] $Port = 8960,
-    [string] $EngineDir = "C:\Program Files\Epic Games\UE_5.9\Engine"
+    [string] $EngineDir                       # default: machine.json engine_dir
 )
 $ErrorActionPreference = "Stop"
 # UX audit F03: a failure prints one plain English line (and where), not a PowerShell stack trace
@@ -66,8 +66,9 @@ $WebShipDir = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $EditorDir  = Join-Path $WebShipDir "Tools\editor"
 $Out        = Join-Path $ProjectDir "WebShip\three"
 $LogDir     = Join-Path $ProjectDir "Saved\WebShip\Logs"
+. (Join-Path (Split-Path $PSScriptRoot) "install\machine.ps1")    # Get-EnginePython, Get-WebShipMachine
+if (-not $EngineDir) { $EngineDir = (Get-WebShipMachine).engine_dir }
 $UE         = Join-Path $EngineDir "Binaries\Win64\UnrealEditor-Cmd.exe"
-. (Join-Path (Split-Path $PSScriptRoot) "install\machine.ps1")    # Get-EnginePython
 $Python     = Get-EnginePython $EngineDir
 New-Item -ItemType Directory -Force $Out, $LogDir | Out-Null
 

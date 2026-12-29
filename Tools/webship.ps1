@@ -86,8 +86,10 @@ function Invoke-BuildCookRun([string[]] $PlatformArgs) {
     $log = Join-Path $LogDir ("{0}-{1:yyyyMMdd-HHmmss}.log" -f $Target, (Get-Date))
     Write-Host "RunUAT $($uatArgs -join ' ')"
     Write-Host "Log: $log"
-    & (Join-Path $EngineDir "Build\BatchFiles\RunUAT.bat") @uatArgs 2>&1 | Tee-Object -FilePath $log | Out-Null
+    $ErrorActionPreference = "Continue"   # PS 5.1: under Stop, one stderr line from UAT would end the script here
+    & (Join-Path $EngineDir "Build\BatchFiles\RunUAT.bat") @uatArgs 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath $log | Out-Null
     $code = $LASTEXITCODE
+    $ErrorActionPreference = "Stop"
     Select-String -Path $log -Pattern "BUILD SUCCESSFUL|BUILD FAILED|AutomationTool exiting with ExitCode" |
         Select-Object -Last 3 | ForEach-Object { $_.Line }
     if ($code -ne 0) { throw "BuildCookRun failed (exit $code). Log: $log" }

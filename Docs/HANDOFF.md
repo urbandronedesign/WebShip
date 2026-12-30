@@ -162,8 +162,8 @@ Collected from the archived entries; the archive has each one's detail. Check th
 
 **Quality**
 6. The gallery looks yellower in G4_methode_A3 than in G4_galerie: its preset is golden hour (sun 3200 K), G4_galerie's
-   sun is white; probably that, not confirmed. Presets say "Twinmotion lamps off", but a full bake keeps them on
-   (`lighting.setup` only honours "off" for the fast, quest and final bakes): decide which is wanted.
+   sun is white; probably that, not confirmed. Twinmotion's lamps stay on in a full bake with every preset (owner, 2026-12-30:
+   presets say `auto`, the menu text too); fast, quest and final bakes switch them off, except with the night preset.
 7. Interiors with no exported lamps come out dark: the lighting step should say so or add light.
 8. Blender route: pool water, polished metal, multi-room texel density ([PLAN_BLENDER_BAKE.md](PLAN_BLENDER_BAKE.md)).
 9. GPU Lightmass atlas packing (about 65 % of texels empty on SUITE_1).

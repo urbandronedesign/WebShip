@@ -31,24 +31,24 @@ PRESETS = {
     "day": {
         "label": "Day, partly cloudy",
         "hdri": "kloofendal_48d_partly_cloudy_puresky_2k.hdr", "hdri_exposure": 1.5,
-        "sun_intensity": 3.14, "sun_temperature": None, "sky_intensity": 1.0, "twinmotion_lights": "off",
+        "sun_intensity": 3.14, "sun_temperature": None, "sky_intensity": 1.0, "twinmotion_lights": "auto",
     },
     "clear": {
         "label": "Day, clear sky",
         "hdri": "qwantani_noon_puresky_2k.hdr", "hdri_exposure": 1.0,
-        "sun_intensity": 3.14, "sun_temperature": None, "sky_intensity": 1.0, "twinmotion_lights": "off",
+        "sun_intensity": 3.14, "sun_temperature": None, "sky_intensity": 1.0, "twinmotion_lights": "auto",
     },
     "overcast": {
         "label": "Overcast (soft, no hard shadows)",
         "hdri": "kloofendal_overcast_puresky_2k.hdr", "hdri_exposure": 3.0,
-        "sun_intensity": 0.5, "sun_temperature": 6500.0, "sky_intensity": 1.0, "twinmotion_lights": "off",
+        "sun_intensity": 0.5, "sun_temperature": 6500.0, "sky_intensity": 1.0, "twinmotion_lights": "auto",
     },
     "golden_hour": {
         "label": "Golden hour (low warm sun)",
         # tuned on Serre_GRP01 (2026-12-10): at 2 lux and +2.5 EV the 6-degree sun barely reached the interior and the
         # sky burned out; 6 lux and +1.5 EV
         "hdri": "qwantani_sunset_puresky_2k.hdr", "hdri_exposure": 1.5,
-        "sun_intensity": 6.0, "sun_temperature": 3200.0, "sky_intensity": 1.0, "twinmotion_lights": "off",
+        "sun_intensity": 6.0, "sun_temperature": 3200.0, "sky_intensity": 1.0, "twinmotion_lights": "auto",
     },
     "night": {
         "label": "Night (Twinmotion lamps on)",
@@ -56,6 +56,8 @@ PRESETS = {
         "sun_intensity": 0.0, "sun_temperature": None, "sky_intensity": 1.0, "twinmotion_lights": "on",
     },
 }
+# "twinmotion_lights" in words, for the menu: what lighting.setup does with each value
+LAMPS_TEXT = {"on": "on", "off": "off", "auto": "on (off in a fast, quest or final bake)"}
 # intake "lighting" "bake" (lighting.setup reads it): what a bake changes in the scene and how hard Lightmass works.
 # The one-line descriptions are for the menu (a later step); tm-step picks the quality from the mode (fast Medium,
 # quest and final Production) unless -Quality / bake_quality say otherwise.

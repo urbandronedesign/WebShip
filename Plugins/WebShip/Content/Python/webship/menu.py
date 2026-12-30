@@ -551,7 +551,7 @@ def _preset_entry(name: str):
         if not _ask("Lighting preset", f"Light this map as: {p['label']}?" + chr(10) + chr(10) +
                     f"Sky {p['hdri']}, exposure {p['hdri_exposure']:+.1f}, sun "
                     f"{'off' if not p['sun_intensity'] else str(p['sun_intensity']) + ' lux'}, Twinmotion lamps "
-                    f"{p['twinmotion_lights']}. Re-runs the lighting setup (one undo step) and saves the map; "
+                    f"{_lp.LAMPS_TEXT[p['twinmotion_lights']]}. Re-runs the lighting setup (one undo step) and saves the map; "
                     "then bake (WebShip > Bake lighting now)."):
             return
         with _progress(f"lighting preset {p['label']}", 2) as task:
@@ -563,7 +563,8 @@ def _preset_entry(name: str):
              "Bake to see it: WebShip > Bake lighting now.")
     run.__name__ = f"lighting_preset_{name}"
     run.__doc__ = (f"Lighting preset: {p['label']}. Sky {p['hdri']} (Poly Haven, CC0), exposure "
-                   f"{p['hdri_exposure']:+.1f}, Twinmotion lamps {p['twinmotion_lights']}. Saved in intake.json "
+                   f"{p['hdri_exposure']:+.1f}, Twinmotion lamps "
+                   f"{_lp.LAMPS_TEXT[p['twinmotion_lights']]}. Saved in intake.json "
                    "lighting, re-runs the lighting setup; bake afterwards.")
     globals()[run.__name__] = run
     return run

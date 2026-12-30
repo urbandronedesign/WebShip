@@ -97,7 +97,11 @@ def test_preset_settings_keeps_apply_presets_data():
     # one literal snapshot, so the check doesn't only compare the code to itself
     assert lighting_presets.preset_settings("golden_hour") == {
         "hdri": "qwantani_sunset_puresky_2k.hdr", "hdri_exposure": 1.5, "sun_intensity": 6.0, "sun_temperature": 3200.0,
-        "sky_intensity": 1.0, "twinmotion_lights": "off", "preset": "golden_hour"}
+        "sky_intensity": 1.0, "twinmotion_lights": "auto", "preset": "golden_hour"}
+    # a full bake keeps Twinmotion's lamps on with every preset (owner, 2026-12-30), and the menu says so
+    for p in lighting_presets.PRESETS.values():
+        assert p["twinmotion_lights"] in ("auto", "on")
+        assert lighting_presets.LAMPS_TEXT[p["twinmotion_lights"]].startswith("on")
     for name, p in lighting_presets.PRESETS.items():
         old = {k: v for k, v in p.items() if k != "label"}
         old["hdri"] = p["hdri"]

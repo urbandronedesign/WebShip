@@ -4,7 +4,7 @@ Read this first when resuming; it is loaded in every session, so keep it short (
 move an entry to [HANDOFF_ARCHIVE.md](HANDOFF_ARCHIVE.md) once it is no longer needed to start work. The archive holds
 the history, the measurements and the engine facts already researched: **search it before researching again.**
 
-## Setup window for the school PCs, 2026-12-30 (0.6.13)
+## Setup window for the school PCs, 2026-12-30 (0.6.13, 0.6.14)
 
 `Tools/install/WebShip-Setup.cmd` (double-click, asks for administrator rights) opens `WebShip-Setup.ps1`, a WPF window: list, tick, one
 button that removes and then installs. It only drives `Clean-WebShip.ps1` (new `-Json`, `-PathsFile`) and `Get-WebShip.ps1 -WaitForEpic 240`.
@@ -14,6 +14,8 @@ the screen on the stand-in PC. Opened for real here (administrator question
 answered, list right, nothing removed). Not tested: a real removal and install through the window, a school PC.
 Release `v0.6.13-ue5.9.0` published: packaged plugin loaded in Unreal, public .cmd and toolkit download checked. Installed in the engine
 on this PC (plugin and template only, loaded in Unreal); 0.6.12 is kept in `E:\WebShipData\release\pc_backup_before_0.6.13`.
+Release `v0.6.14-ue5.9.0` (same checks): on a development PC the window now says so instead of "not ready yet"; nothing else changed. The engine here
+still has 0.6.13.
 
 ## Clean-up script for the school PCs, 2026-12-30 (0.6.12)
 

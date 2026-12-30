@@ -4,7 +4,7 @@ Read this first when resuming; it is loaded in every session, so keep it short (
 move an entry to [HANDOFF_ARCHIVE.md](HANDOFF_ARCHIVE.md) once it is no longer needed to start work. The archive holds
 the history, the measurements and the engine facts already researched: **search it before researching again.**
 
-## Twinmotion lamps no longer burn out, 2026-12-30 (after 0.6.9, not released)
+## Twinmotion lamps no longer burn out, 2026-12-30 (0.6.10)
 
 Twinmotion exports lamps in real lumens (gallery: 750) beside a 100,000 lux sun; WebShip's sun is 3.14 lux and the lamps were
 left as they were. The lighting step now gives them 1/30 (`webship/lamps.py`, intake `lighting.lamp_scale`): 750 -> 25, the value
@@ -17,7 +17,7 @@ tested: Serre, night preset, a headset. Scenes already prepared change at their 
 `install-into-project.ps1` on it first. The Optimized / Standard comparison below therefore ran with the installed 0.6.9 editor code
 (driver, `tm-step.ps1` and export scripts from the repo).
 
-## Optimize step: random Unreal crash fixed, 2026-12-30 (after 0.6.9, not released)
+## Optimize step: random Unreal crash fixed, 2026-12-30 (0.6.10)
 
 Unreal builds Lumen mesh cards in the background from meshes the step is changing: access violation in `MeshUtilities` under
 `FCardRepresentationAsyncQueue` (addresses matched to the engine's exports; same stack in G4_methode_A3 on 2026-12-23).
@@ -26,7 +26,7 @@ Optimize repeated on the G4 gallery with an empty cache: 4 crashes in 38 runs wi
 (0 in 18 with four at once), so the engine source is the stronger proof. **Not covered:** the import (`tm_intake.py`)
 and Optimize run from the panel in an open editor.
 
-## Twinmotion export: Optimized instead of Standard, 2026-12-30 (after 0.6.9, not released)
+## Twinmotion export: Optimized instead of Standard, 2026-12-30 (0.6.10)
 
 Owner's choice. The driver goes through the submenu (step `submenu`, on Standard, no click) and clicks `optimized`, 25 px lower;
 2027.1 has a crop for it. The assisted message, the intake texts and the manuals say Optimized too.
@@ -40,7 +40,7 @@ lightmap settings, 10 lights and material parameters, no error; the materials st
 Then both all the way (`tm-step.ps1 -Step all`, `export-all.ps1`, same settings): 155 of 169 objects lightmapped, 46.4 MB site,
 start screenshot the same (mean difference 0.21 of 255). Not tested: a scene with copies, the click in 2025.2 and 2026.2.
 
-## Materials step: unchanged masters are kept, 2026-12-30 (after 0.6.9, not released)
+## Materials step: unchanged masters are kept, 2026-12-30 (0.6.10)
 
 Every run rebuilt the eight `M_WS_*` masters. A rebuild gives a material a new StateId, part of the shader cache key, so 346
 shader maps compiled again with nothing changed. `materials.build_masters` now keeps a master whose `WebShipMaster` tag
@@ -54,7 +54,7 @@ The wood roughness, foliage and glass checks no longer open Twinmotion's library
 the same 9 wood and 6 glass instances selected. No instance in that folder is on a WebShip master in Serre_GRP01, Desert
 or SUITE_1 (SUITE_1 is not converted, so it proves little). The gain on a first run is not measured.
 
-## Collision export: a repeat takes half the time, 2026-12-30 (after 0.6.9, not released)
+## Collision export: a repeat takes half the time, 2026-12-30 (0.6.10)
 
 The collision step tried up to four tolerances per object and repeated the failed ones on every export. It now keeps the
 one that worked in `<Project>\Saved\WebShip\collision_hints.json` and starts there; the result is still checked, and a

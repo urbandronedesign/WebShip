@@ -13,7 +13,8 @@ with `xr_session.mjs` in `serve_export.mjs`), PASS on G4_galerie, its packaged s
 iPhone / iPad**, memory and frame rate there. Published sites need packaging again (no new export).
 `Docs/WORKFLOW.html`: schematic of the whole workflow with what is done per step (a snapshot of 2026-12-30).
 Release `v0.6.15-ue5.9.0` (touch controls and the left-hand VR menu): packaged plugin loaded in Unreal, a site made by the packaged toolkit
-passed both browser checks, public download checked. The engine on this PC still has 0.6.14.
+passed both browser checks, public download checked. Installed in the engine
+on this PC (plugin and template only, loaded in Unreal); 0.6.14 is kept in `E:\WebShipData\release\pc_backup_before_0.6.15`.
 
 ## VR menu on the left hand, hand tracking checked, 2026-12-30 (0.6.15)
 

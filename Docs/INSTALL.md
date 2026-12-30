@@ -51,6 +51,15 @@ are not compiled, so Visual Studio is required.
 
 ## 3. Install on a machine (once per PC)
 
+**The easy way: a window.** Download
+[WebShip-Setup.cmd](https://github.com/urbandronedesign/WebShip/releases/latest/download/WebShip-Setup.cmd), double-click it and answer
+**Yes** to Windows' administrator question. If Windows says it protected your PC: **More info > Run anyway**.
+The window lists what WebShip left on the PC. Old installs are ticked; projects, Twinmotion exports and the WebShip in use are not. Tick what
+to remove, keep **Install or update WebShip** ticked, press the blue button. When Unreal 5.9 or Twinmotion 2027.1 is missing, the Epic Games
+Launcher opens: sign in and install them, the window waits up to 4 hours and goes on by itself. What is left to do by hand is listed at
+the end; **Copy the text** copies everything for whoever helps you. Removing is final (no Recycle Bin).
+It drives the two scripts described here and in section 7; use those directly for many PCs or without a window.
+
 **From nothing, one script.** Download `Tools/install/Get-WebShip.ps1` from the repository (it is also in every toolkit)
 and run it from an **administrator** PowerShell:
 
@@ -262,7 +271,7 @@ restart the editor.
 3. Unblock the new toolkit and unzip it to the same place (`C:\`, so it becomes `C:\WebShip` again), then run
    `Tools\install\Install-WebShip.ps1 -Update` (from an administrator PowerShell). By hand: repeat steps 4, 8 and 9 above.
 
-Or run `C:\WebShip\Tools\install\Get-WebShip.ps1` (administrator): it does steps 2 and 3 for you and runs the installer with
+Or double-click `C:\WebShip\Tools\install\WebShip-Setup.cmd` (section 3), or run `C:\WebShip\Tools\install\Get-WebShip.ps1` (administrator): they do steps 2 and 3 for you and run the installer with
 `-Update`, wherever your WebShip folder is. The new version is downloaded and checked before the old folder is renamed.
 
 The projects' links point at the path, so they pick up the new version with nothing to redo. Your projects'
@@ -279,7 +288,8 @@ C:\WebShip\Tools\install-into-project.ps1 -Project D:\UnrealProjects\MyProject -
 
 This removes the link and the `.uproject` entry, never the plugin's files.
 
-**Clean a PC: old installs, projects, or all of WebShip.** Copy `Tools\install\Clean-WebShip.ps1` to the PC (it works alone), close
+**Clean a PC: old installs, projects, or all of WebShip.** With a window: `WebShip-Setup.cmd` (section 3), untick **Install or
+update WebShip** to only remove. By script: copy `Tools\install\Clean-WebShip.ps1` to the PC (it works alone), close
 Unreal, Twinmotion and Blender, and run it from an **administrator** PowerShell:
 
 ```powershell

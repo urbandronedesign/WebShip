@@ -31,7 +31,10 @@
 .PARAMETER Look      more folders to search for projects and toolkits, e.g. -Look D:\Students,E:\Projects
 .PARAMETER Select    old, projects, exports, install: choose without the question (still asks for DELETE)
 .PARAMETER OlderThanDays  projects and exports only: leave out those changed in the last <n> days
-.PARAMETER Yes       with -Select: do not ask for DELETE (to clean many PCs by script)
+.PARAMETER PathsFile a text file (UTF-8) with one path of the list per line: choose exactly those. One that is not in the list
+                     any more stops everything, nothing deleted
+.PARAMETER Json      with -ListOnly: also write the list to this file (WebShip-Setup.ps1, the window, reads it)
+.PARAMETER Yes       with -Select or -PathsFile: do not ask for DELETE (to clean many PCs by script)
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File .\Clean-WebShip.ps1
@@ -44,6 +47,8 @@ param(
     [string[]] $Look = @(),
     [string[]] $Select = @(),
     [int] $OlderThanDays = 0,
+    [string] $PathsFile,
+    [string] $Json,
     [switch] $Yes
 )
 $ErrorActionPreference = "Stop"
@@ -57,7 +62,11 @@ $Groups = @("old", "projects", "exports", "install")
 $Select = @($Select | ForEach-Object { "$_" -split "[,; ]+" } | Where-Object { $_ })       # powershell -File passes a,b as one text
 $Look = @($Look | ForEach-Object { "$_" -split "[,;]" } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 foreach ($s in $Select) { if ($Groups -notcontains $s) { throw "-Select takes $($Groups -join ', '), not '$s'" } }
-if ($Yes -and -not $Select) { throw "-Yes needs -Select" }
+if ($Yes -and -not $Select -and -not $PathsFile) { throw "-Yes needs -Select or -PathsFile" }
+if ($Select -and $PathsFile) { throw "-Select or -PathsFile, not both" }
+if ($Json -and -not $ListOnly) { throw "-Json needs -ListOnly" }
+$wanted = @(if ($PathsFile) { Get-Content -LiteralPath $PathsFile -Encoding UTF8 | ForEach-Object { $_.Trim() } | Where-Object { $_ } })
+if ($PathsFile -and -not $wanted) { throw "$PathsFile names no path" }
 
 # WEBSHIP_CLEAN_ROOT (tests): this folder stands for the C: drive, and nothing outside it is looked at or deleted.
 $Sandbox = if ($env:WEBSHIP_CLEAN_ROOT) { (Get-Item -LiteralPath $env:WEBSHIP_CLEAN_ROOT).FullName.TrimEnd('\') } else { $null }
@@ -261,6 +270,11 @@ foreach ($g in $Groups) {
 }
 Write-Host ""
 foreach ($t in $notes) { Write-Host "Note: $t" -ForegroundColor DarkGray }
+if ($Json) {
+    $rows = @($items | Where-Object { $_.N } | Sort-Object N | ForEach-Object { [ordered]@{ group = $_.Group; what = $_.What; path = $_.Path; bulk = $_.Bulk; note = $_.Note; bytes = $_.Bytes; date = $_.Date.ToString("yyyy-MM-dd") } })
+    [IO.File]::WriteAllText((Get-Full $Json), (ConvertTo-Json -Depth 4 ([ordered]@{ items = $rows; notes = @($notes | ForEach-Object { "$_" }) })))
+}
+if ($n -eq 0 -and $wanted) { throw "$($wanted[0]) is not in the list any more: nothing deleted" }
 if ($n -eq 0) { Write-Host "Nothing of WebShip found."; Write-Host "WEBSHIP_CLEAN PASS nothing to clean"; exit 0 }
 Write-Host ("{0} item(s), {1}. Sizes and dates: everything inside, the newest file." -f $n, (Format-Size ($items | Measure-Object Bytes -Sum).Sum))
 if ($ListOnly) { Write-Host "WEBSHIP_CLEAN PASS list only, nothing deleted"; exit 0 }
@@ -268,6 +282,13 @@ if ($ListOnly) { Write-Host "WEBSHIP_CLEAN PASS list only, nothing deleted"; exi
 # ---------------------------------------------------------------- the choice
 $chosen = @()
 if ($Select) { $chosen = @($items | Where-Object { $_.Bulk -and $Select -contains $_.Group }) }
+elseif ($wanted) {
+    foreach ($w in $wanted) {
+        $hit = @($items | Where-Object { $_.Path -eq $w })
+        if (-not $hit) { throw "$w is not in the list any more: nothing deleted" }
+        $chosen += $hit
+    }
+}
 else {
     Write-Host ""
     $answer = Read-Host "Delete which? Numbers (1,3-5), old, projects, exports, install; Enter = nothing"

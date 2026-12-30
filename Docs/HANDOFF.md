@@ -4,6 +4,14 @@ Read this first when resuming; it is loaded in every session, so keep it short (
 move an entry to [HANDOFF_ARCHIVE.md](HANDOFF_ARCHIVE.md) once it is no longer needed to start work. The archive holds
 the history, the measurements and the engine facts already researched: **search it before researching again.**
 
+## Setup window for the school PCs, 2026-12-30 (not released yet)
+
+`Tools/install/WebShip-Setup.cmd` (double-click, asks for administrator rights) opens `WebShip-Setup.ps1`, a WPF window: list, tick, one
+button that removes and then installs. It only drives `Clean-WebShip.ps1` (new `-Json`, `-PathsFile`) and `Get-WebShip.ps1 -WaitForEpic 240`.
+Downloaded alone, the .cmd takes its scripts from the **latest release's assets**: every release must now upload the four files
+`make_release.py` writes beside the zips (`SETUP_FILES`), or the link in INSTALL.md breaks. `Tests/test_setup_window.py` runs the real window off
+the screen on the stand-in PC. Not tested: the Windows administrator question, a real install through the window, a school PC.
+
 ## Clean-up script for the school PCs, 2026-12-30 (0.6.12)
 
 `Tools/install/Clean-WebShip.ps1` works alone: lists old installs, projects, Twinmotion exports and the install in use, deletes what is

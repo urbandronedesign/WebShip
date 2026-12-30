@@ -69,7 +69,10 @@ WebShip fonctionne sous **Windows 10 ou 11** avec **Unreal Engine 5.9**.
 
 ### Installer sur une machine (une fois par PC)
 
-**Le plus court :** téléchargez `Get-WebShip.ps1` depuis le dossier `Tools/install` du dépôt et lancez-le dans un
+**Le plus simple :** téléchargez [WebShip-Setup.cmd](https://github.com/urbandronedesign/WebShip/releases/latest/download/WebShip-Setup.cmd), double-cliquez dessus et répondez **Oui** à Windows. Une fenêtre (en
+anglais) montre les anciennes installations et les projets de ce PC, supprime ceux que vous cochez et installe ou met à jour WebShip.
+
+**Avec PowerShell :** téléchargez `Get-WebShip.ps1` depuis le dossier `Tools/install` du dépôt et lancez-le dans un
 PowerShell administrateur (`powershell -ExecutionPolicy Bypass -File .\Get-WebShip.ps1`). Il télécharge la dernière boîte
 à outils, la vérifie, la décompresse dans `C:\WebShip` (ou là où WebShip se trouve déjà sur ce PC) et lance l'installateur : les étapes 1 à 4 ci-dessous d'un coup. S'il est interrompu, relancez-le.
 Sur un PC partagé, un compte administrateur peut installer pour les autres : ils trouvent les outils sans rien faire.
@@ -158,7 +161,7 @@ destinataire installe WebShip lui aussi.
   rien refaire ; leurs réglages et exports restent dans le dossier `WebShip` de chaque projet.
 - **Désinstaller d'un projet :** `install-into-project.ps1 -Project <dossier> -Uninstall` (éditeur fermé). Seul le
   lien est supprimé, jamais vos fichiers.
-- **Nettoyer un PC** (anciennes installations, projets) : `Tools\install\Clean-WebShip.ps1` dans un PowerShell administrateur. Il
+- **Nettoyer un PC** (anciennes installations, projets) : double-cliquez sur `Tools\install\WebShip-Setup.cmd`, ou lancez `Tools\install\Clean-WebShip.ps1` dans un PowerShell administrateur. Il
   affiche ce qu'il a trouvé et ne supprime que ce que vous choisissez, définitivement.
 
 ## 3. WebShip dans l'éditeur Unreal

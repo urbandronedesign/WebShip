@@ -2,3 +2,4 @@
 *.uasset binary
 *.umap   binary
 *.hdr    binary
+*.cmd    text eol=crlf

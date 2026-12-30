@@ -185,6 +185,25 @@ def test_number_and_link():
         check("... and the toolkit its Plugins link points to stays whole", (pc / "WebShip-0.6.8-20261220-101010/Plugins/WebShip/WebShip.uplugin").is_file())
 
 
+def test_paths_file():
+    """What the setup window uses: the list as a file, then exactly the ticked paths."""
+    with tempfile.TemporaryDirectory() as t:
+        pc, _ = make_pc(t)
+        before, js, pick = files(pc), Path(t) / "list.json", Path(t) / "pick.txt"
+        code, out = clean(pc, "-ListOnly", "-Json", str(js))
+        data = json.loads(js.read_text(encoding="utf-8")) if js.is_file() else {"items": []}
+        rows = {i["path"]: i for i in data["items"]}
+        own = str(pc / "Users/lea/Documents/Unreal Projects/Own")
+        check("-Json: the whole list", code == 0 and len(rows) == len(re.findall(r"^\s*\d+\s.*\d{4}-\d\d-\d\d", out, re.M)) and rows[own]["bulk"] is False, out[-500:])
+        put(pick, f"{own}\n{pc / 'Shared'}\n")
+        code, out = clean(pc, "-PathsFile", str(pick), "-Yes")
+        check("-PathsFile: a path that is not in the list stops everything", code == 1 and files(pc) == before, out[-400:])
+        put(pick, own + "\n")
+        code, out = clean(pc, "-PathsFile", str(pick), "-Yes")
+        lost = gone(before, files(pc))
+        check("-PathsFile: exactly that path goes", code == 0 and lost and all(x.startswith("Users/lea/Documents/Unreal Projects/Own/") for x in lost), out[-400:])
+
+
 def test_in_use():
     with tempfile.TemporaryDirectory() as t:
         pc, _ = make_pc(t)
@@ -240,7 +259,7 @@ def main():
     if sys.platform != "win32":
         print("skipped (Windows only)")
         return 0
-    for f in (test_script, test_list, test_old, test_projects, test_number_and_link, test_in_use, test_install, test_cut_short, test_git_root):
+    for f in (test_script, test_list, test_old, test_projects, test_number_and_link, test_paths_file, test_in_use, test_install, test_cut_short, test_git_root):
         f()
     print("PASS" if not FAILS else "FAIL: " + ", ".join(FAILS))
     return 1 if FAILS else 0

@@ -9,7 +9,9 @@
      Binaries/Win64 (the DLL and UnrealEditor.modules only), and Templates/TP_WebXR_BP (what Install-WebShip.ps1
      copies into the engine). Tracked files only: nothing private or uncommitted travels.
    - WebShip-<v>-UE<e>.zip and WebShipXR-<v>-UE<e>.zip: the tracked plugin files + compiled Binaries.
-4. SHA-256 of each zip in <out>/SHA256SUMS.txt; a list of what changed against the previous release's zips is left
+4. The setup window's files (SETUP_FILES) in <out>/. Upload them with the zips: WebShip-Setup.cmd, downloaded alone, fetches the
+   other three from the latest release.
+5. SHA-256 of each file in <out>/SHA256SUMS.txt; a list of what changed against the previous release's zips is left
    to the person writing the notes.
 
 The working tree must be clean (a release is a commit). BuildPlugin leaves Plugins/WebShip/Config/FilterPlugin.ini:
@@ -34,6 +36,7 @@ sys.path.insert(0, str(REPO / "Plugins" / "WebShip" / "Content" / "Python"))
 from webship import machine  # noqa: E402
 
 PLUGINS = ("WebShip", "WebShipXR")
+SETUP_FILES = ("WebShip-Setup.cmd", "WebShip-Setup.ps1", "Clean-WebShip.ps1", "Get-WebShip.ps1")      # Tools/install; release assets
 BINARIES = ("UnrealEditor.modules",)          # + every *.dll
 
 
@@ -161,6 +164,11 @@ def main(argv=None) -> int:
         h = hashlib.sha256(path.read_bytes()).hexdigest()
         sums.append(f"{h}  {name}")
         print(f"  {name}: {path.stat().st_size / 1e6:.1f} MB, {len(ent)} files, sha256 {h[:16]}")
+    for name in SETUP_FILES:                            # Windows line ends: cmd.exe misreads a .cmd without them
+        data = tracked[f"WebShip/Tools/install/{name}"].replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+        (out / name).write_bytes(data)
+        sums.append(f"{hashlib.sha256(data).hexdigest()}  {name}")
+        print(f"  {name}")
     (out / "SHA256SUMS.txt").write_text("\n".join(sums) + "\n", encoding="utf-8")
     if leaks:
         for line in leaks:

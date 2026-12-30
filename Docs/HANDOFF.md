@@ -19,7 +19,8 @@ real Blender 5.3 and a second empty account. **Not tested: a real administrator 
 winget may put FFmpeg and adb in the installing account's folder (both optional).
 
 Release `v0.6.11-ue5.9.0` published: packaged plugin loaded in Unreal, 0.6.10 -> 0.6.11 update run in a sandbox, public download
-checked. **This PC still has 0.6.10 in the engine.**
+checked. Installed in the engine on this PC
+(plugin and template only, loaded in Unreal); 0.6.10 is kept in `E:\WebShipData\release\pc_backup_before_0.6.11`.
 
 ## 0.6.10 released, installed here, full gallery run passed, 2026-12-30
 

@@ -13,7 +13,9 @@ textures and byte-identical asset files; 57 materials instead of 58; 75 and 90 s
 faster). **No real gain there: the scene has no copied objects.** The 1.7 GB is Twinmotion's `Content` library, the same either way.
 Identical materials become one and keep **one** of the names (`ile_rouge_inner_wall` now uses `floor_joint_dark`): rules by
 material name (`materials.assign`, the wood roughness check) can hit other objects than before.
-Not tested: a scene with copies, the import into Unreal, the click in Twinmotion 2025.2 and 2026.2.
+Imported into Unreal beside the Standard export (two new projects, `tm_intake.py`): the same 169 objects, 201,906 triangles,
+lightmap settings, 10 lights and material parameters, no error; the materials step passes on the Optimized one (57 converted).
+Not tested: a scene with copies, a bake and web export from it, the click in Twinmotion 2025.2 and 2026.2.
 
 ## Materials step: unchanged masters are kept, 2026-12-30 (after 0.6.9, not released)
 

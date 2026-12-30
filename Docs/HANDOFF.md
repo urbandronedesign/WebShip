@@ -4,7 +4,7 @@ Read this first when resuming; it is loaded in every session, so keep it short (
 move an entry to [HANDOFF_ARCHIVE.md](HANDOFF_ARCHIVE.md) once it is no longer needed to start work. The archive holds
 the history, the measurements and the engine facts already researched: **search it before researching again.**
 
-## Setup window for the school PCs, 2026-12-30 (not released yet)
+## Setup window for the school PCs, 2026-12-30 (0.6.13)
 
 `Tools/install/WebShip-Setup.cmd` (double-click, asks for administrator rights) opens `WebShip-Setup.ps1`, a WPF window: list, tick, one
 button that removes and then installs. It only drives `Clean-WebShip.ps1` (new `-Json`, `-PathsFile`) and `Get-WebShip.ps1 -WaitForEpic 240`.

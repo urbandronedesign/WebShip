@@ -187,11 +187,6 @@ Collected from the archived entries; the archive has each one's detail. Check th
 4. A real install on a fresh PC and on a student PC; a Twinmotion copied from the share starting on a PC that never had it.
 5. An APK or Wasm build of a project made by "Set up project for Quest".
 
-**Tests**
-- `Tests/test_batch.py` fails now and then (seen on the "sched:" checks): its fake stages append to one `events.jsonl` at once and
-  Windows loses lines (1200 written, 997 found). The test, not `Tools/batch`. Once also a log still open at clean-up. One file per
-  stage process would fix the first.
-
 **Quality**
 6. The gallery looks yellower in G4_methode_A3 than in G4_galerie: its preset is golden hour (sun 3200 K), G4_galerie's
    sun is white; probably that, not confirmed. Twinmotion's lamps stay on in a full bake with every preset (owner, 2026-12-30:

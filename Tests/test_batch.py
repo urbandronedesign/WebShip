@@ -53,9 +53,11 @@ def settings_for(tmp: Path, editors=2, gpus=1) -> dict:
 FAKE = r"""
 import json, os, sys, time
 f, n, s, r, t, mode = sys.argv[1:7]
+# one file per process: Windows loses lines when several processes append to the same file
+mine = os.path.join(f, f"{os.getpid()}-{time.time_ns()}.jsonl")
 def ev(k):
-    with open(f, "a") as h:
-        h.write(json.dumps([k, n, s, r, time.time()]) + "\n")
+    with open(mine, "a") as h:
+        h.write(json.dumps([k, n, s, r, time.time(), os.getpid()]) + "\n")
 ev("start")
 time.sleep(float(t))
 ev("end")
@@ -76,6 +78,7 @@ def make_builder(events: Path, behaviour: dict | None = None, secs: float = 0.3,
     """The real stage -> slot mapping, fake commands. behaviour[(name, stage)] = mode (ok, fail, fail_once,
     sleep:<s>); multi[(name, stage)] = [modes] runs several commands in the stage (resume inside a stage)."""
     behaviour, timeouts, multi = behaviour or {}, timeouts or {}, multi or {}
+    events.mkdir(exist_ok=True)
 
     def build(stage, ctx, ps):
         job = ps.data["job"]
@@ -101,9 +104,22 @@ def make_builder(events: Path, behaviour: dict | None = None, secs: float = 0.3,
 
 
 def read_events(events: Path) -> list:
-    if not events.is_file():
-        return []
-    return [json.loads(l) for l in events.read_text().splitlines() if l.strip()]
+    """Every process's events, in time order. A last line still being written (no newline yet) is left out."""
+    evs = [json.loads(l) for f in events.glob("*.jsonl") for l in f.read_text().splitlines(True) if l.endswith("\n")]
+    return sorted(evs, key=lambda e: e[4])
+
+
+def clear_events(events: Path) -> None:
+    for f in events.glob("*.jsonl"):
+        f.unlink()
+
+
+def wait_for(cond, secs: float = 20):
+    """The first true value of cond(), or its last value after secs."""
+    end = time.time() + secs
+    while not (v := cond()) and time.time() < end:
+        time.sleep(0.05)
+    return v
 
 
 def max_overlap(evs, key) -> int:
@@ -259,7 +275,7 @@ def test_scheduler(tmp: Path):
     settings = settings_for(tmp, editors=2, gpus=1)
     names = ["P1", "P2", "P3", "P4"]
     spec = make_spec(tmp, names)
-    events = tmp / "events.jsonl"
+    events = tmp / "events"
     r = runner.Runner(spec, settings, ctx=ctx_for(settings, spec), builder=make_builder(events, secs=0.4), tick=0.05)
     t0 = time.time()
     rc, out = run_quiet(r)
@@ -293,7 +309,7 @@ def test_failures(tmp: Path):
     settings = settings_for(tmp, editors=2, gpus=1)
     names = ["Good", "Bad", "Flaky", "Slow"]
     spec = make_spec(tmp, names, kind=".udatasmith")
-    events = tmp / "events.jsonl"
+    events = tmp / "events"
     beh = {("Bad", "prepare"): "fail", ("Flaky", "bake"): "fail_once", ("Slow", "web"): "sleep:5"}
     b = make_builder(events, beh, secs=0.2, timeouts={("Slow", "web"): 1})
     rc, out = run_quiet(runner.Runner(spec, settings, ctx=ctx_for(settings, spec), builder=b, tick=0.05))
@@ -319,7 +335,7 @@ def test_failures(tmp: Path):
           == {"Good": "done", "Bad": "failed", "Flaky": "done", "Slow": "failed"})
 
     # resume: fix Bad, run again -> it starts at prepare, nothing before re-runs; Good is not touched
-    events.unlink()
+    clear_events(events)
     b2 = make_builder(events, {}, secs=0.1)
     rc, out = run_quiet(runner.Runner(spec, settings, ctx=ctx_for(settings, spec), builder=b2, tick=0.05))
     evs = read_events(events)
@@ -328,12 +344,12 @@ def test_failures(tmp: Path):
     check("resume: each project resumes at its first stage not done",
           firsts == {"Good": None, "Bad": "prepare", "Flaky": None, "Slow": "web"}, str(firsts))
     # --from / --only
-    events.unlink()
+    clear_events(events)
     rc, _ = run_quiet(runner.Runner(spec, settings, ctx=ctx_for(settings, spec), builder=b2, only="bake", tick=0.05))
     evs = read_events(events)
     check("--only bake: only bakes ran", rc == 0 and {e[2].split("#")[0] for e in evs} == {"bake"}
           and len([e for e in evs if e[0] == "start"]) == 4)
-    events.unlink()
+    clear_events(events)
     run_quiet(runner.Runner(spec, settings, ctx=ctx_for(settings, spec), builder=b2, from_stage="web", tick=0.05))
     evs = read_events(events)
     check("--from web: web and app again", {e[2].split("#")[0] for e in evs} == {"web", "app"})
@@ -342,10 +358,10 @@ def test_failures(tmp: Path):
 def test_resume_inside_stage(tmp: Path):
     settings = settings_for(tmp)
     spec = make_spec(tmp, ["Multi"], kind=".udatasmith")
-    events = tmp / "events.jsonl"
+    events = tmp / "events"
     b = make_builder(events, multi={("Multi", "prepare"): ["ok", "ok", "fail"]}, secs=0.05)
     run_quiet(runner.Runner(spec, settings, ctx=ctx_for(settings, spec), builder=b, tick=0.05))
-    events.unlink()
+    clear_events(events)
     b2 = make_builder(events, multi={("Multi", "prepare"): ["ok", "ok", "ok"]}, secs=0.05)
     rc, _ = run_quiet(runner.Runner(spec, settings, ctx=ctx_for(settings, spec), builder=b2, tick=0.05))
     evs = [e[2] for e in read_events(events) if e[0] == "start" and e[2].startswith("prepare")]
@@ -358,7 +374,7 @@ def test_import_guard(tmp: Path):
     spec = make_spec(tmp, ["Taken", "Free"], kind=".udatasmith", extra={"Free": {}})
     (tmp / "projects" / "Taken").mkdir(parents=True)
     (tmp / "projects" / "Taken" / "Taken.uproject").write_text("{}")
-    events = tmp / "events.jsonl"
+    events = tmp / "events"
     rc, _ = run_quiet(runner.Runner(spec, settings, ctx=ctx_for(settings, spec), builder=make_builder(events, secs=0.05),
                                     tick=0.05))
     st = state.ProjectState(Path(settings["data_root"]) / "jobs" / "B1" / "Taken")
@@ -381,7 +397,7 @@ import test_batch as tb, runner, jobspec
 tmp = Path(sys.argv[2])
 settings = json.loads(Path(sys.argv[3]).read_text())
 spec = json.loads(Path(sys.argv[4]).read_text())
-b = tb.make_builder(tmp / "events.jsonl", {("K", "import"): "sleep:30"}, secs=0.05)
+b = tb.make_builder(tmp / "events", {("K", "import"): "sleep:30"}, secs=0.05)
 runner.Runner(spec, settings, ctx=tb.ctx_for(settings, spec), builder=b, tick=0.05).run()
 """
 
@@ -398,21 +414,21 @@ def test_killed_runner(tmp: Path):
     p = subprocess.Popen([PY, str(script), str(Path(__file__).parent), str(tmp), str(tmp / "settings.json"),
                           str(tmp / "spec.json")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     folder = Path(settings["data_root"]) / "jobs" / "B1" / "K"
-    for _ in range(200):
-        s = state.read_json(folder / "state.json") or {}
-        if (s.get("stages") or {}).get("import", {}).get("status") == "running":
-            break
-        time.sleep(0.05)
+    events = tmp / "events"
+    # The state says "running" before the stage's process exists: a kill in between misses that process, which then
+    # sleeps on with the stage log open. So wait for the process itself, and after the kill for its end.
+    begun = wait_for(lambda: [e for e in read_events(events) if e[0] == "start" and e[2].startswith("import")])
+    check("killed: the import was running", bool(begun))
     subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True) if sys.platform == "win32" \
         else p.kill()
     p.wait()
+    check("killed: the stage's process is gone too", wait_for(lambda: not any(state.pid_alive(e[5]) for e in begun)))
     check("killed: left running with a lock", state.ProjectState(folder).status("import") == "running"
           and (folder / state.LOCK_FILE).exists())
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
         rcs = runner.status(str(folder.parent), settings)
     check("status: a dead runner's stage shows as stale", "stale" in buf.getvalue() and rcs == 1, buf.getvalue())
-    events = tmp / "events.jsonl"
     rc, out = run_quiet(runner.Runner(spec, settings, ctx=ctx_for(settings, spec),
                                       builder=make_builder(events, secs=0.05), tick=0.05))
     st = state.ProjectState(folder)

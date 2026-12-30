@@ -217,7 +217,7 @@ Collected from the archived entries; the archive has each one's detail. Check th
 - **Tests:** `Tools\test.ps1` runs everything that needs no Unreal, Blender or headset.
 - **Data on this PC, not in the repo:** `E:\WebShipData\` (`sources\blender\` with the Cycles references, `exports\`,
   `jobs\`, `release\`). The first Cycles bake spike (2026-12-13, never committed) is in
-  `archive\spike_cycles_bake_2026-12-13`. `.claude\worktrees\agent-a7dea545c87f59431` is a leftover to delete once Windows Photos no longer holds it.
+  `archive\spike_cycles_bake_2026-12-13`.
 
 ## Where to look in the archive
 

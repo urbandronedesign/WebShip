@@ -59,9 +59,10 @@ powershell -ExecutionPolicy Bypass -File .\Get-WebShip.ps1                    # 
 ```
 
 It downloads the latest release toolkit from GitHub, checks its SHA-256 (the digest GitHub publishes and the release's
-`SHA256SUMS.txt`), unblocks and unzips it to `C:\WebShip` (`-Dest` for another place), then runs the installer below. A
-toolkit already there is kept when it is the same version and **renamed** to `C:\WebShip-<version>-<date>` when it is
-older (never deleted). The installer runs with `-Update`, so running the script again finishes an update that was
+`SHA256SUMS.txt`), unblocks and unzips it, then runs the installer below. It goes where WebShip already is on this PC, else
+to `C:\WebShip` (`-Dest` for another place). A toolkit already there is kept when it is the same version and **renamed** to
+`C:\WebShip-<version>-<date>` when it is older (never deleted), once the new one is downloaded and checked: when the
+download fails, or a program holds the folder, nothing is changed. The installer runs with `-Update`, so running the script again finishes an update that was
 interrupted. A git checkout there is never touched. `-Tag
 v0.6.10-ue5.9.0` takes a given release, `-NoInstall` only downloads. It passes `-Role`, `-DataRoot`, `-ProjectsRoot`,
 `-UnrealInstaller`, `-TwinmotionInstaller`, `-WaitForEpic`, `-SkipWinget` and `-SkipEpic` on to the installer.
@@ -78,7 +79,7 @@ It is safe to run again at any time: it skips what is already done. Options:
 | Option | Meaning |
 | --- | --- |
 | `-CheckOnly` | Report only: changes nothing (no copy, no download, no folder). Missing required tools show as `[FAIL]` |
-| `-Role Workstation` (default) / `-Role BuildNode` | A build node also needs Twinmotion and Docker, and prints the auto-logon steps |
+| `-Role Workstation` / `-Role BuildNode` | Without it the machine keeps the role it has (Workstation on a new PC). A build node also needs Twinmotion and Docker, and prints the auto-logon steps |
 | `-Update` | Replace the engine plugin with this toolkit's when this one is newer |
 | `-SkipWinget` | Do not install anything with winget; report what is missing |
 | `-UnrealInstaller <file.msi>` | Install Unreal 5.9 **unattended** from Epic's offline installer `UnrealEngineInstaller.msi` (Epic Developer Portal ▸ your organization ▸ Unreal Engine ▸ Downloads ▸ Offline Installer; only organization admins with Unreal seats can download it). Silent `msiexec /qn` into `C:\Program Files\Epic Games\UE_5.9`, with the engine source and Android, without debug symbols and the other platforms. Leaving it in `<DataRoot>\installers\UE_5.9\` works too |
@@ -100,10 +101,10 @@ One line per check: `[ OK ]`, `[WARN]` (optional, missing), `[FAIL]` (required, 
 | --- | --- |
 | 0 | Checks Windows 11, the NVIDIA card (RTX, 8 GB or more) and driver, and 100 GB of free disk |
 | 1 | Looks for **Unreal Engine 5.9** and **Twinmotion 2027.1** (the Epic launcher's list and the standard folders). **What is already installed is kept and the script goes on**: any 5.9 is kept. **Twinmotion 2027.1 is enforced**: an older Twinmotion (2026.2, 2025.2) stays installed but does not count, so 2027.1 is installed beside it, and the run ends in FAIL until it is there. A Twinmotion's version is read from the install itself (`Twinmotion\Binaries\Win64\StaticConfig\online.cloudpublishing`), not from its folder name: the Launcher updates an install in place, so a folder named `Twinmotion2026.2` can hold 2027.1, and it then counts as 2027.1. The machine report has a **Twinmotion 2027.1 (required)** line. When one is missing it runs the offline installer if you gave one (`-UnrealInstaller`, `-TwinmotionInstaller`, or a file in `<DataRoot>\installers\`), or for Twinmotion **copies it from the studio share** when a machine has published it (`-ShareTwinmotion`, below); otherwise it installs the **Epic Games Launcher** (winget `EpicGames.EpicGamesLauncher`) if needed and **opens it**, and a line says what to click: the Launcher has no unattended install for the engine or Twinmotion. Sign in, install, then run the script again, or start it with `-WaitForEpic 240` so that it waits. It also says which Twinmotion the automatic `.tm` export will run (the newest one with a step table) |
-| 2 | Installs with winget what is missing: Git, Node.js LTS, 7-Zip, Google Chrome, Android platform-tools, FFmpeg, Blender (`BlenderFoundation.Blender`; Chrome, platform-tools, FFmpeg and Blender are optional). Everything already installed is kept (an installed Blender too: `-UpgradeBlender` brings it to the latest release). Then builds the **WebShip for Blender** add-on with Blender's own `extension build` and installs it into every Blender 4.2 or newer it finds (`blender --command extension install-file`); a version already installed is left alone. No Blender: it warns, and only `.blend` scenes need it |
+| 2 | Installs with winget what is missing: Git, Node.js LTS, 7-Zip, Google Chrome, Android platform-tools, FFmpeg, Blender (`BlenderFoundation.Blender`; Chrome, platform-tools, FFmpeg and Blender are optional). Everything already installed is kept (an installed Blender too: `-UpgradeBlender` brings it to the latest release). Then builds the **WebShip for Blender** add-on with Blender's own `extension build` and installs it into every Blender 4.2 or newer it finds (`blender --command extension install-file`); a version already installed is left alone. Run as administrator, it installs the add-on for every account of the PC (Blender's `extensions\system` folder) and switches it on for the account that runs it; each other account ticks it once in **Edit ▸ Preferences ▸ Add-ons**. No Blender: it warns, and only `.blend` scenes need it |
 | 3 | Checks the toolkit (`Tools\webship.ps1`) |
 | 4 | Copies the plugin to `<Engine>\Plugins\Marketplace\WebShip` and writes `.webship-version` (only from a release toolkit: compiled plugin; when the plugin is made for another build of Unreal 5.9 it is not copied, and a `[FAIL]` line says what to update), and the WebXR project template to `<Engine>\..\Templates\TP_WebXR_BP`. The plugin adds the **WebShip** tile to Unreal's Project Browser |
-| 5 | Runs `Tools\setup-pc.ps1` (npm packages, KTX-Software, Open Image Denoise) |
+| 5 | Runs `Tools\setup-pc.ps1` (npm packages, KTX-Software, Open Image Denoise). As administrator the last two go into `C:\Program Files\WebShip\tools`, where every account finds them |
 | 6 | Reports the state of the GPU Lightmass patch (it is built on the first GPU bake, never by the installer; "not needed" on the 5.9 hotfix of 2026-12-14 and later, which fixed the crash itself) |
 | 7 | Build node only: checks Docker Desktop and prints the auto-logon steps (changes no logon setting) |
 | 8 | Writes `%ProgramData%\WebShip\machine.json`, creates `<DataRoot>\inbox`, `jobs`, `out`, `machines`, and writes the **machine report** |
@@ -189,7 +190,8 @@ The same steps, in the same order.
    version (the `VersionName` in `WebShip.uplugin`, for example `0.6.10`).
 9. **Step 5, the viewer tools:** `powershell -ExecutionPolicy Bypass -File C:\WebShip\Tools\setup-pc.ps1`. It checks
    Node.js and Chrome, and installs the three.js packages, KTX-Software 4.4.2 and Open Image Denoise 2.5.1 (SHA-256
-   checked, unpacked into `%LOCALAPPDATA%\WebShip`, nothing added to the system). Each line says OK, WARN or FAIL. It ends
+   checked, unpacked into `C:\Program Files\WebShip\tools` for every account when run as administrator, else into
+   `%LOCALAPPDATA%\WebShip` for this account; nothing added to the system). Each line says OK, WARN or FAIL. It ends
    with `WEBSHIP_SETUP PASS`; run it again at any time. `-CheckOnly` reports without downloading.
 10. **Step 6, GPU Lightmass:** nothing to do. The fixed GPU baker is built on the first GPU bake (Visual Studio with
     **Game development with C++**, about 2 minutes, once per engine install).
@@ -261,7 +263,7 @@ restart the editor.
    `Tools\install\Install-WebShip.ps1 -Update` (from an administrator PowerShell). By hand: repeat steps 4, 8 and 9 above.
 
 Or run `C:\WebShip\Tools\install\Get-WebShip.ps1` (administrator): it does steps 2 and 3 for you and runs the installer with
-`-Update`.
+`-Update`, wherever your WebShip folder is. The new version is downloaded and checked before the old folder is renamed.
 
 The projects' links point at the path, so they pick up the new version with nothing to redo. Your projects'
 WebShip settings and exports stay in each project's own `WebShip` folder, which an update doesn't touch. When the
@@ -275,8 +277,8 @@ From a project, with its editor closed:
 C:\WebShip\Tools\install-into-project.ps1 -Project D:\UnrealProjects\MyProject -Uninstall
 ```
 
-This removes the link and the `.uproject` entry, never the plugin's files. Then delete `C:\WebShip` and
-`%LOCALAPPDATA%\WebShip`. A project that ran a GPU bake also has a `Plugins\GPULightmass` link (WebShip's fixed GPU
+This removes the link and the `.uproject` entry, never the plugin's files. Then delete `C:\WebShip`,
+`%LOCALAPPDATA%\WebShip` and `C:\Program Files\WebShip`. A project that ran a GPU bake also has a `Plugins\GPULightmass` link (WebShip's fixed GPU
 baker); remove it with `cmd /c rmdir "D:\UnrealProjects\MyProject\Plugins\GPULightmass"`.
 
 ## 8. If something goes wrong

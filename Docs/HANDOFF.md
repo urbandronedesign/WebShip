@@ -4,6 +4,20 @@ Read this first when resuming; it is loaded in every session, so keep it short (
 move an entry to [HANDOFF_ARCHIVE.md](HANDOFF_ARCHIVE.md) once it is no longer needed to start work. The archive holds
 the history, the measurements and the engine facts already researched: **search it before researching again.**
 
+## Install scripts: five more faults fixed, 2026-12-30 (not released)
+
+- `Get-WebShip.ps1` downloads, checks and unpacks first, then swaps the folders; a failed download, a damaged file or a folder in
+  use leaves the old toolkit as it was. It works from inside the toolkit folder, and without `-Dest` goes to `machine.json`'s
+  `webship_root` (then its own toolkit, then `C:\WebShip`): on this PC that is the repo, so it stops and says git pull.
+- `-Role` has no default any more: a build node stays one.
+- Run as administrator, KTX-Software and Open Image Denoise go into `%ProgramFiles%\WebShip\tools` and the Blender add-on into
+  Blender's `extensions\system`, for every account; each other account ticks the add-on once. Lookups: `Tools/three/tool_paths.mjs`,
+  `three.tool_roots`. `WEBSHIP_SHARED_TOOLS` moves that folder and stands in for the administrator in tests.
+
+Tested: `test_install.py` (the new tests fail on the old scripts), the real 0.6.10 download, the changed installer in a sandbox with
+real Blender 5.3 and a second empty account. **Not tested: a real administrator run, a real second account.** Known, not fixed:
+winget may put FFmpeg and adb in the installing account's folder (both optional).
+
 ## 0.6.10 released, installed here, full gallery run passed, 2026-12-30
 
 Release `v0.6.10-ue5.9.0`; 0.6.9 plugin and template kept in `E:\WebShipData\release\pc_backup_before_0.6.10`. On this PC copy only the

@@ -140,19 +140,34 @@ def status(project_dir: str) -> dict:
     }
 
 
+def tool_roots() -> list[str]:
+    """Where Tools/setup-pc.ps1 puts what it fetches: this account's folder, then the one all accounts of the PC share.
+    The same places as Tools/three/tool_paths.mjs."""
+    env = os.environ
+    own, pf = env.get("LOCALAPPDATA"), env.get("ProgramW6432") or env.get("ProgramFiles")
+    shared = env.get("WEBSHIP_SHARED_TOOLS") or (pf and os.path.join(pf, "WebShip", "tools"))
+    return [r for r in (own and os.path.join(own, "WebShip"), shared) if r]
+
+
+def ktx_path() -> str | None:
+    """KTX-Software's ktx.exe (compress.mjs): tool_roots(), else PATH."""
+    paths = [os.path.join(r, "KTX-Software-4.4.2", "bin", "ktx.exe") for r in tool_roots()]
+    return next((p for p in paths if os.path.isfile(p)), None) or shutil.which("ktx")
+
+
 def oidn_path() -> str | None:
-    """Open Image Denoise's command line (denoise_lightmaps.mjs): %LOCALAPPDATA%\\WebShip\\oidn-*\\bin (newest), else PATH."""
-    base = os.path.join(os.environ.get("LOCALAPPDATA", ""), "WebShip")
+    """Open Image Denoise's command line (denoise_lightmaps.mjs): oidn-*\\bin (newest) in tool_roots(), else PATH."""
     exe = "oidnDenoise.exe" if os.name == "nt" else "oidnDenoise"
-    try:
-        dirs = [d for d in os.listdir(base) if d.lower().startswith("oidn-") and d[5:6].isdigit()]
-    except OSError:
-        dirs = []
     key = lambda d: [int(x) if x.isdigit() else x for x in re.split(r"(\d+)", d)]
-    for d in sorted(dirs, key=key, reverse=True):
-        p = os.path.join(base, d, "bin", exe)
-        if os.path.isfile(p):
-            return p
+    for base in tool_roots():
+        try:
+            dirs = [d for d in os.listdir(base) if d.lower().startswith("oidn-") and d[5:6].isdigit()]
+        except OSError:
+            continue
+        for d in sorted(dirs, key=key, reverse=True):
+            p = os.path.join(base, d, "bin", exe)
+            if os.path.isfile(p):
+                return p
     return shutil.which("oidnDenoise")
 
 
@@ -166,9 +181,8 @@ def checks(project_dir: str | None = None) -> list[dict]:
     nm = os.path.join(tools_dir(), "node_modules", "@gltf-transform")
     rows.append(c("three.js: packages", os.path.isdir(nm),
                   "Tools/three/node_modules OK" if os.path.isdir(nm) else "not installed yet"))
-    ktx = os.path.join(os.environ.get("LOCALAPPDATA", ""), "WebShip", "KTX-Software-4.4.2", "bin", "ktx.exe")
-    rows.append(c("three.js: KTX-Software", os.path.isfile(ktx) or bool(shutil.which("ktx")),
-                  ktx if os.path.isfile(ktx) else "KTX-Software 4.4.2 not found"))
+    ktx = ktx_path()
+    rows.append(c("three.js: KTX-Software", bool(ktx), ktx or "KTX-Software 4.4.2 not found"))
     oidn = oidn_path()
     rows.append(c("three.js: Open Image Denoise", bool(oidn), oidn or
                   "not found: the export only dilates the lightmap charts (no denoising). Unzip the Windows x64 release "

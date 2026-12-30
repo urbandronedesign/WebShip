@@ -49,7 +49,7 @@ tm-step -Step bakelayers (after the export) ──►  scene_c/layers.json + sce
 | Unreal 5.9 | runs the exporters headless | `C:\Program Files\Epic Games\UE_5.9` |
 | Node.js | the compression step | `node --version` |
 | Packages in `Tools\three` | the compression step | `cd E:\UE5Projects\WebShip\Tools\three; npm ci` |
-| KTX-Software 4.4.2 | texture compression | in `%LOCALAPPDATA%\WebShip\KTX-Software-4.4.2` ([THREE_VIEWER.md](THREE_VIEWER.md) §1) |
+| KTX-Software 4.4.2 | texture compression | put there by `Tools\setup-pc.ps1`: `%LOCALAPPDATA%\WebShip`, or `C:\Program Files\WebShip\tools` for every account when run as administrator ([THREE_VIEWER.md](THREE_VIEWER.md) §1) |
 | Open Image Denoise 2.x (optional) | lightmap denoising before compression | the Windows x64 zip of [github.com/RenderKit/oidn/releases](https://github.com/RenderKit/oidn/releases) unzipped into `%LOCALAPPDATA%\WebShip\` (`oidn-2.5.1.x64.windows\bin\oidnDenoise.exe`); without it the export only dilates the lightmap charts ([THREE_VIEWER.md](THREE_VIEWER.md) §1) |
 | Git for Windows | its `openssl` makes the HTTPS certificate (section 5); `git` for section 6 | `git --version` |
 | GitHub CLI `gh`, logged in | GitHub Pages only (section 6) | `gh auth status` |

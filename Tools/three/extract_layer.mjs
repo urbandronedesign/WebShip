@@ -88,8 +88,7 @@ function imageBytes(json, buf, glbPath, idx) {
 async function toKtx2(glbPath, imageIdx, project, json, buf) {
   const { encodeLightmapKtx } = await import('./lightmap_ktx.mjs');
   const { mipFilter } = await import('./texture_policy.mjs');
-  const ktxBin = path.join(process.env.LOCALAPPDATA || '', 'WebShip', 'KTX-Software-4.4.2', 'bin');
-  if (fs.existsSync(path.join(ktxBin, 'ktx.exe'))) process.env.PATH = ktxBin + path.delimiter + process.env.PATH;
+  (await import('./tool_paths.mjs')).addKtxToPath();
   let web = {};
   try { web = JSON.parse(fs.readFileSync(path.join(project, 'WebShip', 'intake.json'), 'utf8').replace(/^\uFEFF/, '')).web || {}; } catch { /* defaults */ }
   const filter = mipFilter(web.mip_filter);

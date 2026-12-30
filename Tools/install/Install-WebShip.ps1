@@ -26,13 +26,14 @@
     2  winget      Git.Git, OpenJS.NodeJS.LTS, 7zip.7zip, Google.Chrome, Google.PlatformTools, Gyan.FFmpeg,
                    BlenderFoundation.Blender (--exact ids; Chrome, platform-tools, FFmpeg and Blender are optional;
                    a missing Blender comes at the latest release; an installed one is kept, -UpgradeBlender updates it), then the WebShip for Blender
-                   add-on into every Blender 4.2+ found (blender --command extension install-file)
+                   add-on into every Blender 4.2+ found (for every account of the PC when run as administrator)
     3  toolkit     already in place (this script runs from it): Tools\webship.ps1 verified. To fetch the toolkit itself
                    first, run Get-WebShip.ps1 (downloads the latest release, then runs this script)
     4  engine plugin + template   <toolkit>\Plugins\WebShip -> <EngineDir>\Plugins\Marketplace\WebShip, only from a
                    release toolkit (compiled DLL present); .webship-version records the version for -Update. The plugin
                    carries Templates\TemplateCategories.ini: the WebShip tile in Unreal's Project Browser
-    5  viewer tools  Tools\setup-pc.ps1 (npm packages, KTX-Software, Open Image Denoise)
+    5  viewer tools  Tools\setup-pc.ps1 (npm packages, KTX-Software, Open Image Denoise; for every account of the PC when
+                   run as administrator: %ProgramFiles%\WebShip\tools, else %LOCALAPPDATA%\WebShip)
     6  GPU Lightmass patch   checked (webship\gpu_bake.py's stamp); copied from <DataRoot>\gpulightmass when the studio
                           shared a prebuilt one (decision D4), else built on the first GPU bake
     7  build node only   Docker Desktop (check), the auto-logon account (documented steps printed, nothing changed)
@@ -48,7 +49,7 @@
   (a real run would install it); WARN and TODO never fail the run.
   Writing into the engine folder (step 4) needs an elevated PowerShell; the other steps do not.
 
-.PARAMETER Role          Workstation (default) or BuildNode (adds Docker + the auto-logon notes; Twinmotion becomes required)
+.PARAMETER Role          Workstation or BuildNode (default: the role in machine.json, else Workstation; BuildNode adds Docker + the auto-logon notes; Twinmotion becomes required)
 .PARAMETER WebShipRoot   the toolkit folder (default: the folder two levels above this script)
 .PARAMETER EngineDir     the engine's Engine folder (default: machine.json, else the Epic launcher's UE_5.9, else C:\Program Files\Epic Games\UE_5.9\Engine)
 .PARAMETER DataRoot      inbox\ jobs\ out\ machines\ live here (default C:\WebShipData; a NAS share works)
@@ -73,7 +74,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet("Workstation", "BuildNode")] [string] $Role = "Workstation",
+    [ValidateSet("Workstation", "BuildNode")] [string] $Role,
     [string] $WebShipRoot,
     [string] $EngineDir,
     [string] $DataRoot,
@@ -196,6 +197,7 @@ function Get-JsonFile([string] $Path) {
 $Toolkit = if ($WebShipRoot) { $WebShipRoot } else { (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path }
 . (Join-Path $PSScriptRoot "machine.ps1")
 $M = Get-WebShipMachine
+if (-not $Role) { $Role = if ($M.role -eq "buildnode") { "BuildNode" } else { "Workstation" } }     # an update keeps the machine's role
 $MachineFile = Get-WebShipMachineFile
 $HostName = $env:COMPUTERNAME
 $PF = $env:ProgramFiles
@@ -578,10 +580,16 @@ foreach ($p in $packages) {
     }
 }
 
-# The WebShip for Blender add-on goes into every Blender 4.2+ found, as an extension of the user repository
-# (blender --command extension install-file -r user_default -e <zip>); the zip is built from Tools\blender\webship_export
-# with Blender's own "extension build". -CheckOnly only reports. Skipped when no Blender is there.
+# The WebShip for Blender add-on goes into every Blender 4.2+ found; the zip is built from Tools\blender\webship_export
+# with Blender's own "extension build". Two places:
+# - an ordinary run: this account's user repository (blender --command extension install-file -r user_default -e <zip>);
+# - an administrator's run: Blender's own "System" repository (<Blender>\X.Y\extensions\system), which every account of the
+#   PC sees: on a school PC the administrator account is not the one that works in Blender. It is switched on for the
+#   account that runs this; Blender keeps that switch per account, so each other one ticks it once (Preferences > Add-ons).
+#   A copy this account already has in its user repository is kept up to date and stays the one in use.
+# -CheckOnly only reports. Skipped when no Blender is there.
 $blenders = @(Get-BlenderInstalls)
+$forAll = (Test-Admin) -or [bool]$env:WEBSHIP_SHARED_TOOLS          # the variable: the tests' stand-in for an administrator
 $addonSrc = Join-Path $Toolkit "Tools\blender\webship_export"
 $addonVer = Get-ManifestVersion (Join-Path $addonSrc "blender_manifest.toml")
 if ($blenders.Count -eq 0) { Say WARN "WebShip for Blender add-on" "no Blender 4.2+ found: only a .blend scene needs it (see Blender above)" }
@@ -590,12 +598,23 @@ else {
     $zip = $null
     foreach ($b in $blenders) {
         $mm = "{0}.{1}" -f $b.Version.Major, $b.Version.Minor
-        $dest = Join-Path $env:APPDATA "Blender Foundation\Blender\$mm\extensions\user_default\webship_export"
-        $have = Get-ManifestVersion (Join-Path $dest "blender_manifest.toml")
         $label = "WebShip for Blender add-on (Blender $mm)"
-        if ($have -eq $addonVer) { Say OK $label "version $have in $dest"; continue }
-        $why = if ($have) { "version $have installed, the toolkit has $addonVer" } else { "not installed" }
-        if ($CheckOnly) { Say WARN $label "$why (a real run installs it: blender --command extension install-file -r user_default)"; continue }
+        $userDir = if ($env:BLENDER_USER_RESOURCES) { $env:BLENDER_USER_RESOURCES } else { Join-Path $env:APPDATA "Blender Foundation\Blender\$mm" }
+        $dest = Join-Path $userDir "extensions\user_default\webship_export"
+        $sysExt = if ($env:BLENDER_SYSTEM_EXTENSIONS) { $env:BLENDER_SYSTEM_EXTENSIONS } else { Join-Path (Split-Path -Parent $b.Exe) "$mm\extensions" }
+        $sysDest = Join-Path $sysExt "system\webship_export"
+        $have = Get-ManifestVersion (Join-Path $dest "blender_manifest.toml")
+        $sysHave = Get-ManifestVersion (Join-Path $sysDest "blender_manifest.toml")
+        $needSys = $forAll -and $sysHave -ne $addonVer
+        $needUser = if ($have) { $have -ne $addonVer } else { -not $forAll -and -not $sysHave }
+        if (-not $needSys -and -not $needUser) {
+            if (-not $have -and $sysHave -ne $addonVer) { Say WARN $label "version $sysHave installed for every account, the toolkit has ${addonVer}: run this in an elevated PowerShell" }
+            else { Say OK $label "version $addonVer in $(@($(if ($have) { $dest }), $(if ($sysHave) { $sysDest })) -ne $null -join ' and ')" }
+            continue
+        }
+        $was = if ($have) { $have } else { $sysHave }
+        $why = if ($was -and $was -ne $addonVer) { "version $was installed, the toolkit has $addonVer" } elseif ($was) { "not installed for the other accounts" } else { "not installed" }
+        if ($CheckOnly) { Say WARN $label "$why (a real run installs it: blender --command extension install-file -r user_default, or for every account when run as administrator)"; continue }
         if (-not $zip) {
             $zip = Join-Path ([IO.Path]::GetTempPath()) ("webship_export-" + [guid]::NewGuid().ToString("N") + ".zip")
             $prev = $ErrorActionPreference; $ErrorActionPreference = "Continue"
@@ -603,11 +622,28 @@ else {
             $ErrorActionPreference = $prev
             if (-not (Test-Path -LiteralPath $zip)) { Say WARN $label "could not build the add-on package: $(($bo | Select-Object -Last 2) -join ' | ')"; $zip = $null; continue }
         }
-        $prev = $ErrorActionPreference; $ErrorActionPreference = "Continue"
-        $io = @(& $b.Exe -b --command extension install-file -r user_default -e $zip 2>&1 | ForEach-Object { "$_" })
-        $ErrorActionPreference = $prev
-        if ((Get-ManifestVersion (Join-Path $dest "blender_manifest.toml")) -eq $addonVer) { Say OK $label "$why -> version $addonVer installed in $dest" }
-        else { Say WARN $label "install-file did not install it: $(($io | Select-Object -Last 2) -join ' | '). Install the zip by hand: Blender > Edit > Preferences > Get Extensions > Install from Disk" }
+        if ($needUser) {
+            $prev = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+            $io = @(& $b.Exe -b --command extension install-file -r user_default -e $zip 2>&1 | ForEach-Object { "$_" })
+            $ErrorActionPreference = $prev
+            if ((Get-ManifestVersion (Join-Path $dest "blender_manifest.toml")) -eq $addonVer) { Say OK $label "$why -> version $addonVer installed in $dest" }
+            else { Say WARN $label "install-file did not install it: $(($io | Select-Object -Last 2) -join ' | '). Install the zip by hand: Blender > Edit > Preferences > Get Extensions > Install from Disk" }
+        }
+        if ($needSys) {
+            try {
+                if (Test-Path -LiteralPath $sysDest) { Remove-Item -LiteralPath $sysDest -Recurse -Force }
+                New-Item -ItemType Directory -Force $sysDest | Out-Null
+                Expand-Archive -LiteralPath $zip -DestinationPath $sysDest -Force
+            } catch { Say WARN $label "could not write $sysDest ($($_.Exception.Message)): close Blender and run this again"; continue }
+            $on = "this account uses its own copy"
+            if (-not $have) {
+                $prev = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+                $eo = @(& $b.Exe -b --python-expr "import addon_utils, bpy; ok = addon_utils.enable('bl_ext.system.webship_export', default_set=True); bpy.ops.wm.save_userpref(); print('WEBSHIP_ADDON', bool(ok))" 2>&1 | ForEach-Object { "$_" })
+                $ErrorActionPreference = $prev
+                $on = if ($eo -contains "WEBSHIP_ADDON True") { "switched on for this account" } else { "NOT switched on for this account: tick it too" }
+            }
+            Say OK $label "$why -> version $addonVer installed for every account in $sysDest; $on; each other account ticks it once: Blender > Edit > Preferences > Add-ons > WebShip"
+        }
     }
     if ($zip -and (Test-Path -LiteralPath $zip)) { Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue }
 }

@@ -377,7 +377,7 @@ foreach ($s in $steps) {
     }
     elseif ($s -eq "denoise") {
         # lightmap denoising + chart dilation on scene.glb, before the audit (the score is of what ships) and compress.
-        # node finds Open Image Denoise itself (WEBSHIP_OIDN, %LOCALAPPDATA%\WebShip\oidn-*, PATH); without it the step
+        # node finds Open Image Denoise itself (WEBSHIP_OIDN, setup-pc.ps1's folders, PATH); without it the step
         # still runs and only dilates the charts. intake.json "web" denoise false: no denoising, and a scene.glb an
         # earlier run denoised is put back to the export (scene_raw.glb, --restore). A FAIL marks the step; the next
         # steps still run on scene.glb as it is.

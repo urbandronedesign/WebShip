@@ -30,6 +30,7 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { coverageMipChain, downsample } from './alpha_mips.mjs';
+import { addKtxToPath } from './tool_paths.mjs';
 import { switchDistance, SWITCH_RULE } from './viewer/impostor_math.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -415,8 +416,7 @@ export async function main(argv) {
   if (!sel.length) { console.log('WEBSHIP_IMPOSTORS PASS no species to bake'); return; }
 
   const { default: sharp } = await import('sharp');
-  const ktxBin = path.join(process.env.LOCALAPPDATA || '', 'WebShip', 'KTX-Software-4.4.2', 'bin');
-  if (fs.existsSync(path.join(ktxBin, 'ktx.exe'))) process.env.PATH = ktxBin + path.delimiter + process.env.PATH;
+  addKtxToPath();
   const doKtx = !args.includes('--no-ktx');
   const pngDir = opt('png', null);
   if (pngDir) fs.mkdirSync(pngDir, { recursive: true });

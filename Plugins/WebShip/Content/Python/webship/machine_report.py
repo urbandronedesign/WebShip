@@ -223,8 +223,11 @@ def collect(settings: dict | None = None, engine_dir: str | None = None, run=Non
     else:
         checks.append(_check("Blender", "ok", f"{versions['blender'] or '?'} ({bl['exe']}, from {bl['source']})"))
         if bl.get("version"):
-            ext = Path(os.environ.get("APPDATA", "")) / "Blender Foundation" / "Blender" / f"{bl['version'][0]}.{bl['version'][1]}" \
-                / "extensions" / "user_default" / "webship_export"
+            mm = f"{bl['version'][0]}.{bl['version'][1]}"
+            ext = Path(os.environ.get("APPDATA", "")) / "Blender Foundation" / "Blender" / mm / "extensions" / "user_default" / "webship_export"
+            every = Path(bl["exe"]).parent / mm / "extensions" / "system" / "webship_export"      # installed by an administrator
+            if not ext.is_dir() and every.is_dir():
+                ext = every
             checks.append(_check("WebShip Export add-on", "ok" if ext.is_dir() else "warn",
                                  str(ext) if ext.is_dir() else "not installed in this Blender (the batch and the intake export "
                                  "without it; the panel button needs it): Install-WebShip.ps1 installs it"))

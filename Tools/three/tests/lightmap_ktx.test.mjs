@@ -9,11 +9,11 @@ import { spawnSync } from 'node:child_process';
 import sharp from 'sharp';
 import { read } from 'ktx-parse';
 import { lightmapKtxParams, encodeLightmapKtx } from '../lightmap_ktx.mjs';
+import { addKtxToPath } from '../tool_paths.mjs';
 import { ktx2Info } from '../texture_policy.mjs';
 import { srgbToLinear } from '../viewer/lightmap_decode.js';
 
-const ktxBin = path.join(process.env.LOCALAPPDATA || '', 'WebShip', 'KTX-Software-4.4.2', 'bin');
-if (fs.existsSync(path.join(ktxBin, 'ktx.exe'))) process.env.PATH = ktxBin + path.delimiter + process.env.PATH;
+addKtxToPath();
 const have = !spawnSync('ktx', ['--version']).error;
 const skip = have ? false : 'no ktx (KTX-Software 4.3+) installed';
 

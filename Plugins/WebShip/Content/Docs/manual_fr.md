@@ -71,7 +71,8 @@ WebShip fonctionne sous **Windows 10 ou 11** avec **Unreal Engine 5.9**.
 
 **Le plus court :** téléchargez `Get-WebShip.ps1` depuis le dossier `Tools/install` du dépôt et lancez-le dans un
 PowerShell administrateur (`powershell -ExecutionPolicy Bypass -File .\Get-WebShip.ps1`). Il télécharge la dernière boîte
-à outils, la vérifie, la décompresse dans `C:\WebShip` et lance l'installateur : les étapes 1 à 4 ci-dessous d'un coup. S'il est interrompu, relancez-le.
+à outils, la vérifie, la décompresse dans `C:\WebShip` (ou là où WebShip se trouve déjà sur ce PC) et lance l'installateur : les étapes 1 à 4 ci-dessous d'un coup. S'il est interrompu, relancez-le.
+Sur un PC partagé, un compte administrateur peut installer pour les autres : ils trouvent les outils sans rien faire.
 
 1. Téléchargez la boîte à outils, `WebShip-<version>-UE<engine>-Toolkit.zip`, depuis la page des versions (Releases) du
    dépôt WebShip. Elle contient les deux plugins (déjà compilés), le dossier `Tools` et la documentation.
@@ -382,7 +383,8 @@ habituelles prennent le relais.
 ### Installer le module
 
 `Install-WebShip.ps1` s'en charge (chapitre 2) : il installe Blender avec winget s'il manque, et place le module dans
-chaque Blender 4.2 ou plus récent trouvé. Rien à faire si vous avez lancé l'installateur.
+chaque Blender 4.2 ou plus récent trouvé. Rien à faire si vous avez lancé l'installateur. Si quelqu'un d'autre l'a
+lancé en administrateur sur ce PC, cochez **WebShip** une fois dans Blender : **Edit ▸ Preferences ▸ Add-ons**.
 
 À la main, pour un Blender :
 

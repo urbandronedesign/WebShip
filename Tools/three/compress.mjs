@@ -24,7 +24,7 @@
 // maps normal_cap_hd (1024). Geometry and every texture encoded the same in both tiers exist once, in scene_c/ (the HD
 // scene.gltf points at them); layers / probes / lights / collision stay in scene_c/ and the viewer reads them there.
 // The Quest output is checked against the profile's web budgets (download MB, draw calls, Mpix): a WARN, never a failure.
-// Needs KTX-Software 4.3+ (ktx.exe): %LOCALAPPDATA%\WebShip\KTX-Software-4.4.2\bin, else on PATH.
+// Needs KTX-Software 4.3+ (ktx.exe): where setup-pc.ps1 puts it (tool_paths.mjs), else on PATH.
 import fs from 'node:fs';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
@@ -46,6 +46,7 @@ import { encodeLightmapKtx } from './lightmap_ktx.mjs';
 import { classifyTextures, materialExtents, mipFilter, ktx2Info, CLASSES, POLICY_DEFAULTS } from './texture_policy.mjs';
 import { planMerge, applyMerge, unsharePrimitives, variantsNamesOf, MERGE_DEFAULTS, isLibraryNode, libraryMaterialNames } from './merge_static.mjs';
 import { applyCull, CULL_DEFAULTS } from './cull_small.mjs';
+import { addKtxToPath } from './tool_paths.mjs';
 import { autoCell, AUTO_CELL } from './viewer/reflections.js';
 import { TIER_DEFAULTS, BUDGET_ITEMS, encodingKey, budgetsFor, webKeysFor, checkBudgets, shareFiles, foliageSplit } from './web_tiers.mjs';
 
@@ -74,8 +75,7 @@ console.log(`web keys: ${webKeysFrom}; colour cap ${cap}, normal cap ${normalCap
 // (intakeAll: read above)
 if (!project) { console.error('usage: node compress.mjs <Project> [--cap 2048] [--color etc1s|uastc]'); process.exit(2); }
 
-const ktxBin = path.join(process.env.LOCALAPPDATA || '', 'WebShip', 'KTX-Software-4.4.2', 'bin');
-if (fs.existsSync(path.join(ktxBin, 'ktx.exe'))) process.env.PATH = ktxBin + path.delimiter + process.env.PATH;
+addKtxToPath();
 
 const dir = path.join(project, 'WebShip', 'three');
 const single = args.includes('--glb');

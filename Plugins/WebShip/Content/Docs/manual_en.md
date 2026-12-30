@@ -69,7 +69,8 @@ WebShip runs on **Windows 10 or 11** with **Unreal Engine 5.9**.
 
 **The short way:** download `Get-WebShip.ps1` from the repository's `Tools/install` folder and run it in an administrator
 PowerShell (`powershell -ExecutionPolicy Bypass -File .\Get-WebShip.ps1`). It downloads the latest toolkit, checks it,
-unzips it to `C:\WebShip` and runs the installer: steps 1 to 4 below in one go. If it is interrupted, run it again.
+unzips it to `C:\WebShip` (or where WebShip already is on this PC) and runs the installer: steps 1 to 4 below in one go. If it is interrupted, run it again.
+On a shared PC, an administrator account can install for the others: they find the tools with nothing to do.
 
 1. Download the toolkit, `WebShip-<version>-UE<engine>-Toolkit.zip`, from the releases page of the WebShip repository. It holds
    both plugins (already compiled), the `Tools` folder and the documentation.
@@ -364,7 +365,8 @@ meshes, uses the lightmap UVs the add-on made (see Lightmap UVs), converts the l
 ### Install the add-on
 
 `Install-WebShip.ps1` does it (chapter 2): it installs Blender with winget when it is missing and puts the add-on into
-every Blender 4.2 or newer it finds. Nothing to do if you ran the installer.
+every Blender 4.2 or newer it finds. Nothing to do if you ran the installer. If someone else ran it as administrator on this
+PC, tick **WebShip** once in Blender: **Edit ▸ Preferences ▸ Add-ons**.
 
 By hand, for one Blender:
 

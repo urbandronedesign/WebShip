@@ -7,11 +7,16 @@
   - Tools\three\node_modules: `npm ci` (the exact versions in package-lock.json).
   - KTX-Software 4.4.2 (texture compression): the Windows installer from Khronos' GitHub release, SHA-256 checked
     against the digest GitHub publishes, UNPACKED (not installed: no PATH or registry change) with 7-Zip into
-    %LOCALAPPDATA%\WebShip\KTX-Software-4.4.2, where compress.mjs looks first. Without 7-Zip the script says so and
+    <folder>\KTX-Software-4.4.2. Without 7-Zip the script says so and
     stops for that tool (install 7-Zip, or install KTX-Software yourself and put ktx.exe on PATH).
   - Open Image Denoise 2.5.1 (lightmap denoise, optional): the zip from RenderKit's GitHub release, SHA-256 checked,
-    unpacked into %LOCALAPPDATA%\WebShip\oidn-2.5.1.x64.windows (denoise_lightmaps.mjs finds the newest oidn-*).
+    unpacked into <folder>\oidn-2.5.1.x64.windows (the newest oidn-* is used).
   - Google Chrome (screenshots and plant impostors, optional): checked only.
+  <folder>: %ProgramFiles%\WebShip\tools when run as administrator (every account of the PC finds them: on a school PC the
+  administrator's own folders are not the student's), else %LOCALAPPDATA%\WebShip (this account only). -Dest for another
+  one (nothing looks there by itself). The export looks in the account's folder, then the shared one, then on PATH
+  (Tools\three\tool_paths.mjs). WEBSHIP_SHARED_TOOLS moves the shared folder and selects it without administrator rights
+  (the tests).
   Everything is skipped when already present, so it is safe to run again. The digests are pinned here, not read
   from the network: a changed file on GitHub fails the check instead of being trusted.
 
@@ -21,7 +26,7 @@
 #>
 param(
     [switch] $CheckOnly,
-    [string] $Dest = (Join-Path $env:LOCALAPPDATA "WebShip")
+    [string] $Dest
 )
 $ErrorActionPreference = "Stop"
 trap {
@@ -29,6 +34,23 @@ trap {
     Write-Host "WebShip setup: $($_.Exception.Message)" -ForegroundColor Red
     Write-Host ("  (at {0} line {1})" -f (Split-Path -Leaf $_.InvocationInfo.ScriptName), $_.InvocationInfo.ScriptLineNumber) -ForegroundColor DarkGray
     exit 1
+}
+
+$pf = if ($env:ProgramW6432) { $env:ProgramW6432 } else { $env:ProgramFiles }
+$own = Join-Path $env:LOCALAPPDATA "WebShip"
+$shared = if ($env:WEBSHIP_SHARED_TOOLS) { $env:WEBSHIP_SHARED_TOOLS } else { Join-Path $pf "WebShip\tools" }
+$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+$forAll = -not $Dest -and ($isAdmin -or $env:WEBSHIP_SHARED_TOOLS)
+$look = if ($Dest) { @($Dest) } elseif ($forAll) { @($shared) } else { @($own, $shared) }      # where a copy counts as present
+if (-not $Dest) { $Dest = if ($forAll) { $shared } else { $own } }
+$ownOnly = "only this account has it: a real run as administrator installs it for every account"
+
+function Find-Tool([string[]] $Roots, [string] $Folder, [string] $Exe) {
+    foreach ($r in $Roots) {
+        $d = Get-ChildItem -LiteralPath $r -Directory -Filter $Folder -ErrorAction SilentlyContinue |
+            Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName $Exe) } | Select-Object -Last 1
+        if ($d) { return $d.FullName }
+    }
 }
 
 $KTX = @{ Ver = "4.4.2"; File = "KTX-Software-4.4.2-Windows-x64.exe"
@@ -81,8 +103,10 @@ else {
 
 # KTX-Software: unpacked from the NSIS installer with 7-Zip (an install would change PATH and need admin rights)
 $ktxDir = Join-Path $Dest "KTX-Software-$($KTX.Ver)"
-if (Test-Path (Join-Path $ktxDir "bin\ktx.exe")) { Say "KTX-Software" "OK" $ktxDir }
+$ktxHave = Find-Tool $look "KTX-Software-$($KTX.Ver)" "bin\ktx.exe"
+if ($ktxHave) { Say "KTX-Software" "OK" $ktxHave }
 elseif (Get-Command ktx -ErrorAction SilentlyContinue) { Say "KTX-Software" "OK" "on PATH" }
+elseif ($CheckOnly -and $forAll -and (Find-Tool $own "KTX-Software-$($KTX.Ver)" "bin\ktx.exe")) { Say "KTX-Software" "WARN" $ownOnly }
 elseif ($CheckOnly) { Say "KTX-Software" "FAIL" "missing: run this script without -CheckOnly" }
 else {
     $7z = @((Get-Command 7z -ErrorAction SilentlyContinue).Source, "$env:ProgramFiles\7-Zip\7z.exe", "${env:ProgramFiles(x86)}\7-Zip\7z.exe") |
@@ -97,8 +121,9 @@ else {
 }
 
 # Open Image Denoise: optional (without it the denoise step only dilates the lightmap charts)
-$oidnHave = Get-ChildItem $Dest -Directory -Filter "oidn-*" -ErrorAction SilentlyContinue | Where-Object { Test-Path (Join-Path $_.FullName "bin\oidnDenoise.exe") }
-if ($oidnHave) { Say "Open Image Denoise" "OK" ($oidnHave | Select-Object -Last 1).FullName }
+$oidnHave = Find-Tool $look "oidn-*" "bin\oidnDenoise.exe"
+if ($oidnHave) { Say "Open Image Denoise" "OK" $oidnHave }
+elseif ($CheckOnly -and $forAll -and (Find-Tool $own "oidn-*" "bin\oidnDenoise.exe")) { Say "Open Image Denoise" "WARN" $ownOnly }
 elseif ($CheckOnly) { Say "Open Image Denoise" "WARN" "missing (optional: lightmap denoise)" }
 else {
     $zip = Get-Checked $OidnRel

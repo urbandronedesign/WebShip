@@ -25,11 +25,11 @@ def check(name, ok, detail=""):
         FAILS.append(name)
 
 
-def ps(args, env=None, timeout=300):
+def ps(args, env=None, timeout=300, cwd=None):
     e = dict(os.environ)
     e.update(env or {})
     r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass"] + args, capture_output=True,
-                       text=True, encoding="utf-8", errors="replace", timeout=timeout, env=e)
+                       text=True, encoding="utf-8", errors="replace", timeout=timeout, env=e, cwd=cwd)
     return r.returncode, (r.stdout or "") + (r.stderr or "")
 
 
@@ -157,7 +157,7 @@ def test_versions_and_tile():
             check(f"plugin Templates\\{sub.name} is no project template (no TemplateDefs.ini: no tile with a warning)",
                   not (sub / "Config" / "TemplateDefs.ini").exists())
     g = (INSTALL / "Get-WebShip.ps1").read_text(encoding="ascii")
-    check("Get-WebShip.ps1 checks SHA-256 and never deletes a toolkit (renames it)", "Get-FileHash" in g and "Rename-Item" in g
+    check("Get-WebShip.ps1 checks SHA-256 and never deletes a toolkit (renames it)", "Get-FileHash" in g and "Move($Dest, $old)" in g
           and "SHA256SUMS.txt" in g and ".git" in g)
 
 
@@ -332,6 +332,156 @@ def test_interrupted_update():
               and (dst / "Binaries/Win64/UnrealEditor-WebShipEditor.dll").read_bytes() == b"dll 0.6.8", ln or out[-400:])
 
 
+def make_release(tmp, version="0.6.8"):
+    """A stand-in GitHub release in tmp; returns the PowerShell lines that answer Get-WebShip.ps1's two web calls with it."""
+    make_toolkit(tmp / "new" / "WebShip", version, "200")
+    name = f"WebShip-{version}-UE5.9.0-Toolkit.zip"
+    z = Path(shutil.make_archive(str(tmp / name[:-4]), "zip", tmp / "new", "WebShip"))
+    (tmp / "rel.json").write_text(json.dumps({"tag_name": f"v{version}", "assets": [
+        {"name": name, "size": z.stat().st_size, "browser_download_url": "local", "digest": "sha256:" + hashlib.sha256(z.read_bytes()).hexdigest()}]}))
+    return (f"function Invoke-RestMethod {{ Get-Content -Raw '{tmp / 'rel.json'}' | ConvertFrom-Json }}\n"
+            f"function Invoke-WebRequest {{ param($Uri, $OutFile, $Headers, [switch]$UseBasicParsing) Copy-Item '{z}' $OutFile }}\n")
+
+
+def version_in(d):
+    f = Path(d) / "Plugins/WebShip/WebShip.uplugin"
+    return json.loads(f.read_text())["VersionName"] if f.is_file() else None
+
+
+def test_update_swap():
+    """The old toolkit leaves its place only once the new one is downloaded, checked and unpacked."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        web = make_release(tmp)
+        env = {"WEBSHIP_MACHINE": str(tmp / "none.json")}
+        get = f"& '{INSTALL / 'Get-WebShip.ps1'}' -NoInstall -Dest "
+        beside = lambda d: sorted(p.name for p in d.parent.iterdir() if p != d)
+        broken = {"the download fails": "function Invoke-WebRequest { throw 'no network' }\n",
+                  "the download is damaged": "function Invoke-WebRequest { param($Uri, $OutFile, $Headers, [switch]$UseBasicParsing) Set-Content $OutFile 'half a file' }\n"}
+        for i, (what, bad) in enumerate(broken.items()):
+            dest = make_toolkit(tmp / f"b{i}" / "WebShip", "0.6.6", "200")
+            before = tree(dest)
+            code, out = ps(["-Command", web + bad + get + f"'{dest}'"], env=env)
+            check(f"{what}: FAIL, the toolkit stays as it was", code == 1 and "WEBSHIP_INSTALL FAIL" in out and tree(dest) == before and not beside(dest),
+                  f"{code} {beside(dest)} {out[-200:]}")
+        dest = make_toolkit(tmp / "in" / "WebShip", "0.6.6", "200")
+        code, out = ps(["-Command", web + get + f"'{dest}'"], env=env, cwd=dest / "Tools" / "install")
+        check("started from inside the toolkit folder: updated", code == 0 and version_in(dest) == "0.6.8" and len(beside(dest)) == 1
+              and beside(dest)[0].startswith("WebShip-0.6.6-"), f"{code} {beside(dest)} {out[-300:]}")
+        dest = make_toolkit(tmp / "held" / "WebShip", "0.6.6", "200")
+        p = subprocess.Popen([str(Path(os.environ["SystemRoot"]) / "System32" / "PING.EXE"), "-n", "120", "127.0.0.1"], stdout=subprocess.DEVNULL, cwd=dest / "Tools")
+        try:
+            code, out = ps(["-Command", web + get + f"'{dest}'"], env=env)
+        finally:
+            p.kill()
+            p.wait()
+        check("another program holds the folder: says so, nothing changed", code == 1 and "is in use, so nothing was changed" in out
+              and version_in(dest) == "0.6.6" and not beside(dest), f"{code} {beside(dest)} {out[-300:]}")
+        dest = make_toolkit(tmp / "back" / "WebShip", "0.6.6", "200")
+        before = tree(dest)
+        lose = "function Write-Host { param($Object, $ForegroundColor) if (\"$Object\" -match 'is renamed to') { Remove-Item '" + str(dest) + ".new-*' -Recurse -Force }; [Console]::WriteLine($Object) }\n"
+        code, out = ps(["-Command", web + lose + get + f"'{dest}'"], env=env)
+        check("the new folder cannot be put in place: the old one is put back", code == 1 and "the old one is back in its place" in out
+              and tree(dest) == before and not beside(dest), f"{code} {beside(dest)} {out[-300:]}")
+        dest = tmp / "fresh" / "sub" / "WebShip"
+        code, out = ps(["-Command", web + get + "'.\\sub\\WebShip'"], env=env, cwd=dest.parents[1].mkdir() or dest.parents[1])
+        check("a first install, -Dest given as a relative path", code == 0 and version_in(dest) == "0.6.8" and not beside(dest), f"{code} {out[-300:]}")
+
+
+def test_update_keeps_machine():
+    """Without -Dest and -Role an update goes where WebShip is on this PC and leaves the machine's role alone."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        web = make_release(tmp)
+        there, own = make_toolkit(tmp / "D" / "Tools3D", "0.6.6", "200"), make_toolkit(tmp / "own" / "WebShip", "0.6.6", "200")
+        mfile = tmp / "machine.json"
+        env = {"WEBSHIP_MACHINE": str(mfile)}
+        mfile.write_text(json.dumps({"webship_root": str(there), "role": "buildnode", "engine_dir": str(tmp / "noengine")}))
+        more = f" -SkipWinget -SkipEpic -DataRoot '{tmp / 'data'}' -ProjectsRoot '{tmp / 'proj'}'"
+        # -Dest is left out here: a script without the fix would go to C:\\WebShip, so it is only run once it has no such default
+        if '[string] $Dest = ' in (INSTALL / "Get-WebShip.ps1").read_text():
+            check("Get-WebShip.ps1 without -Dest updates the toolkit in use", False, "the default is a fixed folder")
+        else:
+            code, out = ps(["-Command", web + f"& '{own / 'Tools/install/Get-WebShip.ps1'}'" + more], env=env)
+            check("Get-WebShip.ps1 without -Dest updates the toolkit in use (machine.json)", version_in(there) == "0.6.8" and version_in(own) == "0.6.6", out[:300])
+            check("and the installer it starts keeps the build node a build node", "role=BuildNode" in out, out[:600])
+            for what, root in (("machine.json names no folder", None), ("machine.json names a folder that is gone", "Q:\\gone\\WebShip")):
+                shutil.rmtree(own)
+                make_toolkit(own, "0.6.6", "200")
+                mfile.write_text(json.dumps({"webship_root": root}))
+                code, out = ps(["-Command", web + f"& '{own / 'Tools/install/Get-WebShip.ps1'}' -NoInstall"], env=env)
+                check(f"{what}: the toolkit the script is in", code == 0 and version_in(own) == "0.6.8", out[-300:])
+            (there / ".git").mkdir()
+            mfile.write_text(json.dumps({"webship_root": str(there)}))
+            code, out = ps(["-Command", web + f"& '{own / 'Tools/install/Get-WebShip.ps1'}' -NoInstall"], env=env)
+            check("machine.json names a git checkout: stops, says git pull", code == 1 and "git pull" in out, out[-300:])
+        for role, args, want in (("buildnode", [], "BuildNode"), ("buildnode", ["-Role", "Workstation"], "Workstation"), (None, [], "Workstation")):
+            mfile.write_text(json.dumps({"role": role, "engine_dir": str(tmp / "noengine")}))
+            code, out = ps(["-File", str(INSTALL / "Install-WebShip.ps1"), "-CheckOnly", "-SkipWinget", "-DataRoot", str(tmp / "d"), "-ProjectsRoot", str(tmp / "p"), *args], env=env)
+            check(f"Install-WebShip.ps1 {args} on a {role or 'new'} machine: {want}", f"role={want} " in out, next((x for x in out.splitlines() if "role=" in x), out[:200]))
+
+
+def test_tools_for_every_account():
+    """What an administrator installs is found from another account: the viewer tools and the Blender add-on."""
+    from webship import three
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp).resolve()                                # PowerShell prints long paths, %TEMP% may be a short one
+        pf, admin, student = tmp / "PF", tmp / "admin", tmp / "student"
+        shared = pf / "WebShip" / "tools"
+
+        def put(root):
+            for f in ("KTX-Software-4.4.2/bin/ktx.exe", "oidn-2.5.1.x64.windows/bin/oidnDenoise.exe"):
+                (root / f).parent.mkdir(parents=True)
+                (root / f).write_bytes(b"")
+        base = {"ProgramFiles": str(pf), "ProgramW6432": str(pf), "WEBSHIP_MACHINE": str(tmp / "none.json"),
+                "PATH": os.pathsep.join(p for p in os.environ["PATH"].split(os.pathsep) if not os.path.isfile(os.path.join(p, "ktx.exe")))}
+        setup = lambda who, **more: ps(["-File", str(ROOT / "Tools/setup-pc.ps1"), "-CheckOnly"], env={**base, "LOCALAPPDATA": str(who), **more})[1]
+        row = lambda out, what: next((x for x in out.splitlines() if x.startswith(what)), "")
+        put(admin / "WebShip")
+        out = setup(admin, WEBSHIP_SHARED_TOOLS=str(shared))
+        for what in ("KTX-Software", "Open Image Denoise"):
+            check(f"setup-pc.ps1 for every account: a {what} only the administrator has is not enough", "WARN" in row(out, what) and "only this account" in row(out, what), row(out, what))
+        put(shared)
+        old = {k: os.environ.get(k) for k in (*base, "LOCALAPPDATA", "WEBSHIP_SHARED_TOOLS")}
+        try:
+            os.environ.update({**base, "LOCALAPPDATA": str(student)})
+            os.environ.pop("WEBSHIP_SHARED_TOOLS", None)
+            check("the doctor finds the shared tools from another account", str(three.ktx_path()).startswith(str(shared)) and str(three.oidn_path()).startswith(str(shared)),
+                  f"{three.ktx_path()} {three.oidn_path()}")
+        finally:
+            for k, v in old.items():
+                os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+        out = setup(student)
+        for what in ("KTX-Software", "Open Image Denoise"):
+            check(f"setup-pc.ps1 from another account finds the shared {what}", " OK " in row(out, what) and str(shared) in row(out, what), row(out, what))
+
+        # the add-on: only the report here (the stand-in blender.exe cannot run)
+        (pf / "Blender Foundation" / "Blender 5.3").mkdir(parents=True)
+        (pf / "Blender Foundation" / "Blender 5.3" / "blender.exe").write_bytes(b"")
+        ver = re.search(r'(?m)^version = "([^"]+)"', (ROOT / "Tools/blender/webship_export/blender_manifest.toml").read_text(encoding="utf-8")).group(1)
+        user = tmp / "bl" / "extensions" / "user_default" / "webship_export"
+        every = pf / "Blender Foundation" / "Blender 5.3" / "5.3" / "extensions" / "system" / "webship_export"
+
+        def addon(**more):
+            out = ps(["-File", str(INSTALL / "Install-WebShip.ps1"), "-CheckOnly", "-SkipWinget", "-DataRoot", str(tmp / "d"), "-ProjectsRoot", str(tmp / "p"),
+                      "-EngineDir", str(tmp / "e")], env={**base, "BLENDER_USER_RESOURCES": str(tmp / "bl"), **more})[1]
+            return line_of(out, "WebShip for Blender add-on")
+        forall = {"WEBSHIP_SHARED_TOOLS": str(shared)}
+        user.mkdir(parents=True)
+        (user / "blender_manifest.toml").write_text(f'version = "{ver}"\n')
+        ln = addon(**forall)
+        check("the add-on in the administrator's Blender only: reported", ln.startswith("[WARN]") and "other accounts" in ln, ln)
+        shutil.rmtree(user)
+        every.mkdir(parents=True)
+        (every / "blender_manifest.toml").write_text(f'version = "{ver}"\n')
+        for more in (forall, {}):
+            ln = addon(**more)
+            check(f"the add-on installed for every account is found {list(more)}", ln.startswith("[ OK ]") and str(every) in ln, ln)
+        (every / "blender_manifest.toml").write_text('version = "0.0.1"\n')
+        ln = addon(**forall)
+        check("an older one is reported", ln.startswith("[WARN]") and "0.0.1" in ln, ln)
+
+
 def test_node_minimum():
     """One minimum, high enough for every package of the lock file; an older Node is named, not called missing."""
     from webship import machine_report as mr
@@ -459,7 +609,7 @@ def test_machine_cli():
 
 
 def main():
-    for t in (test_parse, test_versions_and_tile, test_update_guards, test_node_minimum, test_engine_build, test_interrupted_update, test_copy_twinmotion, test_machine_ps1, test_scripts_use_machine_json, test_report, test_machine_cli, test_check_only):
+    for t in (test_parse, test_versions_and_tile, test_update_guards, test_node_minimum, test_engine_build, test_interrupted_update, test_update_swap, test_update_keeps_machine, test_tools_for_every_account, test_copy_twinmotion, test_machine_ps1, test_scripts_use_machine_json, test_report, test_machine_cli, test_check_only):
         t()
     print("PASS" if not FAILS else "FAIL: " + ", ".join(FAILS))
     return 1 if FAILS else 0

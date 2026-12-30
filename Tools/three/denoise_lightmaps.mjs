@@ -24,7 +24,7 @@
 // Uncovered texels further than --radius from a chart keep their bytes. --no-dilate writes back the covered texels only
 // (the denoiser still reads a dilated atlas). Without the OIDN binary: dilation only, said so.
 // OIDN: WEBSHIP_OIDN (a path; a .mjs / .js runs with node: the tests' fake), else
-// %LOCALAPPDATA%\WebShip\oidn-*\bin\oidnDenoise.exe (newest), else oidnDenoise on PATH.
+// oidn-*\bin\oidnDenoise.exe (newest) where setup-pc.ps1 puts it (tool_paths.mjs), else oidnDenoise on PATH.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -35,6 +35,7 @@ import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { MeshoptDecoder } from 'meshoptimizer';
 import sharp from 'sharp';
 import { EpicLightmapTextures, EPIC_LIGHTMAP_TEXTURES } from './epic_lightmaps.mjs';
+import { toolRoots } from './tool_paths.mjs';
 import { lightmapCoverage } from './lightmap_audit.mjs';
 import { decodeTexel, encodeTexel, LUMA709 } from './lightmap_codec.mjs';
 
@@ -147,15 +148,16 @@ export function findOidn() {
     if (!fs.existsSync(process.env.WEBSHIP_OIDN)) throw new Error(`WEBSHIP_OIDN points at a missing file: ${process.env.WEBSHIP_OIDN}`);
     return process.env.WEBSHIP_OIDN;
   }
-  const base = path.join(process.env.LOCALAPPDATA || '', 'WebShip');
-  try {
-    const dirs = fs.readdirSync(base).filter(d => /^oidn-\d/i.test(d))
-      .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
-    for (const d of dirs) {
-      const exe = path.join(base, d, 'bin', process.platform === 'win32' ? 'oidnDenoise.exe' : 'oidnDenoise');
-      if (fs.existsSync(exe)) return exe;
-    }
-  } catch { /* no folder */ }
+  for (const base of toolRoots()) {
+    try {
+      const dirs = fs.readdirSync(base).filter(d => /^oidn-\d/i.test(d))
+        .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
+      for (const d of dirs) {
+        const exe = path.join(base, d, 'bin', process.platform === 'win32' ? 'oidnDenoise.exe' : 'oidnDenoise');
+        if (fs.existsSync(exe)) return exe;
+      }
+    } catch { /* no folder */ }
+  }
   for (const p of (process.env.PATH || '').split(path.delimiter)) {
     const exe = path.join(p, process.platform === 'win32' ? 'oidnDenoise.exe' : 'oidnDenoise');
     if (p && fs.existsSync(exe)) return exe;

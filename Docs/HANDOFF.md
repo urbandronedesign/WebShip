@@ -4,7 +4,7 @@ Read this first when resuming; it is loaded in every session, so keep it short (
 move an entry to [HANDOFF_ARCHIVE.md](HANDOFF_ARCHIVE.md) once it is no longer needed to start work. The archive holds
 the history, the measurements and the engine facts already researched: **search it before researching again.**
 
-## Phones and tablets: the page can be walked without VR, 2026-12-30 (not released)
+## Phones and tablets: the page can be walked without VR, 2026-12-30 (0.6.15)
 
 A tap used to ask for a mouse capture phones don't have, and walking needed a keyboard. New `viewer/touch.js`: circle = walk, drag =
 look, tap = go there / pick up, buttons Start point, Menu, Put down; menu fitted to the screen (`variants.dock`). Also fixed: the
@@ -12,8 +12,10 @@ white dot in the middle swallowed a mouse click exactly on it. Check: `Tools/thr
 with `xr_session.mjs` in `serve_export.mjs`), PASS on G4_galerie, its packaged site and Vol3. **Not tested: a real phone, Safari on
 iPhone / iPad**, memory and frame rate there. Published sites need packaging again (no new export).
 `Docs/WORKFLOW.html`: schematic of the whole workflow with what is done per step (a snapshot of 2026-12-30).
+Release `v0.6.15-ue5.9.0` (touch controls and the left-hand VR menu): packaged plugin loaded in Unreal, a site made by the packaged toolkit
+passed both browser checks, public download checked. The engine on this PC still has 0.6.14.
 
-## VR menu on the left hand, hand tracking checked, 2026-12-30 (not released)
+## VR menu on the left hand, hand tracking checked, 2026-12-30 (0.6.15)
 
 Hand tracking was already in the export, but nothing tested it and **the hands were drawn black** (lit materials, a baked scene has
 no live light): now a matcap (`panel_view.js shadeWithoutLights`), controllers too. The menu, hint, messages (`flash`, invisible in VR until

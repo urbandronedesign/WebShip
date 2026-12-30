@@ -10,6 +10,9 @@ the history, the measurements and the engine facts already researched: **search 
 chosen after typing DELETE (INSTALL.md section 7). "Made by WebShip" = `WebShip/template.json`; a project with only an `intake.json` source goes by
 number only. `Tests/test_clean.py` runs it on a stand-in PC (`WEBSHIP_CLEAN_ROOT`): links never followed, a folder in use stays whole.
 On this PC run in list mode only. Not tested: a real administrator run on a school PC, other accounts' folders, a network drive.
+Release `v0.6.12-ue5.9.0` published: packaged plugin loaded in Unreal, packaged script tested, public download checked. This PC still
+has 0.6.11 in the engine (same editor code; only the two manuals differ). **Test trap:** Unreal crashes on a project under `%TEMP%` here (its path is the short
+`ATELIE~1`, `FilenameToLongPackageName`): use a folder on `E:`.
 
 ## Student scene checked, full run passed, 2026-12-30
 

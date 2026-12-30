@@ -13,6 +13,11 @@ compiled. Measured on a copy of G4_methode_A3, whole step on a converted scene: 
 44 to 47 s kept. **The first Prepare of a scene gains nothing**: SerreBatch3's 27 min was a first run.
 A master edited by hand now survives a repeat run; `WEBSHIP_REBUILD_MASTERS=1` rebuilds it.
 
+The wood roughness, foliage and glass checks no longer open Twinmotion's library (`materials._instances` skips
+`/Game/Twinmotion`): it compiled 141 shader maps on every run. Same copy, repeat run: 43 and 44 s before, 30 and 29 s after;
+the same 9 wood and 6 glass instances selected. No instance in that folder is on a WebShip master in Serre_GRP01, Desert
+or SUITE_1 (SUITE_1 is not converted, so it proves little). The gain on a first run is not measured.
+
 ## Collision export: a repeat takes half the time, 2026-12-30 (after 0.6.9, not released)
 
 The collision step tried up to four tolerances per object and repeated the failed ones on every export. It now keeps the
@@ -126,8 +131,7 @@ Collected from the archived entries; the archive has each one's detail. Check th
 9. GPU Lightmass atlas packing (about 65 % of texels empty on SUITE_1).
 
 **Speed (assessed 2026-12-30)**
-10. Materials: `roughness_floor` takes 13 s of the 44 s left on G4 (it loads every material instance under `/Game`, and
-    147 shader maps, Twinmotion's among them, compile on every run); a first run on a large scene (27 min) is not profiled.
+10. Materials: a first run on a large scene (SerreBatch3, 27 min) is not profiled.
 11. Optimize (13.5 min) and audit (13 min) on SerreBatch3: not profiled yet.
 12. Old Twinmotion exports pile up (`twinmotion_export\<name>_2`, `_3`...: 5.1 GB in G4_methode_A3): a clean-up action
     that asks first.

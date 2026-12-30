@@ -600,17 +600,24 @@ GLOSSY = ("varnish", "lacquer", "polish", "gloss", "laminate", "paint", "glass",
           "alu", "brass", "copper")
 
 
+def _instances(content_root: str = "/Game"):
+    """The material instances under content_root that can be on a WebShip master, loaded. Twinmotion's own library
+    (/Game/Twinmotion, about 170 instances) is skipped without loading it: nothing re-parents
+    an instance there, and loading them compiled their shaders at every run (G4 gallery: 13 s of the step)."""
+    reg = unreal.AssetRegistryHelpers.get_asset_registry()
+    for a in reg.get_assets_by_class(unreal.TopLevelAssetPath("/Script/Engine", "MaterialInstanceConstant")):
+        name = str(a.package_name)
+        if name.startswith(content_root) and not name.startswith(TWINMOTION_ROOT):
+            yield a.get_asset()
+
+
 def roughness_floor(content_root: str = "/Game", floor: float | None = None) -> list[str]:
     """Set RoughnessMin on WebShip-master instances that are natural wood (material or colour-map name), not
     varnished / lacquered / polished. Returns one line per change."""
     if floor is None:
         floor = float((_intake.load_intake().get("materials") or {}).get("roughness_floor", 0.55))
-    reg = unreal.AssetRegistryHelpers.get_asset_registry()
     out = []
-    for a in reg.get_assets_by_class(unreal.TopLevelAssetPath("/Script/Engine", "MaterialInstanceConstant")):
-        if not str(a.package_name).startswith(content_root):
-            continue
-        mi = a.get_asset()
+    for mi in _instances(content_root):
         root = _root(mi)
         if root is None or root.get_name() not in ("M_WS_Opaque", "M_WS_Masked", "M_WS_ClearCoat", "M_WS_Cloth"):
             continue
@@ -659,13 +666,9 @@ def color_alpha(content_root: str = "/Game") -> dict:
     import tempfile
     folder = os.path.join(tempfile.gettempdir(), "webship_color_alpha")
     os.makedirs(folder, exist_ok=True)
-    reg = unreal.AssetRegistryHelpers.get_asset_registry()
     cache: dict = {}
     out = {"on": 0, "off": 0, "changed": [], "unread": []}
-    for a in reg.get_assets_by_class(unreal.TopLevelAssetPath("/Script/Engine", "MaterialInstanceConstant")):
-        if not str(a.package_name).startswith(content_root):
-            continue
-        mi = a.get_asset()
+    for mi in _instances(content_root):
         root = _root(mi)
         if root is None or root.get_name() != "M_WS_Foliage":
             continue
@@ -712,12 +715,8 @@ def set_two_sided(mi, two_sided: bool) -> bool:
 
 
 def _glass_instances(content_root: str = "/Game") -> list:
-    reg = unreal.AssetRegistryHelpers.get_asset_registry()
     out = []
-    for a in reg.get_assets_by_class(unreal.TopLevelAssetPath("/Script/Engine", "MaterialInstanceConstant")):
-        if not str(a.package_name).startswith(content_root):
-            continue
-        mi = a.get_asset()
+    for mi in _instances(content_root):
         root = _root(mi)
         if root is not None and root.get_name() == _glass.GLASS_MASTER:
             out.append(mi)

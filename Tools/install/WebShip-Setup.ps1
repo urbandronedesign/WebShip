@@ -269,7 +269,12 @@ function Start-Install {
     Start-Job2 "install" "$(Quote $Get) -WaitForEpic 240" {
         param($j)
         $ok = @($j.Lines | Where-Object { $_ -match '^WEBSHIP_INSTALL PASS' }).Count -gt 0
-        if ($ok) { Show-End $true "WebShip is ready" "Next: open Unreal, then New Project > WebShip > WebXR (WebShip)." }
+        $git = @($j.Lines | Where-Object { $_ -match '^Get-WebShip: .+ is a git checkout' })[0]
+        if ($git) {                                              # Get-WebShip.ps1 leaves a developer's own copy alone: not a fault
+            $script:problems = @()
+            Show-End $true "This is a development PC" "WebShip here is the git repository $($git -replace '^Get-WebShip: (.+?) is a git checkout.*$', '$1'), so it was not replaced. Nothing is wrong and there is nothing to do: git pull updates it."
+        }
+        elseif ($ok) { Show-End $true "WebShip is ready" "Next: open Unreal, then New Project > WebShip > WebXR (WebShip)." }
         else { Show-End $false "WebShip is not ready yet" "Solve what is listed below, then go back to the list and press the blue button again. What is already done is kept." }
     }
 }

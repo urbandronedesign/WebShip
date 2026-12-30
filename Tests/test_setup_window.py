@@ -33,6 +33,11 @@ Write-Host "[FAIL] Unreal Engine: 5.9 not found"
 Write-Host "WEBSHIP_INSTALL FAIL"
 exit 1
 """
+GET_GIT = r"""param([int] $WaitForEpic)
+Write-Host "Get-WebShip: D:\my code\WebShip is a git checkout: update it with git pull, then run ..."
+Write-Host "WEBSHIP_INSTALL FAIL"
+exit 1
+"""
 
 
 def check(name, ok, detail=""):
@@ -143,6 +148,7 @@ def main():
         "no": dict(tick=["GroupA"], install=True, answer=False),
         "project": dict(tick=["GroupA", "Own"]),
         "nothing": dict(tick=[], install=True, get=GET_FAIL),
+        "git": dict(tick=[], install=True, get=GET_GIT),
         "in_use": dict(tick=["GroupA"], install=True, hold="WebShipProjects/GroupA/GroupA.uproject"),
     }
     with ThreadPoolExecutor(3) as ex:
@@ -174,6 +180,11 @@ def main():
     r, lost, _ = got["nothing"]
     check("nothing ticked: no question, only the install", not lost and r.get("asked") == [] and r["button"] == "Install or update", str(r)[:600])
     check("a failed install says what is missing", r.get("headline") == "WebShip is not ready yet" and r["problems"] == ["Unreal Engine: 5.9 not found"], str(r)[:600])
+
+    r, lost, _ = got["git"]
+    check("a development PC is told so, not that something failed", r.get("headline") == "This is a development PC" and r["problems"] == []
+          and r"repository D:\my code\WebShip, so" in r["sub"], str(r)[:600])
+    check("... from words Get-WebShip.ps1 really writes", 'throw "$Dest is a git checkout' in (TOOLS / "Get-WebShip.ps1").read_text(encoding="utf-8"))
 
     r, lost, _ = got["in_use"]
     check("a project in use: told, kept whole, not installed over", r.get("headline") == "Not everything could be removed" and not lost

@@ -4,6 +4,14 @@ Read this first when resuming; it is loaded in every session, so keep it short (
 move an entry to [HANDOFF_ARCHIVE.md](HANDOFF_ARCHIVE.md) once it is no longer needed to start work. The archive holds
 the history, the measurements and the engine facts already researched: **search it before researching again.**
 
+## Student scene checked, full run passed, 2026-12-30
+
+Students get one link: release `g4-gallery-scene-1` (`G4_gallery.zip`, and since today `Guide_etudiants_WebShip.pdf`; the page and the
+guide ask for 0.6.11 and Optimized). **Don't hand out `G4_galerie_students.tm`:** it holds personal paths and 177 hidden trees.
+Full run on the zip downloaded from GitHub, with the installed 0.6.11 (repo scripts, Production bake): export and import 1 min 57 s, Prepare 10 min 59 s,
+web export 3 min 46 s; every step PASS, area 40 x 39 m from the marker, lamps at 25, 0.0 % pure white, 46.5 MB site.
+Not covered: the panel's buttons, a Player Start placed by hand, the headset, a school PC.
+
 ## Install scripts: five more faults fixed, 2026-12-30 (0.6.11)
 
 - `Get-WebShip.ps1` downloads, checks and unpacks first, then swaps the folders; a failed download, a damaged file or a folder in

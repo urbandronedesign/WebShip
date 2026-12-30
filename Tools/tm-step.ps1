@@ -747,7 +747,10 @@ $editor = Join-Path $EngineDir "Binaries\Win64\UnrealEditor-Cmd.exe"
 $scripts = Join-Path $PSScriptRoot "editor"
 # -DisablePlugins=Fab: the launcher rewrote the Fab plugin DLLs with a BuildId that does not match the engine (2026-12-11), and
 # UnrealEditor-Cmd then exits before any script runs. Fab is the marketplace browser: nothing headless needs it.
-$common = @("-unattended", "-nop4", "-nosplash", "-DisablePlugins=Fab")
+# r.MeshCardRepresentation=0: Lumen's mesh cards are built in the background from meshes the step is changing, and that crashed
+# optimize at random (access violation under FCardRepresentationAsyncQueue, 2026-12-23 and 12-30). Baked scenes never use them.
+$common = @("-unattended", "-nop4", "-nosplash", "-DisablePlugins=Fab",
+            "-ini:Engine:[/Script/Engine.RendererSettings]:r.MeshCardRepresentation=0")
 switch ($Step) {
     "survey"    { $args2 = @("-run=pythonscript", "-script=$scripts/tm_survey.py", "-nullrhi"); $tag = "WEBSHIP_SURVEY" }
     "plan"      { $args2 = @("-run=pythonscript", "-script=$scripts/tm_plan.py", "-nullrhi"); $tag = "WEBSHIP_PLAN" }

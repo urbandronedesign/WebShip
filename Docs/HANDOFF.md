@@ -4,6 +4,15 @@ Read this first when resuming; it is loaded in every session, so keep it short (
 move an entry to [HANDOFF_ARCHIVE.md](HANDOFF_ARCHIVE.md) once it is no longer needed to start work. The archive holds
 the history, the measurements and the engine facts already researched: **search it before researching again.**
 
+## Optimize step: random Unreal crash fixed, 2026-12-30 (after 0.6.9, not released)
+
+Unreal builds Lumen mesh cards in the background from meshes the step is changing: access violation in `MeshUtilities` under
+`FCardRepresentationAsyncQueue` (addresses matched to the engine's exports; same stack in G4_methode_A3 on 2026-12-23).
+`tm-step.ps1` now runs its headless steps with `r.MeshCardRepresentation=0`; the engine then creates no such task.
+Optimize repeated on the G4 gallery with an empty cache: 4 crashes in 38 runs without it, 0 in 30 with it. It depends on timing
+(0 in 18 with four at once), so the engine source is the stronger proof. **Not covered:** the import (`tm_intake.py`)
+and Optimize run from the panel in an open editor.
+
 ## Twinmotion export: Optimized instead of Standard, 2026-12-30 (after 0.6.9, not released)
 
 Owner's choice. The driver goes through the submenu (step `submenu`, on Standard, no click) and clicks `optimized`, 25 px lower;
@@ -15,7 +24,8 @@ Identical materials become one and keep **one** of the names (`ile_rouge_inner_w
 material name (`materials.assign`, the wood roughness check) can hit other objects than before.
 Imported into Unreal beside the Standard export (two new projects, `tm_intake.py`): the same 169 objects, 201,906 triangles,
 lightmap settings, 10 lights and material parameters, no error; the materials step passes on the Optimized one (57 converted).
-Not tested: a scene with copies, a bake and web export from it, the click in Twinmotion 2025.2 and 2026.2.
+Then both all the way (`tm-step.ps1 -Step all`, `export-all.ps1`, same settings): 155 of 169 objects lightmapped, 46.4 MB site,
+start screenshot the same (mean difference 0.21 of 255). Not tested: a scene with copies, the click in 2025.2 and 2026.2.
 
 ## Materials step: unchanged masters are kept, 2026-12-30 (after 0.6.9, not released)
 
@@ -139,6 +149,7 @@ Collected from the archived entries; the archive has each one's detail. Check th
 
 **Quality**
 6. The gallery's lamps look yellower and stronger in G4_methode_A3 than in G4_galerie: cause not looked for.
+   With the day preset (Standard and Optimized alike) 10 % of the start view is pure white under the lamps: too bright.
 7. Interiors with no exported lamps come out dark: the lighting step should say so or add light.
 8. Blender route: pool water, polished metal, multi-room texel density ([PLAN_BLENDER_BAKE.md](PLAN_BLENDER_BAKE.md)).
 9. GPU Lightmass atlas packing (about 65 % of texels empty on SUITE_1).

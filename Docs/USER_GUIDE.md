@@ -343,7 +343,7 @@ Unreal can't read `.tm` files and Twinmotion can't be scripted, so Twinmotion's 
    Twinmotion starts empty with the `.skp` path on the clipboard: **Import**, Ctrl+V, Open, Import. When the
    import is done (WebShip watches Twinmotion's log), the clipboard switches to the export folder: go on with step 2.
 2. Twinmotion opens the project, and the export **folder** is on the clipboard. In Twinmotion:
-   **File ▸ Export to Datasmith file ▸ Standard**. In the window, click the address bar, **Ctrl+V**, Enter (you are
+   **File ▸ Export to Datasmith file ▸ Optimized**. In the window, click the address bar, **Ctrl+V**, Enter (you are
    now **inside** the folder), file name: the project name, **Save**.
    Twinmotion only accepts a folder that contains a `Content` subfolder ("Please select the root folder of your
    Unreal Engine project"): WebShip creates it for you.

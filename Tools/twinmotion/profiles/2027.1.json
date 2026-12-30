@@ -174,7 +174,7 @@
       }
     },
     {
-      "id": "standard",
+      "id": "submenu",
       "phase": "export",
       "action": "glide",
       "window": "main",
@@ -190,13 +190,45 @@
           "y": 339
         }
       ],
+      "click": false,
+      "step_px": 6,
+      "step_ms": 12,
+      "dwell_ms": 400,
+      "note": "glide horizontally into the submenu (a jump closes it), onto Standard: no click",
+      "verify": {
+        "crop": "2027.1/standard.png",
+        "box": [
+          16,
+          16
+        ],
+        "scale": 1.0,
+        "tolerance": 9.0
+      }
+    },
+    {
+      "id": "optimized",
+      "phase": "export",
+      "action": "glide",
+      "window": "main",
+      "path": [
+        {
+          "anchor": "top_left",
+          "x": 255,
+          "y": 339
+        },
+        {
+          "anchor": "top_left",
+          "x": 255,
+          "y": 364
+        }
+      ],
       "click": true,
       "step_px": 6,
       "step_ms": 12,
       "dwell_ms": 300,
-      "note": "glide horizontally into the submenu (a jump closes it), click Standard. Optimized is 25 px lower.",
+      "note": "down inside the submenu to Optimized, click: copies of an object share its mesh, identical materials become one",
       "verify": {
-        "crop": "2027.1/standard.png",
+        "crop": "2027.1/optimized.png",
         "box": [
           16,
           16

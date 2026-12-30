@@ -4,6 +4,17 @@ Read this first when resuming; it is loaded in every session, so keep it short (
 move an entry to [HANDOFF_ARCHIVE.md](HANDOFF_ARCHIVE.md) once it is no longer needed to start work. The archive holds
 the history, the measurements and the engine facts already researched: **search it before researching again.**
 
+## Twinmotion export: Optimized instead of Standard, 2026-12-30 (after 0.6.9, not released)
+
+Owner's choice. The driver goes through the submenu (step `submenu`, on Standard, no click) and clicks `optimized`, 25 px lower;
+2027.1 has a crop for it. The assisted message, the intake texts and the manuals say Optimized too.
+Measured on `G4_galerie_students.tm` (trees hidden) against a Standard export: the same 170 objects, positions, 10 lights, 50
+textures and byte-identical asset files; 57 materials instead of 58; 75 and 90 s against 93 and 105 s (too few runs to call it
+faster). **No real gain there: the scene has no copied objects.** The 1.7 GB is Twinmotion's `Content` library, the same either way.
+Identical materials become one and keep **one** of the names (`ile_rouge_inner_wall` now uses `floor_joint_dark`): rules by
+material name (`materials.assign`, the wood roughness check) can hit other objects than before.
+Not tested: a scene with copies, the import into Unreal, the click in Twinmotion 2025.2 and 2026.2.
+
 ## Materials step: unchanged masters are kept, 2026-12-30 (after 0.6.9, not released)
 
 Every run rebuilt the eight `M_WS_*` masters. A rebuild gives a material a new StateId, part of the shader cache key, so 346

@@ -147,7 +147,7 @@
       "note": "File > Export to Datasmith file: the submenu opens on hover"
     },
     {
-      "id": "standard",
+      "id": "submenu",
       "phase": "export",
       "action": "glide",
       "window": "main",
@@ -163,11 +163,34 @@
           "y": 339
         }
       ],
+      "click": false,
+      "step_px": 6,
+      "step_ms": 12,
+      "dwell_ms": 400,
+      "note": "glide horizontally into the submenu (a jump closes it), onto Standard: no click"
+    },
+    {
+      "id": "optimized",
+      "phase": "export",
+      "action": "glide",
+      "window": "main",
+      "path": [
+        {
+          "anchor": "top_left",
+          "x": 255,
+          "y": 339
+        },
+        {
+          "anchor": "top_left",
+          "x": 255,
+          "y": 364
+        }
+      ],
       "click": true,
       "step_px": 6,
       "step_ms": 12,
       "dwell_ms": 300,
-      "note": "glide horizontally into the submenu (a jump closes it), click Standard. Optimized is 25 px lower."
+      "note": "down inside the submenu to Optimized, click: copies of an object share its mesh, identical materials become one. The position is the 25 px read in the 2025.2 spike, not clicked in this version"
     },
     {
       "id": "save",

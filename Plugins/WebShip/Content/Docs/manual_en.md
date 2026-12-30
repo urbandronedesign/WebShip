@@ -228,7 +228,7 @@ does the rest.
    paste with **Ctrl+V**, **Open**, **Import**. When the import is done, WebShip puts the export folder on the
    clipboard: go on with step 3.
 3. Twinmotion opens the scene with the export **folder** on the clipboard. In Twinmotion choose
-   **File ▸ Export to Datasmith file ▸ Standard**. Click the address bar, paste (**Ctrl+V**), press Enter (you are now inside the folder),
+   **File ▸ Export to Datasmith file ▸ Optimized**. Click the address bar, paste (**Ctrl+V**), press Enter (you are now inside the folder),
    type the project name as the file name, **Save**.
 4. Wait. WebShip sees the export finish, checks it (missing files, huge meshes, decals, glass), creates the Unreal
    project, compiles it (a few minutes the first time), imports the scene into `/Game/Maps/<Name>` and opens the
@@ -264,12 +264,12 @@ free. When it may not fit, a window names the heaviest groups (often trees) and 
 hide those groups in Twinmotion (hidden objects are not exported), save, then export and import again. The amount is a
 rough estimate. If you answer Yes and memory runs out, Unreal closes and the import is lost.
 
-**While Twinmotion exports.** The driver operates Twinmotion's own **File ▸ Export to Datasmith file ▸ Standard** for
+**While Twinmotion exports.** The driver operates Twinmotion's own **File ▸ Export to Datasmith file ▸ Optimized** for
 you: **it moves the mouse and types**. Leave mouse and keyboard alone for a few minutes, and do not use another
 program on top of Twinmotion. The original `.tm` is never opened: the driver works on a copy.
 
 **If a step fails** (Twinmotion shows a window the driver does not know, or the interface changed), the driver does not
-give up: it asks **you** to click **File ▸ Export to Datasmith file ▸ Standard** yourself, fills in the Save dialog,
+give up: it asks **you** to click **File ▸ Export to Datasmith file ▸ Optimized** yourself, fills in the Save dialog,
 checks the result and carries on with the import. Its screenshots are in
 `<Project>\WebShip\twinmotion_export\<Name>\_driver`.
 
@@ -279,7 +279,7 @@ From here the preparation is the same as for a project made by the intake (next 
 
 The first tab of the WebShip panel holds the whole way, one card per step. A greyed-out button says what it waits for.
 
-1. **Import the scene.** In Twinmotion 2027.1, export by hand: **File ▸ Export to Datasmith file ▸ Standard**, into a
+1. **Import the scene.** In Twinmotion 2027.1, export by hand: **File ▸ Export to Datasmith file ▸ Optimized**, into a
    folder that contains an empty folder named `Content`. Then press **Import Datasmith file...** and pick the
    `.udatasmith`.
 2. **Best-quality area.** Full detail, collision and sharp lightmaps are kept inside this area; around it, objects are
@@ -1447,7 +1447,7 @@ These run with the engine's Python (`<Engine>\Binaries\ThirdParty\Python3\3.13\W
 | The audit fails with "Fix in the source" | Open `bake_audit.md`, section **Fix in the source**. Mirrored object: mirror it properly in the source. Broken mesh: clean or remodel it. Import again, then `-Step all -From plan` |
 | Unreal stops with "Plugin Fab failed to load" | The Epic Games Launcher updated Fab apart from the engine. In the Launcher: Unreal Engine ▸ Library ▸ 5.9 ▸ the arrow ▸ **Verify**, then update. Projects from the WebXR template have Fab turned off and open anyway. `Install-WebShip.ps1` warns about the mismatch |
 | The WebXR tile is missing in New Project | Restart Unreal. Run `Install-WebShip.ps1` again (administrator PowerShell). Check that the folder `<Engine>\..\Templates\TP_WebXR_BP` exists |
-| The Twinmotion export stops on a window it does not know | Open the driver's screenshots in `<out>\_driver`. `driver.py probe` lists the windows Twinmotion shows. Use assisted mode: `--assisted`, or `--fallback-assisted` (the import menu entries already do), then click **File ▸ Export to Datasmith file ▸ Standard** yourself |
+| The Twinmotion export stops on a window it does not know | Open the driver's screenshots in `<out>\_driver`. `driver.py probe` lists the windows Twinmotion shows. Use assisted mode: `--assisted`, or `--fallback-assisted` (the import menu entries already do), then click **File ▸ Export to Datasmith file ▸ Optimized** yourself |
 | A batch project failed | Open `report.html` of the batch (`<data_root>\jobs\<batch>`): it names the stage and the reason; the stage's log is in the project's `logs` folder. Fix the cause, then run the same command again: it resumes at the failed stage |
 | Ceilings or rooms black after a bake | The lights are **Movable**, or no light reaches inside: make them Static or Stationary and bake again |
 | Black or patchy after the audit regenerated lightmap UVs | The old bake no longer fits: bake again, then export again |

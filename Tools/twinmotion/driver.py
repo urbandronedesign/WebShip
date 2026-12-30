@@ -1186,7 +1186,7 @@ def _assisted(run: Run, name: str, attach: bool) -> Path:
         run_steps(run, ("open",), only_waits=True)
     target = str(run.export_file)
     run.be.set_clipboard(target)
-    msg = ("Twinmotion export (WebShip):\n\nIf Twinmotion shows \"Missing files\", press OK there first.\nThen: File > Export to Datasmith file > Standard.\n"
+    msg = ("Twinmotion export (WebShip):\n\nIf Twinmotion shows \"Missing files\", press OK there first.\nThen: File > Export to Datasmith file > Optimized.\n"
            f"The Save window is filled in by WebShip (the path is also on the clipboard: Ctrl+V):\n{target}\n\n"
            "WebShip carries on alone once the export is written.")
     run.be.notify("WebShip: export from Twinmotion", msg)

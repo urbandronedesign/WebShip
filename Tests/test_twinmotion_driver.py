@@ -219,7 +219,7 @@ class Fake:
             self.home_visible = False
         elif self._has("main") and not self._has("menu") and self._near(x, y, 16, 35):
             self._add("menu", "", (8, 40, 400, 700))
-        elif self._has("sub") and self._near(x, y, 247, 331):
+        elif self._has("sub") and self._near(x, y, 247, 356):          # Optimized; Standard is 25 px higher
             self._remove("sub")
             self._remove("menu")
             self.save = self._add("save", "Export to Datasmith", (500, 300, 1300, 900), cls="#32770")
@@ -287,7 +287,7 @@ class Fake:
     def notify(self, title, text):
         self.notified.append(text)
         if self.opt.get("operator"):
-            # the person: File > Export > Standard by hand (no driver input), then presses Save once it is filled
+            # the person: File > Export > Optimized by hand (no driver input), then presses Save once it is filled
             def open_save():
                 self.save = self._add("save", "Export to Datasmith", (500, 300, 1300, 900), cls="#32770")
                 self.at(5, lambda: self.texts.get(self.save + 1) and self._press_save())
@@ -327,7 +327,7 @@ def test_profiles():
     check("same step ids in all", all(ids == [s["id"] for s in p["steps"]] for p in profs.values()))
     p27 = {s["id"]: s for s in profs["2027.1"]["steps"]}
     crops = {}
-    for sid in ("close_home", "file_menu", "export_item", "standard"):
+    for sid in ("close_home", "file_menu", "export_item", "submenu", "optimized"):
         v = p27[sid].get("verify") or {}
         path = driver.PROFILES / str(v.get("crop"))
         if path.is_file():
@@ -336,9 +336,9 @@ def test_profiles():
               and list(crops[sid][:2]) == v["box"] and v["tolerance"] < 13)
     close = [(a, b) for a in crops for b in crops if a < b
              and driver.pngio.mean_abs_diff(crops[a][2], crops[b][2]) <= p27[a]["verify"]["tolerance"]]
-    check("2027.1: no crop passes for another", len(crops) == 4 and not close, str(close))
-    check("spike sequence in order", ids.index("file_menu") < ids.index("export_item") < ids.index("standard")
-          < ids.index("save") < ids.index("export_done"))
+    check("2027.1: no crop passes for another", len(crops) == 5 and not close, str(close))
+    check("spike sequence in order", ids.index("file_menu") < ids.index("export_item") < ids.index("submenu")
+          < ids.index("optimized") < ids.index("save") < ids.index("export_done"))
     bad = json.loads(json.dumps(profs["2025.2"]))
     bad["launch_args"] = "-OpenProject"
     bad["steps"][0]["action"] = "teleport"
@@ -403,7 +403,7 @@ def test_happy_path():
         check("happy: not assisted", res["assisted"] is False)
         seq = clicks(fake)
         expect = [("click", 1060, 791), ("maximize", "main"), ("click", 1859, 93), ("click", 16, 35),
-                  ("click", 247, 331), ("set_text", str(out / "mini.udatasmith")), ("command", 1)]
+                  ("click", 247, 356), ("set_text", str(out / "mini.udatasmith")), ("command", 1)]
         check("happy: actions in the spike's order", seq == expect, str(seq))
         check("happy: no stray click", not fake.stray, str(fake.stray))
         check("happy: Home panel closed", not fake.home_visible)

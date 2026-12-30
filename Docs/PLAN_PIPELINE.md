@@ -119,7 +119,7 @@ Twinmotion has no API, so the driver **operates Twinmotion's own exporter** and 
 | 1 | Open the project | `TwinmotionCookedEditor-Win64-Shipping.exe -OpenProject="<tm>"` | Log: `CProjectManager::tryToOpenProject() Project file successfully opened` (3.5 min for Serre) |
 | 2 | Pop-ups while opening | window list by process (`UnrealWindow` titles: `Missing image file dialog`, `Progress dialog (Loading)`, `Message box dialog`) + a real click on the anchored button | Posted (`PostMessage`) clicks are **ignored** by Slate: real input needed |
 | 3 | Home panel over the scene | real click on its close button | "Show on startup" can be turned off once per account |
-| 4 | File ▸ Export to Datasmith file ▸ **Standard** | real mouse path with hover dwell (menus open on hover; a direct jump closes the submenu) | Menu items are Slate: invisible to UI Automation, positions from anchors |
+| 4 | File ▸ Export to Datasmith file ▸ **Optimized** (Standard until 2026-12-30) | real mouse path with hover dwell (menus open on hover; a direct jump closes the submenu) | Menu items are Slate: invisible to UI Automation, positions from anchors |
 | 5 | Windows *Save* dialog (`#32770` "Export to Datasmith") | `WM_SETTEXT` on the `Edit` (ID 1001, inside the file-name ComboBox) + `WM_COMMAND IDOK` | Pure messages: no focus, no mouse |
 | 6 | Target folder rule | the folder must look like a UE project root: **create `<out>\Content` first** | Otherwise a WARNING "select the root folder of your Unreal Engine project" |
 | 7 | Export runs | `Progress dialog (Export to Datasmith)` window, then gone | 5 min for Serre: 8.1 MB `.udatasmith`, 2.2 GB `_Assets`, 1.5 GB `Content` |

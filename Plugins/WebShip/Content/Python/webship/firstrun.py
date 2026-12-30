@@ -81,7 +81,7 @@ def on_startup() -> bool:
         menu.open_panel()
     except Exception as e:  # noqa: BLE001 - the welcome must never block the editor
         unreal.log_warning(f"WebShip: panel not opened at first run ({e!r})")
-    _say("info", "New WebXR project. Export your scene from Twinmotion (File > Export to Datasmith file > Standard), "
+    _say("info", "New WebXR project. Export your scene from Twinmotion (File > Export to Datasmith file > Optimized), "
                  "then press Import Datasmith file on the WebShip panel's Start tab and follow its steps. A Blender "
                  "scene: WebShip > Setup > Import Blender scene into this project.")
     return True

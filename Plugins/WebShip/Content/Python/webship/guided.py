@@ -27,7 +27,7 @@ def rows(f: dict) -> dict:
     out = {}
     out["Import"] = (("ok", f"{i.get('name') or i['map'].rsplit('/', 1)[-1]}, imported {i.get('imported', '')}".rstrip(", "))
                      if f["imported"] else
-                     ("warn", "Export the scene from Twinmotion (File > Export to Datasmith file > Standard), then "
+                     ("warn", "Export the scene from Twinmotion (File > Export to Datasmith file > Optimized), then "
                               "pick its .udatasmith file here."))
     if not f["imported"]:
         out["Area"] = ("unknown", IMPORT_FIRST)

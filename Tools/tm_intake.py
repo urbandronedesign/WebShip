@@ -5,7 +5,7 @@
 What happens:
   1. Reads the .tm (Twinmotion version, date). Without a .tm: the project open in the running Twinmotion.
   2. Opens it in Twinmotion and copies the export file path to the clipboard. The ONE manual action:
-     in Twinmotion, File > Export to Datasmith file (Standard), go into the folder on the clipboard, Save.
+     in Twinmotion, File > Export to Datasmith file (Optimized), go into the folder on the clipboard, Save.
      (Twinmotion has no command line or scripting: its own exporter must run in its window.)
   3. Waits for the export to finish (the folder stops changing).
   4. Creates <projects>\\<Name> (C++ project, WebShip + Datasmith editor-only, baked lighting, Quest profile) and
@@ -147,7 +147,7 @@ class SkpImportWatch:
             say("")
             say("=" * 78)
             say(" Import looks finished. Step 2 in Twinmotion (clipboard now holds the export folder):")
-            say("   File > Export to Datasmith file  (Standard)")
+            say("   File > Export to Datasmith file  (Optimized)")
             say("   paste the folder in the address bar (Ctrl+V, Enter) to go INSIDE it,")
             say(f"   file name: {self.name}, Save.   ({self.export_dir})")
             say("=" * 78)
@@ -271,7 +271,7 @@ def main(argv: list[str] | None = None) -> int:
         say("")
         say("=" * 78)
         say(" In Twinmotion (your project). ONE action, then WebShip continues alone:")
-        say("   File > Export to Datasmith file  (Standard)")
+        say("   File > Export to Datasmith file  (Optimized)")
         say("   In the window: paste the folder in the address bar (Ctrl+V, Enter) to go INSIDE it,")
         say(f"   file name: {name}, Save.   (clipboard: {export_dir})")
         say("=" * 78)
@@ -332,7 +332,7 @@ def main_skp(args) -> int:
     say("   new project (any template, e.g. empty), then Import (File > Import, or the Import panel)")
     say("   paste the path in the file name (Ctrl+V), Open; keep the default options, Import.")
     say(" WebShip watches Twinmotion's log and gives you step 2 (export) when the import is done.")
-    say(f" (If it doesn't: step 2 = File > Export to Datasmith file, Standard, into {export_dir}, name {name}.)")
+    say(f" (If it doesn't: step 2 = File > Export to Datasmith file, Optimized, into {export_dir}, name {name}.)")
     say("=" * 78)
     watch = SkpImportWatch(skp, export_dir, name, launched_at)
     udatasmith = wait_for_export(export_dir, started, tick=watch)

@@ -4,6 +4,15 @@ Read this first when resuming; it is loaded in every session, so keep it short (
 move an entry to [HANDOFF_ARCHIVE.md](HANDOFF_ARCHIVE.md) once it is no longer needed to start work. The archive holds
 the history, the measurements and the engine facts already researched: **search it before researching again.**
 
+## 0.6.10 released, installed here, full gallery run passed, 2026-12-30
+
+Release `v0.6.10-ue5.9.0`; 0.6.9 plugin and template kept in `E:\WebShipData\release\pc_backup_before_0.6.10`. On this PC copy only the
+plugin and the template from a release: the full installer run from an unzipped release repoints `machine.json` to it.
+Full run on `G4_galerie_students.tm` with the installed 0.6.10, scripts started the way the panel does: Twinmotion export and
+import 1 min 46 s, Prepare with a Production bake 10 min 23 s (materials 4.2), web export 3 min 46 s; every step PASS, lamps at 25,
+0.0 % pure white, 46.4 MB site. Not covered: the panel's own buttons and questions, the headset, Serre.
+After the release: `prepare.ps1` also starts with `powershell -File` (the panel was not affected).
+
 ## Twinmotion lamps no longer burn out, 2026-12-30 (0.6.10)
 
 Twinmotion exports lamps in real lumens (gallery: 750) beside a 100,000 lux sun; WebShip's sun is 3.14 lux and the lamps were

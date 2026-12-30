@@ -4,7 +4,7 @@ Read this first when resuming; it is loaded in every session, so keep it short (
 move an entry to [HANDOFF_ARCHIVE.md](HANDOFF_ARCHIVE.md) once it is no longer needed to start work. The archive holds
 the history, the measurements and the engine facts already researched: **search it before researching again.**
 
-## Install scripts: five more faults fixed, 2026-12-30 (not released)
+## Install scripts: five more faults fixed, 2026-12-30 (0.6.11)
 
 - `Get-WebShip.ps1` downloads, checks and unpacks first, then swaps the folders; a failed download, a damaged file or a folder in
   use leaves the old toolkit as it was. It works from inside the toolkit folder, and without `-Dest` goes to `machine.json`'s

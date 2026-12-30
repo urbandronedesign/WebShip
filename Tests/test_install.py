@@ -406,7 +406,7 @@ def test_update_keeps_machine():
             check("Get-WebShip.ps1 without -Dest updates the toolkit in use (machine.json)", version_in(there) == "0.6.8" and version_in(own) == "0.6.6", out[:300])
             check("and the installer it starts keeps the build node a build node", "role=BuildNode" in out, out[:600])
             for what, root in (("machine.json names no folder", None), ("machine.json names a folder that is gone", "Q:\\gone\\WebShip")):
-                shutil.rmtree(own)
+                shutil.rmtree(own.parent)         # the toolkit set aside before too: its name holds the time to the second
                 make_toolkit(own, "0.6.6", "200")
                 mfile.write_text(json.dumps({"webship_root": root}))
                 code, out = ps(["-Command", web + f"& '{own / 'Tools/install/Get-WebShip.ps1'}' -NoInstall"], env=env)

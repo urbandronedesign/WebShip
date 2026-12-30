@@ -149,6 +149,8 @@ for the editor only, so it never ends up in a packaged build. Someone you send t
   in each project's own `WebShip` folder.
 - **Uninstall from a project:** `install-into-project.ps1 -Project <folder> -Uninstall` (editor closed). It removes
   the link, never your files.
+- **Clean a PC** of old installs and projects: `Tools\install\Clean-WebShip.ps1` from an administrator PowerShell. It lists what
+  it found and deletes only what you choose, for good.
 
 ## 3. WebShip in the Unreal editor
 

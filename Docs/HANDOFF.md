@@ -4,6 +4,13 @@ Read this first when resuming; it is loaded in every session, so keep it short (
 move an entry to [HANDOFF_ARCHIVE.md](HANDOFF_ARCHIVE.md) once it is no longer needed to start work. The archive holds
 the history, the measurements and the engine facts already researched: **search it before researching again.**
 
+## Clean-up script for the school PCs, 2026-12-30 (not released yet)
+
+`Tools/install/Clean-WebShip.ps1` works alone: lists old installs, projects, Twinmotion exports and the install in use, deletes what is
+chosen after typing DELETE (INSTALL.md section 7). "Made by WebShip" = `WebShip/template.json`; a project with only an `intake.json` source goes by
+number only. `Tests/test_clean.py` runs it on a stand-in PC (`WEBSHIP_CLEAN_ROOT`): links never followed, a folder in use stays whole.
+On this PC run in list mode only. Not tested: a real administrator run on a school PC, other accounts' folders, a network drive.
+
 ## Student scene checked, full run passed, 2026-12-30
 
 Students get one link: release `g4-gallery-scene-1` (`G4_gallery.zip`, and since today `Guide_etudiants_WebShip.pdf`; the page and the

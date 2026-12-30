@@ -277,8 +277,24 @@ From a project, with its editor closed:
 C:\WebShip\Tools\install-into-project.ps1 -Project D:\UnrealProjects\MyProject -Uninstall
 ```
 
-This removes the link and the `.uproject` entry, never the plugin's files. Then delete `C:\WebShip`,
-`%LOCALAPPDATA%\WebShip` and `C:\Program Files\WebShip`. A project that ran a GPU bake also has a `Plugins\GPULightmass` link (WebShip's fixed GPU
+This removes the link and the `.uproject` entry, never the plugin's files.
+
+**Clean a PC: old installs, projects, or all of WebShip.** Copy `Tools\install\Clean-WebShip.ps1` to the PC (it works alone), close
+Unreal, Twinmotion and Blender, and run it from an **administrator** PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\Clean-WebShip.ps1                              # list, choose, type DELETE
+powershell -ExecutionPolicy Bypass -File .\Clean-WebShip.ps1 -ListOnly -Look D:\Students  # only look, in one more folder
+```
+
+It lists what it found with size and date, then asks: numbers (`1,3-5`), `old` (toolkits an update set aside, unfinished downloads,
+the plugin in an engine no longer used), `projects` (made from the WebShip template), `exports` (Twinmotion exports) or `install` (the
+WebShip in use, to start again from nothing). **Deleting is final: students' work included.** A project WebShip only imported a scene
+into goes by number only. It never deletes git checkouts, network folders, the shared data folder, or Unreal, Twinmotion,
+Blender and the other programs. For many PCs, without questions: `-Select old,projects -OlderThanDays 30 -Yes`.
+
+By hand, instead of `install`: delete `C:\WebShip`, `%LOCALAPPDATA%\WebShip`, `C:\Program Files\WebShip`, `C:\ProgramData\WebShip` and, in
+the engine, `Plugins\Marketplace\WebShip` and `Templates\TP_WebXR_BP`. A project that ran a GPU bake also has a `Plugins\GPULightmass` link (WebShip's fixed GPU
 baker); remove it with `cmd /c rmdir "D:\UnrealProjects\MyProject\Plugins\GPULightmass"`.
 
 ## 8. If something goes wrong

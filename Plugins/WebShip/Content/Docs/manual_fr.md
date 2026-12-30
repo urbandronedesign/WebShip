@@ -158,6 +158,8 @@ destinataire installe WebShip lui aussi.
   rien refaire ; leurs réglages et exports restent dans le dossier `WebShip` de chaque projet.
 - **Désinstaller d'un projet :** `install-into-project.ps1 -Project <dossier> -Uninstall` (éditeur fermé). Seul le
   lien est supprimé, jamais vos fichiers.
+- **Nettoyer un PC** (anciennes installations, projets) : `Tools\install\Clean-WebShip.ps1` dans un PowerShell administrateur. Il
+  affiche ce qu'il a trouvé et ne supprime que ce que vous choisissez, définitivement.
 
 ## 3. WebShip dans l'éditeur Unreal
 

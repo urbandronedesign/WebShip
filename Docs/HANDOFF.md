@@ -12,7 +12,8 @@ Downloaded alone, the .cmd takes its scripts from the **latest release's assets*
 `make_release.py` writes beside the zips (`SETUP_FILES`), or the link in INSTALL.md breaks. `Tests/test_setup_window.py` runs the real window off
 the screen on the stand-in PC. Opened for real here (administrator question
 answered, list right, nothing removed). Not tested: a real removal and install through the window, a school PC.
-Release `v0.6.13-ue5.9.0` published: packaged plugin loaded in Unreal, public .cmd and toolkit download checked. The engine on this PC still has 0.6.12.
+Release `v0.6.13-ue5.9.0` published: packaged plugin loaded in Unreal, public .cmd and toolkit download checked. Installed in the engine
+on this PC (plugin and template only, loaded in Unreal); 0.6.12 is kept in `E:\WebShipData\release\pc_backup_before_0.6.13`.
 
 ## Clean-up script for the school PCs, 2026-12-30 (0.6.12)
 

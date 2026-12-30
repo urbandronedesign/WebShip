@@ -137,6 +137,7 @@ The first deployment takes 1–2 minutes. Follow it in the repo's **Actions** ta
 ## 6. Open it
 
 - **Desktop:** open the URL in Chrome / Edge / Firefox. Walk with WASD and the mouse. F picks up, V opens the menu.
+- **Phone or tablet:** open the same URL. Circle = walk, drag = look, tap the floor = go there, **Menu** button.
 - **Quest 3:**
   1. In the headset, open the **Browser** and type the URL. A QR code or a bookmark helps; you can also send the
      link from the phone app.

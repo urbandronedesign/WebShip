@@ -4,6 +4,15 @@ Read this first when resuming; it is loaded in every session, so keep it short (
 move an entry to [HANDOFF_ARCHIVE.md](HANDOFF_ARCHIVE.md) once it is no longer needed to start work. The archive holds
 the history, the measurements and the engine facts already researched: **search it before researching again.**
 
+## Phones and tablets: the page can be walked without VR, 2026-12-30 (not released)
+
+A tap used to ask for a mouse capture phones don't have, and walking needed a keyboard. New `viewer/touch.js`: circle = walk, drag =
+look, tap = go there / pick up, buttons Start point, Menu, Put down; menu fitted to the screen (`variants.dock`). Also fixed: the
+white dot in the middle swallowed a mouse click exactly on it. Check: `Tools/three/tests/visual/touch_session.mjs` (20 s; server shared
+with `xr_session.mjs` in `serve_export.mjs`), PASS on G4_galerie, its packaged site and Vol3. **Not tested: a real phone, Safari on
+iPhone / iPad**, memory and frame rate there. Published sites need packaging again (no new export).
+`Docs/WORKFLOW.html`: schematic of the whole workflow with what is done per step (a snapshot of 2026-12-30).
+
 ## VR menu on the left hand, hand tracking checked, 2026-12-30 (not released)
 
 Hand tracking was already in the export, but nothing tested it and **the hands were drawn black** (lit materials, a baked scene has

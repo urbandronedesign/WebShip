@@ -37,6 +37,7 @@ import { foliageTier, grassThinOptions } from './grass_thin.js';
 import { createOverdraw, overdrawMode, drawSplit } from './overdraw.js';
 import { createTour } from './tour.js';
 import { menuHint } from './menu_hint.js';
+import { createTouch, dragLook, viewFov } from './touch.js';
 import { loadCredits, creditsPage } from './credits.js';
 import { backdropParams, makeBackdrop, syncBackdrop, BACKDROP_RES } from './backdrop.js';
 import { createQuality, chooseTier } from './quality.js';
@@ -140,7 +141,7 @@ document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x15171a);
-const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.05, 2000);
+const camera = new THREE.PerspectiveCamera(viewFov(innerWidth / innerHeight), innerWidth / innerHeight, 0.05, 2000);
 // blended draws far to near by world distance (transparency.js); ?glass=old keeps three's NDC-z order
 if (!WGPU && !GLASS_OPTS.old) renderer.setTransparentSort(transparentSortFor(camera, THREE));
 // the visitor: on the desktop the rig stays at the origin (camera = world); in WebXR it is the floor under the
@@ -212,12 +213,16 @@ function screenRay(e) {
 }
 function deskGrab() {
   if (!grab) return;
-  if (deskHeld) { grab.drop(deskHeld, new THREE.Vector3()); flash(`dropped ${deskHeld.obj.name}`); deskHeld = null; return; }
+  if (deskHeld) { grab.drop(deskHeld, new THREE.Vector3()); flash(`dropped ${deskHeld.obj.name}`); deskHeld = null; if (touch) touch.setHolding(false); return; }
   const it = grab.byRay(screenRay(), 3);
   if (!it) { flash('nothing to pick up here (F aims at the screen centre, 3 m)'); return; }
+  take(it);
+}
+function take(it) {
   grab.pick(it, deskHolder);
   deskHeld = it;
-  flash(`holding ${it.obj.name} (F to drop)`);
+  if (touch) touch.setHolding(true);
+  flash(`holding ${it.obj.name}${touch && touch.active ? '' : ' (F to drop)'}`);
 }
 
 function setView(v) {
@@ -275,6 +280,7 @@ renderer.domElement.addEventListener('pointermove', e => {
   if (variants && variants.visible()) variants.hover('mouse', variants.hit(screenRay(e)));
 });
 renderer.domElement.addEventListener('click', e => {
+  if (touch && touch.handled) return;              // a finger: touchTap below
   if (variants && variants.visible()) {
     const b = variants.hit(screenRay(e));
     if (b) { variants.press(b); return; }
@@ -282,13 +288,52 @@ renderer.domElement.addEventListener('click', e => {
   if (mode === 'walk' && !look.isLocked) look.lock();
 });
 renderer.domElement.addEventListener('dblclick', e => {
-  if (mode !== 'orbit' || !walker) return;
+  if (mode !== 'orbit' || !walker || (touch && touch.handled)) return;
   const ndc = new THREE.Vector2(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
   const ray = new THREE.Raycaster(); ray.setFromCamera(ndc, camera);
   if (teleport(ray)) setMode('walk');
 });
 addEventListener('resize', () => {
-  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight);
+  camera.aspect = innerWidth / innerHeight; camera.fov = viewFov(camera.aspect); camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight);
+});
+
+// ---- phones and tablets (touch.js): stick = walk, drag = look, tap = menu button, object or floor
+const COARSE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+const lookEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+function touchTap(e) {
+  if (variants && variants.visible()) {
+    const at = variants.rayAt(screenRay(e));
+    if (!at) variants.toggle(camera, false);           // beside the menu: closed
+    else if (at.region) variants.press(at.region);
+    return;
+  }
+  const ray = screenRay(e);
+  if (grab && !deskHeld) {
+    const it = grab.byRay(ray, 3), p = new THREE.Vector3();
+    ray.firstHitOnly = true;
+    const wall = it && ray.intersectObject(collider, false)[0];
+    // not through a wall; the object may be part of the collision itself, hence its own size
+    if (it && ray.ray.intersectBox(it.box, p) && (!wall || p.distanceTo(ray.ray.origin) < wall.distance + 0.05)) { take(it); return; }
+  }
+  const t = teleportTarget(ray, collider);
+  if (t.point) { teleport(ray); return; }
+  flash(/^not walkable|^nothing hit/.test(t.reason) ? 'Tap the floor to go there' : `Can't go there: ${t.reason}`);
+}
+const touch = NATIVE ? null : createTouch({
+  el: renderer.domElement, canLock: 'requestPointerLock' in renderer.domElement,
+  coarse: COARSE && !/OculusBrowser|Quest/i.test(UA),   // a headset's page has ENTER VR; a touch still brings the controls up
+  on: {
+    ready: () => !!walker && !!window.__ready && mode === 'walk' && !renderer.xr?.isPresenting,
+    look(dx, dy) {
+      lookEuler.setFromQuaternion(camera.quaternion);
+      const n = dragLook(lookEuler.y, lookEuler.x, dx, dy, camera.fov, innerHeight);
+      camera.quaternion.setFromEuler(lookEuler.set(n.pitch, n.yaw, 0));
+    },
+    tap: touchTap,
+    menu: () => variants && variants.toggle(camera),
+    start: () => resetToStart(),
+    putDown: () => deskHeld && deskGrab(),
+  },
 });
 
 function setMode(m) {
@@ -312,6 +357,9 @@ function teleport(ray) {
   marker.position.copy(t.point); marker.visible = true;
   return true;
 }
+
+// a phone's photo: the shape of its screen, and a size its memory can take (the desktop's 4K needs about 300 MB)
+function touchPhotoSize() { const k = 1920 / Math.max(innerWidth, innerHeight); return [Math.round(innerWidth * k), Math.round(innerHeight * k)]; }
 
 function resetToStart() {
   walker.placeOnFloor(startPos);
@@ -348,6 +396,7 @@ function inputMove(dt) {
   if (keys.KeyS) move.addScaledVector(fwd, -speed);
   if (keys.KeyD) move.addScaledVector(side, speed);
   if (keys.KeyA) move.addScaledVector(side, -speed);
+  if (touch) move.addScaledVector(fwd, touch.vec.y * WALK * dt).addScaledVector(side, touch.vec.x * WALK * dt);
   return move;
 }
 
@@ -1101,7 +1150,7 @@ async function main() {
                       'WEBXR NEEDS HTTPS': 'VR needs an https:// link', 'VR NOT ALLOWED': 'VR was blocked: allow it in the browser', 'WEBXR NOT AVAILABLE': 'VR: open this page in the Quest Browser' };
     new MutationObserver(() => {
       const t = vrTexts[vrb.textContent.trim()];
-      if (t) { vrb.textContent = t; vrb.title = 'This browser has no VR headset. On a Meta Quest, open the same link in the Browser app and press ENTER VR.'; }
+      if (t) { vrb.textContent = t; vrb.classList.add('novr'); vrb.title = 'This browser has no VR headset. On a Meta Quest, open the same link in the Browser app and press ENTER VR.'; }
     }).observe(vrb, { childList: true, characterData: true, subtree: true });
     }
     renderer.xr.addEventListener('sessionstart', () => {
@@ -1157,7 +1206,7 @@ async function main() {
   }
   if (SSR_OPTS.on && visual) ssr = createSSR({ renderer, scene, camera, half: SSR_OPTS.half, look: LOOK });
   if (ssr && renderer.xr) renderer.xr.addEventListener('sessionend', () => ssr.invalidate());   // the history is the desktop view's
-  photo = createPhoto({ THREE, renderer, scene, camera, flash, webgpu: !!WGPU, look: LOOK, around: (fn, vr) => (vr && xr ? xr.hidden(fn) : ssr && !vr ? ssr.withOn(fn) : fn()), sceneName: () => String(info.map || '').split('/').pop().replace(/\.[^.]*$/, ''), pose: currentPose });
+  photo = createPhoto({ get size() { return touch && touch.active ? touchPhotoSize() : null; }, THREE, renderer, scene, camera, flash, webgpu: !!WGPU, look: LOOK, around: (fn, vr) => (vr && xr ? xr.hidden(fn) : ssr && !vr ? ssr.withOn(fn) : fn()), sceneName: () => String(info.map || '').split('/').pop().replace(/\.[^.]*$/, ''), pose: currentPose });
   if (variants) variants.setPage('photo', { tab: 'Photo', title: 'Photo', cols: 1,
     items: () => [{ id: 'shot', label: 'Take photo' }], press: () => photo.request(), status: () => photo.state.status || (renderer.xr.isPresenting ? `Saves what you see (${VR_SIZE[0]} x ${VR_SIZE[1]}) and shows a link to this view as a QR code.` : 'Saves what you see as a PNG and shows a link to this view as a QR code (key K).'),
     picture: { canvas: photo.qr, size: 104, has: () => photo.hasQr() }, onChange: cb => photo.onChange(cb) });
@@ -1227,6 +1276,10 @@ async function main() {
   // rooms on one flat for a 10 % change of grid, 1 to 32 on one gallery across machines). R is back to start again.
   menuHint({ renderer, menu: variants });      // the first VR session: how to open the menu
   window.__ready = true;
+  if (touch) {
+    if (variants) { touch.setMenu(true, false); variants.onToggle(open => touch.setMenu(true, open)); }
+    if (touch.active) flash('Circle: walk. Drag: look around. Tap the floor: go there.');
+  }
   loading.ready();                                     // fade from black into the start view, help collapsed
 
   // ambient sounds (audio.js, scene/audio/audio.json): after the scene is visible, never awaited (decoding takes its time).
@@ -1290,6 +1343,7 @@ async function main() {
       if (walker.feet().y < b.min[1] - 10) { flash('fell out of the model: back to start'); resetToStart(); }
       walker.eye(camera.position);
     } else orbit.update();
+    if (touch && touch.active && variants && variants.visible()) variants.dock(camera, innerHeight);
     if (veg) veg.update(camera.getWorldPosition(vegEye), shadowState(renderer.shadowMap));
     if (sunNear) updateSunNear(camera);
     if (overdraw) {

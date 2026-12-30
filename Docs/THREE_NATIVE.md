@@ -106,7 +106,8 @@ are the web page's (THREE_VIEWER.md section 3); leaving VR (the Meta button ▸ 
 
 ## 7. Same as the web page: what, what can differ, how it is checked
 
-**Native mode** (`globalThis.WS_NATIVE`, set by the bundle; `viewer/native.js`) changes only what cannot be the same:
+**Native mode** (`globalThis.WS_NATIVE`, set by the bundle; `viewer/native.js`) changes only what cannot be the same (and leaves out
+the page's touch controls, `touch.js`: the app draws no page):
 
 | Difference | Why it cannot be avoided |
 | --- | --- |

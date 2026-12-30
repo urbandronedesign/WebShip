@@ -2,13 +2,14 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>WebShip viewer</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%233b82f6'/%3E%3Cpath d='M7 21l9-12 9 12z' fill='white'/%3E%3C/svg%3E">
 <style>
   :root { color-scheme: dark; }
   html, body { margin: 0; height: 100%; background: #15171a; color: #e8e8e8; font: 13px/1.4 system-ui, sans-serif; overflow: hidden; }
   canvas { display: block; }
+  body > canvas { touch-action: none; }
   #hud { position: fixed; top: 10px; left: 10px; background: rgba(0,0,0,.6); padding: 8px 10px; border-radius: 6px; max-width: 360px; pointer-events: none; }
   #perf { position: fixed; top: 52px; right: 10px; background: rgba(0,0,0,.6); padding: 8px 10px; border-radius: 6px; pointer-events: none; display: none; }
   body.debug #perf { display: block; }
@@ -49,7 +50,27 @@
   #qrbox canvas { display: block; width: 240px; height: 240px; image-rendering: pixelated; }
   #qrbox span { display: block; font-size: 11px; word-break: break-all; margin-top: 4px; }
   #qrbox b { display: block; margin-bottom: 4px; }
-  #cross { position: fixed; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px; border-radius: 50%; background: #fff; opacity: .7; display: none; }
+  #cross { position: fixed; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px; border-radius: 50%; background: #fff; opacity: .7; display: none; pointer-events: none; }
+  /* phones and tablets (touch.js): body.touch while the controls are on */
+  #touch { display: none; }
+  body.touch { position: fixed; inset: 0; overscroll-behavior: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+  body.touch:not(.loading) #touch { display: block; }
+  #touch .stick { position: fixed; z-index: 20; left: calc(18px + env(safe-area-inset-left)); bottom: calc(22px + env(safe-area-inset-bottom)); width: 124px; height: 124px;
+                  box-sizing: border-box; border-radius: 50%; background: rgba(0,0,0,.38); border: 2px solid rgba(255,255,255,.7); touch-action: none; }
+  #touch .stick i { position: absolute; left: 50%; top: 50%; width: 52px; height: 52px; margin: -26px; border-radius: 50%; background: rgba(255,255,255,.85); pointer-events: none; }
+  #touch .btns { position: fixed; z-index: 20; right: calc(14px + env(safe-area-inset-right)); bottom: calc(22px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 10px; }
+  #touch button { font: 600 15px/1 system-ui, sans-serif; min-height: 48px; min-width: 104px; padding: 0 14px; color: #fff; background: rgba(0,0,0,.72);
+                  border: 1px solid rgba(255,255,255,.6); border-radius: 10px; touch-action: manipulation; }
+  #touch button[hidden] { display: none; }
+  #touch button[data-a="menu"] { background: #2563eb; }
+  body.menu-open #touch, body.touch.menu-open #help { display: none !important; }
+  body.touch #cross, body.touch #VRButton.novr { display: none !important; }
+  body.touch #help { z-index: 21; top: calc(10px + env(safe-area-inset-top)); left: calc(10px + env(safe-area-inset-left)); bottom: auto; max-width: min(340px, calc(100vw - 40px)); max-height: 60vh; overflow: auto; font-size: 15px; }
+  body.touch #help summary { min-height: 40px; line-height: 40px; }
+  #help .fingers, body.touch #help .keys, body.touch #help .debug, body.touch #tourStops kbd { display: none; }
+  body.touch #help .fingers { display: block; }
+  body.touch #tourStops button { min-height: 40px; padding: 4px 12px; }
+  body.touch #toast { top: calc(68px + env(safe-area-inset-top)); bottom: auto; width: max-content; box-sizing: border-box; pointer-events: none; }
 </style>
 <script type="importmap">
 { "imports": {
@@ -76,12 +97,15 @@
 <div id="toast" role="status" aria-live="polite"></div>
 <details id="help" open>
   <summary>Controls (?)</summary>
-  <div>
+  <div class="fingers">
+    <b>Circle</b>: walk, push further to go faster<br><b>Drag</b>: look around<br><b>Tap the floor</b>: go there<br><b>Tap an object</b> that can be moved: pick it up
+  </div>
+  <div class="keys">
     <kbd>click</kbd> look around &nbsp; <kbd>WASD</kbd> move &nbsp; <kbd>Shift</kbd> run &nbsp; <kbd>E</kbd> go to where you look &nbsp; <kbd>R</kbd> back to start<br>
     <kbd>F</kbd> pick up / put down &nbsp; <kbd>T</kbd> put everything back &nbsp; <kbd>V</kbd> options (materials) &nbsp; <kbd>K</kbd> photo &nbsp; <kbd>X</kbd> sound on/off &nbsp; <b>ENTER VR</b>: in a headset
   </div>
   <div id="tourStops" hidden>
-    Tour: <kbd>1</kbd>-<kbd>9</kbd> jump &nbsp; <kbd>N</kbd> next &nbsp; <kbd>P</kbd> previous<br><span></span>
+    Tour<span class="keys">: <kbd>1</kbd>-<kbd>9</kbd> jump &nbsp; <kbd>N</kbd> next &nbsp; <kbd>P</kbd> previous</span><br><span class="stops"></span>
   </div>
   <div class="debug">
     <kbd>Tab</kbd> walk / orbit (double-click: go there) &nbsp; <kbd>Space</kbd> jump &nbsp; <kbd>6</kbd> lit scene / collision &nbsp; <kbd>[</kbd> <kbd>]</kbd> exposure<br>

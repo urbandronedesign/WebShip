@@ -81,11 +81,11 @@ test('the app asks for the session features the web page asks for (layers: proje
 test('native mode changes only what it must: every WS_NATIVE branch of main.js is a known one', () => {
   const main = fs.readFileSync(path.join(HERE, '..', 'viewer', 'main.js'), 'utf8');
   // NATIVE in a device test (NATIVE || /Quest/.test(UA)) is redundant with the host's UA; the others are the list in
-  // Docs/THREE_NATIVE.md: transcoder path, UA (Quest 2), no VR button, input-profile paths, offerSession + quit
+  // Docs/THREE_NATIVE.md: transcoder path, UA (Quest 2), no touch controls (no page), no VR button, input-profile paths, offerSession + quit
   const uses = main.split('\n').filter(l => /\bNATIVE\b/.test(l) && !/^\s*\/\//.test(l))
     .map(l => l.trim()).filter(l => !/NATIVE \|\| \/OculusBrowser\|Quest\/i\.test\(UA\)|native: NATIVE,$|native: NATIVE \?|\.\.\.\(NATIVE \? \{ quest: true \}/.test(l));
   const known = ['const NATIVE = !!globalThis.WS_NATIVE;', 'const BASIS_PATH = NATIVE ? NATIVE_PATHS.basis',
-    'const UA = NATIVE ? nativeUa(', 'const vrb = NATIVE ? null : VRButton', 'if (NATIVE && xr) {'];
+    'const UA = NATIVE ? nativeUa(', 'const touch = NATIVE ? null : createTouch', 'const vrb = NATIVE ? null : VRButton', 'if (NATIVE && xr) {'];
   assert.equal(uses.length, known.length, uses.join('\n'));
   uses.forEach((l, i) => assert.ok(l.startsWith(known[i]), l));
 });

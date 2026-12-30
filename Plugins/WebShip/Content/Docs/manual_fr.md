@@ -1220,6 +1220,21 @@ Les visiteurs voient une page épurée avec un petit encadré **Controls (?)**. 
 
 Sur l'écran de chargement, **Open on the Quest** affiche le lien de la page en QR code pour le casque ou un téléphone.
 
+### Sur un téléphone ou une tablette
+
+Le même lien fonctionne sans VR. Les commandes apparaissent d'elles-mêmes :
+
+| Geste | Action |
+| --- | --- |
+| Cercle, en bas à gauche | Marcher ; le pousser plus loin pour aller plus vite |
+| Glisser ailleurs sur l'écran | Regarder autour de soi (aussi en marchant, avec un second doigt) |
+| Toucher le sol | Aller à cet endroit |
+| Toucher un objet déplaçable | Le prendre ; **Put down** (poser) le lâche |
+| **Start point** (départ) | Revenir au départ |
+| **Menu** | Le même menu que sur l'ordinateur ; toucher à côté pour le fermer |
+
+Un site créé avec une version plus ancienne doit être refait avec **Web site folder...** pour avoir ces commandes. Aucun nouvel export n'est nécessaire.
+
 ### Dans le casque
 
 Appuyez sur **ENTER VR** (en haut à droite). Vous démarrez au point de départ, au sol.

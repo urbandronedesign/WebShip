@@ -339,6 +339,22 @@ triangles, fps, position, probes), the debug keys below and the "n/a" options.
 | 1-9, N, P | Guided tour (only when the map has cameras, `tour.json`): jump to stop 1-9, next, previous. In `?debug=1` the digits and P keep their developer meaning above; N still works |
 | G, `,` `.`, H | With `?post=`: effect on / off, strength, show one buffer |
 
+### Phones and tablets (no VR)
+
+`viewer/touch.js`; shown at once when the main pointer is a finger, at the first touch elsewhere (a laptop with a touch screen;
+a mouse click there hides them again). Not on the Quest Browser until a touch.
+
+| Touch | Action |
+| --- | --- |
+| Circle, bottom left | Walk, up to 2.4 m/s at full push; walls stop you as on the desktop |
+| Drag elsewhere | Look; works together with the circle |
+| Tap the floor | Go there (same rules as E) |
+| Tap a grabbable within 3 m | Pick it up; the **Put down** button drops it |
+| **Start point**, **Menu** | As R and V. The menu is fitted to the screen and follows the view; a tap beside it closes it |
+
+A phone held upright gets a higher field of view (up to 95 instead of 75 degrees), and its photo has the screen's shape, 1920 px
+on the long side. Mouse without pointer lock (iPad): drag to look as well.
+
 ### Quest (WebXR)
 
 Press **ENTER VR** (top right). The visitor starts on the floor at the start point, facing the same way as on the
@@ -1334,6 +1350,8 @@ Classroom (`renderCam`, 1280x720, the C3 export, compared with the Cycles render
 - **Vol3 results (desktop, headless):** 281 lightmapped meshes, 41 grabbables (= the APK's 41); Floor 3/3 options,
   Walls 4/4 (3 slots), Sofa 3/4 (Linen n/a); swaps keep the lightmap; a vase lifted 0.5 m and dropped landed in 19
   frames, 3.4 cm above its start; 60 fps (vsync) on the RTX 5090.
+- **Phone and tablet without one:** `node tests/visual/touch_session.mjs <Project | packaged site> [--out <dir>]` (about 20 s): Chrome
+  with a touch screen and no WebXR at three sizes, real touch events with two fingers, plus a PC with a mouse. Not Safari.
 - **VR without a headset:** `node tests/visual/xr_session.mjs <Project | packaged site> [--out <dir>]` (about 35 s) enters VR in headless
   Chrome on a stand-in WebXR device and moves two hands, then controllers: hand models, teleport, lost tracking, the menu on the
   left hand, grab. A screenshot per step. It says nothing about comfort, tracking quality or frame rate.

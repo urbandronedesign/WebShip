@@ -12,6 +12,7 @@
 // light_layers.js), then those of setPage() (Glass, Photo, Sound, Credits; a page with def.first leads).
 import * as THREE from 'three';
 import { PANEL, layoutPanel, grid, wrap, regionAt, nearestRegion, besideHand } from './panel_layout.js';
+import { panelScale } from './touch.js';
 import { createPanelView } from './panel_view.js';
 
 function baseName(path) { return path ? String(path).split('/').pop().split('.').pop() : null; }
@@ -187,6 +188,18 @@ export function createVariants(ctx, data, opts = {}) {
     view.root.updateMatrixWorld(true);
   }
 
+  // phones and tablets: straight ahead and fitted to the screen, every frame. Nearer than the walker's radius (0.3 m), so
+  // no wall gets in front of it
+  const DOCK = 0.25;
+  function dock(camera, heightPx) {
+    if (!isOpen || inVR) return;
+    camera.updateWorldMatrix(true, false);
+    view.root.scale.setScalar(panelScale({ fov: camera.fov, aspect: camera.aspect, heightPx, dist: DOCK, w: PANEL.w / 1000, h: PANEL.h / 1000 }));
+    camera.getWorldQuaternion(view.root.quaternion);
+    view.root.position.set(0, 0, -DOCK).applyMatrix4(camera.matrixWorld);
+    view.root.updateMatrixWorld(true);
+  }
+
   // ---- headset: the panel lives on the left hand
   const goal = new THREE.Object3D(), launch = new THREE.Object3D();
   let placed = false;
@@ -259,7 +272,7 @@ export function createVariants(ctx, data, opts = {}) {
 
   return {
     model, select, panel: view.root, setTour, setLights, setScenes, setPage, hover, press,
-    enterVR, leaveVR, updateVR,
+    enterVR, leaveVR, updateVR, dock,
     visible: () => isOpen,
     page: () => page, regions: () => (isOpen ? layout.regions : []),
     onToggle: f => listeners.add(f),

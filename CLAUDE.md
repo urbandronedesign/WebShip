@@ -39,6 +39,7 @@ WebShip/
 │                 viewer), PUBLISH_THREE_WEBXR.md, PLAN_BAKE_AUDIT.md (bake audit v2: rules, measured loop)
 │                 TWINMOTION_FIDELITY.md (what the Datasmith route loses vs Twinmotion, the .tm format, recovery plan)
 │                 VEGETATION.md (foliage colour / quality in the viewer: measurements, fixes, ranked plan)
+│                 WORKFLOW.html (schematic of the whole workflow, what is done per step; a snapshot)
 │                 ux/XR_DESIGN_SYSTEM.html (the menu in the headset: look, sizes, rules; made by Tools/three/design_doc.mjs)
 ├─ Plugins/WebShip/
 │  ├─ Content/Python/init_unreal.py, webship/*.py   editor Python: menu.py (WebShip menu), panel.py (panel logic),

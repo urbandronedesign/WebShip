@@ -3,36 +3,17 @@
 //   node tests/visual/xr_session.mjs <Project | packaged site folder> [--out <dir>] [--timeout 170]
 // Writes a screenshot per step (both eyes side by side). It proves the logic and the drawing, not comfort, tracking
 // quality or frame rate: those need the headset (Docs/ux/TEST_SESSION_NEXT_WEEK.md).
-import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os';
-import { fileURLToPath } from 'node:url';
+import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os';
 import puppeteer from 'puppeteer-core';
 import { QUEST_UA, findChrome } from './shots.mjs';
-import { sceneSource } from '../../publish_files.mjs';
+import { serveExport } from './serve_export.mjs';
 
 const argv = process.argv.slice(2), opt = (n, d) => { const i = argv.indexOf(n); return i < 0 ? d : argv.splice(i, 2)[1]; };
 const out = path.resolve(opt('--out', path.join(os.tmpdir(), 'ws-xr-session'))), limit = Number(opt('--timeout', 170));
 const target = argv[0];
 if (!target) { console.error('usage: xr_session.mjs <Project | site folder> [--out <dir>] [--timeout <s>]'); process.exit(2); }
 fs.mkdirSync(out, { recursive: true });
-const viewer = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'viewer');
-const three = path.join(target, 'WebShip', 'three'), packaged = fs.existsSync(path.join(target, 'index.html'));
-if (!packaged && !fs.existsSync(path.join(three, 'collision.glb'))) { console.error(`nothing exported in ${three}`); process.exit(2); }
-
-function fileFor(url) {
-  const rel = decodeURIComponent(url.split('?')[0]).replace(/^\/+/, '') || 'index.html';
-  if (rel.split('/').includes('..')) return null;
-  if (packaged) return path.join(target, rel);
-  if (!rel.startsWith('scene/')) return path.join(viewer, rel);
-  const [first, ...rest] = rel.slice(6).split('/');
-  const src = rest.length ? path.join(three, first) : sceneSource(three, first);
-  return src && path.join(src, ...rest);
-}
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.wasm': 'application/wasm' };
-const srv = http.createServer((q, r) => {
-  const f = fileFor(q.url);
-  fs.readFile(f || '', (e, b) => { r.writeHead(e ? 404 : 200, { 'content-type': TYPES[path.extname(f || '')] || 'application/octet-stream' }); r.end(e ? '' : b); });
-});
-await new Promise(r => srv.listen(0, '127.0.0.1', r));
+const srv = await serveExport(target).catch(e => { console.error(e.message); process.exit(2); });
 
 // ---- in the page, before the viewer: navigator.xr. window.__h moves it. Positions in metres in the play space; the head at 1.6 m
 function device() {
@@ -99,7 +80,7 @@ try {
   await page.setViewport({ width: 1600, height: 800 }); await page.setUserAgent(QUEST_UA);
   page.on('pageerror', e => errors.push(e.message));
   await page.evaluateOnNewDocument(device);
-  await page.goto(`http://127.0.0.1:${srv.address().port}/`);
+  await page.goto(srv.url);
   await page.waitForFunction('window.__ready === true && /ENTER/.test(document.getElementById("VRButton")?.textContent)', { timeout: limit * 1000 });
   await page.evaluate(() => document.getElementById('VRButton').click());
   const shot = n => page.screenshot({ path: path.join(out, n + '.png') });

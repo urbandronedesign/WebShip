@@ -260,7 +260,7 @@ export async function createTour(ctx, params = new URLSearchParams()) {
   const listEl = document.getElementById('tourStops');
   const items = [];
   if (listEl) {
-    const box = listEl.querySelector('span');
+    const box = listEl.querySelector('.stops');
     stops.forEach((s, i) => {
       const b = document.createElement('button');
       b.type = 'button';

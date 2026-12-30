@@ -1148,6 +1148,21 @@ Visitors see a clean page with a short **Controls (?)** box. Press **?** to open
 
 On the loading screen, **Open on the Quest** shows the page's link as a QR code for the headset or a phone.
 
+### On a phone or tablet
+
+The same link works without VR. The controls appear by themselves:
+
+| Touch | Action |
+| --- | --- |
+| Circle, bottom left | Walk; push it further to go faster |
+| Drag anywhere else | Look around (also while walking, with a second finger) |
+| Tap the floor | Go there |
+| Tap an object that can be moved | Pick it up; **Put down** lets it go |
+| **Start point** | Back to the start |
+| **Menu** | The same menu as on the desktop; tap beside it to close it |
+
+A site made with an older version must be made again with **Web site folder...** to get these controls. No new export is needed.
+
 ### In the headset
 
 Press **ENTER VR** (top right). You start at the start point, on the floor.

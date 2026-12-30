@@ -6,18 +6,13 @@
 // The lightmap of each slot is kept: only the surface changes (like UE swapping a material on a static mesh).
 // Option materials no mesh wears come from the material library (material_library.js: the export's WS_MatLib_ swatches,
 // removed at load), ctx.library. A group's "default" (an option index) is selected when the menu is made.
-// The panel is built in 3D (works the same on the desktop and in the headset) from canvas-texture buttons.
-// A second page, "Tour" (the stops of tour.js as buttons + Previous / Next), is added by setTour(), a third, "Lights"
-// (light_layers.js: per switch a toggle + 0 / 50 / 100 %, then All on / All off), by setLights(), a fourth, "Scenes"
-// (light_layers.js lighting scenarios: one button per scenario, the real bake first), by setScenes(); a tab row above
-// each page switches between them when there is more than one. setPage() adds the others (Glass, Photo, Sound, Credits;
-// a page added with def.first: its tab leads and the menu opens on it).
+// The panel itself is panel_view.js (drawing) + panel_layout.js (layout, sizes, finger logic). In the headset it is attached
+// to the left hand (enterVR / updateVR, driven by xr.js); on the desktop (V) it stands in front of the camera.
+// Pages, one per tab: Options (the groups here), Tour (setTour, tour.js), Lights and Scenes (setLights, setScenes,
+// light_layers.js), then those of setPage() (Glass, Photo, Sound, Credits; a page with def.first leads).
 import * as THREE from 'three';
-
-// GAP / ROW - BTN_H >= 12 mm between buttons (Meta hands UI: minimum spacing between adjacent targets)
-const W = 0.56, ROW = 0.062, BTN_H = 0.048, GAP = 0.012, PAD = 0.02, TITLE_H = 0.034;
-const PX = 1400;                                      // canvas pixels per metre
-const TAB_H = ROW + PAD, SLOTS = 16;                  // tab strip above a page (when there is a tour); tour stop buttons per page
+import { PANEL, layoutPanel, grid, wrap, regionAt, nearestRegion, besideHand } from './panel_layout.js';
+import { createPanelView } from './panel_view.js';
 
 function baseName(path) { return path ? String(path).split('/').pop().split('.').pop() : null; }
 
@@ -25,27 +20,6 @@ function findMaterial(all, name) {
   if (!name) return null;
   return all.find(m => m.name === name) || all.find(m => m.name.startsWith(name + '_SM_')) ||
          all.find(m => m.name.startsWith(name + '_')) || null;
-}
-
-function label(text, w, h, { selected = false, hover = false, disabled = false, title = false } = {}) {
-  const cv = document.createElement('canvas');
-  cv.width = Math.round(w * PX); cv.height = Math.round(h * PX);
-  const g = cv.getContext('2d');
-  const r = Math.min(cv.height / 3, 18);
-  g.clearRect(0, 0, cv.width, cv.height);
-  if (!title) {
-    g.fillStyle = selected ? '#3d8bfd' : hover ? '#4a4f58' : '#2b2f36';
-    g.beginPath(); g.roundRect(2, 2, cv.width - 4, cv.height - 4, r); g.fill();
-    if (hover && !selected) { g.strokeStyle = '#9fc3ff'; g.lineWidth = 3; g.stroke(); }
-  }
-  g.fillStyle = disabled ? '#777' : title ? '#cfd6e0' : '#fff';
-  g.font = `${title ? 600 : 500} ${Math.round(cv.height * (title ? 0.6 : 0.42))}px system-ui, sans-serif`;
-  g.textAlign = title ? 'left' : 'center'; g.textBaseline = 'middle';
-  g.fillText(text, title ? 6 : cv.width / 2, cv.height / 2 + 1, cv.width - 12);
-  const t = new THREE.CanvasTexture(cv);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 4;
-  return t;
 }
 
 // the menu's model (pure, no DOM; tests/variants_library.test.mjs): per group its slots (the entries wearing a target),
@@ -85,223 +59,89 @@ export function createVariants(ctx, data, opts = {}) {
     return true;
   }
 
-  // ---- 3D panel
-  const panel = new THREE.Group();
-  panel.name = 'WS_VariantMenu';
-  panel.visible = false;
-  const buttons = [];
-  let y = -PAD;
-  const rows = model.reduce((n, g) => n + 1 + Math.ceil(g.options.length / 4), 0);
-  const H = PAD * 2 + model.length * TITLE_H + (rows - model.length) * ROW;
-  const bg = new THREE.Mesh(new THREE.PlaneGeometry(W, H),
-    new THREE.MeshBasicMaterial({ color: 0x15171a, transparent: true, opacity: 0.88, toneMapped: false }));
-  bg.position.y = -H / 2;
-  bg.renderOrder = 10;
-  panel.add(bg);
-  model.forEach((g, gi) => {
-    const tt = new THREE.Mesh(new THREE.PlaneGeometry(W - 2 * PAD, TITLE_H),
-      new THREE.MeshBasicMaterial({ map: label(g.name + (g.slots.length ? '' : ' (not in scene)'), W - 2 * PAD, TITLE_H, { title: true }),
-                                    transparent: true, toneMapped: false }));
-    tt.position.set(0, y - TITLE_H / 2, 0.001); tt.renderOrder = 11;
-    panel.add(tt);
-    y -= TITLE_H;
-    const per = Math.min(4, g.options.length);
-    const bw = (W - 2 * PAD - (per - 1) * GAP) / per;
-    g.options.forEach((o, oi) => {
-      const col = oi % 4;
-      if (col === 0 && oi > 0) y -= ROW;
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(bw, BTN_H),
-        new THREE.MeshBasicMaterial({ transparent: true, toneMapped: false }));
-      m.position.set(-W / 2 + PAD + bw / 2 + col * (bw + GAP), y - ROW / 2, 0.002);
-      m.renderOrder = 12;
-      m.userData = { gi, oi, w: bw };
-      panel.add(m);
-      buttons.push(m);
-    });
-    y -= ROW;
-  });
-  // ---- Tour page: tour.js hands its API over through setTour() (the stops as buttons + Previous / Next). With variant
-  // groups too, a tab row above each page switches between them; with none only the tour is shown.
-  const tourPanel = new THREE.Group();
-  tourPanel.name = 'WS_TourMenu';
-  tourPanel.visible = false;
-  const tourButtons = [];
-  let tour = null, tourH = 0, tourOffset = 0, page = 'options', isOpen = false, lastCamera = null;
-  const lightsPanel = new THREE.Group();
-  lightsPanel.name = 'WS_LightsMenu';
-  lightsPanel.visible = false;
-  const lightButtons = [];
-  let lights = null, lightsH = 0;
-  const scenesPanel = new THREE.Group();
-  scenesPanel.name = 'WS_ScenesMenu';
-  scenesPanel.visible = false;
-  const sceneButtons = [];
-  let scenes = null, scenesH = 0, pendingScene;            // pendingScene: the scenario being switched to (undefined: none)
-  // pages added by setPage() (Glass, Photo): key -> { def, panel, buttons, H, ... }; their tabs follow the built-in ones
-  const custom = new Map();
-  const TAB_TEXT = { options: 'Options', tour: 'Tour', lights: 'Lights', scenes: 'Scenes' };
-  // a page added with def.first comes before the built-in ones: where a visitor goes first
-  const firsts = () => [...custom].filter(([, c]) => c.def.first).map(([k]) => k);
-  const pages = () => [...firsts(), model.length && 'options', tour && 'tour', lights && 'lights', scenes && 'scenes',
-                       ...[...custom.keys()].filter(k => !custom.get(k).def.first)].filter(Boolean);
-  const PAGE = () => ({ options: [panel, buttons, H], tour: [tourPanel, tourButtons, tourH], lights: [lightsPanel, lightButtons, lightsH],
-                        scenes: [scenesPanel, sceneButtons, scenesH],
-                        ...Object.fromEntries([...custom].map(([k, c]) => [k, [c.panel, c.buttons, c.H]])) });
-  const hovered = new Map();                           // pointer id → button
+  // ---- pages: key -> { tab, page() } (panel_layout.js rows). The built-in ones first, then those of setPage()
+  const pageDefs = new Map();
+  const ORDER = ['options', 'tour', 'lights', 'scenes'];
+  let page = null, sheet = 0, isOpen = false, layout = null, drawn = '', lights = null, scenes = null, tour = null;
+  let pendingScene;                                    // the scenario being switched to (undefined: none)
+  let inVR = false, toastState = null;
+  const hovered = new Map(), listeners = new Set(), rightNow = () => performance.now();
+  const view = createPanelView();
+  ctx.scene.add(view.root, view.launcher);
 
-  function addButton(parent, list, x, yTop, w, data) {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, BTN_H), new THREE.MeshBasicMaterial({ transparent: true, toneMapped: false }));
-    m.position.set(x, yTop - ROW / 2, 0.002);
-    m.renderOrder = 12;
-    m.userData = { ...data, w };
-    parent.add(m); list.push(m);
-    return m;
-  }
-  // two equal buttons side by side: x of column 0 / 1 and their width
-  const half = () => { const w = (W - 2 * PAD - GAP) / 2; return { w, x: c => -W / 2 + PAD + w / 2 + c * (w + GAP) }; };
-  function addTabs(parent, list, tabs) {
-    const strip = new THREE.Mesh(new THREE.PlaneGeometry(W, TAB_H),
-      new THREE.MeshBasicMaterial({ color: 0x15171a, transparent: true, opacity: 0.88, toneMapped: false }));
-    strip.position.y = TAB_H / 2; strip.renderOrder = 10; strip.userData.tabStrip = true;
-    parent.add(strip);
-    const w = (W - 2 * PAD - (tabs.length - 1) * GAP) / tabs.length;
-    tabs.forEach((tab, c) => addButton(parent, list, -W / 2 + PAD + w / 2 + c * (w + GAP), TAB_H / 2 + ROW / 2, w, { tab }));
-  }
-  // the tab row of every page, rebuilt when a page arrives (one tab per page; none with a single page)
-  function rebuildTabs() {
-    const tabs = pages();
-    if (!tabs.includes(page)) page = tabs[0] || 'options';
-    for (const [p, list] of Object.values(PAGE())) {
-      for (const o of [...p.children]) {
-        if (!o.userData.tabStrip && !o.userData.tab) continue;
-        p.remove(o); o.geometry.dispose(); if (o.material.map) o.material.map.dispose(); o.material.dispose();
-      }
-      for (let i = list.length - 1; i >= 0; i--) if (list[i].userData.tab) list.splice(i, 1);
-      if (tabs.length > 1) addTabs(p, list, tabs);
-    }
+  const keys = () => {
+    const all = [...pageDefs.keys()], rank = k => (pageDefs.get(k).first ? -1 : ORDER.includes(k) ? ORDER.indexOf(k) : ORDER.length);
+    return all.sort((a, b) => rank(a) - rank(b));
+  };
+  function addPage(key, def) {
+    if (pageDefs.has(key)) return false;
+    pageDefs.set(key, def);
+    if (def.first || !page) page = key;
+    if (!isOpen) page = keys()[0];
+    redraw();
+    return true;
   }
 
+  // the panel's content, drawn again only when it changed
   function redraw() {
-    if (tour && tour.index >= 0) tourOffset = Math.floor(tour.index / SLOTS) * SLOTS;
-    const hov = new Set(hovered.values());
-    for (const b of buttons.concat(tourButtons, lightButtons, sceneButtons, ...[...custom.values()].map(c => c.buttons))) {
-      const u = b.userData;
-      let text, selected = false, disabled = false;
-      if (u.tab) { text = TAB_TEXT[u.tab] || custom.get(u.tab).def.tab; selected = page === u.tab; }
-      else if (u.pg) {
-        const d = custom.get(u.pg).def, it = d.items()[u.pi];
-        b.visible = !!it;
-        if (!it) continue;
-        text = it.label; selected = !!d.selected && d.selected(it.id); disabled = !!(d.disabled && d.disabled(it.id));
-      }
-      else if (u.scene !== undefined) {
-        const s = scenes.scenarios[u.scene];
-        text = s.label + (pendingScene === s.id ? ' …' : '');
-        selected = scenes.scenario() === s.id;
-        disabled = pendingScene !== undefined && pendingScene !== s.id;
-      }
-      else if (u.si != null) {
-        const w = lights.weight(u.si);
-        if (u.act === 'toggle') { text = lights.slots[u.si].name; selected = w > 0; }
-        else { text = `${Math.round(u.act * 100)} %`; selected = Math.abs(w - u.act) < 0.01; }
-      } else if (u.allLights != null) text = u.allLights ? 'All on' : 'All off';
-      else if (u.slot != null) {
-        const i = tourOffset + u.slot, st = tour && tour.stops[i];
-        b.visible = !!st;
-        if (!st) continue;
-        text = `${i + 1}. ${st.name}`; selected = tour.index === i;
-      } else if (u.nav) text = u.nav === 'prev' ? '‹ Previous' : 'Next ›';
-      else {
-        const g = model[u.gi], o = g.options[u.oi];
-        disabled = !o.original && !o.material;
-        text = o.name + (disabled ? ' (n/a)' : ''); selected = g.selected === u.oi;
-      }
-      const state = `${text}|${selected}|${hov.has(b)}|${disabled}`;
-      if (u.state === state) continue;
-      u.state = state;
-      if (b.material.map) b.material.map.dispose();
-      b.material.map = label(text, u.w, BTN_H, { selected, hover: hov.has(b), disabled });
-      b.material.needsUpdate = true;
-    }
+    if (!isOpen || !page) return;
+    layout = layoutPanel({ tabs: keys().map(k => ({ id: k, label: pageDefs.get(k).tab })), active: page, page: pageDefs.get(page).page(), sheet });
+    sheet = layout.sheet;
+    const now = JSON.stringify([layout.regions, layout.texts]);
+    if (now !== drawn || layout.pictures.length) { drawn = now; view.draw(layout); }
+    // a highlighted button may have moved or gone
+    for (const [id, r] of hovered) { const same = r && layout.regions.find(x => x.key === r.key && !x.disabled); hovered.set(id, same || null); view.mark(id, same || null); }
   }
+  function show(open) {
+    isOpen = open && !!page;
+    view.body.visible = isOpen;
+    if (!isOpen) { for (const id of hovered.keys()) view.mark(id, null); hovered.clear(); view.cursor(null); }
+    sheet = 0; redraw();
+    for (const f of listeners) f(isOpen);
+  }
+  function showPage(k) { page = k; sheet = 0; redraw(); }
 
+  // ---- the pages
+  if (model.length) addPage('options', { tab: 'Options', page: () => ({ title: 'Materials', rows: model.flatMap((g, gi) => {
+    const cells = g.options.map((o, oi) => ({ text: o.name + (o.original || o.material ? '' : ' (n/a)'), selected: g.selected === oi,
+                                              disabled: !o.original && !o.material, data: { gi, oi } }));
+    // three in a row when the names are short enough for it
+    return [{ type: 'label', text: g.name + (g.slots.length ? '' : ' (not in scene)') }, ...grid(cells, cells.length > 2 && cells.every(c => c.text.length <= 9) ? 3 : 2)];
+  }) }) });
+
+  // tour.js hands its API over: the stops, Previous / Next always in reach
   function setTour(t) {
     if (tour || !t || !t.stops || t.stops.length < 2) return;
     tour = t;
-    const n = Math.min(SLOTS, t.stops.length), rows = Math.ceil(n / 2);
-    tourH = PAD * 2 + TITLE_H + (rows + 1) * ROW;
-    const bgT = new THREE.Mesh(new THREE.PlaneGeometry(W, tourH),
-      new THREE.MeshBasicMaterial({ color: 0x15171a, transparent: true, opacity: 0.88, toneMapped: false }));
-    bgT.position.y = -tourH / 2; bgT.renderOrder = 10;
-    tourPanel.add(bgT);
-    const tt = new THREE.Mesh(new THREE.PlaneGeometry(W - 2 * PAD, TITLE_H),
-      new THREE.MeshBasicMaterial({ map: label('Tour: jump to a view', W - 2 * PAD, TITLE_H, { title: true }), transparent: true, toneMapped: false }));
-    tt.position.set(0, -PAD - TITLE_H / 2, 0.001); tt.renderOrder = 11;
-    tourPanel.add(tt);
-    const h = half();
-    for (let i = 0; i < n; i++) addButton(tourPanel, tourButtons, h.x(i % 2), -PAD - TITLE_H - Math.floor(i / 2) * ROW, h.w, { slot: i });
-    ['prev', 'next'].forEach((nav, c) => addButton(tourPanel, tourButtons, h.x(c), -PAD - TITLE_H - rows * ROW, h.w, { nav }));
-    ctx.scene.add(tourPanel);
-    rebuildTabs();
-    t.onArrive(() => { redraw(); if (isOpen && lastCamera) place(lastCamera, true); });   // the viewer moved: bring the panel along
-    redraw();
-    sync();
+    addPage('tour', { tab: 'Tour', page: () => ({ title: 'Tour',
+      rows: grid(t.stops.map((s, i) => ({ text: `${i + 1}. ${s.name}`, selected: t.index === i, data: { stop: i } })), 2),
+      footer: { type: 'buttons', cells: [{ text: '‹ Previous', data: { nav: 'prev' } }, { text: 'Next ›', data: { nav: 'next' } }] } }) });
+    t.onArrive(() => { redraw(); if (isOpen && !inVR && lastCamera) place(lastCamera, true); });   // on the desktop the panel comes along
   }
 
-  // ---- Lights page: light_layers.js hands its API over through setLights() (one row per switch: the switch's name as a
-  // toggle, then 0 / 50 / 100 %; a last row All on / All off)
+  // light_layers.js: per switch an on / off toggle and 0 / 50 / 100 %; All on / All off always in reach
   function setLights(l) {
     if (lights || !l || !l.slots || !l.slots.length) return;
     lights = l;
-    const n = l.slots.length;
-    lightsH = PAD * 2 + TITLE_H + (n + 1) * ROW;
-    const bgL = new THREE.Mesh(new THREE.PlaneGeometry(W, lightsH),
-      new THREE.MeshBasicMaterial({ color: 0x15171a, transparent: true, opacity: 0.88, toneMapped: false }));
-    bgL.position.y = -lightsH / 2; bgL.renderOrder = 10;
-    lightsPanel.add(bgL);
-    const tt = new THREE.Mesh(new THREE.PlaneGeometry(W - 2 * PAD, TITLE_H),
-      new THREE.MeshBasicMaterial({ map: label('Lights', W - 2 * PAD, TITLE_H, { title: true }), transparent: true, toneMapped: false }));
-    tt.position.set(0, -PAD - TITLE_H / 2, 0.001); tt.renderOrder = 11;
-    lightsPanel.add(tt);
-    const inner = W - 2 * PAD - 3 * GAP, nameW = inner * 0.46, stepW = (inner - nameW) / 3;
-    for (let si = 0; si < n; si++) {
-      const yTop = -PAD - TITLE_H - si * ROW;
-      addButton(lightsPanel, lightButtons, -W / 2 + PAD + nameW / 2, yTop, nameW, { si, act: 'toggle' });
-      [0, 0.5, 1].forEach((act, c) => addButton(lightsPanel, lightButtons,
-        -W / 2 + PAD + nameW + GAP + stepW / 2 + c * (stepW + GAP), yTop, stepW, { si, act }));
-    }
-    const h = half();
-    [1, 0].forEach((allLights, c) => addButton(lightsPanel, lightButtons, h.x(c), -PAD - TITLE_H - n * ROW, h.w, { allLights }));
-    ctx.scene.add(lightsPanel);
-    rebuildTabs();
-    l.onChange(() => redraw());
-    redraw();
-    sync();
+    addPage('lights', { tab: 'Lights', page: () => ({ title: 'Lights',
+      rows: l.slots.map((s, si) => {
+        const w = l.weight(si);
+        return { type: 'buttons', cells: [{ text: s.name, toggle: true, selected: w > 0, w: 0.46, data: { si, act: 'toggle' } },
+          ...[0, 0.5, 1].map(act => ({ text: `${Math.round(act * 100)}%`, selected: Math.abs(w - act) < 0.01, w: 0.18, data: { si, act } }))] };
+      }),
+      footer: { type: 'buttons', cells: [{ text: 'All on', data: { allLights: 1 } }, { text: 'All off', data: { allLights: 0 } }] } }) });
+    l.onChange(redraw);
   }
 
-  // ---- Scenes page: light_layers.js lighting scenarios through setScenes() (one button per scenario, two per row; the
-  // real bake first). A switch takes a moment (the probes are captured again): its button shows "…" until it is done,
-  // the others are greyed and don't respond meanwhile.
+  // light_layers.js lighting scenarios, the real bake first. A switch takes a moment (the probes are captured again):
+  // its button shows "…" until it is done, the others don't respond meanwhile.
   function setScenes(l) {
     if (scenes || !l || !l.scenarios || l.scenarios.length < 2) return;
     scenes = l;
-    const n = l.scenarios.length, rows = Math.ceil(n / 2);
-    scenesH = PAD * 2 + TITLE_H + rows * ROW;
-    const bgS = new THREE.Mesh(new THREE.PlaneGeometry(W, scenesH),
-      new THREE.MeshBasicMaterial({ color: 0x15171a, transparent: true, opacity: 0.88, toneMapped: false }));
-    bgS.position.y = -scenesH / 2; bgS.renderOrder = 10;
-    scenesPanel.add(bgS);
-    const tt = new THREE.Mesh(new THREE.PlaneGeometry(W - 2 * PAD, TITLE_H),
-      new THREE.MeshBasicMaterial({ map: label('Lighting', W - 2 * PAD, TITLE_H, { title: true }), transparent: true, toneMapped: false }));
-    tt.position.set(0, -PAD - TITLE_H / 2, 0.001); tt.renderOrder = 11;
-    scenesPanel.add(tt);
-    const h = half();
-    for (let i = 0; i < n; i++) addButton(scenesPanel, sceneButtons, h.x(i % 2), -PAD - TITLE_H - Math.floor(i / 2) * ROW, h.w, { scene: i });
-    ctx.scene.add(scenesPanel);
-    rebuildTabs();
-    l.onChange(() => redraw());
-    redraw();
-    sync();
+    addPage('scenes', { tab: 'Scenes', page: () => ({ title: 'Lighting', rows: grid(l.scenarios.map((s, scene) => ({
+      text: s.label + (pendingScene === s.id ? ' …' : ''), selected: l.scenario() === s.id,
+      disabled: pendingScene !== undefined && pendingScene !== s.id, data: { scene } })), 2) }) });
+    l.onChange(redraw);
   }
   function pickScene(i) {
     const s = scenes.scenarios[i];
@@ -312,144 +152,136 @@ export function createVariants(ctx, data, opts = {}) {
     return true;
   }
 
-  // ---- generic page (Glass, Photo): def = { tab, title, items: () => [{ id, label }], cols?, selected?(id), disabled?(id),
-  // press(id) -> bool, status?: () => text under the buttons, picture?: { canvas, size, has() } (a QR code), onChange(cb),
-  // first?: true (its tab first, and the page the menu opens on) }.
-  // The button count is fixed when the page is added (def.max); items() may return fewer. Returns { refresh }.
+  // generic page (Glass, Photo, Sound, Credits): def = { tab, title, items?: () => [{ id, label }], cols?, selected?(id),
+  // disabled?(id), press?(id) -> bool, entries?: [{ title, sub }] (text), status?: () => text under them,
+  // picture?: { canvas, size (mm), has() }, onChange?(cb), first?: true (its tab leads and the menu opens on it) }.
+  // Returns { refresh }.
   function setPage(key, def) {
-    if (custom.has(key) || !def) return null;
-    const cols = def.cols || 2, n = def.max || def.items().length, rows = Math.ceil(n / cols);
-    const pic = def.picture ? def.picture.size + PAD : 0;
-    const c = { def, panel: new THREE.Group(), buttons: [], H: PAD * 2 + TITLE_H + rows * ROW + (def.status ? TITLE_H : 0) + pic };
-    c.panel.name = 'WS_Menu_' + key; c.panel.visible = false;
-    const bgC = new THREE.Mesh(new THREE.PlaneGeometry(W, c.H),
-      new THREE.MeshBasicMaterial({ color: 0x15171a, transparent: true, opacity: 0.88, toneMapped: false }));
-    bgC.position.y = -c.H / 2; bgC.renderOrder = 10;
-    c.panel.add(bgC);
-    const tt = new THREE.Mesh(new THREE.PlaneGeometry(W - 2 * PAD, TITLE_H),
-      new THREE.MeshBasicMaterial({ map: label(def.title, W - 2 * PAD, TITLE_H, { title: true }), transparent: true, toneMapped: false }));
-    tt.position.set(0, -PAD - TITLE_H / 2, 0.001); tt.renderOrder = 11;
-    c.panel.add(tt);
-    const bw = (W - 2 * PAD - (cols - 1) * GAP) / cols;
-    for (let i = 0; i < n; i++) {
-      addButton(c.panel, c.buttons, -W / 2 + PAD + bw / 2 + (i % cols) * (bw + GAP), -PAD - TITLE_H - Math.floor(i / cols) * ROW, bw, { pg: key, pi: i });
-    }
-    const below = -PAD - TITLE_H - rows * ROW;
-    if (def.status) {
-      c.statusMesh = new THREE.Mesh(new THREE.PlaneGeometry(W - 2 * PAD, TITLE_H),
-        new THREE.MeshBasicMaterial({ transparent: true, toneMapped: false }));
-      c.statusMesh.position.set(0, below - TITLE_H / 2, 0.001); c.statusMesh.renderOrder = 11;
-      c.panel.add(c.statusMesh);
-    }
-    if (def.picture) {
-      c.picMesh = new THREE.Mesh(new THREE.PlaneGeometry(def.picture.size, def.picture.size),
-        new THREE.MeshBasicMaterial({ toneMapped: false }));
-      c.picMesh.position.set(0, below - (def.status ? TITLE_H : 0) - PAD / 2 - def.picture.size / 2, 0.002); c.picMesh.renderOrder = 12;
-      c.picMesh.visible = false;
-      c.panel.add(c.picMesh);
-    }
-    custom.set(key, c);
-    if (def.first) page = key;
-    ctx.scene.add(c.panel);
-    c.refresh = () => {
-      if (c.statusMesh) {
-        const t = def.status();
-        if (c.statusText !== t) {
-          c.statusText = t;
-          if (c.statusMesh.material.map) c.statusMesh.material.map.dispose();
-          c.statusMesh.material.map = label(t, W - 2 * PAD, TITLE_H, { title: true });
-          c.statusMesh.material.needsUpdate = true;
-        }
-      }
-      if (c.picMesh) {
-        const has = !!def.picture.has();
-        c.picMesh.visible = has;
-        if (has) {
-          if (!c.picMesh.material.map) { c.picMesh.material.map = new THREE.CanvasTexture(def.picture.canvas); c.picMesh.material.needsUpdate = true; }
-          c.picMesh.material.map.needsUpdate = true;
-        }
-      }
-      redraw();
-    };
-    rebuildTabs();
-    if (def.onChange) def.onChange(c.refresh);
-    c.refresh();
-    sync();
-    return { refresh: c.refresh };
+    if (!def || pageDefs.has(key)) return null;
+    addPage(key, { tab: def.tab, first: def.first, def, page: () => {
+      const cells = (def.items ? def.items() : []).map(it => ({ text: it.label, selected: !!(def.selected && def.selected(it.id)),
+        disabled: !!(def.disabled && def.disabled(it.id)), data: { pg: key, id: it.id } }));
+      const rows = [...(def.entries || []).map(e => ({ type: 'entry', ...e })), ...grid(cells, def.cols || 2)];
+      if (def.status) for (const text of wrap(def.status(), 242)) rows.push({ type: 'text', text });
+      if (def.picture && def.picture.has()) rows.push({ type: 'picture', size: def.picture.size, canvas: def.picture.canvas });
+      return { title: def.title, rows };
+    } });
+    if (def.onChange) def.onChange(redraw);
+    return { refresh: redraw };
   }
 
-  const sync = () => { const P = PAGE(); for (const k in P) P[k][0].visible = isOpen && page === k; };
-  const active = () => PAGE()[page][1].filter(b => b.visible);
-  function showPage(p) {
-    page = p; hovered.clear(); sync(); redraw();
-    if (isOpen && lastCamera) place(lastCamera);
-  }
-
-  redraw();
-  ctx.scene.add(panel);
   model.forEach((g, gi) => { if (g.initial && g.slots.length) select(gi, g.initial); });   // variants.json "default"
 
-  const q = new THREE.Quaternion(), box = new THREE.Box3();
-  // in front of the viewer, a little below the eyes, facing them
+  // ---- desktop: in front of the viewer, a little below the eyes, facing them
+  let lastCamera = null;
+  const q = new THREE.Quaternion(), v1 = new THREE.Vector3(), v2 = new THREE.Vector3();
   function place(camera, fresh = false) {
     lastCamera = camera;
     if (fresh) camera.updateWorldMatrix(true, false);    // the rig has just moved (a tour jump): the camera's world matrix is a frame old
     const head = camera.getWorldPosition(new THREE.Vector3());
     const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.getWorldQuaternion(q));
     fwd.y = 0; fwd.normalize();
-    const [p, , h] = PAGE()[page];
-    p.position.copy(head).addScaledVector(fwd, 0.6);
-    p.position.y = head.y + h / 2 - 0.12;
-    p.lookAt(head.x, p.position.y, head.z);
-    p.updateMatrixWorld(true);
+    view.root.scale.setScalar(1.4);
+    view.root.position.copy(head).addScaledVector(fwd, 0.6); view.root.position.y -= 0.04;
+    view.root.lookAt(head.x, view.root.position.y, head.z);
+    view.root.updateMatrixWorld(true);
   }
+
+  // ---- headset: the panel lives on the left hand
+  const goal = new THREE.Object3D(), launch = new THREE.Object3D();
+  let placed = false;
+  function enterVR(rig) {                              // children of the rig: a teleport or a turn carries them along
+    inVR = true; placed = false; show(false);
+    rig.add(view.root, view.launcher, goal, launch);
+    view.root.scale.setScalar(1);
+  }
+  function leaveVR() {
+    inVR = false; show(false); setToast(null); view.launcher.visible = false;
+    ctx.scene.add(view.root, view.launcher);
+  }
+  // h: { hand: world position of the left palm / controller | null (not tracked: everything stays where it was),
+  //      head: world position, yaw, isHand, palm: world point of the wrist button | null (palm not turned to the face),
+  //      steady: a finger is at the panel }
+  function updateVR(dt, h) {
+    if (!inVR) return;
+    view.tick();
+    if (toastState && toastState.text instanceof Function) setToast(toastState.text, toastState.until, h);
+    if (toastState && rightNow() > toastState.until) setToast(null);
+    const parent = view.root.parent;
+    if (h.hand) {
+      goal.position.set(...besideHand(h.head.toArray(), h.hand.toArray(), h.yaw));
+      parent.worldToLocal(goal.position); goal.updateMatrixWorld(true); goal.lookAt(h.head);
+      // smoothed against the hand's tremor; slower while a finger presses, so the button doesn't run away from it
+      const k = placed ? 1 - Math.exp(-dt / (h.steady ? 0.25 : 0.07)) : 1;
+      view.root.position.lerp(goal.position, k); view.root.quaternion.slerp(goal.quaternion, k);
+      placed = true;
+    }
+    view.launcher.visible = !!h.palm && !isOpen && placed && !!page;
+    if (view.launcher.visible) {
+      launch.position.copy(parent.worldToLocal(v2.copy(h.palm))); launch.updateMatrixWorld(true); launch.lookAt(h.head);
+      view.launcher.position.copy(launch.position); view.launcher.quaternion.copy(launch.quaternion);
+    }
+    view.toast.visible = !!toastState && placed;
+    // over the open panel; else beside the hand itself
+    view.toast.position.set(isOpen ? 0 : -0.06, isOpen ? PANEL.h / 2000 + 0.028 : 0.05, 0.001);
+    view.root.updateMatrixWorld(true);
+  }
+  // a short message on the left hand (VR has no page to show it on). text: a string ('first line\nsecond line'), or a
+  // function of { isHand } for one that depends on what the visitor holds
+  function setToast(text, until = 0, h = {}) {
+    toastState = text ? { text, until } : null;
+    if (!text) { view.toast.visible = false; drawnToast = ''; return; }
+    const t = text instanceof Function ? text(h) : String(text);
+    if (t !== drawnToast) { drawnToast = t; view.drawToast(t.split('\n')); }
+  }
+  let drawnToast = '';
+
+  function hover(id, r) {
+    if ((hovered.get(id) || null) === (r || null)) return false;
+    hovered.set(id, r || null); view.mark(id, r || null);
+    return !!r;
+  }
+  function press(r) {
+    if (!r || r.disabled) return false;
+    view.flash();
+    const u = r.data;
+    if (u.close) { show(false); return true; }
+    if (u.tab) { showPage(u.tab); return true; }
+    if (u.sheet != null) { sheet = u.sheet; redraw(); return true; }
+    if (u.si != null) { if (u.act === 'toggle') lights.toggle(u.si); else lights.set(u.si, u.act); redraw(); return true; }
+    if (u.allLights != null) { lights.all(u.allLights); redraw(); return true; }
+    if (u.pg) { const d = pageDefs.get(u.pg).def; const done = !!d.press && d.press(u.id) !== false; redraw(); return done; }
+    if (u.scene != null) return pickScene(u.scene);
+    if (u.stop != null) { tour.goTo(u.stop); return true; }
+    if (u.nav) { if (u.nav === 'prev') tour.prev(); else tour.next(); return true; }
+    return select(u.gi, u.oi);
+  }
+
   return {
-    model, select, panel, setTour, setLights, setScenes, setPage,
+    model, select, panel: view.root, setTour, setLights, setScenes, setPage, hover, press,
+    enterVR, leaveVR, updateVR,
     visible: () => isOpen,
-    // the visitor was moved (a jump): an open panel comes along, in front of them again
-    follow() { if (isOpen && lastCamera) place(lastCamera, true); },
-    toggle(camera, open = !isOpen) {
-      isOpen = open; sync();
-      if (!open) { hovered.clear(); redraw(); return; }
-      place(camera); redraw();
-    },
-    hit(raycaster) {
+    page: () => page, regions: () => (isOpen ? layout.regions : []),
+    onToggle: f => listeners.add(f),
+    toast: (text, ms = 3500) => setToast(text, text ? rightNow() + ms : 0),
+    // the visitor was moved (a jump): the desktop panel comes along (in VR it is on the hand anyway)
+    follow() { if (isOpen && !inVR && lastCamera) place(lastCamera, true); },
+    toggle(camera, open = !isOpen) { show(open); if (isOpen && !inVR) place(camera); },
+    // what a ray meets: { region | null, x, y, distance }, or null when it misses the panel
+    rayAt(raycaster) {
       if (!isOpen || !raycaster) return null;
-      const h = raycaster.intersectObjects(active(), false)[0];
-      return h ? h.object : null;
+      const p = view.rayHit(raycaster.ray);
+      return p && { ...p, region: regionAt(layout.regions, p.x, p.y) };
     },
-    hover(id, button) {
-      if ((hovered.get(id) || null) === (button || null)) return;
-      if (button) hovered.set(id, button); else hovered.delete(id);
-      redraw();
-    },
-    press(button) {
-      if (!button) return false;
-      const u = button.userData;
-      if (u.tab) { showPage(u.tab); return true; }
-      if (u.si != null) { if (u.act === 'toggle') lights.toggle(u.si); else lights.set(u.si, u.act); return true; }
-      if (u.allLights != null) { lights.all(u.allLights); return true; }
-      if (u.pg) { const d = custom.get(u.pg).def, it = d.items()[u.pi]; return !!it && d.press(it.id) !== false; }
-      if (u.scene !== undefined) return pickScene(u.scene);
-      if (u.slot != null) { const i = tourOffset + u.slot; if (tour && tour.stops[i]) { tour.goTo(i); return true; } return false; }
-      if (u.nav) { if (u.nav === 'prev') tour.prev(); else tour.next(); return true; }
-      return select(u.gi, u.oi);
-    },
-    // the button nearest to a point (hand), within dist; null if none
-    near(point, dist) {
+    hit(raycaster) { const p = this.rayAt(raycaster); return p && p.region; },
+    // a fingertip (world): { region (the nearest within `slack` mm) | null, x, y, z (m in front), over (within the panel + 30 mm) }
+    fingerAt(point, slack = 6) {
       if (!isOpen) return null;
-      let best = null, bestD = dist;
-      for (const b of active()) {
-        const d = box.setFromObject(b).distanceToPoint(point);
-        if (d <= bestD) { best = b; bestD = d; }
-      }
-      return best;
+      const p = view.toPanel(point);
+      return { ...p, region: nearestRegion(layout.regions, p.x, p.y, slack), over: p.x > -30 && p.x < PANEL.w + 30 && p.y > -30 && p.y < PANEL.h + 30 };
     },
-    // a pinch close to a button presses the NEAREST one (not the first in the list)
-    touch(point, dist) {
-      const b = this.near(point, dist);
-      return b ? this.press(b) : false;
-    },
+    cursor: (x, y) => view.cursor(x, y),
+    launcher: view.launcher,
     summary: () => model.map(g => `${g.name}: ${g.slots.length} slots, ` +
       `${g.options.filter(o => o.original || o.material).length}/${g.options.length} options`).join('; '),
   };

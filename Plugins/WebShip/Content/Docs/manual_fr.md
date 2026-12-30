@@ -1230,7 +1230,7 @@ Appuyez sur **ENTER VR** (en haut à droite). Vous démarrez au point de départ
 | Marche | Le stick gauche avance dans la direction du regard ; l'enfoncer pour courir | (téléportation) |
 | Rotation | Stick droit à gauche ou à droite : pas de 45° | Tourner le corps |
 | Saisie | Gâchette latérale (grip) près de l'objet ; relâcher pour le poser | Pincer près de l'objet ; relâcher pour le poser |
-| Menu | **X** (manette gauche) l'ouvre et le ferme ; viser et presser la gâchette pour appuyer sur un bouton | Un pincement de la main gauche l'ouvre et le ferme ; pincer sur un bouton |
+| Menu (à la main gauche) | **X** (manette gauche) l'ouvre et le ferme ; visez un bouton avec la manette droite et pressez la gâchette | Tournez la paume gauche vers votre visage, puis touchez le bouton rond au poignet ; touchez un bouton avec l'index droit pour l'activer |
 | Photo | Menu ▸ **Photo** ▸ **Take photo** | idem |
 
 L'arc de téléportation refuse les plafonds, les tables et les toits. Pendant un déplacement au stick, un vignettage

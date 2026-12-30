@@ -4,6 +4,17 @@ Read this first when resuming; it is loaded in every session, so keep it short (
 move an entry to [HANDOFF_ARCHIVE.md](HANDOFF_ARCHIVE.md) once it is no longer needed to start work. The archive holds
 the history, the measurements and the engine facts already researched: **search it before researching again.**
 
+## VR menu on the left hand, hand tracking checked, 2026-12-30 (not released)
+
+Hand tracking was already in the export, but nothing tested it and **the hands were drawn black** (lit materials, a baked scene has
+no live light): now a matcap (`panel_view.js shadeWithoutLights`), controllers too. The menu, hint, messages (`flash`, invisible in VR until
+now) and loading progress are attached to the left hand (owner). Opens with the palm to the face + touch of the wrist button (or left pinch
+then), X on controllers; buttons by index finger, ray + pinch, or right trigger. New: `panel_layout.js` (pure), `panel_view.js`; `variants.js`
+keeps the pages. Design system: `Docs/ux/XR_DESIGN_SYSTEM.html`, made from the code by `Tools/three/design_doc.mjs`.
+Check without a headset: `Tools/three/tests/visual/xr_session.mjs` (stand-in WebXR device, 35 s), PASS on G4_galerie and Vol3.
+**Not tested: the headset** (comfort, palm gesture, touch accuracy, tracking with both hands close, frame rate), the native app.
+Sites already exported need packaging again (no new export).
+
 ## Setup window for the school PCs, 2026-12-30 (0.6.13, 0.6.14)
 
 `Tools/install/WebShip-Setup.cmd` (double-click, asks for administrator rights) opens `WebShip-Setup.ps1`, a WPF window: list, tick, one

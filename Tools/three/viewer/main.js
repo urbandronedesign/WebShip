@@ -331,6 +331,7 @@ function currentPose() {
 // short messages for the visitor: a toast at the bottom centre (screen readers: role=status), 4 s
 let flashText = '', flashUntil = 0, toastTimer = 0;
 function flash(t) {
+  if (renderer.xr && renderer.xr.isPresenting && variants) variants.toast(t);   // no page in the headset: on the left hand
   flashText = t; flashUntil = performance.now() + 4000;
   toastEl.textContent = t; toastEl.style.display = 'block';
   clearTimeout(toastTimer);
@@ -1084,9 +1085,11 @@ async function main() {
                   { move: params.get('move') || 'both', turn: params.get('turn') || 'snap',
                     snapDeg: Number(params.get('snap')) || undefined,
                     vignette: params.get('vignette') != null ? Number(params.get('vignette')) : undefined,
+                    tick: params.get('uisound') !== '0', muted: () => !!sound && sound.isMuted(),
                     // the app: controller + hand models from its own files (no CDN), Touch Plus on a Quest 3 (native.js)
                     native: NATIVE ? { profiles: NATIVE_PATHS.profiles, hands: NATIVE_PATHS.hands,
                                        controllerProfiles: nativeControllerProfiles(GPU) } : null });
+    loading.setVrPlace(xr.placeAtLeftHand);
     if (params.get('foveation')) renderer.xr.setFoveation(Number(params.get('foveation')));
     if (params.get('xrscale')) renderer.xr.setFramebufferScaleFactor(Number(params.get('xrscale')));
     const vrb = NATIVE ? null : VRButton.createButton(renderer, { optionalFeatures: PAGE_FEATURES });
@@ -1107,9 +1110,10 @@ async function main() {
       if (mode === 'orbit') setMode('walk');
       const d = camera.getWorldDirection(new THREE.Vector3());
       xr.enterAt(walker.feet(), Math.atan2(-d.x, -d.z));
-      if (variants && variants.visible()) variants.toggle(camera, false);
+      if (variants) variants.enterVR(rig);
     });
     renderer.xr.addEventListener('sessionend', () => {
+      if (variants) variants.leaveVR();
       // back on the desktop where the headset was
       const head = camera.getWorldPosition(new THREE.Vector3()), floorY = rig.position.y;
       const d = camera.getWorldDirection(new THREE.Vector3());
@@ -1153,10 +1157,10 @@ async function main() {
   }
   if (SSR_OPTS.on && visual) ssr = createSSR({ renderer, scene, camera, half: SSR_OPTS.half, look: LOOK });
   if (ssr && renderer.xr) renderer.xr.addEventListener('sessionend', () => ssr.invalidate());   // the history is the desktop view's
-  photo = createPhoto({ THREE, renderer, scene, camera, flash, webgpu: !!WGPU, look: LOOK, around: (fn, vr) => (ssr && !vr ? ssr.withOn(fn) : fn()), sceneName: () => String(info.map || '').split('/').pop().replace(/\.[^.]*$/, ''), pose: currentPose });
-  if (variants) variants.setPage('photo', { tab: 'Photo', title: `Photo: a still (${VR_SIZE[0]}x${VR_SIZE[1]} in VR) + share link`, cols: 1, max: 1,
-    items: () => [{ id: 'shot', label: 'Take photo' }], press: () => photo.request(), status: () => photo.state.status || 'Desktop: K. The PNG is saved on the page',
-    picture: { canvas: photo.qr, size: 0.26, has: () => photo.hasQr() }, onChange: cb => photo.onChange(cb) });
+  photo = createPhoto({ THREE, renderer, scene, camera, flash, webgpu: !!WGPU, look: LOOK, around: (fn, vr) => (vr && xr ? xr.hidden(fn) : ssr && !vr ? ssr.withOn(fn) : fn()), sceneName: () => String(info.map || '').split('/').pop().replace(/\.[^.]*$/, ''), pose: currentPose });
+  if (variants) variants.setPage('photo', { tab: 'Photo', title: 'Photo', cols: 1,
+    items: () => [{ id: 'shot', label: 'Take photo' }], press: () => photo.request(), status: () => photo.state.status || (renderer.xr.isPresenting ? `Saves what you see (${VR_SIZE[0]} x ${VR_SIZE[1]}) and shows a link to this view as a QR code.` : 'Saves what you see as a PNG and shows a link to this view as a QR code (key K).'),
+    picture: { canvas: photo.qr, size: 104, has: () => photo.hasQr() }, onChange: cb => photo.onChange(cb) });
   // Sketchfab attribution (credits.js): a Credits page, only when scene/credits.json exists and lists a model
   if (variants) {
     const credits = await loadCredits();
@@ -1221,7 +1225,7 @@ async function main() {
     foliage: { tier: fTier, thin: thinOpts, overdraw: mode => createOverdraw(renderer, scene, camera, { mode }), drawSplit: () => drawSplit(renderer, scene, camera) } };
   // the Rooms list (rooms.js, rooms.json) was removed on 2026-12-22: the automatic segmentation was not stable (3 to 6
   // rooms on one flat for a 10 % change of grid, 1 to 32 on one gallery across machines). R is back to start again.
-  menuHint({ renderer, camera, menu: variants });      // the first VR session: how to open the menu
+  menuHint({ renderer, menu: variants });      // the first VR session: how to open the menu
   window.__ready = true;
   loading.ready();                                     // fade from black into the start view, help collapsed
 
@@ -1238,10 +1242,10 @@ async function main() {
         const ses = renderer.xr.getSession && renderer.xr.getSession();
         if (ses) for (const ev of ['selectstart', 'squeezestart']) ses.addEventListener(ev, a.unlock, { once: true });
       });
-      if (variants) soundPage = variants.setPage('sound', { tab: 'Sound', title: `Sound: ${a.count} ambient ${a.count === 1 ? 'source' : 'sources'}`, cols: 1, max: 1,
-        items: () => [{ id: 'mute', label: a.isMuted() ? 'Sound is off: turn on' : 'Sound is on: turn off' }],
+      if (variants) soundPage = variants.setPage('sound', { tab: 'Sound', title: 'Sound', cols: 1,
+        items: () => [{ id: 'mute', label: a.isMuted() ? 'Turn sound on' : 'Turn sound off' }],
         press: () => { a.toggle(); return true; },
-        status: () => a.isMuted() ? 'Sound off (X on the desktop)' : (a.state() === 'running' ? 'Playing (X on the desktop mutes)' : 'Starts at your first click'),
+        status: () => (a.isMuted() ? 'Sound is off.' : a.state() === 'running' ? `Playing ${a.count} ambient ${a.count === 1 ? 'sound' : 'sounds'}.` : 'Starts at your first click.'),
         onChange: () => {} });
     }).catch(err => console.warn('[webship] sound setup failed', err));
 

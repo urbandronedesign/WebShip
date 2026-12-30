@@ -350,13 +350,18 @@ desktop.
 | Walk | Left stick = walk where you look (1.6 m/s); click the left stick = run (3 m/s) until the stick is released. Walls stop you, stairs and slopes are climbed, a drop is fallen down (the desktop's capsule walker) | (teleport) |
 | Turn | Right stick left / right = 45° snap (`?turn=smooth`: 120°/s smooth) | (turn your body) |
 | Grab | Grip within 10 cm of an object's bounds; release = drop | Pinch within 5 cm of an object's bounds; release = drop |
-| Menu | Left X toggles; point + trigger presses a button | Left pinch toggles; pinch on a button, or right ray + pinch |
+| Menu (on the left hand) | Left X toggles; point the right controller + trigger presses a button | Turn the left palm to the face and touch the round button at the wrist (or pinch the left hand, palm to the face); touch a button with the right index finger, or right ray + pinch |
 | Photo | Menu, **Photo** tab, **Take photo**: a 2048 x 2048 still from the head pose; the panel says "Saved" and shows the share link as a QR code | the same |
 
 Pinch = thumb tip to index tip under **1.5 cm**; release over **3.0 cm** (same as `UWebShipHandInteraction`).
 Teleport targets must be walkable **and** have room to stand (`physics.teleportTarget` / `standProblem`), so the arc
-refuses ceilings, tables and roof tops. The first time VR starts in a browser, a note in front of you says how the menu opens (left X,
-or a left-hand pinch) for 9 s (`localStorage['webship.menuHint']` remembers it was shown).
+refuses ceilings, tables and roof tops. Until the menu has been opened once in a browser, a note at the left hand says how (20 s, each VR session;
+`localStorage['webship.menuHint']`).
+
+**The menu is attached to the left hand** (or the left controller), as are the messages, the hint and the loading progress. It
+stands beside the hand, faces the visitor, and stays where it was while the hand is not tracked. A left pinch without the palm
+to the face opens nothing, and a pinch at the panel never teleports. Look, sizes, limits and how to add a page:
+[ux/XR_DESIGN_SYSTEM.html](ux/XR_DESIGN_SYSTEM.html) (made by `Tools/three/design_doc.mjs`). `?uisound=0` = no click on a press.
 
 **Comfort:** while the stick walks or smooth-turns you, a dark vignette closes in on the edges of the view (sharper
 when running) and fades out when you stop. Turning always pivots on your head, not on the play-area centre. Only
@@ -514,7 +519,9 @@ and the Lightmass bake already has the bounce and AO.
 | `grab.js` | Grabbables: matching, pick, drop with a ballistic fall against "solid", reset |
 | `wind.js` | Foliage wind sway: `applyWind` chains a world-space vertex displacement onto the material `makeMaterial` made; pure `swayWeight` / `windAmplitude` / `swayAmount` (`tests\wind_contact.test.mjs`) |
 | `contact_shadow.js` | Blob shadow under a grabbed object: `createContactShadows`; pure `contactOpacity` / `contactScale` / `fadeStep` |
-| `variants.js` | Variant groups, material swaps that keep the lightmap, 3D canvas-button menu; tabs Options / Tour / Lights, pages added by `setPage` (`first: true` puts a page's tab first: Rooms), `follow()` (an open panel comes along after a jump); the pure `variantModel` (`tests\variants_library.test.mjs`) |
+| `variants.js` | Variant groups, material swaps that keep the lightmap; the menu's pages (Options / Tour / Lights / Scenes, others by `setPage`), its place on the left hand (`enterVR`, `updateVR`) or in front of the desktop camera, messages (`toast`); the pure `variantModel` (`tests\variants_library.test.mjs`) |
+| `panel_layout.js` | The menu panel's layout, sheets, touch and palm logic, place beside the hand; pure (`tests\panel_layout.test.mjs`) |
+| `panel_view.js` | Draws the panel, the wrist button and the messages: colours, text styles, icons; `shadeWithoutLights` (hands and controllers, black otherwise in a baked scene) |
 | `material_library.js` | The variant options' material library: `takeLibrary` takes the materials off the `WS_MatLib_` swatches and removes them at load |
 | `glass.js` | Glass tint presets: recognition, the pure `applyPreset`, the controller + the hook `lightmap.js` calls for every glass material it makes (`setGlassHook`) |
 | `photo.js` | Photo mode: offscreen render, CPU tone map, PNG, the share link + QR (`drawQr` of `loading.js`); `pose.js`: the pure `?pos= ?yaw= ?pitch=` encode / decode / `shareUrl` |
@@ -523,7 +530,7 @@ and the Lightmass bake already has the bounce and AO.
 | `particles.js` | GPU particle library for the Twinmotion effects of `effects.json` (one instanced quad batch per effect, simulated in the shader); `?fx=` |
 | `quality.js` | Adaptive quality + perf HUD (Quest first): fixed foveation and pixel ratio follow the measured frame time; `?foveation=` `?adapt=` `?hz=` `?debug=1` |
 | `audio.js` | Ambient sounds (`audio/audio.json`): the pure `parseAudio` / `distanceModel` / `pickSupport`, and `createAudio` (one `THREE.AudioListener` on the camera, one `PositionalAudio` per emitter, one decoded buffer per file) |
-| `credits.js` | Credits page of the menu from `credits.json`: the pure `parseCredits` / `pageItems` (six entries a page, then More) and the page definition for `variants.setPage('credits', ...)`; no file or no entry = no tab |
+| `credits.js` | Credits page of the menu from `credits.json`: the pure `parseCredits` and the page definition for `variants.setPage('credits', ...)`; no file or no entry = no tab |
 | `tour.js` | Guided tour from `tour.json`: keys 1-9 / N / P, the Tour page of the menu, `?tour=` `?dwell=`; the jump (`jumperFor`, one per viewer) fades through black and places the visitor on the floor |
 | `pose.js` | Camera pose in the URL: the pure `?pos= ?yaw= ?pitch=` encode / decode and the photo share link (used by `main.js` and `photo.js`) |
 | `impostor_math.js` | Hemi-octahedral impostor maths shared by the bake and the viewer: direction <-> atlas cell, frame axes, blend weights, depth, the suggested switch distance; no imports |
@@ -1327,8 +1334,9 @@ Classroom (`renderCam`, 1280x720, the C3 export, compared with the Cycles render
 - **Vol3 results (desktop, headless):** 281 lightmapped meshes, 41 grabbables (= the APK's 41); Floor 3/3 options,
   Walls 4/4 (3 slots), Sofa 3/4 (Linen n/a); swaps keep the lightmap; a vase lifted 0.5 m and dropped landed in 19
   frames, 3.4 cm above its start; 60 fps (vsync) on the RTX 5090.
-- **Not tested yet:** anything in VR (needs the headset). There's no XR emulator without npm (IWER was rejected with
-  IWSDK).
+- **VR without a headset:** `node tests/visual/xr_session.mjs <Project | packaged site> [--out <dir>]` (about 35 s) enters VR in headless
+  Chrome on a stand-in WebXR device and moves two hands, then controllers: hand models, teleport, lost tracking, the menu on the
+  left hand, grab. A screenshot per step. It says nothing about comfort, tracking quality or frame rate.
 - **Frame rate on the headset:** `adb logcat -s VrApi` (FPS, App GPU ms, GPU %). Compare with the UE APK on Vol3:
   72 fps, 10.1 ms.
 

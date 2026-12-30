@@ -3,10 +3,12 @@
 //   Controllers: right stick forward = aim a teleport arc, release = teleport; stick left/right = snap turn 45°
 //                (or smooth turn, opts.turn); left stick = walk where you look, with collision, stairs and gravity
 //                (the desktop's capsule walker), left stick click = run; a comfort vignette closes in while moving;
-//                grip = grab within 10 cm; trigger = press a menu button; X / A... (left X) = menu on/off.
-//   Hands:       pinch (thumb-index < 1.5 cm, release > 3.0 cm) within 5 cm of a grabbable = grab;
-//                pinch on a menu button = press; right pinch elsewhere = aim teleport (shoulder-to-knuckle ray),
-//                release = teleport; left pinch elsewhere = menu on/off.
+//                grip = grab within 10 cm; right trigger = press a menu button; left X = menu on/off.
+//   Hands:       pinch (thumb-index < 1.5 cm, release > 3.0 cm) within 5 cm of a grabbable = grab; right pinch
+//                elsewhere = aim teleport (shoulder-to-knuckle ray), release = teleport.
+//   Menu:        on the left hand (variants.js updateVR). Turn the left palm to the face: a round button appears at the
+//                wrist; touch it with the right index finger, or pinch the left hand. Buttons: touch them with the
+//                right index finger, or point the right ray + pinch / trigger. A pinch at the panel never teleports.
 // Teleport targets go through physics.js teleportTarget (walkable triangle + room to stand), so ceilings, lamp
 // shades and furniture tops are refused. setAimLabel(fn) can name the place the arc lands in over the ring
 // (the Rooms list did, until its removal on 2026-12-22; no caller today).
@@ -16,12 +18,14 @@ import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFa
 import { XRHandModelFactory } from 'three/addons/webxr/XRHandModelFactory.js';
 import { teleportTarget, createWalker, WALK, RUN } from './physics.js';
 import { withProfiles } from './native.js';
+import { createPoke, createGate, besideHand } from './panel_layout.js';
+import { shadeWithoutLights } from './panel_view.js';
 
 const PINCH_ON = 0.015, PINCH_OFF = 0.030;          // m, as UWebShipHandInteraction
 const GRAB_HAND = 0.05, GRAB_GRIP = 0.10;          // m from the object's bounds
 const SNAP_DEG = 45, ARC_SPEED = 7, ARC_G = 9.81, ARC_STEP = 0.03, ARC_MAX_T = 2.0;
-const BUTTON_TOUCH = 0.03;                          // m: a pinch this close to a menu button presses it (nearest wins)
-const BUTTON_HOVER = 0.06;                          // m: a hand this close to a button highlights it
+const FINGER_NEAR = 0.10;                           // m: a finger this close to the panel uses touch, not the ray
+const PALM_ON = 0.55, PALM_OFF = 0.35;              // cos of the angle palm -> face: the wrist button shows / hides
 const STICK_DEAD = 0.15;                            // stick deflection ignored (drift)
 const SMOOTH_TURN_DPS = 120;                        // smooth turn at full deflection, degrees per second
 const XR_WALK = WALK, XR_RUN = Math.min(RUN, 3.0);  // m/s at full deflection; running in VR kept under 3 m/s
@@ -36,6 +40,7 @@ function pulse(s, intensity = 0.3, ms = 25) {
 // ctx: { renderer, scene, rig, camera, collider, grab (grab.js), menu (variants.js), onTeleport?(point),
 //        floorY? (lowest floor: falling 10 m under it calls onFall), onFall?() }
 // opts: { move: 'both' | 'teleport' (no stick walking), turn: 'snap' | 'smooth', snapDeg, vignette (0..1, 0 = off),
+//         tick: false = no click sound on a press (hands have no vibration), muted?() -> bool,
 //         native: null | { profiles, hands, controllerProfiles } (the native app: main.js, native.js) }
 export function createXR(ctx, opts = {}) {
   const { renderer, scene, rig, camera, collider } = ctx;
@@ -46,8 +51,8 @@ export function createXR(ctx, opts = {}) {
   renderer.xr.enabled = true;
   renderer.xr.setReferenceSpaceType('local-floor');
 
-  const ctrlModels = new XRControllerModelFactory();
-  const handModels = new XRHandModelFactory();
+  const ctrlModels = new XRControllerModelFactory(null, m => shadeWithoutLights(m));
+  const handModels = new XRHandModelFactory(null, m => shadeWithoutLights(m, { color: 0xdfe5ee }));
   // native app (main.js, native.js): the models from the app's own files, and the Quest Browser's profiles where the
   // host reports other controllers (the model three draws is picked from the profile list)
   const nat = opts.native || null;
@@ -80,6 +85,7 @@ export function createXR(ctx, opts = {}) {
     });
     s.ray.addEventListener('disconnected', () => {
       if (s.held) release(s);
+      s.pinching = s.aiming = s.wasStickFwd = false; s.buttons = [];
       if (sides[s.handedness] === s) delete sides[s.handedness];
       s.source = null; s.handedness = null;
     });
@@ -301,13 +307,74 @@ export function createXR(ctx, opts = {}) {
     s.holderVelocity = (s.holderVelocity || new THREE.Vector3()).subVectors(pos, prev).divideScalar(Math.max(dt, 1e-3));
   }
 
-  // ---- menu helpers
-  function menuHitFromRay(obj) {
+  // ---- menu, on the left hand
+  function menuFromRay(obj) {                          // { region | null, x, y, distance } | null: the ray misses the panel
     if (!ctx.menu || !ctx.menu.visible()) return null;
     obj.updateMatrixWorld(true);
     ray.set(obj.getWorldPosition(v1), v2.set(0, 0, -1).applyQuaternion(obj.getWorldQuaternion(q1)));
-    ray.far = 5;
-    return ctx.menu.hit(ray);
+    return ctx.menu.rayAt(ray);
+  }
+  // hands feel no vibration: a short, quiet click says that the press was taken
+  let audio = null;
+  function click() {
+    if (opts.tick === false || (opts.muted && opts.muted())) return;
+    try {
+      audio = audio || new AudioContext();
+      const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime;
+      o.frequency.setValueAtTime(1500, t); o.frequency.exponentialRampToValueAtTime(700, t + 0.03);
+      g.gain.setValueAtTime(0.05, t); g.gain.exponentialRampToValueAtTime(0.0005, t + 0.045);
+      o.connect(g).connect(audio.destination); o.start(t); o.stop(t + 0.05);
+    } catch { /* no sound */ }
+  }
+  function menuPress(s, region) {
+    if (!region || !ctx.menu.press(region)) return false;
+    pulse(s, 0.4, 30); click();
+    return true;
+  }
+  const poke = createPoke(), launcherPoke = createPoke(), palmGate = createGate(PALM_ON, PALM_OFF);
+  const palmPos = new THREE.Vector3(), palmDir = new THREE.Vector3(), wristButton = new THREE.Vector3(), headPos = new THREE.Vector3();
+  let palmUp = false, pokedAt = 0;
+
+  // where the left hand is, every frame, before the hands are read: the panel must be in place when a finger tests it
+  function updateMenuPlace(dt) {
+    if (!ctx.menu) return;
+    const s = sides.left, isHand = !!(s && s.source && s.source.hand);
+    let hand = null, face = null;
+    headWorld(headPos);
+    if (isHand) {
+      const wrist = s.hand.joints.wrist;
+      if (jointPos(s.hand, 'middle-finger-metacarpal', palmPos) && wrist && wrist.visible !== false) {
+        hand = palmPos;
+        palmDir.set(0, -1, 0).applyQuaternion(wrist.getWorldQuaternion(q1));       // a wrist's -Y leaves the palm
+        face = palmDir.dot(v1.subVectors(headPos, palmPos).normalize());
+        wrist.getWorldPosition(wristButton).addScaledVector(palmDir, 0.045);
+      }
+    } else if (s && s.source && s.grip.visible) hand = s.grip.getWorldPosition(palmPos);
+    palmUp = palmGate(face);
+    const f = camera.getWorldDirection(v2);
+    ctx.menu.updateVR(dt, { hand, head: headPos, yaw: Math.atan2(-f.x, -f.z), isHand, palm: palmUp ? wristButton : null, steady: fingerAtPanel });
+  }
+  let fingerAtPanel = false;
+
+  // the right index finger and the menu. -> true when the hand is busy with it: its pinch then neither grabs nor teleports
+  function fingerOnMenu(s) {
+    fingerAtPanel = false;
+    const l = ctx.menu.launcher;
+    if (l.visible) {
+      l.updateMatrixWorld(true);
+      const p = l.worldToLocal(v1.copy(tip)), on = Math.hypot(p.x, p.y) < 0.028;
+      if (launcherPoke.step(p.z, on)) { pokedAt = performance.now(); ctx.menu.toggle(camera, true); poke.step(null); click(); }
+      return on && Math.abs(p.z) < 0.05;
+    }
+    launcherPoke.step(null);
+    const p = ctx.menu.fingerAt(tip);
+    if (!p || !p.over || p.z > FINGER_NEAR || p.z < -0.06) { poke.step(null); return false; }
+    fingerAtPanel = p.z < 0.05;
+    ctx.menu.hover(s.index, p.region);
+    ctx.menu.cursor(p.x, p.y);
+    const r = poke.step(p.z, p.region);
+    if (r) { pokedAt = performance.now(); menuPress(s, r); }
+    return true;
   }
 
   function jointPos(hand, name, out) {
@@ -319,9 +386,12 @@ export function createXR(ctx, opts = {}) {
 
   function update(dt) {
     if (!renderer.xr.isPresenting) return;
-    const menuOpen = ctx.menu && ctx.menu.visible();
     let anyAim = false, motion = 0;
     stepped = false;
+    updateMenuPlace(dt);
+    const menuOpen = !!ctx.menu && ctx.menu.visible();
+    if (menuOpen) ctx.menu.cursor(null);
+    if (!sides.right) fingerAtPanel = false;
     for (const s of slots) {
       if (!s.source) continue;
       const right = s.handedness === 'right';
@@ -332,23 +402,35 @@ export function createXR(ctx, opts = {}) {
           // tracking lost: the pinch ends (Meta: a pinch never survives tracking loss). Drop what's held, and
           // cancel an aim instead of teleporting to a stale target when the hand comes back.
           if (s.pinching) { if (s.held) release(s); s.aiming = false; s.pinching = false; }
-          if (ctx.menu) ctx.menu.hover(s.index, null);
+          if (ctx.menu && right) { ctx.menu.hover(s.index, null); poke.step(null); launcherPoke.step(null); fingerAtPanel = false; }
           continue;
         }
         const d = tip.distanceTo(thumb);
         pinchPoint.addVectors(tip, thumb).multiplyScalar(0.5);
-        if (ctx.menu) ctx.menu.hover(s.index, menuOpen && !s.held ? ctx.menu.near(pinchPoint, BUTTON_HOVER) : null);
+        // the right hand at the menu: touch when close, else its ray (not while it aims or carries something)
+        let atMenu = false, onRay = null;
+        if (right && ctx.menu && !s.held && !s.aiming) {
+          atMenu = fingerOnMenu(s);
+          if (!atMenu && menuOpen) {
+            onRay = menuFromRay(handRayObject(s));
+            ctx.menu.hover(s.index, onRay && onRay.region);
+            if (onRay) ctx.menu.cursor(onRay.x, onRay.y);
+          }
+        }
         const wrist = s.hand.joints['wrist'];
         if (wrist) updateHolder(s, pinchPoint, wrist.getWorldQuaternion(q1), dt);
         const was = s.pinching;
         s.pinching = was ? d < PINCH_OFF : d < PINCH_ON;
         if (s.pinching && !was) {
-          // priority as in the APK: grab, menu button, then teleport (right) / menu toggle (left)
-          if (tryGrab(s, pinchPoint, GRAB_HAND)) { /* grabbing */ }
-          else if (menuOpen && ctx.menu.touch(pinchPoint, BUTTON_TOUCH)) { /* pressed */ }
-          else if (menuOpen && right && ctx.menu.press(menuHitFromRay(handRayObject(s)))) { /* pressed by ray */ }
+          // the menu first (what the hand is at), then grab, then teleport (right). A left pinch only counts for the
+          // menu with the palm to the face: a pinch while gesturing must not open it.
+          if (atMenu) {                                 // pinching a button works as touching it, once
+            const p = ctx.menu.fingerAt(pinchPoint, 12);
+            if (p && p.z < 0.04 && performance.now() - pokedAt > 400) menuPress(s, p.region);
+          } else if (onRay) menuPress(s, onRay.region);
+          else if (!right && palmUp && ctx.menu) { ctx.menu.toggle(camera); click(); }
+          else if (tryGrab(s, pinchPoint, GRAB_HAND)) { /* grabbing */ }
           else if (right) s.aiming = true;
-          else ctx.menu && ctx.menu.toggle(camera);
         }
         if (!s.pinching && was) {
           if (s.held) release(s);
@@ -374,14 +456,15 @@ export function createXR(ctx, opts = {}) {
         if (down(1)) tryGrab(s, s.holder.position, GRAB_GRIP);
         if (up(1) && s.held) release(s);
         // menu laser + trigger
-        const hit = menuOpen ? menuHitFromRay(s.ray) : null;
-        s.laser.visible = !!menuOpen;
-        if (ctx.menu) {
-          if (hit && hit !== s.hoverHit) pulse(s, 0.1, 10);   // tick when the ray enters a button
-          s.hoverHit = hit;
-          ctx.menu.hover(s.index, hit);
+        // (the right one: the left controller carries the panel)
+        s.laser.visible = right && menuOpen;
+        if (right && ctx.menu) {
+          const at = menuFromRay(s.ray), hit = at && at.region;
+          s.laser.scale.z = at ? at.distance : 2;
+          if (at) ctx.menu.cursor(at.x, at.y);
+          if (ctx.menu.hover(s.index, hit)) pulse(s, 0.1, 10);   // tick when the ray enters a button
+          if (down(0)) menuPress(s, hit);
         }
-        if (down(0) && hit && ctx.menu.press(hit)) pulse(s, 0.4, 30);
         // X on the left (button 4) toggles the menu, like the APK
         if (!right && down(4) && ctx.menu) ctx.menu.toggle(camera);
         // left stick: walk; left stick click (button 3) = run on / off
@@ -441,6 +524,24 @@ export function createXR(ctx, opts = {}) {
     return o;
   }
 
-  return { update, enterAt, teleportTo, setFade, snapTurn, turnBy, locomote, walker, vignette, slots,
+  // the photo shows the scene, not the visitor's hands or the menu
+  function hidden(fn) {
+    const all = [...slots.flatMap(s => [s.ray, s.grip, s.hand]), ctx.menu && ctx.menu.panel, ctx.menu && ctx.menu.launcher].filter(Boolean);
+    const was = all.map(o => o.visible);
+    all.forEach(o => { o.visible = false; });
+    try { return fn(); } finally { all.forEach((o, i) => { o.visible = was[i]; }); }
+  }
+  // loading.js: the progress panel sits where the menu will. -> false while the left hand is not tracked
+  function placeAtLeftHand(object) {
+    const s = sides.left;
+    const p = s && s.source && (s.source.hand ? jointPos(s.hand, 'middle-finger-metacarpal', palmPos) : s.grip.visible && s.grip.getWorldPosition(palmPos));
+    if (!p) return false;
+    headWorld(headPos);
+    object.position.set(...besideHand(headPos.toArray(), p.toArray()));
+    object.lookAt(headPos);
+    return true;
+  }
+
+  return { update, enterAt, hidden, placeAtLeftHand, teleportTo, setFade, snapTurn, turnBy, locomote, walker, vignette, slots,
            setAimLabel: fn => { aimLabelFn = fn; }, opts: { stickWalk, smoothTurn, snapDeg, vignetteMax } };
 }

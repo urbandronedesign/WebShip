@@ -222,8 +222,8 @@ GitHub Pages serves HTTPS, so ENTER VR works there with no warning page.
 
 Controllers: left stick = walk where you look (click it to run); right stick forward = aim the teleport arc,
 release = go; left/right = 45° turn; grip = grab; left
-**X** = variant menu, trigger = press a button. Hands: right pinch held = teleport; pinch near an object = grab;
-left pinch = menu.
+**X** = menu, right trigger = press a button. Hands: right pinch held = teleport; pinch near an object = grab;
+left palm to the face, then touch the wrist button = menu (it stays at the left hand); touch a button with the right index finger.
 
 Too slow? Add options to the link, combined with `&`: `?xrscale=0.8` (lower eye resolution), `?foveation=1`,
 `?mirrors=0`, `?lights=0`. Full list: [THREE_VIEWER.md](THREE_VIEWER.md) §4.

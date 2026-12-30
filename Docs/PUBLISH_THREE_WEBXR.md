@@ -143,7 +143,8 @@ The first deployment takes 1–2 minutes. Follow it in the repo's **Actions** ta
   2. Wait for the page to load (65 MB the first time; the browser caches it afterwards).
   3. Press **ENTER VR** (top right) and allow the hand-tracking prompt if it appears.
   4. Controllers: left stick = walk (click it to run), right stick forward = teleport, left/right = turn, grip =
-     grab, left X = menu, trigger = press a button. Hands: pinch to grab or press; right pinch = teleport; left pinch = menu.
+     grab, left X = menu, trigger = press a button. Hands: right pinch = teleport or
+     grab; left palm to the face, then touch the wrist button = menu; touch a button to press it.
      The menu opens on **Rooms** when the export has rooms: press a room to go there.
 - **Loading screen and title:** the page opens on black with the project title (intake `"name"`, written to
   `site.json` by the site step) and a progress bar in MB. For a picture on it, save a JPEG (about 1200 x 630 px) as

@@ -49,14 +49,14 @@ Fixes made 2026-11-13, written in the code but not confirmed. For each: OK, or w
 | 1 | Right stick forward on a wall or the sofa: **red cross** where the arc lands; on the floor: green ring | F31 |
 | 2 | The controller **vibrates**: target becomes valid, teleport, grab, drop, menu hover, menu press, snap turn | F28 |
 | 3 | Snap turn 45°: comfortable? | F32 |
-| 4 | **X** menu: distance and height comfortable? (0.6 m, top edge at eye level) | F26 |
+| 4 | **X** menu, at the left controller: distance and height comfortable? Smallest text readable? | F26 |
 
 *Hands*
 
 | # | Check | Finding |
 | --- | --- | --- |
-| 5 | Left pinch opens the menu. A right hand near a button **highlights** it; a pinch presses **the button you meant** (try between two buttons) | F35, F27 |
-| 6 | Gesturing with the left hand: does the menu open **by accident**? | F33 |
+| 5 | Left palm to the face: round button at the wrist; touching it opens the menu beside the hand. The right index finger **highlights** a button and presses **the one you meant** (also the tabs of a full menu). Do both hands stay tracked? | F35, F27 |
+| 6 | Gesturing with the left hand: does the menu open **by accident**? Does the palm gesture work every time it is meant? Is the click on a press right? | F33 |
 | 7 | Pinch-grab a vase, **hide the hand behind your back**: it drops; bring the hand back: **no teleport** | F34 |
 | 8 | Right pinch away from objects, aim, release: teleports where aimed | |
 

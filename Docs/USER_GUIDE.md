@@ -234,6 +234,9 @@ cross-origin headers listed in `RUNBOOK.md` §6.
 
 ## 4. In the headset
 
+This section is about the native Unreal APK. In the three.js / WebXR version the menu is at the left hand and opens differently:
+[THREE_VIEWER.md](THREE_VIEWER.md), "Quest (WebXR)".
+
 - **Controllers:** walk with the **left** stick (click it to run); push the **right** stick forward to aim a
   teleport and release to go, push it left or right to turn; grip picks up objects;
   **X** (left) opens the variant menu, the right trigger selects.

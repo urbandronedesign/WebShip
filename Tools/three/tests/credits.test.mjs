@@ -1,7 +1,7 @@
-// Credits page logic, headless (viewer/credits.js pure parts): parsing, labels, paging, the page definition.
+// Credits page logic, headless (viewer/credits.js pure parts): parsing, the page definition.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseCredits, creditLabel, pageItems, pageCount, creditsPage, PER_PAGE } from '../viewer/credits.js';
+import { parseCredits, creditsPage } from '../viewer/credits.js';
 
 const c = (n, extra = {}) => ({ name: `Model ${n}`, author: `Author ${n}`, licence: 'CC BY', count: 1, ...extra });
 
@@ -19,33 +19,12 @@ test('parseCredits: clean entries, junk dropped, urls only http(s), count at lea
   assert.deepEqual(parseCredits({}), []);
 });
 
-test('creditLabel: name, author, licence', () => {
-  assert.equal(creditLabel(parseCredits({ credits: [c(1)] })[0]), 'Model 1 - Author 1 (CC BY)');
-  assert.equal(creditLabel({ name: 'A', author: 'B', licence: '' }), 'A - B');
-});
-
-test('pageItems: PER_PAGE entries then More when there are several pages; wraps', () => {
-  const l = parseCredits({ credits: Array.from({ length: 14 }, (_, i) => c(i + 1)) });
-  assert.equal(pageCount(l.length), 3);
-  const p0 = pageItems(l, 0), p2 = pageItems(l, 2);
-  assert.equal(p0.length, PER_PAGE + 1);
-  assert.deepEqual(p0.at(-1), { id: 'more', label: 'More (1/3)' });
-  assert.equal(p2.length, 2 + 1);                                     // 14 = 6 + 6 + 2
-  assert.equal(pageItems(l, 3)[0].id, 'c0');                          // wraps to the first page
-  const few = pageItems(l.slice(0, 3), 0);
-  assert.deepEqual(few.map(x => x.id), ['c0', 'c1', 'c2']);           // one page: no More button
-});
-
-test('creditsPage: More turns the page and notifies; entries do nothing', () => {
-  const l = parseCredits({ credits: Array.from({ length: 8 }, (_, i) => c(i + 1)) });
+test('creditsPage: every model with its author and licence, as text', () => {
+  const l = parseCredits({ credits: [...Array.from({ length: 7 }, (_, i) => c(i + 1)), c(8, { count: 3, licence: '' })] });
   const d = creditsPage(l);
-  let changed = 0; d.onChange(() => changed++);
-  assert.equal(d.max, PER_PAGE + 1);
-  assert.equal(d.items()[0].id, 'c0');
-  assert.equal(d.press('c0'), false);
-  assert.equal(d.press('more'), true);
-  assert.equal(changed, 1);
-  assert.equal(d.items()[0].id, 'c6');
+  assert.equal(d.entries.length, 8);                                  // none left out: the panel splits them over sheets
+  assert.deepEqual(d.entries[0], { title: 'Model 1', sub: 'Author 1, CC BY' });
+  assert.deepEqual(d.entries[7], { title: 'Model 8 (x3)', sub: 'Author 8' });
   assert.match(d.status(), /^8 models/);
   assert.equal(creditsPage(l.slice(0, 1)).status().startsWith('1 model:'), true);
 });

@@ -310,7 +310,7 @@ export function createLoading(opts = {}) {
   const ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
   const quest = opts.quest ?? /OculusBrowser|Quest/i.test(ua);
   const cores = opts.cores ?? ((typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 4);
-  let isReady = false, gltfFallback = 0, vr = null;
+  let isReady = false, gltfFallback = 0, vr = null, vrPlace = null;
   doc.body.classList.add('loading');
   if (!el) return { progress, workerLimit: () => 4, begin() {}, finish() {}, ready() { restoreFetch(); }, fail() { restoreFetch(); },
                     loadManifest: async () => {}, gltfProgress() {}, setTitle() {}, vrPanel() {} };
@@ -378,18 +378,21 @@ export function createLoading(opts = {}) {
     },
     ready() { isReady = true; progress.finishAll(); done(false); },
     fail() { done(true); },
-    // VR: a panel 1.5 m ahead with the same progress, while a session runs before the load ends
+    // where the VR panel goes (xr.js placeAtLeftHand): (object) -> true when placed; else 1.5 m ahead
+    setVrPlace(f) { vrPlace = f; },
+    // VR: a panel at the left hand with the same progress (1.5 m ahead while that hand is not tracked), while a session runs before the load ends
     vrPanel(renderer, camera, scene, THREE) {
       renderer.xr.addEventListener('sessionstart', () => {
         if (isReady || vr) return;
         vr = createVrPanel(THREE, camera, scene); vr.draw(progress.snapshot(), false);
-        renderer.setAnimationLoop(() => { vr.follow(); renderer.render(scene, camera); });   // main.js replaces this loop at the end
+        renderer.setAnimationLoop(() => { vr.follow(vrPlace); renderer.render(scene, camera); });   // main.js replaces this loop at the end
       });
     },
   };
 }
 
-// CanvasTexture plane, 1.5 m in front of the head; follows the head each frame (called from the temporary loop)
+// CanvasTexture plane at the left hand (place, a third of the size) or 1.5 m in front of the head; moved each frame (called
+// from the temporary loop)
 export function createVrPanel(THREE, camera, scene) {
   const cv = document.createElement('canvas'); cv.width = 768; cv.height = 256;
   const tex = new THREE.CanvasTexture(cv);
@@ -400,16 +403,18 @@ export function createVrPanel(THREE, camera, scene) {
   return {
     draw(s, ready) {
       const c = cv.getContext('2d');
-      c.fillStyle = 'rgba(12,14,18,.9)'; c.fillRect(0, 0, 768, 256);
+      c.clearRect(0, 0, 768, 256); c.fillStyle = '#15181e'; c.beginPath(); c.roundRect(0, 0, 768, 256, 40); c.fill();
       c.fillStyle = '#fff'; c.font = '600 44px system-ui, sans-serif'; c.textBaseline = 'top';
       c.fillText(ready ? 'Ready' : (s.label || 'Loading') + '…', 36, 34);
-      c.fillStyle = '#333'; c.fillRect(36, 120, 696, 22);
-      c.fillStyle = '#3d8bfd'; c.fillRect(36, 120, 696 * s.percent / 100, 22);
-      c.fillStyle = '#c8c8c8'; c.font = '32px system-ui, sans-serif';
+      c.fillStyle = '#272d38'; c.beginPath(); c.roundRect(36, 120, 696, 22, 11); c.fill();
+      c.fillStyle = '#2563eb'; c.beginPath(); c.roundRect(36, 120, Math.max(22, 696 * s.percent / 100), 22, 11); c.fill();
+      c.fillStyle = '#aab3c0'; c.font = '32px system-ui, sans-serif';
       c.fillText(s.total ? `${fmtMB(s.loaded)} / ${fmtMB(s.total)} MB · ${s.percent}%` : `${s.percent}%`, 36, 164);
       tex.needsUpdate = true;
     },
-    follow() {
+    follow(place) {
+      if (place && place(mesh)) { mesh.scale.setScalar(0.36); return; }
+      mesh.scale.setScalar(1);
       camera.getWorldPosition(p); camera.getWorldDirection(d);
       mesh.position.copy(p).addScaledVector(d, 1.5); mesh.lookAt(p);
     },

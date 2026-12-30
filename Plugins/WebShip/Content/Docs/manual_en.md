@@ -1158,7 +1158,7 @@ Press **ENTER VR** (top right). You start at the start point, on the floor.
 | Walk | Left stick walks where you look; click it to run | (teleport) |
 | Turn | Right stick left or right: 45° steps | Turn your body |
 | Grab | Grip near the object; release to drop | Pinch near the object; release to drop |
-| Menu | **X** (left controller) opens and closes it; point and pull the trigger to press a button | Left-hand pinch opens and closes it; pinch on a button |
+| Menu (at the left hand) | **X** (left controller) opens and closes it; point the right controller and pull the trigger to press a button | Turn the left palm toward your face, then touch the round button at the wrist; touch a button with the right index finger to press it |
 | Photo | Menu ▸ **Photo** ▸ **Take photo** | the same |
 
 The teleport arc refuses ceilings, tables and roofs. While moving with the stick, a dark vignette closes in at the

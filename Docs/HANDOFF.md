@@ -4,6 +4,19 @@ Read this first when resuming; it is loaded in every session, so keep it short (
 move an entry to [HANDOFF_ARCHIVE.md](HANDOFF_ARCHIVE.md) once it is no longer needed to start work. The archive holds
 the history, the measurements and the engine facts already researched: **search it before researching again.**
 
+## Twinmotion lamps no longer burn out, 2026-12-30 (after 0.6.9, not released)
+
+Twinmotion exports lamps in real lumens (gallery: 750) beside a 100,000 lux sun; WebShip's sun is 3.14 lux and the lamps were
+left as they were. The lighting step now gives them 1/30 (`webship/lamps.py`, intake `lighting.lamp_scale`): 750 -> 25, the value
+set by hand in G4_galerie. A lamp changed by hand is kept (compared with the Datasmith file, then with an actor tag);
+without that file nothing changes and the report warns. Gallery, fresh import, day preset, baked and exported: pure white in
+the start view 10.1 % -> 0.0 %, viewer exposure 1.08 -> 8.12 (hand-tuned G4_galerie: 0.0 %, 5.81). Repeat run and
+`lamp_scale` 1 checked. 1/30 comes from one scene; it puts Serre's lamps at 1.2 to 3.7 cd, Vol3's range (not baked). Not
+tested: Serre, night preset, a headset. Scenes already prepared change at their next lighting run and bake.
+**Test trap:** a project made by `tm_intake.py` uses the WebShip installed in the engine, not this repo: run
+`install-into-project.ps1` on it first. The Optimized / Standard comparison below therefore ran with the installed 0.6.9 editor code
+(driver, `tm-step.ps1` and export scripts from the repo).
+
 ## Optimize step: random Unreal crash fixed, 2026-12-30 (after 0.6.9, not released)
 
 Unreal builds Lumen mesh cards in the background from meshes the step is changing: access violation in `MeshUtilities` under
@@ -148,8 +161,9 @@ Collected from the archived entries; the archive has each one's detail. Check th
 5. An APK or Wasm build of a project made by "Set up project for Quest".
 
 **Quality**
-6. The gallery's lamps look yellower and stronger in G4_methode_A3 than in G4_galerie: cause not looked for.
-   With the day preset (Standard and Optimized alike) 10 % of the start view is pure white under the lamps: too bright.
+6. The gallery looks yellower in G4_methode_A3 than in G4_galerie: its preset is golden hour (sun 3200 K), G4_galerie's
+   sun is white; probably that, not confirmed. Presets say "Twinmotion lamps off", but a full bake keeps them on
+   (`lighting.setup` only honours "off" for the fast, quest and final bakes): decide which is wanted.
 7. Interiors with no exported lamps come out dark: the lighting step should say so or add light.
 8. Blender route: pool water, polished metal, multi-room texel density ([PLAN_BLENDER_BAKE.md](PLAN_BLENDER_BAKE.md)).
 9. GPU Lightmass atlas packing (about 65 % of texels empty on SUITE_1).

@@ -123,4 +123,5 @@ No change to the file formats: 0.6.4 projects keep working.
 ## Not included
 
 - Driving Twinmotion's export. It stays one manual action.
-- Lamp brightness: the gallery spots needed 25 lm by hand. A brightness field for all lamps would be a separate change.
+- Lamp brightness: the gallery spots needed 25 lm by hand. Since 2026-12-30 the lighting step does it (`webship/lamps.py`,
+  intake `lighting.lamp_scale`); there is no field for it in the panel.

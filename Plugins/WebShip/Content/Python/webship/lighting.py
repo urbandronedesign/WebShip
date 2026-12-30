@@ -101,6 +101,9 @@ DEFAULTS = {
     # Twinmotion's lamps: "auto" = off for the fast / quest bakes (sun + sky only), on for a full bake; "on" / "off"
     # force it (a night preset needs them on). lighting_presets.remove_twinmotion_lighting deletes them instead.
     "twinmotion_lights": "auto",
+    # their exported intensity x this, so that they suit WebShip's sun (lamps.py; None = lamps.LAMP_SCALE, 1 = as exported);
+    # a lamp set by hand is never changed
+    "lamp_scale": None,
     # the HDRI daylight's sun (WS_Sun) and sky light, applied on every run (lighting presets change them):
     # sun_temperature in K (None: white), sun_intensity 0 = no sun (night)
     "sun_temperature": None,
@@ -913,6 +916,8 @@ def setup(world=None) -> dict:
     with unreal.ScopedEditorTransaction("WebShip: lighting setup"):
         _post_process(world, cfg, report)
         kind = _lights(world, cfg, report)
+        from webship import lamps as _lamps
+        _lamps.apply(world, cfg, _intake.load_intake().get("source"), report)
         from webship import usd_intake
         bsky = usd_intake.blender_sky(cfg, _intake.load_intake().get("blender_lights"))
         if cfg.get("keep_blender_sun"):

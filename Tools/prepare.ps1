@@ -13,11 +13,13 @@
 #>
 param(
     [Parameter(Mandatory = $true)] [string] $Project,
-    [string] $TmStep = (Join-Path $PSScriptRoot "tm-step.ps1"),   # the tests pass a stand-in
+    [string] $TmStep,                                            # default: tm-step.ps1 beside this script; the tests pass a stand-in
     [int] $WaitMinutes = 10,                                     # for the editor to close
     [switch] $NoOpen                                             # don't open the editor at the end (tests)
 )
 $ErrorActionPreference = "Stop"
+# not as the param() default: PowerShell 5.1 leaves $PSScriptRoot empty there when started with -File
+if (-not $TmStep) { $TmStep = Join-Path $PSScriptRoot "tm-step.ps1" }
 $uproject = (Resolve-Path -LiteralPath $Project).ProviderPath
 $dir = Split-Path $uproject
 $name = [IO.Path]::GetFileNameWithoutExtension($uproject)

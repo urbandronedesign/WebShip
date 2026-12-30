@@ -154,6 +154,15 @@ check("ps1: arguments", (proj / "args.txt").read_text().split("\n")[:2] == ["ARG
       repr((proj / "args.txt").read_text()))
 check("ps1: the log is kept", "WebShip all: bake" in Path(prepare.log_path(str(proj))).read_text(encoding="utf-8"))
 import shutil  # noqa: E402
+# without -TmStep it takes the tm-step.ps1 beside it, started with -File or with & (as the panel does): in Windows
+# PowerShell 5.1 $PSScriptRoot is empty in a param() default under -File, and the script stopped before its first line
+shutil.copy(ROOT / "Tools" / "prepare.ps1", tmp / "prepare.ps1")
+for how in (["-File", str(tmp / "prepare.ps1"), "-Project", str(proj / "Proj.uproject"), "-NoOpen"],
+            ["-Command", f"& '{tmp / 'prepare.ps1'}' -Project '{proj / 'Proj.uproject'}' -NoOpen; exit $LASTEXITCODE"]):
+    prepare.write(str(proj), {"state": "starting", "map": "/Game/Maps/G", "from": "plan", "steps": [], "seen": True})
+    p = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", *how], capture_output=True)
+    check(f"ps1: finds tm-step.ps1 beside it ({how[0]})", p.returncode == 0 and prepare.read(str(proj))["state"] == "done",
+          p.stderr.decode("mbcs", "replace")[:300])
 shutil.rmtree(tmp, ignore_errors=True)
 
 print("PASS" if not FAILS else f"FAIL ({len(FAILS)}): " + ", ".join(FAILS))

@@ -18,6 +18,9 @@ Tested: `test_install.py` (the new tests fail on the old scripts), the real 0.6.
 real Blender 5.3 and a second empty account. **Not tested: a real administrator run, a real second account.** Known, not fixed:
 winget may put FFmpeg and adb in the installing account's folder (both optional).
 
+Release `v0.6.11-ue5.9.0` published: packaged plugin loaded in Unreal, 0.6.10 -> 0.6.11 update run in a sandbox, public download
+checked. **This PC still has 0.6.10 in the engine.**
+
 ## 0.6.10 released, installed here, full gallery run passed, 2026-12-30
 
 Release `v0.6.10-ue5.9.0`; 0.6.9 plugin and template kept in `E:\WebShipData\release\pc_backup_before_0.6.10`. On this PC copy only the
@@ -182,6 +185,11 @@ Collected from the archived entries; the archive has each one's detail. Check th
 3. The panel's newer questions and dialogs clicked by hand; the Poly Haven gallery and the photo-ground backdrop.
 4. A real install on a fresh PC and on a student PC; a Twinmotion copied from the share starting on a PC that never had it.
 5. An APK or Wasm build of a project made by "Set up project for Quest".
+
+**Tests**
+- `Tests/test_batch.py` fails now and then (seen on the "sched:" checks): its fake stages append to one `events.jsonl` at once and
+  Windows loses lines (1200 written, 997 found). The test, not `Tools/batch`. Once also a log still open at clean-up. One file per
+  stage process would fix the first.
 
 **Quality**
 6. The gallery looks yellower in G4_methode_A3 than in G4_galerie: its preset is golden hour (sun 3200 K), G4_galerie's

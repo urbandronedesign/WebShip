@@ -4,6 +4,15 @@ Read this first when resuming; it is loaded in every session, so keep it short (
 move an entry to [HANDOFF_ARCHIVE.md](HANDOFF_ARCHIVE.md) once it is no longer needed to start work. The archive holds
 the history, the measurements and the engine facts already researched: **search it before researching again.**
 
+## Materials step: unchanged masters are kept, 2026-12-30 (after 0.6.9, not released)
+
+Every run rebuilt the eight `M_WS_*` masters. A rebuild gives a material a new StateId, part of the shader cache key, so 346
+shader maps compiled again with nothing changed. `materials.build_masters` now keeps a master whose `WebShipMaster` tag
+matches `master_stamp()` (the builder's source, its tables, the engine build); the tag is written only after the masters
+compiled. Measured on a copy of G4_methode_A3, whole step on a converted scene: 55 to 76 s rebuilt (105 s the first time),
+44 to 47 s kept. **The first Prepare of a scene gains nothing**: SerreBatch3's 27 min was a first run.
+A master edited by hand now survives a repeat run; `WEBSHIP_REBUILD_MASTERS=1` rebuilds it.
+
 ## Collision export: a repeat takes half the time, 2026-12-30 (after 0.6.9, not released)
 
 The collision step tried up to four tolerances per object and repeated the failed ones on every export. It now keeps the
@@ -117,7 +126,8 @@ Collected from the archived entries; the archive has each one's detail. Check th
 9. GPU Lightmass atlas packing (about 65 % of texels empty on SUITE_1).
 
 **Speed (assessed 2026-12-30)**
-10. Materials: `_build_master` rebuilds every master on each run. Measure two runs on a copy, then skip unchanged ones.
+10. Materials: `roughness_floor` takes 13 s of the 44 s left on G4 (it loads every material instance under `/Game`, and
+    147 shader maps, Twinmotion's among them, compile on every run); a first run on a large scene (27 min) is not profiled.
 11. Optimize (13.5 min) and audit (13 min) on SerreBatch3: not profiled yet.
 12. Old Twinmotion exports pile up (`twinmotion_export\<name>_2`, `_3`...: 5.1 GB in G4_methode_A3): a clean-up action
     that asks first.

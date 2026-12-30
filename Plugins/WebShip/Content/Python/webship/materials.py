@@ -214,6 +214,7 @@ def _build_master(name: str) -> unreal.Material:
     if unreal.EditorAssetLibrary.does_asset_exist(path):
         # rebuild the graph inside the existing asset: deleting it would cut the instances' parent link
         mat = unreal.load_asset(path)
+        unreal.EditorAssetLibrary.remove_metadata_tag(mat, MASTER_KEY)     # build_masters sets it once it compiled
         MEL.delete_all_material_expressions(mat)
     else:
         mat = unreal.AssetToolsHelpers.get_asset_tools().create_asset(name, FOLDER, unreal.Material, unreal.MaterialFactoryNew())
@@ -396,13 +397,50 @@ def _log_path() -> str:
     return os.path.join(folder, f"{name}.log")
 
 
+MASTER_KEY = "WebShipMaster"     # metadata tag on a master that compiled: master_stamp() of the code that built it
+
+
+def master_stamp() -> str:
+    """Fingerprint of everything a master is built from: the builder's source, its tables and the engine build. Another
+    value = rebuild. (A comment edited in the builder also changes it: one rebuild too many, never one too few.)"""
+    import hashlib
+    import inspect
+    parts = [inspect.getsource(f) for f in (_png, placeholder, _default_texture, _Graph, _mp, _custom_input, _try_set, _build_master)]
+    parts += [repr(t) for t in (FOLDER, MASTERS, SHADING, SCALARS, FEATURE_DEFAULTS, VECTORS, PLACEHOLDERS)]
+    parts.append(str(unreal.SystemLibrary.get_engine_version()))
+    return hashlib.sha256("\n".join(parts).replace("\r\n", "\n").encode("utf-8")).hexdigest()[:16]
+
+
+def _current_master(name: str, stamp: str):
+    """The project's master when this same code built it and it compiled, else None."""
+    import os
+    path = f"{FOLDER}/{name}"
+    if os.environ.get("WEBSHIP_REBUILD_MASTERS") == "1" or not unreal.EditorAssetLibrary.does_asset_exist(path):
+        return None
+    mat = unreal.load_asset(path)
+    if not isinstance(mat, unreal.Material) or unreal.EditorAssetLibrary.get_metadata_tag(mat, MASTER_KEY) != stamp:
+        return None
+    return mat
+
+
 def build_masters() -> dict[str, unreal.Material]:
     """Build (or rebuild in place) the masters, then fail if the engine logged a compile failure for any of them.
-    UE logs "Failed to compile Material ... Default Material will be used" as a Warning, not an Error."""
+    UE logs "Failed to compile Material ... Default Material will be used" as a Warning, not an Error.
+
+    A master this same code already built is kept: rebuilding gives the material a new StateId, which is part of the shader
+    cache key, so every shader of the master and its instances compiled again (G4 gallery, nothing changed: 346 shader
+    maps, 8 to 32 s of a 55 to 76 s step). WEBSHIP_REBUILD_MASTERS=1 rebuilds them, e.g. after a master was edited by hand."""
     import os
     log = _log_path()
     start = os.path.getsize(log) if os.path.exists(log) else 0
-    masters = {name: _build_master(name) for name in MASTERS}
+    stamp = master_stamp()
+    masters, built = {}, []
+    for name in MASTERS:
+        masters[name] = _current_master(name, stamp)
+        if masters[name] is None:
+            masters[name] = _build_master(name)
+            built.append(name)
+    unreal.log(f"WebShip materials: {len(built)} masters built, {len(masters) - len(built)} kept")
     _MASTERS.update(masters)
     if os.path.exists(log):
         with open(log, encoding="utf-8", errors="replace") as f:
@@ -412,6 +450,9 @@ def build_masters() -> dict[str, unreal.Material]:
         if bad:
             detail = [l.strip() for l in new.splitlines() if l.startswith("\t(Node")][:5]
             raise RuntimeError("WebShip masters failed to compile: " + " | ".join(bad[:3] + detail))
+    for name in built:            # only now: a master that failed to compile must be rebuilt next time
+        unreal.EditorAssetLibrary.set_metadata_tag(masters[name], MASTER_KEY, stamp)
+        unreal.EditorAssetLibrary.save_loaded_asset(masters[name], False)
     return masters
 
 

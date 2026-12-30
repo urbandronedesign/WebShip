@@ -4,7 +4,7 @@ Read this first when resuming; it is loaded in every session, so keep it short (
 move an entry to [HANDOFF_ARCHIVE.md](HANDOFF_ARCHIVE.md) once it is no longer needed to start work. The archive holds
 the history, the measurements and the engine facts already researched: **search it before researching again.**
 
-## Clean-up script for the school PCs, 2026-12-30 (not released yet)
+## Clean-up script for the school PCs, 2026-12-30 (0.6.12)
 
 `Tools/install/Clean-WebShip.ps1` works alone: lists old installs, projects, Twinmotion exports and the install in use, deletes what is
 chosen after typing DELETE (INSTALL.md section 7). "Made by WebShip" = `WebShip/template.json`; a project with only an `intake.json` source goes by
